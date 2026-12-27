@@ -1,10 +1,8 @@
 // Test harness (lightweight `SelectedInstruction` interpreter) and unit tests for access-lifecycle codecs, operation control loops/traps, and placement decisions.
 
 use super::*;
-use legalized_operations::LegalizedOperationPlan;
-use optimization_core::OptimizationUnitIdentity;
 use selected_instructions::{SelectedInstruction, SelectedInstructionProvenance};
-use semantic_vocabulary::{IntegerValue, MachineId, OperationId, WorkScheduleIdentity};
+use semantic_vocabulary::{IntegerValue, OperationId};
 use target::NativeTarget;
 use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
 
@@ -20,54 +18,18 @@ pub(crate) fn with_builder(
         constraints.materialize_i64,
     )
     .unwrap();
-    let program = LegalizedOperationPlan {
-        execution: None,
-        publication: Default::default(),
-        borrowed_storage_layouts: Default::default(),
-        proved_value_ranges: Default::default(),
-        psi: TerminalPsiIdentity {
-            vocabulary_marker: VocabularyMarker::CURRENT,
-            program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
-        },
-        optimization_unit: OptimizationUnitIdentity::from_canonical_bytes(
-            b"placement-lifecycle test",
-        ),
-        work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-        target,
-        profile: None,
-        entry: MachineId::new(1).unwrap(),
-        scalar_functions: vec![],
-        invariant_scalar_parameters: Default::default(),
-        installation_operations: Vec::new(),
-        function_abis: std::sync::Arc::from([]),
-        place_facts: Default::default(),
-        inlined_origins: Default::default(),
+    let psi = TerminalPsiIdentity {
+        vocabulary_marker: VocabularyMarker::CURRENT,
+        program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
     };
-    // This single-instruction fixture has no functions or call occurrences.
-    assert!(program.scalar_functions.is_empty());
-    let callable_invocations = terminal_semantics::callable_values::ReachableCallableInvocations {
-        roots: Vec::new(),
-        reached_machines: Vec::new(),
-        invocations: Vec::new(),
-        inputs: Vec::new(),
-    };
-    let geometries = crate::instruction_selection::native_geometry::NativeGeometries::new(
-        std::iter::empty(),
-        target,
-    )
-    .unwrap();
-    let backings = crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings::new(
-        &program,
-        &geometries,
-        &callable_invocations,
-    )
-    .expect("the instruction fixture has no foreign scalar call backings");
+    let backings =
+        crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings(&[]);
     let call_key_index =
         crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex::new(
             &environment,
         );
     let call_tables = crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::empty();
-    let installations = bound_installations::BoundInstallations::empty(program.psi);
+    let installations = bound_installations::BoundInstallations::empty(psi);
     let mut builder = Builder {
         source_machine: semantic_vocabulary::MachineId::new(1).unwrap(),
         inlined_origins: None,

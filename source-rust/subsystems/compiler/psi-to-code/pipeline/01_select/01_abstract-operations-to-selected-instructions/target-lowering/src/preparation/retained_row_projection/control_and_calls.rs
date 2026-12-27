@@ -290,25 +290,32 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
             &interrupts,
         );
     let mut consumed = target.clone();
-    let rosters = crate::preparation::prepare_function_rosters_taking::<
-        legalized_operations::function_ranges::SingleRange,
-    >(
-        &mut consumed,
+    let functions = std::mem::take(&mut consumed.functions);
+    let projection = crate::preparation::Projection::new(
+        &consumed,
         evidence,
-        origins,
-        &interrupts,
-        &helpers,
-        fixture_types(),
-        false,
+        crate::preparation::ProjectionInputs {
+            origins,
+            installed_interrupts: &interrupts,
+            helpers: &helpers,
+            types: fixture_types(),
+            eliminate_invariants: false,
+        },
     )
     .unwrap();
-    assert!(consumed.functions[0].graph.blocks.is_empty());
-    let prepared = crate::preparation::seal_execution_plan_taking(
-        &mut consumed,
+    let mut range = projection.range(&plan.structural_types).unwrap();
+    for function in functions {
+        assert!(range.push(function, false).unwrap().is_none());
+    }
+    let (rosters, abis) = projection.finish(vec![range.output]).unwrap();
+    let ranges = std::mem::take(&mut consumed.proved_value_ranges);
+    let prepared = crate::preparation::seal_execution_plan(
+        &consumed,
+        ranges,
         evidence,
         rosters,
         &callable_invocations,
-        fixture_types(),
+        abis,
         optimization_core::OptimizationSelections::default().identity(),
         crate::test_support::standalone_budget(),
     )

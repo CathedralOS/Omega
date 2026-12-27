@@ -145,102 +145,126 @@ fn entry_scalar_codecs(
         .collect()
 }
 
-/// Adopt each function's closed target calling contract in machine order.
-/// Two functions with one machine refuse the program.
+type FunctionAbis = std::sync::Arc<[legalized_operations::LegalizedFunctionAbi]>;
+
+fn close_function_abi(
+    function: &target_operations::TargetFunction,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+) -> Result<legalized_operations::LegalizedFunctionAbi, LegalizationError> {
+    let normalize_scalar = |scalar_type: semantic_vocabulary::ScalarType| {
+        types
+            .scalar(scalar_type)
+            .ok_or(LegalizationError::InstructionMetadata {
+                machine: Some(function.machine),
+                operation: None,
+                reason: "function ABI scalar is absent from the accepted closed types",
+            })
+            .map(|closed| closed.as_checking())
+    };
+    let mut scalar_parameters_changed = false;
+    for value in function.graph.scalar_parameters.iter() {
+        if normalize_scalar(value.scalar_type)? != value.scalar_type {
+            scalar_parameters_changed = true;
+        }
+    }
+    let scalar_parameters = if scalar_parameters_changed {
+        function
+            .graph
+            .scalar_parameters
+            .iter()
+            .map(|value| {
+                let mut normalized = value.clone();
+                normalized.scalar_type = normalize_scalar(value.scalar_type)?;
+                Ok(normalized)
+            })
+            .collect::<Result<Vec<_>, LegalizationError>>()?
+            .into()
+    } else {
+        std::sync::Arc::clone(&function.graph.scalar_parameters)
+    };
+    let mut scalar = function.scalar_abi.clone();
+    if let Some(abi) = &mut scalar {
+        for value in abi.parameters.iter_mut().chain(abi.result.iter_mut()) {
+            value.scalar_type = normalize_scalar(value.scalar_type)?;
+        }
+    }
+    let mut mixed_structural_scalar = function.mixed_structural_scalar_abi.clone();
+    if let Some(abi) = &mut mixed_structural_scalar {
+        for value in abi
+            .scalar_parameters
+            .iter_mut()
+            .chain(std::iter::once(&mut abi.result))
+        {
+            value.scalar_type = normalize_scalar(value.scalar_type)?;
+        }
+    }
+    let abi = legalized_operations::LegalizedFunctionAbi {
+        ordinary_entry: None,
+        assembly_return: function.assembly_return,
+        assembly_register_versions: std::sync::Arc::clone(&function.assembly_register_versions),
+        assembly_hardware_entry: function.assembly_hardware_entry,
+        machine: function.machine,
+        call_plan: function.graph.call_plan.clone(),
+        entry_scalar_codecs: entry_scalar_codecs(function, types)?.into(),
+        scalar_parameters,
+        structural_parameters: std::sync::Arc::clone(&function.graph.parameters),
+        scalar,
+        mixed_structural_scalar,
+    };
+    Ok(abi)
+}
+
 fn function_abis(
     workers: &arena::IdSet<semantic_vocabulary::MachineId>,
     target: &TargetOperationPlan,
     types: &crate::preparation::native_geometry::ModuleTypes,
-) -> Result<std::sync::Arc<[legalized_operations::LegalizedFunctionAbi]>, LegalizationError> {
-    let build_abi = |function: &target_operations::TargetFunction| -> Result<
-        legalized_operations::LegalizedFunctionAbi,
-        LegalizationError,
-    > {
-        let worker = workers.contains(function.machine);
-        let ordinary_entry = if worker || function.machine == target.entry {
-            let call = &function.graph.call_plan;
+) -> Result<FunctionAbis, LegalizationError> {
+    let abis = target
+        .functions
+        .iter()
+        .map(|function| close_function_abi(function, types))
+        .collect::<Result<_, _>>()?;
+    finish_function_abis(workers, target, abis)
+}
+
+/// Any caller can activate a fixed worker, including a later function.
+/// Resolve ordinary entries after the ordered join, using only closed calls.
+fn finish_function_abis(
+    workers: &arena::IdSet<semantic_vocabulary::MachineId>,
+    target: &TargetOperationPlan,
+    mut abis: Vec<legalized_operations::LegalizedFunctionAbi>,
+) -> Result<FunctionAbis, LegalizationError> {
+    for abi in &mut abis {
+        let worker = workers.contains(abi.machine);
+        abi.ordinary_entry = if worker || abi.machine == target.entry {
+            let call = &abi.call_plan;
             let signature = calling_conventions::CallSignature {
-                parameters: call.parameters.iter().map(|parameter| parameter.shape).collect(),
+                parameters: call
+                    .parameters
+                    .iter()
+                    .map(|parameter| parameter.shape)
+                    .collect(),
                 result: call.result.as_ref().map(|result| result.shape),
             };
             let entry = calling_conventions::evaluate_ordinary_boundary_entry_plan(
-                calling_conventions::CallingPolicy::native_for_target(target.target), &signature);
+                calling_conventions::CallingPolicy::native_for_target(target.target),
+                &signature,
+            );
             match entry {
                 Ok(plan) => Some(std::sync::Arc::new(plan)),
                 Err(_) if !worker => None,
-                Err(_) => return Err(LegalizationError::InstructionMetadata {
-                    machine: Some(function.machine), operation: None,
-                    reason: "fixed worker has no ordinary entry ABI",
-                }),
+                Err(_) => {
+                    return Err(LegalizationError::InstructionMetadata {
+                        machine: Some(abi.machine),
+                        operation: None,
+                        reason: "fixed worker has no ordinary entry ABI",
+                    });
+                }
             }
-        } else { None };
-        let normalize_scalar = |scalar_type: semantic_vocabulary::ScalarType| {
-            types
-                .scalar(scalar_type)
-                .ok_or(LegalizationError::InstructionMetadata {
-                    machine: Some(function.machine),
-                    operation: None,
-                    reason: "function ABI scalar is absent from the accepted closed types",
-                })
-                .map(|closed| closed.as_checking())
-        };
-        let mut scalar_parameters_changed = false;
-        for value in function.graph.scalar_parameters.iter() {
-            if normalize_scalar(value.scalar_type)? != value.scalar_type {
-                scalar_parameters_changed = true;
-            }
-        }
-        let scalar_parameters = if scalar_parameters_changed {
-            function
-                .graph
-                .scalar_parameters
-                .iter()
-                .map(|value| {
-                    let mut normalized = value.clone();
-                    normalized.scalar_type = normalize_scalar(value.scalar_type)?;
-                    Ok(normalized)
-                })
-                .collect::<Result<Vec<_>, LegalizationError>>()?
-                .into()
         } else {
-            std::sync::Arc::clone(&function.graph.scalar_parameters)
+            None
         };
-        let mut scalar = function.scalar_abi.clone();
-        if let Some(abi) = &mut scalar {
-            for value in abi.parameters.iter_mut().chain(abi.result.iter_mut()) {
-                value.scalar_type = normalize_scalar(value.scalar_type)?;
-            }
-        }
-        let mut mixed_structural_scalar = function.mixed_structural_scalar_abi.clone();
-        if let Some(abi) = &mut mixed_structural_scalar {
-            for value in abi
-                .scalar_parameters
-                .iter_mut()
-                .chain(std::iter::once(&mut abi.result))
-            {
-                value.scalar_type = normalize_scalar(value.scalar_type)?;
-            }
-        }
-        let abi = legalized_operations::LegalizedFunctionAbi {
-            ordinary_entry,
-            assembly_return: function.assembly_return,
-            assembly_register_versions: std::sync::Arc::clone(&function.assembly_register_versions),
-            assembly_hardware_entry: function.assembly_hardware_entry,
-            machine: function.machine,
-            call_plan: function.graph.call_plan.clone(),
-            entry_scalar_codecs: entry_scalar_codecs(function, types)?.into(),
-            scalar_parameters,
-            structural_parameters: std::sync::Arc::clone(&function.graph.parameters),
-            scalar,
-            mixed_structural_scalar,
-        };
-        Ok(abi)
-    };
-    let mut abis: Vec<_> = target
-        .functions
-        .iter()
-        .map(build_abi)
-        .collect::<Result<Vec<_>, LegalizationError>>()?;
+    }
     if !abis.is_sorted_by_key(|row| row.machine) {
         abis.sort_unstable_by_key(|row| row.machine);
     }
@@ -288,12 +312,14 @@ pub fn prepare_execution_plan(
         types,
         eliminate_invariant_block_parameters,
     )?;
+    let abis = function_abis(&rosters.uses.workers, target, types)?;
     seal_execution_plan(
         target,
+        target.proved_value_ranges.clone(),
         evidence,
         rosters,
         callable_invocations,
-        types,
+        abis,
         selection,
         budget_per_pass,
     )
@@ -302,9 +328,8 @@ pub fn prepare_execution_plan(
 /// Row projection needs closed types and admitted origins. It fuses interrupt,
 /// boundary-origin, and numeric-builtin validation into the single projection
 /// sweep so `target.functions` is scanned once instead of three times.
-pub(crate) fn prepare_function_rosters<
-    Workers: legalized_operations::function_ranges::FunctionRanges,
->(
+#[cfg(any(test, feature = "test-support"))]
+fn prepare_function_rosters<Workers: legalized_operations::function_ranges::FunctionRanges>(
     target: &TargetOperationPlan,
     evidence: PreparationEvidence<'_>,
     origins: crate::preparation::BoundaryOriginFacts<'_>,
@@ -356,111 +381,21 @@ pub(crate) fn prepare_function_rosters<
     Ok(rosters)
 }
 
-pub(crate) fn prepare_function_rosters_taking<
-    Workers: legalized_operations::function_ranges::FunctionRanges,
->(
-    target: &mut TargetOperationPlan,
-    evidence: PreparationEvidence<'_>,
-    origins: crate::preparation::BoundaryOriginFacts<'_>,
-    installed_interrupts: &provider_admission::AdmittedInstalledInterruptCohort,
-    helpers: &provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers,
-    types: &crate::preparation::native_geometry::ModuleTypes,
-    eliminate_invariant_block_parameters: bool,
-) -> Result<source::SourceFunctionRosters, LegalizationError> {
-    let interrupts =
-        crate::preparation::installed_interrupts::TargetInterruptAuthorization::prepare(
-            target,
-            helpers,
-            installed_interrupts,
-        )?;
-    let boundary_origins =
-        crate::preparation::legalization::scalar_graph::call_origin::BoundaryOriginValidation::prepare(
-            target,
-            origins,
-        )?;
-    let (rosters, numeric_rows) = source::derive_target_function_rosters_taking_validated::<Workers>(
-        target,
-        evidence,
-        types,
-        eliminate_invariant_block_parameters,
-        Some(source::RosterValidation {
-            interrupts: &interrupts,
-            boundary_origins: &boundary_origins,
-        }),
-    )?;
-    crate::preparation::legalization::scalar_graph::call_origin::validate_qualified_numeric_executions_with_rows(
-        &origins.module.interfaces.boundary_machines,
-        Some(origins.module),
-        &numeric_rows,
-    )?;
-    if target.publication.functions().len() != target.functions.len()
-        || target
-            .publication
-            .functions()
-            .iter()
-            .zip(&target.functions)
-            .any(|(publication, function)| publication.machine != function.machine)
-    {
-        return Err(LegalizationError::InstructionMetadata {
-            machine: None,
-            operation: None,
-            reason: "publication function roster differs from the target functions",
-        });
-    }
-    Ok(rosters)
-}
-
-pub(crate) fn seal_execution_plan_taking(
-    target: &mut TargetOperationPlan,
-    evidence: PreparationEvidence<'_>,
-    rosters: source::SourceFunctionRosters,
-    callable_invocations: &crate::preparation::PreparedCallableInvocations,
-    types: &crate::preparation::native_geometry::ModuleTypes,
-    selection: optimization_core::OptimizationSelectionIdentity,
-    budget_per_pass: optimization_core::OptimizationWorkBudget,
-) -> Result<legalized_operations::PreparedExecutionPlan, LegalizationError> {
-    let execution = Some(
-        callable_invocations
-            .for_target(target, evidence, selection, budget_per_pass)
-            .map_err(|cause| LegalizationError::CallablePublication { cause })?,
-    );
-    let plan = LegalizedOperationPlan {
-        execution,
-        psi: target.psi,
-        optimization_unit: evidence.optimization_unit,
-        work_schedule: evidence.work_schedule,
-        target: target.target,
-        profile: target.profile,
-        entry: target.entry,
-        scalar_functions: rosters.scalar_functions,
-        invariant_scalar_parameters: rosters.invariant_scalar_parameters.into(),
-        installation_operations: rosters.uses.installations.as_slice().to_vec(),
-        function_abis: function_abis(&rosters.uses.workers, target, types)?,
-        borrowed_storage_layouts: target.borrowed_storage_layouts.clone(),
-        publication: target.publication.clone(),
-        proved_value_ranges: std::mem::take(&mut target.proved_value_ranges),
-        place_facts: std::sync::Arc::clone(&target.place_facts),
-        inlined_origins: std::sync::Arc::clone(&target.inlined_origins),
-    };
-    legalized_operations::PreparedExecutionPlan::seal(plan, legalization_validator_identity())
-        .map_err(|reason| LegalizationError::CallableValueProvenance { reason })
-}
-
 pub(crate) fn seal_execution_plan(
     target: &TargetOperationPlan,
+    proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
     evidence: PreparationEvidence<'_>,
     rosters: source::SourceFunctionRosters,
     callable_invocations: &crate::preparation::PreparedCallableInvocations,
-    types: &crate::preparation::native_geometry::ModuleTypes,
+    function_abis: FunctionAbis,
     selection: optimization_core::OptimizationSelectionIdentity,
     budget_per_pass: optimization_core::OptimizationWorkBudget,
 ) -> Result<legalized_operations::PreparedExecutionPlan, LegalizationError> {
+    let execution = callable_invocations
+        .for_target(target, evidence, selection, budget_per_pass)
+        .map_err(|cause| LegalizationError::CallablePublication { cause })?;
     let plan = LegalizedOperationPlan {
-        execution: Some(
-            callable_invocations
-                .for_target(target, evidence, selection, budget_per_pass)
-                .map_err(|cause| LegalizationError::CallablePublication { cause })?,
-        ),
+        execution: Some(execution),
         psi: target.psi,
         optimization_unit: evidence.optimization_unit,
         work_schedule: evidence.work_schedule,
@@ -470,10 +405,10 @@ pub(crate) fn seal_execution_plan(
         scalar_functions: rosters.scalar_functions,
         invariant_scalar_parameters: rosters.invariant_scalar_parameters.into(),
         installation_operations: rosters.uses.installations.as_slice().to_vec(),
-        function_abis: function_abis(&rosters.uses.workers, target, types)?,
+        function_abis,
         borrowed_storage_layouts: target.borrowed_storage_layouts.clone(),
         publication: target.publication.clone(),
-        proved_value_ranges: target.proved_value_ranges.clone(),
+        proved_value_ranges,
         place_facts: std::sync::Arc::clone(&target.place_facts),
         inlined_origins: std::sync::Arc::clone(&target.inlined_origins),
     };

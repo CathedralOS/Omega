@@ -63,9 +63,47 @@ pub fn select_instructions_in<Workers: FunctionRanges>(
     let register_environment =
         register_environment::baseline_target_register_environment(target.target)
             .map_err(OptimizedSelectionPipelineError::RegisterEnvironment)?;
-    let mut bound = BoundExecutionPlan::bind(&program.plan, installations.facts())
+    let legalized_operations::PreparedInstructionSelection {
+        plan,
+        target_rules,
+        selections,
+        budget_per_pass,
+    } = program;
+    let receipt = plan.receipt();
+    let mut owned_plan;
+    let mut owned_functions;
+    let retained_plan;
+    let (target, mut sources, can_defer_contracts): (_, Vec<_>, _) =
+        match std::sync::Arc::try_unwrap(plan) {
+            Ok(prepared) => {
+                owned_plan = prepared.into_plan();
+                owned_functions = std::mem::take(&mut owned_plan.scalar_functions);
+                (
+                    &owned_plan,
+                    owned_functions
+                        .iter_mut()
+                        .map(input::FunctionSource::Owned)
+                        .collect(),
+                    true,
+                )
+            }
+            Err(prepared) => {
+                retained_plan = prepared;
+                let target = retained_plan.plan();
+                (
+                    target,
+                    target
+                        .scalar_functions
+                        .iter()
+                        .map(input::FunctionSource::Retained)
+                        .collect(),
+                    false,
+                )
+            }
+        };
+    let mut bound = BoundExecutionPlan::bind(target, receipt, installations.facts())
         .map_err(OptimizedSelectionPipelineError::Binding)?;
-    let target_selections = program.target_rules.selections();
+    let target_selections = target_rules.selections();
     bound.remainder_mask = target_selections
         .contains(optimization_core::Optimization::UnsignedPowerOfTwoRemainderMask);
     bound.target_instruction_fusion =
@@ -112,9 +150,7 @@ pub fn select_instructions_in<Workers: FunctionRanges>(
         compute_vector_register_policy(
             installations.permits_opportunistic_vector_registers(),
             target.profile,
-            program
-                .selections
-                .contains(optimization_core::Optimization::SelectedPackedVectorPromotion),
+            selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion),
         );
     bound.allow_opportunistic_vector_registers = allow_opportunistic_vector_registers;
     bound.allow_vector128_copy = allow_vector128_copy;
@@ -126,30 +162,23 @@ pub fn select_instructions_in<Workers: FunctionRanges>(
         bound.x86_aes_ni = features.contains(target::X86TargetFeature::AesNi);
         bound.x86_sha_ni = features.contains(target::X86TargetFeature::ShaNi);
     }
-    let can_defer_contracts = std::sync::Arc::strong_count(&program.plan) == 1;
     let (mut selected_plan, receipt, deferred) =
         instruction_selection::select_bound_instructions_deferring::<Workers>(
             &bound,
+            &mut sources,
             &register_environment,
             can_defer_contracts,
         )
         .map_err(OptimizedSelectionPipelineError::Selection)?;
-    let custody = selected::selection_custody_core(&program, &register_environment, &bound);
-    let legalized_operations::PreparedInstructionSelection {
-        plan,
-        selections,
+    let custody = selected::selection_custody_core(
+        &selections,
         budget_per_pass,
-        ..
-    } = program;
+        &register_environment,
+        &bound,
+    );
     if deferred.provenance || deferred.structural {
-        let prepared = std::sync::Arc::try_unwrap(plan).map_err(|_| {
-            OptimizedSelectionPipelineError::BodyBindings(
-                "deferred contracts require exclusive ownership of the prepared plan",
-            )
-        })?;
-        let mut sources = prepared.into_plan().scalar_functions;
-        if !sources.is_sorted_by_key(|source| source.machine) {
-            sources.sort_unstable_by_key(|source| source.machine);
+        if !sources.is_sorted_by_key(|source| source.function().machine) {
+            sources.sort_unstable_by_key(|source| source.function().machine);
         }
         if sources.len() != selected_plan.functions.len() {
             return Err(OptimizedSelectionPipelineError::BodyBindings(
@@ -157,6 +186,11 @@ pub fn select_instructions_in<Workers: FunctionRanges>(
             ));
         }
         for (source, function) in sources.into_iter().zip(selected_plan.functions.iter_mut()) {
+            let input::FunctionSource::Owned(source) = source else {
+                return Err(OptimizedSelectionPipelineError::BodyBindings(
+                    "deferred contracts require exclusive ownership of the prepared plan",
+                ));
+            };
             if source.machine != function.machine {
                 return Err(OptimizedSelectionPipelineError::BodyBindings(
                     "selected function identity differs from the prepared plan",
@@ -165,14 +199,12 @@ pub fn select_instructions_in<Workers: FunctionRanges>(
             let contracts = std::sync::Arc::get_mut(&mut function.contracts)
                 .expect("freshly selected function contracts must be unique");
             if deferred.provenance {
-                contracts.provenance = source.provenance;
+                contracts.provenance = std::mem::take(&mut source.provenance);
             }
             if deferred.structural {
-                contracts.structural = source.structural;
+                contracts.structural = source.structural.take();
             }
         }
-    } else {
-        drop(plan);
     }
     if selections.contains(optimization_core::Optimization::InterproceduralRegisterAllocation) {
         selected_plan.functions.prepare_call_summaries();

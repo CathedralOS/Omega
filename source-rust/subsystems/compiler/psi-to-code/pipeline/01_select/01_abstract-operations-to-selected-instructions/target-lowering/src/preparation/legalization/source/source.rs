@@ -452,64 +452,157 @@ pub(crate) fn derive_target_function_rosters_validated<
     finalize_rosters(super::OperationUses::collect(target), projected)
 }
 
-/// Same projection as [`derive_target_function_rosters_validated`], but moves large
-/// `StructuralOperationResult` metadata vectors and block structural parameter
-/// lists out of `target.functions` when the caller will drop `target` without
-/// retaining an audit archive.
-pub(crate) fn derive_target_function_rosters_taking_validated<
-    Workers: legalized_operations::function_ranges::FunctionRanges,
->(
-    target: &mut TargetOperationPlan,
-    evidence: crate::preparation::PreparationEvidence<'_>,
-    types: &crate::preparation::native_geometry::ModuleTypes,
-    eliminate_invariant_block_parameters: bool,
-    validation: Option<RosterValidation<'_>>,
-) -> Result<
-    (
-        SourceFunctionRosters,
-        Vec<crate::preparation::legalization::scalar_graph::call_origin::NumericExecutionRow>,
-    ),
-    LegalizationError,
-> {
-    let mut uses = super::OperationUseSummary::default();
-    let function_count = target.functions.len();
-    let mut owned_functions = std::mem::take(&mut target.functions);
-    let catalogs = collect_unique_catalogs(&owned_functions);
-    let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
-        &mut owned_functions,
-        |functions| {
-            let geometries = build_geometries_from(&catalogs, target.target)?;
-            let mut dominance = invariant_block_parameters::CfgDominance::default();
-            let mut projected = Vec::with_capacity(functions.len());
-            let mut summary = super::OperationUseSummary::default();
-            for function in functions {
-                summary.record(function);
-                projected.push(project_function_taking(
-                    target,
-                    evidence,
-                    types,
-                    &geometries,
-                    function,
-                    eliminate_invariant_block_parameters,
-                    validation,
-                    &mut dominance,
-                )?);
-                // No replay archive owns this input. Keep the signature for ABI
-                // preparation, but release the blocks before projecting the next function.
-                function.graph.blocks = std::sync::Arc::from([]);
-            }
-            Ok::<_, LegalizationError>((projected, summary))
-        },
-    );
-    target.functions = owned_functions;
-    let mut projected = Vec::with_capacity(function_count);
-    for part in parts {
-        let (functions, summary) = part?;
-        projected.extend(functions);
-        uses.installations.extend(summary.installations);
-        uses.workers.extend(summary.workers);
+/// The shared checks read only program metadata. Each worker supplies the
+/// next target graph directly and owns its layout and dominance scratch.
+pub(crate) struct ProjectionInputs<'a> {
+    pub origins: crate::preparation::BoundaryOriginFacts<'a>,
+    pub installed_interrupts: &'a provider_admission::AdmittedInstalledInterruptCohort,
+    pub helpers:
+        &'a provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers,
+    pub types: &'a crate::preparation::native_geometry::ModuleTypes,
+    pub eliminate_invariants: bool,
+}
+
+pub(crate) struct Projection<'a> {
+    target: &'a TargetOperationPlan,
+    evidence: crate::preparation::PreparationEvidence<'a>,
+    inputs: ProjectionInputs<'a>,
+    interrupts: crate::preparation::installed_interrupts::TargetInterruptAuthorization<'a>,
+    boundary_origins: super::scalar_graph::call_origin::BoundaryOriginValidation,
+}
+
+#[derive(Default)]
+pub(crate) struct ProjectedRange {
+    functions: Vec<ProjectedFunctionWithScalarSubstitutions>,
+    uses: super::OperationUseSummary,
+    abis: Vec<legalized_operations::LegalizedFunctionAbi>,
+}
+
+pub(crate) struct RangeProjector<'a> {
+    projection: &'a Projection<'a>,
+    geometries: crate::preparation::native_geometry::NativeGeometries<'a>,
+    dominance: invariant_block_parameters::CfgDominance,
+    pub output: ProjectedRange,
+}
+
+impl<'a> Projection<'a> {
+    pub(crate) fn new(
+        target: &'a TargetOperationPlan,
+        evidence: crate::preparation::PreparationEvidence<'a>,
+        inputs: ProjectionInputs<'a>,
+    ) -> Result<Self, LegalizationError> {
+        let interrupts =
+            crate::preparation::installed_interrupts::TargetInterruptAuthorization::prepare(
+                target,
+                inputs.helpers,
+                inputs.installed_interrupts,
+            )?;
+        let boundary_origins = super::scalar_graph::call_origin::BoundaryOriginValidation::prepare(
+            target,
+            inputs.origins,
+        )?;
+        Ok(Self {
+            target,
+            evidence,
+            inputs,
+            interrupts,
+            boundary_origins,
+        })
     }
-    finalize_rosters(uses.finish(), projected)
+
+    pub(crate) fn range(
+        &self,
+        catalog: &'a structural_storage::structural_type_catalog::StructuralTypeCatalog,
+    ) -> Result<RangeProjector<'_>, LegalizationError> {
+        Ok(RangeProjector {
+            projection: self,
+            geometries: build_geometries_from(std::slice::from_ref(catalog), self.target.target)?,
+            dominance: Default::default(),
+            output: ProjectedRange::default(),
+        })
+    }
+
+    pub(crate) fn finish(
+        &self,
+        ranges: Vec<ProjectedRange>,
+    ) -> Result<(SourceFunctionRosters, super::FunctionAbis), LegalizationError> {
+        let mut uses = super::OperationUseSummary::default();
+        let mut projected = Vec::with_capacity(self.target.publication.functions().len());
+        let mut abis = Vec::with_capacity(self.target.publication.functions().len());
+        for range in ranges {
+            abis.extend(range.abis);
+            uses.installations.extend(range.uses.installations);
+            uses.workers.extend(range.uses.workers);
+            projected.extend(range.functions);
+        }
+        let (rosters, numeric_rows) = finalize_rosters(uses.finish(), projected)?;
+        let module = self.inputs.origins.module;
+        super::scalar_graph::call_origin::validate_qualified_numeric_executions_with_rows(
+            &module.interfaces.boundary_machines,
+            Some(module),
+            &numeric_rows,
+        )?;
+        let published = self.target.publication.functions();
+        if published.len() != rosters.scalar_functions.len()
+            || published
+                .iter()
+                .zip(&rosters.scalar_functions)
+                .any(|(publication, function)| publication.machine != function.machine)
+        {
+            return Err(LegalizationError::InstructionMetadata {
+                machine: None,
+                operation: None,
+                reason: "publication function roster differs from the target functions",
+            });
+        }
+        let abis = super::finish_function_abis(&rosters.uses.workers, self.target, abis)?;
+        Ok((rosters, abis))
+    }
+}
+
+impl RangeProjector<'_> {
+    /// The worker hands off its only graph. Return an original only when
+    /// an independent validator requested the unmodified instruction rows.
+    pub(crate) fn push(
+        &mut self,
+        mut function: target_operations::TargetFunction,
+        retain_original: bool,
+    ) -> Result<Option<target_operations::TargetFunction>, LegalizationError> {
+        self.output.uses.record(&function);
+        let shared = self.projection;
+        let checks = Some(RosterValidation {
+            interrupts: &shared.interrupts,
+            boundary_origins: &shared.boundary_origins,
+        });
+        let projected = if retain_original {
+            project_function_borrowed(
+                shared.target,
+                shared.evidence,
+                shared.inputs.types,
+                &self.geometries,
+                &function,
+                shared.inputs.eliminate_invariants,
+                checks,
+                &mut self.dominance,
+            )?
+        } else {
+            project_function_taking(
+                shared.target,
+                shared.evidence,
+                shared.inputs.types,
+                &self.geometries,
+                &mut function,
+                shared.inputs.eliminate_invariants,
+                checks,
+                &mut self.dominance,
+            )?
+        };
+        self.output
+            .abis
+            .push(super::close_function_abi(&function, shared.inputs.types)?);
+        self.output.functions.push(projected);
+        Ok(retain_original.then_some(function))
+    }
 }
 
 fn finalize_rosters(

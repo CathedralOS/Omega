@@ -14,7 +14,7 @@ pub fn select_instructions_for_plan(
     crate::instruction_selection::ValidatedSelectedInstructions,
     OptimizedSelectionPipelineError,
 > {
-    let bound = BoundExecutionPlan::bind(plan, installations)
+    let bound = BoundExecutionPlan::bind(plan.plan(), plan.receipt(), installations)
         .map_err(OptimizedSelectionPipelineError::Binding)?;
     let environment =
         register_environment::baseline_target_register_environment(plan.plan().target)

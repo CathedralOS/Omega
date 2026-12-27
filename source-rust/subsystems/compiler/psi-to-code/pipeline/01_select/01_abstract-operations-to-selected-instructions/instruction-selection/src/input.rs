@@ -1,7 +1,27 @@
 // Defines the selection input boundary and binds a prepared execution plan to its
 // admitted installation authority and deployment feature flags.
 
-use legalized_operations::{LegalizedOperationPlan, PreparationReceipt, PreparedExecutionPlan};
+use legalized_operations::{LegalizedOperationPlan, LegalizedScalarFunction, PreparationReceipt};
+
+pub(crate) enum FunctionSource<'a> {
+    Owned(&'a mut LegalizedScalarFunction),
+    Retained(&'a LegalizedScalarFunction),
+}
+
+impl FunctionSource<'_> {
+    pub(crate) fn release_blocks(&mut self) {
+        if let Self::Owned(source) = self {
+            source.blocks = Vec::new();
+        }
+    }
+
+    pub(crate) fn function(&self) -> &LegalizedScalarFunction {
+        match self {
+            Self::Owned(function) => function,
+            Self::Retained(function) => function,
+        }
+    }
+}
 
 /// Selection may consume a published plan but cannot replace its private callees
 /// and issue another plan from the same instructions and facts.
@@ -38,7 +58,9 @@ pub enum InstallationBindingError {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BoundExecutionPlan<'input> {
     // Verified plan and its matched installation authority.
-    prepared: &'input PreparedExecutionPlan,
+    plan: &'input LegalizedOperationPlan,
+    receipt: PreparationReceipt,
+    invocations: &'input terminal_semantics::callable_values::ReachableCallableInvocations,
     installations: &'input BoundInstallations, // Checked in `bind` to match `plan.psi`, `plan.target`, and `plan.entry`.
 
     // Target lowering and optimization knobs, defaulting conservatively in `bind`.
@@ -66,10 +88,15 @@ impl<'input> BoundExecutionPlan<'input> {
     /// Installations name the program, target and entry they were
     /// admitted for. Refuse any that name another plan.
     pub(crate) fn bind(
-        prepared: &'input PreparedExecutionPlan,
+        plan: &'input LegalizedOperationPlan,
+        receipt: PreparationReceipt,
         installations: &'input BoundInstallations,
     ) -> Result<Self, InstallationBindingError> {
-        let plan = prepared.plan();
+        let invocations = plan
+            .execution
+            .as_ref()
+            .ok_or(InstallationBindingError::InterruptCohortProgram)?
+            .callable_invocations();
         if installations.psi != plan.psi {
             return Err(InstallationBindingError::InterruptCohortProgram);
         }
@@ -86,7 +113,9 @@ impl<'input> BoundExecutionPlan<'input> {
             return Err(InstallationBindingError::StackRequirement);
         }
         Ok(Self {
-            prepared,
+            plan,
+            receipt,
+            invocations,
             installations,
             remainder_mask: false,
             signed_power_of_two_remainder: false,
@@ -107,17 +136,17 @@ impl<'input> BoundExecutionPlan<'input> {
     }
 
     pub(crate) fn plan(&self) -> &'input LegalizedOperationPlan {
-        self.prepared.plan()
+        self.plan
     }
 
     pub(crate) fn callable_invocations(
         &self,
     ) -> &'input terminal_semantics::callable_values::ReachableCallableInvocations {
-        self.prepared.callable_invocations()
+        self.invocations
     }
 
     pub(crate) fn receipt(&self) -> PreparationReceipt {
-        self.prepared.receipt()
+        self.receipt
     }
 
     pub(crate) fn installations(&self) -> &'input BoundInstallations {

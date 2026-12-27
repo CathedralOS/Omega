@@ -39,15 +39,13 @@ pub(crate) mod interrupt_installation;
 mod legalization;
 
 pub(crate) use legalization::LegalizationError;
+pub(crate) use legalization::seal_execution_plan;
+pub(crate) use legalization::source::{Projection, ProjectionInputs};
 pub use legalization::{
     LegalizationError as TargetOperationAuditError, PreparationEvidence, verify_execution_plan,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use legalization::{prepare_execution_plan, verify_target_operation_plan_with_closed_module};
-pub(crate) use legalization::{
-    prepare_function_rosters, prepare_function_rosters_taking, seal_execution_plan,
-    seal_execution_plan_taking,
-};
 pub use native_geometry::accepted_types;
 
 #[cfg(test)]

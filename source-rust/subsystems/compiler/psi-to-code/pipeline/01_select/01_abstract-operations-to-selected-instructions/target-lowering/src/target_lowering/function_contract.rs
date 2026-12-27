@@ -3,11 +3,8 @@
 //! Selection needs this contract, not the earlier body's operations. The input
 //! has already been admitted; independent correspondence checks remain in stage 03.
 
-use super::dense_id_map::DenseIdMap;
 use crate::target_lowering::LoweringError;
-use abstract_operations::AbstractOperationPlan;
-use optimization_unit::PsiOptimizationUnit;
-use target_operations::{TargetOperationPlan, TargetStructuralContract};
+use target_operations::TargetStructuralContract;
 
 /// Attach the admitted instruction obligations while both stage inputs are available.
 /// Cleanup calls have a cleanup owner, not a second authored instruction identity.
@@ -72,45 +69,6 @@ pub(crate) fn instructions(
         instructions.push(TargetInstruction { source, kind });
     }
     Ok(instructions)
-}
-
-pub(crate) fn retain(
-    source: &AbstractOperationPlan,
-    unit: &PsiOptimizationUnit,
-    target: &mut TargetOperationPlan,
-    mut scalar_abis: DenseIdMap<
-        semantic_vocabulary::MachineId,
-        target_operations::ScalarFunctionAbi,
-    >,
-    mut mixed_abis: DenseIdMap<
-        semantic_vocabulary::MachineId,
-        target_operations::MixedStructuralScalarFunctionAbi,
-    >,
-) -> Result<(), LoweringError> {
-    let invalid = |machine, reason| LoweringError::FunctionContract { machine, reason };
-    if source.functions.len() != unit.functions.len()
-        || source.functions.len() != target.functions.len()
-    {
-        return Err(invalid(target.entry, "function contract roster differs"));
-    }
-    for ((source, optimized), target) in source
-        .functions
-        .iter()
-        .zip(&unit.functions)
-        .zip(&mut target.functions)
-    {
-        if source.machine != optimized.machine || source.machine != target.machine {
-            return Err(invalid(
-                target.machine,
-                "function contract identity differs",
-            ));
-        }
-        // Calls have finished reading the ABI tables. Each unique machine
-        // takes ownership of its placements during the contract walk.
-        target.scalar_abi = scalar_abis.remove(&target.machine);
-        target.mixed_structural_scalar_abi = mixed_abis.remove(&target.machine);
-    }
-    Ok(())
 }
 
 pub(super) fn retain_storage(
