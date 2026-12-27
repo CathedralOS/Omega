@@ -1234,7 +1234,8 @@ public machine rewrite_mem_with_base(
             transition !single.matched || single.rn != expected_base {
                 true -> fail_res,
                 false -> {
-                    let is_gpr: bool8 = single.class_kind == 1u8 || single.class_kind == 2u8;
+                    let is_gpr: bool8 = single.class_kind == |ldp|::SREG_X || single.class_kind == |ldp|::SREG_W || single.class_kind == |ldp|::SREG_H
+                        || single.class_kind == |ldp|::SREG_B;
                     let touches_base: bool8 = is_gpr && single.rt == expected_base;
                     let new_off: i64 = single.offset +% base_delta;
                     let add_ok: bool8 = (base_delta >= 0i64 && new_off >= single.offset) || (base_delta < 0i64 && new_off < single.offset);
@@ -1350,7 +1351,7 @@ public machine fold_address_anchors_with_liveness(
                 transition hit {
                     true -> {
                         ws[mem_pos] = rew.word;
-                        arr[rd as u64] = AnchorSlot { present: false, root_reg: 0u32, offset: 0i64 };
+                        invalidate_anchor(arr, rd, 0u64);
                         true
                     },
                     false -> try_other_anchor(ws, arr, live_end, rd, root, new_off, mem_pos, mem_word, cand + 1u64)
