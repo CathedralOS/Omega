@@ -377,7 +377,10 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
     let spec_u64 = prepared
         .find_specialization(sym_template.raw(), &[TypeId::U64.raw()])
         .expect("identity<u64> specialized");
-    assert_ne!(spec_u32, spec_u64);
+    assert!(
+        spec_u32.raw() < spec_u64.raw(),
+        "applications close in source order"
+    );
     assert_eq!(prepared.metrics.generic_specializations_count, 2);
 
     // Independent per-specialization dense slices for the exact same frozen body expression!
@@ -4219,5 +4222,85 @@ fn applied_generic_conformance_static_call_uses_receiver_type_arguments() {
         prepared.specialization_type_args(spec_id),
         &[TypeId::U32.raw()],
         "conformance static call must use receiver type arg `u32`, not value arg `u64`"
+    );
+}
+
+#[test]
+fn body_columns_keep_holes_and_fold_across_tiles() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let left = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)));
+    let hole = syntax.expressions.insert(ExpressionNode::Boolean(false));
+    let right = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(7)));
+    let sum = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left,
+            right,
+            operator: BinaryOperator::Add,
+            policy: ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let statement = syntax.statements.insert(StatementNode::Expression(sum));
+    let first = syntax.items.append_statement_handle(statement);
+    // Put a tile boundary between the parent and its operands.
+    for _ in 1..super::specialization::TILE_ROWS {
+        let value = syntax.expressions.insert(ExpressionNode::Boolean(true));
+        let statement = syntax.statements.insert(StatementNode::Expression(value));
+        syntax.items.append_statement_handle(statement);
+    }
+    let state = syntax.items.insert_state(&State {
+        statements: HandleSpan::from_parts(first, super::specialization::TILE_ROWS as u32),
+        ..Default::default()
+    });
+    let states = HandleSpan::from_parts(syntax.items.append_state_handle(state), 1);
+    let root = syntax.push_root_item(Item::Machine(Machine {
+        states,
+        ..Default::default()
+    }));
+    let dense = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let machine = SymbolId::from_zero_based(3);
+    resolved.bind_item_symbol(&dense, root, machine);
+    resolved.bind_expression_symbol(&dense, hole, machine);
+    let mut typed = build_typed_side_table(&syntax, 5);
+    let left_slot = dense.expression_slot(left).unwrap();
+    let hole_slot = dense.expression_slot(hole).unwrap();
+    typed.bind_expression_type(hole_slot, TypeId::U64);
+    typed.bind_expression_type(left_slot, TypeId::U32);
+    for kind in [
+        CoercionKind::UntypedIntMaterialize,
+        CoercionKind::DomainCarrier,
+    ] {
+        typed.coercions.push(CoercionEntry {
+            expression_slot: left_slot,
+            kind,
+            source_type: TypeId::U32,
+            target_type: TypeId::U64,
+        });
+    }
+    let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+    assert!(prepared.is_ok());
+    let spec = prepared
+        .find_monomorphic_specialization(machine.raw())
+        .unwrap();
+    let local = |slot| prepared.local_expression_index(spec, slot).unwrap();
+    assert_eq!(
+        prepared.specialized_type(spec, local(left_slot)),
+        Some(TypeId::U32.raw())
+    );
+    assert_eq!(
+        prepared.specialized_coercion(spec, local(left_slot)),
+        Some(CoercionKind::DomainCarrier as u32)
+    );
+    assert_eq!(prepared.specialized_type(spec, local(hole_slot)), None);
+    assert_eq!(prepared.specialized_symbol(spec, local(hole_slot)), None);
+    assert_eq!(prepared.specialized_const_id(spec, local(hole_slot)), None);
+    assert_eq!(
+        prepared.specialized_const_value(spec, local(dense.expression_slot(sum).unwrap())),
+        Some(PreparedConstValue::Uint(12))
     );
 }

@@ -106,7 +106,6 @@ pub(super) struct MachineTemplateRecord {
     pub(super) generic_param_count: usize,
     pub(super) enclosing_generic_param_count: usize,
     pub(super) enclosing_type_params_start: u32,
-    pub(super) enclosing_type_params_len: u32,
     pub(super) monomorphic_spec_id: Option<SpecId>,
 }
 
@@ -127,12 +126,20 @@ pub(super) struct DeclarationIndex {
     // Sorted by (resolved symbol, source order). A symbol can have multiple
     // roots, and some lookups select the first root of a particular kind.
     roots_by_symbol: Vec<(u32, u32)>,
+    // Sparse source-order lanes for phases that depend on earlier preparation.
+    pub(super) provider_roots: arena::Arena<ItemHandle>,
+    pub(super) conformances: arena::Arena<ItemHandle>,
+    pub(super) domains: arena::Arena<ItemHandle>,
+    pub(super) aliases: arena::Arena<ItemHandle>,
     // Source-local aliases in root order, including declarations without a symbol.
     aliases_by_source: Vec<(usize, u32)>,
     pub(super) consts: Vec<ConstDeclRecord>,
     pub(super) machines: Vec<MachineTemplateRecord>,
     // Flat power-of-two open-addressed index (`0 = empty`, `1..=N = 1-based slot in `machines`).
     machine_index: Vec<u32>,
+    // A contiguous symbol interval needs no buckets. Sparse and synthesized
+    // symbols use the open-addressed index without sizing it to the largest ID.
+    first_contiguous_symbol: Option<u32>,
     pub(super) default_headers: Vec<Machine>,
     pub(super) enclosing_type_params: Vec<TypeParameter>,
     pub(super) conformance_methods: Vec<ConformanceMethodRecord>,
@@ -191,16 +198,12 @@ impl DeclarationIndex {
         let root_count = syntax.roots.items.len();
         let mut index = Self {
             roots_by_symbol: Vec::with_capacity(root_count),
-            machines: Vec::with_capacity(root_count / 2),
-            data_items: Vec::with_capacity(root_count / 8),
-            trait_items: Vec::with_capacity(root_count / 32),
-            consts: Vec::with_capacity(root_count / 16),
-            conformance_methods: Vec::with_capacity(root_count / 8),
+            machines: Vec::with_capacity(root_count),
             ..Self::default()
         };
         for (ordinal, &item_handle) in syntax.roots.items.iter().enumerate() {
             let ordinal = u32::try_from(ordinal).expect("root ordinal exceeds u32");
-            index.index_item(inputs, item_handle, Some(ordinal), 0, &[]);
+            index.index_item(inputs, item_handle, Some(ordinal), 0..0);
         }
         index.roots_by_symbol.sort_unstable();
         index.aliases_by_source.sort_unstable();
@@ -279,7 +282,6 @@ impl DeclarationIndex {
                 generic_param_count: trait_params.len() + method_params.len(),
                 enclosing_generic_param_count: 0,
                 enclosing_type_params_start: 0,
-                enclosing_type_params_len: 0,
                 monomorphic_spec_id: None,
             });
             let conformance_item = index
@@ -304,11 +306,12 @@ impl DeclarationIndex {
                 });
             }
             if !body.nested_machines.is_empty() {
-                let mut enclosing = Vec::with_capacity(trait_params.len() + method_params.len());
-                enclosing.extend_from_slice(trait_params);
-                enclosing.extend_from_slice(method_params);
+                let start = index.enclosing_type_params.len();
+                index.enclosing_type_params.extend_from_slice(trait_params);
+                index.enclosing_type_params.extend_from_slice(method_params);
+                let end = index.enclosing_type_params.len();
                 for nested in body.nested_machines.handles() {
-                    index.index_item(inputs, nested, None, enclosing.len(), &enclosing);
+                    index.index_item(inputs, nested, None, start..end);
                 }
             }
         }
@@ -414,7 +417,7 @@ impl DeclarationIndex {
                 | Item::Trait(_)
                 | Item::TypeAlias(_) => return None,
             }
-            index.index_item(inputs, handle, Some(u32::try_from(ordinal).ok()?), 0, &[]);
+            index.index_item(inputs, handle, Some(u32::try_from(ordinal).ok()?), 0..0);
         }
         let references = &inputs.dense_index.type_references;
         for slot in first_reference..references.len() {
@@ -441,8 +444,7 @@ impl DeclarationIndex {
         inputs: PreparationInputs<'_>,
         item_handle: ItemHandle,
         root_ordinal: Option<u32>,
-        enclosing_generic_param_count: usize,
-        enclosing_params: &[TypeParameter],
+        enclosing: std::ops::Range<usize>,
     ) {
         let PreparationInputs {
             syntax,
@@ -450,6 +452,34 @@ impl DeclarationIndex {
             resolved,
             typed,
         } = inputs;
+        let item = syntax.items.item(item_handle);
+        if root_ordinal.is_some() {
+            match item {
+                Item::Conformance(_) => {
+                    self.conformances.append(item_handle);
+                    self.provider_roots.append(item_handle);
+                }
+                Item::Domain(_) => {
+                    self.domains.append(item_handle);
+                    self.provider_roots.append(item_handle);
+                }
+                Item::TypeAlias(_) => {
+                    self.aliases.append(item_handle);
+                }
+                Item::Capability(_) | Item::Trait(_) => {
+                    self.provider_roots.append(item_handle);
+                }
+                Item::Machine(machine) if machine.bodyless || machine.boundary => {
+                    self.provider_roots.append(item_handle);
+                }
+                Item::Machine(_)
+                | Item::Data(_)
+                | Item::Const(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Use(_) => {}
+            }
+        }
         let Some(item_slot) = dense_index.item_slot(item_handle) else {
             return;
         };
@@ -463,7 +493,7 @@ impl DeclarationIndex {
             self.roots_by_symbol.push((symbol_id, ordinal));
         }
 
-        match syntax.items.item(item_handle) {
+        match item {
             Item::Data(_) => {
                 if symbol_id != NONE_SENTINEL {
                     self.data_items.push((symbol_id, item_handle));
@@ -490,12 +520,6 @@ impl DeclarationIndex {
                 let own_params = syntax.items.type_parameters(machine.type_parameters);
                 let generic_param_count = own_params.len();
                 if symbol_id != NONE_SENTINEL {
-                    let enclosing_type_params_start = self.enclosing_type_params.len() as u32;
-                    let enclosing_type_params_len = enclosing_params.len() as u32;
-                    if !enclosing_params.is_empty() {
-                        self.enclosing_type_params
-                            .extend_from_slice(enclosing_params);
-                    }
                     self.machines.push(MachineTemplateRecord {
                         symbol_id,
                         declaration_index: item_slot,
@@ -503,26 +527,25 @@ impl DeclarationIndex {
                         is_nested: root_ordinal.is_none(),
                         is_bodyless: machine.bodyless || machine.boundary,
                         generic_param_count,
-                        enclosing_generic_param_count,
-                        enclosing_type_params_start,
-                        enclosing_type_params_len,
+                        enclosing_generic_param_count: enclosing.len(),
+                        enclosing_type_params_start: u32::try_from(enclosing.start)
+                            .expect("enclosing parameter offset exceeds u32"),
                         monomorphic_spec_id: None,
                     });
                 }
                 if !machine.nested_machines.is_empty() {
-                    let child_enclosing = enclosing_generic_param_count + generic_param_count;
-                    let mut child_params =
-                        Vec::with_capacity(enclosing_params.len() + own_params.len());
-                    child_params.extend_from_slice(enclosing_params);
-                    child_params.extend_from_slice(own_params);
+                    // Siblings share one immutable capture range, including
+                    // the parent's captures. Descendants append past this range.
+                    let captures = if own_params.is_empty() {
+                        enclosing
+                    } else {
+                        let start = self.enclosing_type_params.len();
+                        self.enclosing_type_params.extend_from_within(enclosing);
+                        self.enclosing_type_params.extend_from_slice(own_params);
+                        start..self.enclosing_type_params.len()
+                    };
                     for nested_handle in machine.nested_machines.handles() {
-                        self.index_item(
-                            inputs,
-                            nested_handle,
-                            None,
-                            child_enclosing,
-                            &child_params,
-                        );
+                        self.index_item(inputs, nested_handle, None, captures.clone());
                     }
                 }
             }
@@ -572,23 +595,15 @@ impl DeclarationIndex {
                         generic_param_count: conformance_type_param_count + method_param_count,
                         enclosing_generic_param_count: 0,
                         enclosing_type_params_start: 0,
-                        enclosing_type_params_len: 0,
                         monomorphic_spec_id: None,
                     });
                     if !machine.nested_machines.is_empty() {
-                        let child_enclosing = conformance_type_param_count + method_param_count;
-                        let mut child_params =
-                            Vec::with_capacity(conf_params.len() + method_params.len());
-                        child_params.extend_from_slice(conf_params);
-                        child_params.extend_from_slice(method_params);
+                        let start = self.enclosing_type_params.len();
+                        self.enclosing_type_params.extend_from_slice(conf_params);
+                        self.enclosing_type_params.extend_from_slice(method_params);
+                        let end = self.enclosing_type_params.len();
                         for nested_handle in machine.nested_machines.handles() {
-                            self.index_item(
-                                inputs,
-                                nested_handle,
-                                None,
-                                child_enclosing,
-                                &child_params,
-                            );
+                            self.index_item(inputs, nested_handle, None, start..end);
                         }
                     }
                     self.conformance_methods.push(ConformanceMethodRecord {
@@ -732,7 +747,20 @@ impl DeclarationIndex {
     }
 
     fn rebuild_machine_index(&mut self) {
-        if self.machines.len() <= 8 {
+        self.first_contiguous_symbol =
+            self.machines
+                .first()
+                .map(|record| record.symbol_id)
+                .filter(|&first| {
+                    self.machines.iter().enumerate().all(|(position, record)| {
+                        record
+                            .symbol_id
+                            .checked_sub(first)
+                            .map(|offset| offset as usize)
+                            == Some(position)
+                    })
+                });
+        if self.first_contiguous_symbol.is_some() || self.machines.is_empty() {
             self.machine_index.clear();
             return;
         }
@@ -763,25 +791,26 @@ impl DeclarationIndex {
 
     #[inline]
     fn lookup_local_machine(&self, symbol_id: u32) -> Option<MachineTemplateRecord> {
-        if !self.machine_index.is_empty() {
-            let mask = self.machine_index.len() - 1;
-            let mut bucket = hash_symbol_key(symbol_id) & mask;
-            loop {
-                let slot = self.machine_index[bucket];
-                if slot == 0 {
-                    return None;
-                }
-                let record = self.machines[(slot - 1) as usize];
-                if record.symbol_id == symbol_id {
-                    return Some(record);
-                }
-                bucket = (bucket + 1) & mask;
-            }
+        if let Some(first) = self.first_contiguous_symbol {
+            return self
+                .machines
+                .get(symbol_id.checked_sub(first)? as usize)
+                .copied()
+                .filter(|record| record.symbol_id == symbol_id);
         }
-        self.machines
-            .iter()
-            .copied()
-            .find(|record| record.symbol_id == symbol_id)
+        let mask = self.machine_index.len().checked_sub(1)?;
+        let mut bucket = hash_symbol_key(symbol_id) & mask;
+        loop {
+            let slot = self.machine_index[bucket];
+            if slot == 0 {
+                return None;
+            }
+            let record = self.machines[(slot - 1) as usize];
+            if record.symbol_id == symbol_id {
+                return Some(record);
+            }
+            bucket = (bucket + 1) & mask;
+        }
     }
 
     #[inline]

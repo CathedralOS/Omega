@@ -2,11 +2,13 @@ use super::*;
 
 // A closed disjunction of constant equalities enumerates the ABI rows of
 // a finite callable family. Other predicates remain ordinary obligations.
-pub(super) fn finite_arguments(
+pub(super) fn finite_arguments<'scratch>(
     syntax: &SyntaxTrees,
     parameters: &[TypeParameter],
     contracts: &[syntax_trees::item::CapabilityContract],
-) -> Option<Vec<u64>> {
+    work: &mut Vec<ExpressionHandle>,
+    values: &'scratch mut Vec<u64>,
+) -> Option<&'scratch [u64]> {
     let [parameter] = parameters else { return None };
     if !matches!(parameter.kind, TypeParameterKind::Const { .. }) {
         return None;
@@ -22,8 +24,9 @@ pub(super) fn finite_arguments(
     if facts.next().is_some() {
         return None;
     }
-    let mut work = vec![*root];
-    let mut values = Vec::new();
+    work.clear();
+    work.push(*root);
+    values.clear();
     while let Some(handle) = work.pop() {
         let ExpressionNode::Binary(binary) = syntax.expressions.expression(handle) else {
             return None;
@@ -153,7 +156,7 @@ pub(super) fn record_provider_bindings(
         }
     }
 
-    for &item_handle in &syntax.roots.items {
+    for (_, &item_handle) in index.provider_roots.iter() {
         let Some(item_symbol) = resolved.item_symbol(dense_index, item_handle) else {
             continue;
         };
@@ -272,7 +275,7 @@ pub(super) fn validate_conformance_implementation_binders(
     prepared: &mut PreparedSideTable,
 ) {
     let syntax = traits.syntax;
-    for &item in &syntax.roots.items {
+    for (_, &item) in traits.declarations.conformances.iter() {
         let Item::Conformance(implementation) = syntax.items.item(item) else {
             continue;
         };
@@ -660,7 +663,8 @@ pub(super) fn seed_reflection_visitor_specializations(
     explicit_static_args: &[StaticMachineArgument],
     prepared: &mut PreparedSideTable,
     worklist: &mut SpecializationWorklist,
-) -> Vec<SpecId> {
+    visitors: &mut Vec<SpecId>,
+) -> bool {
     let IndexedPreparationInputs {
         syntax,
         dense_index,
@@ -673,7 +677,7 @@ pub(super) fn seed_reflection_visitor_specializations(
         Some(Intrinsic::InspectRecordFields) => (true, false),
         Some(Intrinsic::VisitRuntimeFields | Intrinsic::VisitRuntimeFieldsMut) => (false, false),
         Some(Intrinsic::VisitActiveFields | Intrinsic::VisitActiveFieldsMut) => (false, true),
-        _ => return Vec::new(),
+        _ => return false,
     };
     let traits = ResolvedTraits {
         syntax,
@@ -685,7 +689,7 @@ pub(super) fn seed_reflection_visitor_specializations(
         .first()
         .and_then(|argument| traits.subject_data(argument))
     else {
-        return Vec::new();
+        return false;
     };
     let members = syntax.items.data_members(subject_data.members);
     if members
@@ -693,7 +697,7 @@ pub(super) fn seed_reflection_visitor_specializations(
         .any(|member| matches!(member, DataMember::Variant(_)))
         != active_case
     {
-        return Vec::new();
+        return false;
     }
     let subject_arguments = subject_type
         .and_then(TypeId::new)
@@ -708,10 +712,10 @@ pub(super) fn seed_reflection_visitor_specializations(
         .visitors(expression_slot)
         .and_then(|binding| index.machine_by_symbol(binding.field_symbol))
     else {
-        return Vec::new();
+        return false;
     };
     if visitor_template.is_bodyless {
-        return Vec::new();
+        return false;
     }
     // Avoid closing impossible specializations. The full case proof is
     // checked against the applied record in Stage 05 before omitting an arm.
@@ -750,21 +754,20 @@ pub(super) fn seed_reflection_visitor_specializations(
         }
         _ => &[],
     });
-    let mut visitors = Vec::new();
     for field in fields {
         if !include_erased && field.relevance == language_core::BindingRelevance::Erased {
             continue;
         }
         let Some(field_slot) = dense_index.type_reference_slot(field.type_reference) else {
-            return Vec::new();
+            return false;
         };
         let Some(field_ty) = typed.type_reference_type(field_slot) else {
-            return Vec::new();
+            return false;
         };
         let visitor_args = match visitor_template.generic_param_count {
             0 => None,
             1 => Some(substitute_type_id(field_ty, typed, subject_arguments)),
-            _ => return Vec::new(),
+            _ => return false,
         };
         let before_count = prepared.specialization_count();
         if let Some(visitor_spec_id) = prepared.register_specialization(
@@ -782,10 +785,10 @@ pub(super) fn seed_reflection_visitor_specializations(
                 visitors.push(visitor_spec_id);
             }
         } else {
-            return Vec::new();
+            return false;
         }
     }
-    visitors
+    true
 }
 
 /// Validates that a reflection field-visitation primitive's visitor callback accepts every

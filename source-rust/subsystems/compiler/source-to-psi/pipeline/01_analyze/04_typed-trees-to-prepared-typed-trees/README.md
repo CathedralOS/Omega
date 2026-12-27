@@ -26,6 +26,19 @@ root items by resolved symbol. Static arguments, aliases and providers look up
 only that symbol's declarations in source order. A helper nested inside a
 machine stays outside this root lookup.
 
+The index also records provider, conformance, domain and alias roots in source
+order. Later phases visit only their own rows. Sibling helpers share a range
+of captured parameters. Contiguous machine symbols address the sorted records
+directly, while sparse and synthesized symbols use an open-addressed index.
+
+For each specialization, preparation collects the selected expressions and
+their slot bounds in reusable scratch. A reverse traversal in 128 KiB tiles
+folds children before parents and fills the four flat output columns together.
+Slots outside the selected branches retain their empty values. Calls and
+applied names occupy the consumed suffix of the scratch in source order.
+Closing just those sites preserves specialization IDs and refusal order.
+The tile size bounds a sweep, while scratch capacity follows the largest body.
+
 A helper nested in a selected method keeps the enclosing specialization in
 its key. Sibling requirements use that conformance even when another method
 has the same type arguments. The prepared argument list puts captured
