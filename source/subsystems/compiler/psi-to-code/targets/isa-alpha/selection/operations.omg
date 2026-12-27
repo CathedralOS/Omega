@@ -927,10 +927,11 @@ machine trapping_integer(
     }
 }
 
-// Zero-extending little-endian memory load from `R5 + op.memory_offset` into R7.
+// Zero-extending little-endian memory load from `R5 + op.memory_offset` into `destination`.
 machine load_mem_le_tail(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
+    destination: u8,
     byte_index: u8,
     width: u8,
     scale: u64
@@ -944,8 +945,8 @@ machine load_mem_le_tail(
             |tape|::pair(table, out, |tape|::LOADB, 8, 5);
             |tape|::immediate(table, out, 4, scale);
             |tape|::pair(table, out, |tape|::MUL, 8, 4);
-            |tape|::pair(table, out, |tape|::ADD, 7, 8);
-            load_mem_le_tail(table, out, byte_index + 1u8, width, scale *% 256u64)
+            |tape|::pair(table, out, |tape|::ADD, destination, 8);
+            load_mem_le_tail(table, out, destination, byte_index + 1u8, width, scale *% 256u64)
         }
     }
 }
@@ -977,7 +978,7 @@ machine load_mem(
                     match width > 1u8 {
                         true -> {
                             |tape|::immediate(table, out, 3, 1u64);
-                            load_mem_le_tail(table, out, 1u8, width, 256u64);
+                            load_mem_le_tail(table, out, 7u8, 1u8, width, 256u64);
                         },
                         false -> {}
                     };
@@ -1041,6 +1042,29 @@ machine store_mem(
                     |tape|::pair(table, out, store_opcode, 4u8, operation.source_right_preg);
                 }
             };
+            true
+        },
+        (width == 2u8 || width == 4u8) && is_allocatable_register(operation.source_left_preg, operation.source_left_spill_slot) && is_allocatable_register(operation.source_right_preg, operation.source_right_spill_slot) -> {
+            let modulus: u64 = match width == 2u8 {
+                true -> 65536u64,
+                false -> 4294967296u64
+            };
+            match operation.memory_offset == 0u32 {
+                true -> |tape|::pair(table, out, |tape|::MOV, 5u8, operation.source_left_preg),
+                false -> {
+                    |tape|::immediate(table, out, 5u8, operation.memory_offset as u64);
+                    |tape|::pair(table, out, |tape|::ADD, 5u8, operation.source_left_preg);
+                }
+            };
+            // `(value mod_s 2^(8*width)) + 2^(8*width)` stays strictly positive and
+            // congruent mod 2^(8*width), so Alpha's signed DIV by 256 shifts cleanly.
+            |tape|::pair(table, out, |tape|::MOV, 6u8, operation.source_right_preg);
+            |tape|::immediate(table, out, 3u8, modulus);
+            |tape|::pair(table, out, |tape|::MOD, 6u8, 3u8);
+            |tape|::pair(table, out, |tape|::ADD, 6u8, 3u8);
+            |tape|::immediate(table, out, 3u8, 1u64);
+            |tape|::immediate(table, out, 4u8, 256u64);
+            store_mem_le_bytes(table, out, width);
             true
         },
         _ -> {
@@ -2067,6 +2091,19 @@ machine emit_direct_register(
                                     |tape|::pair(table, out, load_opcode, dst_reg, 4u8);
                                 }
                             };
+                            DIRECT_EMITTED
+                        },
+                        width == 2u8 || width == 4u8 -> {
+                            match operation.memory_offset == 0u32 {
+                                true -> |tape|::pair(table, out, |tape|::MOV, 5u8, left_reg),
+                                false -> {
+                                    |tape|::immediate(table, out, 5u8, operation.memory_offset as u64);
+                                    |tape|::pair(table, out, |tape|::ADD, 5u8, left_reg);
+                                }
+                            };
+                            |tape|::pair(table, out, |tape|::LOADB, dst_reg, 5u8);
+                            |tape|::immediate(table, out, 3u8, 1u64);
+                            load_mem_le_tail(table, out, dst_reg, 1u8, width, 256u64);
                             DIRECT_EMITTED
                         },
                         _ -> DIRECT_FALLBACK

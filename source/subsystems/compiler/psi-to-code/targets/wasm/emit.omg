@@ -3352,7 +3352,7 @@ machine select_function_rotates(
         true -> op_count,
         false -> {
             let no_helpers: [|rotate|::RotateOp; 0] = [];
-            let after_rotate: u64 = |rotate|::select_rotates_in_place(
+            |rotate|::select_rotates_in_place(
                 @mutable ops_pool[ops_start..ops_start + op_count],
                 op_count,
                 total_locals as u32,
@@ -3361,11 +3361,7 @@ machine select_function_rotates(
                 0u64,
                 rot_read_counts,
                 rot_removed_mask
-            );
-            match after_rotate > op_count {
-                true -> op_count,
-                false -> after_rotate
-            }
+            )
         }
     }
 }
@@ -3625,10 +3621,7 @@ machine compact_opt_and_validate_function(
         && signature.param_count <= WASM_INDEX_LIMIT
     ensures result.next_locals_cursor <= locals_pool.length && result.next_ops_cursor <= ops_pool.length {
     let total_locals: u64 = clamped_add(signature.param_count, locals_count, WASM_INDEX_LIMIT);
-    let after_compact: u64 = match total_locals > 0xFFFFFFFFu64 {
-        true -> ops_count,
-        false -> |peephole|::compact_wasm_body_slice_in_place(ops_pool, ops_start, ops_count, total_locals as u32)
-    };
+    let after_compact: u64 = |peephole|::compact_wasm_body_slice_in_place(ops_pool, ops_start, ops_count, total_locals as u32);
     transition after_compact > ops_count || after_compact > ops_pool.length - ops_start {
         true -> LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
         false -> {
