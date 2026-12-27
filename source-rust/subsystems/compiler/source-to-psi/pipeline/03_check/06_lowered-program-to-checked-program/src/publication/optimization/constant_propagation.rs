@@ -1102,6 +1102,46 @@ impl<'a> Propagation<'a> {
     }
 }
 
+/// The checker compares each successor measure with the target expression
+/// after substituting the edge arguments. Folding only an inner operation
+/// (for example, widening an index reset to zero) can break that comparison
+/// even when the two measures still have the same numeric value.
+fn protect_rank_operands(
+    machine: &mut TerminalMachine,
+    tables: &MachineTables,
+    protected: &mut IdSet<ValueId>,
+) {
+    let Some(terminal_psi::TerminalRankedScc::Natural(cycles)) = &machine.ranked_scc else {
+        return;
+    };
+    let mut pending: Vec<ValueId> = cycles
+        .iter()
+        .flat_map(|cycle| cycle.observations.iter().map(|(_, rank)| rank.value))
+        .collect();
+    // Follow only definitions contributing to a measure. Block parameters
+    // end the walk. Taking a definition visits shared subexpressions once.
+    let mut definitions: IdTable<ValueId, Option<&mut OperationKind>> =
+        runtime_value_table_with(machine, tables, || None);
+    for block in &mut machine.blocks {
+        for operation in &mut block.operations {
+            if let Some(result) = operation.result.scalar()
+                && let Some(slot) = definitions.get_mut(result.id)
+            {
+                *slot = Some(&mut operation.kind);
+            }
+        }
+    }
+    while let Some(id) = pending.pop() {
+        if let Some(kind) = definitions.get_mut(id).and_then(Option::take) {
+            kind.map_scalar_uses(&mut |operand| {
+                protected.insert(operand);
+                pending.push(operand);
+                operand
+            });
+        }
+    }
+}
+
 pub(super) fn propagate_constants(
     machine: &mut TerminalMachine,
     tables: &terminal_check_tables::MachineTables,
@@ -1151,7 +1191,8 @@ pub(super) fn propagate_constants(
     };
     // The declared coercion source must retain the operation that computes
     // the installed atomic resident, even when its bits are constant.
-    let protected = protected_values(machine, tables, scalar_qualifications);
+    let mut protected = protected_values(machine, tables, scalar_qualifications);
+    protect_rank_operands(machine, tables, &mut protected);
     for block in &mut machine.blocks {
         for operation in &mut block.operations {
             let Some(result) = operation.result.scalar() else {
