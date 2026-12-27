@@ -2153,10 +2153,384 @@ machine run_region_pass1b2(
     }
 }
 
+// =========================================================================
+// Pass 1b3 (`peephole.rs:289-407`): elide redundant `mov $imm, %r` (when `%r`
+// already holds the exact 64-bit constant) and dead pure non-flag-writing GPR
+// writes (`mov $imm`, `mov %rA, %rB`, stack-frame `mov off(%rsp), %r`, `lea`,
+// `movslq`, and non-0x66 reg-reg `movzx`/`movsx`).
+// =========================================================================
+
+data MovImmMatch [copy] {
+    matched: bool8;
+    dst: u8;
+    value: u64;
+}
+
+machine read_u64_le_bytes(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+{
+    let low: u64 = read_u32_le_bytes(bytes, offset) as u64;
+    let high: u64 = read_u32_le_bytes(bytes, offset + 4u64) as u64;
+    low | (high <<% 32u64)
+}
+
+machine sign_extend_u32_le_to_u64(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
+    let raw: u32 = read_u32_le_bytes(bytes, offset);
+    let widened: u64 = raw as u64;
+    transition (raw & 0x8000_0000u32) != 0u32 {
+        true -> widened | 0xffff_ffff_0000_0000u64,
+        false -> widened
+    }
+}
+
+// Mirrors `codec.rs::match_mov_imm_to_gpr`.
+machine match_mov_imm_to_gpr(
+    bytes: @[u8]
+) -> MovImmMatch {
+    let no_match: MovImmMatch = MovImmMatch { matched: false, dst: 0u8, value: 0u64 };
+    let outcome: MovImmMatch = match {
+        bytes.length == 5u64 && bytes[0u64] >= 0xb8u8 && bytes[0u64] <= 0xbfu8 ->
+            MovImmMatch {
+                matched: true,
+                dst: bytes[0u64] - 0xb8u8,
+                value: read_u32_le_bytes(bytes, 1u64) as u64
+            },
+        bytes.length == 6u64 && bytes[0u64] == 0x41u8 && bytes[1u64] >= 0xb8u8 && bytes[1u64] <= 0xbfu8 ->
+            MovImmMatch {
+                matched: true,
+                dst: 8u8 + (bytes[1u64] - 0xb8u8),
+                value: read_u32_le_bytes(bytes, 2u64) as u64
+            },
+        bytes.length == 7u64 && (bytes[0u64] == 0x48u8 || bytes[0u64] == 0x49u8) && bytes[1u64] == 0xc7u8 && (bytes[2u64] >> 6u8) == 3u8 && ((bytes[2u64] >> 3u8) & 7u8) == 0u8 ->
+            MovImmMatch {
+                matched: true,
+                dst: (bytes[2u64] & 7u8) | ((bytes[0u64] & 1u8) <<% 3u8),
+                value: sign_extend_u32_le_to_u64(bytes, 3u64)
+            },
+        bytes.length == 10u64 && (bytes[0u64] == 0x48u8 || bytes[0u64] == 0x49u8) && bytes[1u64] >= 0xb8u8 && bytes[1u64] <= 0xbfu8 ->
+            MovImmMatch {
+                matched: true,
+                dst: (bytes[1u64] - 0xb8u8) | ((bytes[0u64] & 1u8) <<% 3u8),
+                value: read_u64_le_bytes(bytes, 2u64)
+            },
+        _ -> no_match
+    };
+    outcome
+}
+
+// Mirrors `codec.rs::match_xor_r32_self`: `[0x45]? 0x31|0x33 modrm(mod=3, reg==rm)`.
+machine match_xor_r32_self(
+    bytes: @[u8]
+) -> RegMatch {
+    let no_match: RegMatch = RegMatch { matched: false, reg: 0u8 };
+    let outcome: RegMatch = match {
+        bytes.length == 2u64 && (bytes[0u64] == 0x31u8 || bytes[0u64] == 0x33u8) && (bytes[1u64] >> 6u8) == 3u8 -> {
+            let modrm: u8 = bytes[1u64];
+            let reg: u8 = (modrm >> 3u8) & 7u8;
+            let rm: u8 = modrm & 7u8;
+            match reg == rm {
+                true -> RegMatch { matched: true, reg: reg },
+                false -> no_match
+            }
+        },
+        bytes.length == 3u64 && bytes[0u64] == 0x45u8 && (bytes[1u64] == 0x31u8 || bytes[1u64] == 0x33u8) && (bytes[2u64] >> 6u8) == 3u8 -> {
+            let modrm: u8 = bytes[2u64];
+            let reg: u8 = (modrm >> 3u8) & 7u8;
+            let rm: u8 = modrm & 7u8;
+            match reg == rm {
+                true -> RegMatch { matched: true, reg: 8u8 | reg },
+                false -> no_match
+            }
+        },
+        _ -> no_match
+    };
+    outcome
+}
+
+// Matches pure full-width non-memory, non-flag-writing single-GPR writes:
+// `lea r64, [mem]`, `movslq r64, r32`, and non-0x66 reg-reg `movzx`/`movsx`.
+machine match_pure_gpr_write_dst(
+    bytes: @[u8]
+) -> RegMatch {
+    let no_match: RegMatch = RegMatch { matched: false, reg: 0u8 };
+    let outcome: RegMatch = match bytes.length < 3u64 || bytes[0u64] == 0x66u8 {
+        true -> no_match,
+        false -> {
+            let has_rex: bool8 = (bytes[0u64] & 0xf0u8) == 0x40u8;
+            let rex: u8 = match has_rex {
+                true -> bytes[0u64],
+                false -> 0u8
+            };
+            let op_idx: u64 = match has_rex {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let rex_r: u8 = (rex >> 2u8) & 1u8;
+            let rex_x: u8 = (rex >> 1u8) & 1u8;
+            let rex_b: u8 = rex & 1u8;
+            match {
+                has_rex && (rex & 0x08u8) != 0u8 && op_idx < bytes.length && bytes[op_idx] == 0x8du8 -> {
+                    let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(bytes, op_idx + 1u64, rex_x, rex_b);
+                    match parsed.valid && parsed.end_idx == bytes.length {
+                        true -> RegMatch { matched: true, reg: (parsed.reg_low & 7u8) | (rex_r <<% 3u8) },
+                        false -> no_match
+                    }
+                },
+                bytes.length == 3u64 && has_rex && (rex & 0xfau8) == 0x48u8 && bytes[1u64] == 0x63u8 && (bytes[2u64] >> 6u8) == 3u8 ->
+                    RegMatch {
+                        matched: true,
+                        reg: ((bytes[2u64] >> 3u8) & 7u8) | (rex_r <<% 3u8)
+                    },
+                op_idx == 0u64 && bytes.length == 3u64 && bytes[0u64] == 0x0fu8 && (bytes[1u64] == 0xb6u8 || bytes[1u64] == 0xb7u8 || bytes[1u64] == 0xbeu8 || bytes[1u64] == 0xbfu8) && (bytes[2u64] >> 6u8) == 3u8 ->
+                    RegMatch { matched: true, reg: (bytes[2u64] >> 3u8) & 7u8 },
+                op_idx == 1u64 && bytes.length == 4u64 && bytes[1u64] == 0x0fu8 && (bytes[2u64] == 0xb6u8 || bytes[2u64] == 0xb7u8 || bytes[2u64] == 0xbeu8 || bytes[2u64] == 0xbfu8) && (bytes[3u64] >> 6u8) == 3u8 ->
+                    RegMatch {
+                        matched: true,
+                        reg: ((bytes[3u64] >> 3u8) & 7u8) | (rex_r <<% 3u8)
+                    },
+                _ -> no_match
+            }
+        }
+    };
+    outcome
+}
+
+data Pass1b3Step [copy] {
+    next_mask: u16;
+    changed: bool8;
+}
+
+machine pass1b3_bit(
+    reg: u8
+) -> u16
+    requires reg < 16u8
+{
+    1u16 <<% (reg as u16)
+}
+
+machine clear_pass1b3_bit(
+    mask: u16,
+    reg: u8
+) -> u16
+    requires reg < 16u8
+{
+    mask & (0xffffu16 ^ pass1b3_bit(reg))
+}
+
+machine step_pass1b3_imm(
+    reg: @mutable [|codec|::PeepholeSpanRow],
+    live: @[u16],
+    known_mask: u16,
+    kd: @mutable [u64],
+    pos: u64,
+    imm_m: MovImmMatch
+) -> Pass1b3Step
+    requires reg.length <= live.length && kd.length == 16u64 && pos < reg.length && imm_m.dst < 16u8
+{
+    let bit: u16 = pass1b3_bit(imm_m.dst);
+    let d_idx: u64 = imm_m.dst as u64;
+    let dup_imm: bool8 = (known_mask & bit) != 0u16 && kd[d_idx] == imm_m.value;
+    let dst_dead: bool8 = imm_m.dst != 4u8 && (live[pos] & bit) == 0u16;
+    let outcome: Pass1b3Step = match dup_imm || dst_dead {
+        true -> {
+            clear_row(reg, pos);
+            Pass1b3Step { next_mask: known_mask, changed: true }
+        },
+        false -> {
+            kd[d_idx] = imm_m.value;
+            Pass1b3Step { next_mask: known_mask | bit, changed: false }
+        }
+    };
+    outcome
+}
+
+machine step_pass1b3_mov_copy(
+    reg: @mutable [|codec|::PeepholeSpanRow],
+    live: @[u16],
+    known_mask: u16,
+    kd: @mutable [u64],
+    pos: u64,
+    mov_m: RegPairMatch
+) -> Pass1b3Step
+    requires reg.length <= live.length && kd.length == 16u64 && pos < reg.length && mov_m.first < 16u8 && mov_m.second < 16u8
+{
+    let dst_bit: u16 = pass1b3_bit(mov_m.second);
+    let dst_dead: bool8 = mov_m.second != 4u8 && (live[pos] & dst_bit) == 0u16;
+    let outcome: Pass1b3Step = match mov_m.first == mov_m.second || dst_dead {
+        true -> {
+            clear_row(reg, pos);
+            Pass1b3Step { next_mask: known_mask, changed: true }
+        },
+        false -> {
+            let src_bit: u16 = pass1b3_bit(mov_m.first);
+            let next_m: u16 = match (known_mask & src_bit) != 0u16 {
+                true -> {
+                    kd[mov_m.second as u64] = kd[mov_m.first as u64];
+                    known_mask | dst_bit
+                },
+                false -> clear_pass1b3_bit(known_mask, mov_m.second)
+            };
+            Pass1b3Step { next_mask: next_m, changed: false }
+        }
+    };
+    outcome
+}
+
+machine step_pass1b3_load_or_clear(
+    reg: @mutable [|codec|::PeepholeSpanRow],
+    live: @[u16],
+    known_mask: u16,
+    pos: u64,
+    raw: @[u8],
+    op: u8
+) -> Pass1b3Step
+    requires reg.length <= live.length && pos < reg.length
+{
+    let outcome: Pass1b3Step = match op == 0x8bu8 {
+        true -> {
+            let load_m: |mf|::GprMemLoadResult = |mf|::match_mov_mem_to_gpr(raw);
+            match load_m.matched && load_m.dst < 16u8 {
+                true -> {
+                    let bo: |codec|::BaseOffsetResult = |codec|::mem_addr_base_and_offset(load_m.addr);
+                    let stack_load: bool8 = bo.valid && bo.base == 4u8;
+                    let dst_dead: bool8 = load_m.dst != 4u8 && (live[pos] & pass1b3_bit(load_m.dst)) == 0u16;
+                    match stack_load && dst_dead {
+                        true -> {
+                            clear_row(reg, pos);
+                            Pass1b3Step { next_mask: known_mask, changed: true }
+                        },
+                        false -> Pass1b3Step {
+                                next_mask: clear_pass1b3_bit(known_mask, load_m.dst),
+                                changed: false
+                            }
+                    }
+                },
+                false -> Pass1b3Step { next_mask: 0u16, changed: false }
+            }
+        },
+        false -> {
+            let pure_m: RegMatch = match_pure_gpr_write_dst(raw);
+            match pure_m.matched && pure_m.reg < 16u8 {
+                true -> {
+                    let dst_dead: bool8 = pure_m.reg != 4u8 && (live[pos] & pass1b3_bit(pure_m.reg)) == 0u16;
+                    match dst_dead {
+                        true -> {
+                            clear_row(reg, pos);
+                            Pass1b3Step { next_mask: known_mask, changed: true }
+                        },
+                        false -> Pass1b3Step {
+                                next_mask: clear_pass1b3_bit(known_mask, pure_m.reg),
+                                changed: false
+                            }
+                    }
+                },
+                false -> Pass1b3Step { next_mask: 0u16, changed: false }
+            }
+        }
+    };
+    outcome
+}
+
+machine step_pass1b3_mov_or_pure(
+    reg: @mutable [|codec|::PeepholeSpanRow],
+    live: @[u16],
+    known_mask: u16,
+    kd: @mutable [u64],
+    pos: u64,
+    raw: @[u8]
+) -> Pass1b3Step
+    requires reg.length <= live.length && kd.length == 16u64 && pos < reg.length && raw.length >= 2u64
+{
+    let b0: u8 = raw[0u64];
+    let has_rex: bool8 = (b0 & 0xf0u8) == 0x40u8;
+    let op_idx: u64 = match has_rex {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let op: u8 = raw[op_idx];
+    let outcome: Pass1b3Step = match {
+        raw.length == 3u64 && (op == 0x89u8 || op == 0x8bu8) -> {
+            let mov_m: RegPairMatch = match_mov_copy_r64(raw);
+            match mov_m.matched && mov_m.first < 16u8 && mov_m.second < 16u8 {
+                true -> step_pass1b3_mov_copy(reg, live, known_mask, kd, pos, mov_m),
+                false -> step_pass1b3_load_or_clear(reg, live, known_mask, pos, raw, op)
+            }
+        },
+        (op == 0x31u8 || op == 0x33u8) && (raw.length == 2u64 || raw.length == 3u64) -> {
+            let xor_m: RegMatch = match_xor_r32_self(raw);
+            match xor_m.matched && xor_m.reg < 16u8 {
+                true -> {
+                    kd[xor_m.reg as u64] = 0u64;
+                    Pass1b3Step {
+                        next_mask: known_mask | pass1b3_bit(xor_m.reg),
+                        changed: false
+                    }
+                },
+                false -> Pass1b3Step { next_mask: 0u16, changed: false }
+            }
+        },
+        op == 0x8bu8 || op == 0x8du8 || op == 0x63u8 || op == 0x0fu8 -> step_pass1b3_load_or_clear(reg, live, known_mask, pos, raw, op),
+        _ -> Pass1b3Step { next_mask: 0u16, changed: false }
+    };
+    outcome
+}
+
+machine run_region_pass1b3(
+    region: @mutable [|codec|::PeepholeSpanRow],
+    live_gpr_after: @[u16],
+    known_mask: u16,
+    known_val: @mutable [u64],
+    idx: u64,
+    changed: bool8
+) -> bool8
+    requires region.length <= live_gpr_after.length && known_val.length == 16u64 && idx <= region.length
+    terminates by region.length - idx
+{
+    let outcome: bool8 = match idx >= region.length {
+        true -> changed,
+        false -> {
+            let row: |codec|::PeepholeSpanRow = region[idx];
+            match row.len == 0u8 || row.len > 16u8 {
+                true -> run_region_pass1b3(region, live_gpr_after, known_mask, known_val, idx + 1u64, changed),
+                false -> {
+                    let step: Pass1b3Step = match row.len < 2u8 {
+                        true -> Pass1b3Step { next_mask: 0u16, changed: false },
+                        false -> {
+                            let raw: @[u8] = @row.bytes[..row.len as u64];
+                            let b0: u8 = raw[0u64];
+                            let maybe_imm: bool8 = (row.len == 5u8 || row.len == 6u8 || row.len == 7u8 || row.len == 10u8) && (b0 == 0x41u8 || b0 == 0x48u8
+                                || b0 == 0x49u8 || (b0 >= 0xb8u8 && b0 <= 0xbfu8));
+                            let imm_m: MovImmMatch = match maybe_imm {
+                                true -> match_mov_imm_to_gpr(raw),
+                                false -> MovImmMatch { matched: false, dst: 0u8, value: 0u64 }
+                            };
+                            match imm_m.matched && imm_m.dst < 16u8 {
+                                true -> step_pass1b3_imm(region, live_gpr_after, known_mask, known_val, idx, imm_m),
+                                false -> step_pass1b3_mov_or_pure(region, live_gpr_after, known_mask, known_val, idx, raw)
+                            }
+                        }
+                    };
+                    run_region_pass1b3(region, live_gpr_after, step.next_mask, known_val, idx + 1u64, changed || step.changed)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // Region-level x86-64 post-allocation peephole driver mirroring the core passes of
 // `peephole/peephole.rs::optimize_with_branch`: double-negation collapse, redundant
 // `test r64, r64` elision after logical ops and BMI1 `blsr`, `mov 0 -> xor` when
 // flags are dead, Pass 1b `mov+and`/`and imm8 -> test`, Pass 1b2 `mov` copy-forwarding,
+// Pass 1b3 redundant `mov $imm` / dead pure GPR write elimination,
 // Pass 1d `mov+alu -> lea` when flags are dead, stack load-modify-store folding
 // (`memory_folds.omg`), and Rule C load folding (`memory_folding.omg`).
 public machine optimize_x86_64_region_core(
@@ -2168,12 +2542,14 @@ public machine optimize_x86_64_region_core(
     let outcome: bool8 = match flag_events.length < region.length || live_gpr_after.length < region.length {
         true -> false,
         false -> {
+            mutable known_val: [u64; 16];
             let c1: bool8 = run_region_pass1(region, flag_events, 0u64, flags_dead_at_end, false);
             let c1b: bool8 = run_region_pass1b(region, live_gpr_after, 0u64, false);
             let c1b2: bool8 = run_region_pass1b2(region, live_gpr_after, 0u64, false);
+            let c1b3: bool8 = run_region_pass1b3(region, live_gpr_after, 0u16, @mutable known_val[..], 0u64, false);
             let c1d: bool8 = run_region_pass1d(region, flag_events, 0u64, flags_dead_at_end, false);
             let c2: bool8 = run_region_fold_pass(region, live_gpr_after, 0u64, false);
-            c1 || c1b || c1b2 || c1d || c2
+            c1 || c1b || c1b2 || c1b3 || c1d || c2
         }
     };
     outcome

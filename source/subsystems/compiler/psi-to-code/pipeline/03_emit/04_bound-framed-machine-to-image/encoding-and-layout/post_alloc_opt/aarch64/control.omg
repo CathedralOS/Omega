@@ -178,17 +178,20 @@ public machine plan_repeated_test_redirect(
     target_fallthrough_flags_dead: bool8
 ) -> RepeatedTestPlan {
     let no_redirect: RepeatedTestPlan = RepeatedTestPlan { redirect: false, new_taken_block: source_taken_block };
-    let outcome: RepeatedTestPlan = match source_compare == target_compare {
-        true -> {
-            match {
-                source_pred == target_pred && target_taken_block != source_taken_block ->
-                    RepeatedTestPlan { redirect: true, new_taken_block: target_taken_block },
-                inverted_source_pred == target_pred && target_fallthrough_block != source_taken_block ->
-                    RepeatedTestPlan { redirect: true, new_taken_block: target_fallthrough_block },
-                _ -> no_redirect
-            }
-        },
-        false -> {
+    let same_cmp_eq: bool8 = source_compare == target_compare && source_pred == target_pred;
+    let same_cmp_inv: bool8 = source_compare == target_compare && inverted_source_pred == target_pred;
+    let outcome: RepeatedTestPlan = match {
+        same_cmp_eq ->
+            match target_taken_block != source_taken_block {
+                true -> RepeatedTestPlan { redirect: true, new_taken_block: target_taken_block },
+                false -> no_redirect
+            },
+        same_cmp_inv ->
+            match target_fallthrough_block != source_taken_block {
+                true -> RepeatedTestPlan { redirect: true, new_taken_block: target_fallthrough_block },
+                false -> no_redirect
+            },
+        _ -> {
             let fallthrough_ok: bool8 = has_matching_prior_guard && source_incoming_count == 1u8 && source_body_preserves_inputs && target_fallthrough_is_next
                 && target_fallthrough_block != source_taken_block && target_fallthrough_flags_dead;
             match fallthrough_ok {
