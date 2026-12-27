@@ -13261,7 +13261,7 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                             let bits: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, bits_name, true, 3, 0, 0);
                             let leaf: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, bits, field_name, true, 0, 0, 0);
                             // Positive twin: `(result in Choice::Last) && result.ready` selects `Last::ready`.
-                            check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_b, leaf, true);
+                            check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_b, bits, leaf, true);
 
                             // The right side of || runs only in First. Both cases declare ready.
                             mutable disj: |exprs|::TableBinaryExpression = guard;
@@ -13286,10 +13286,10 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                             disj.right = make_handle(4u64);
                             |exprs|::expr_nodes_set(@mutable tables.expressions, 5, |exprs|::ExpressionNode::Binary { expression: disj });
                             |machines|::clause_facts_set(@mutable clauses, 0, |machines|::ProofFact::Expression { value: make_handle(5u64) });
-                            check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_a, leaf, true);
+                            check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_a, bits, leaf, true);
                             let other: u32 = |rside|::intern_name(@mutable resolved.names, "Other");
                             _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, other, true, 2, 0, 0);
-                            check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_a, leaf, false);
+                            check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_a, bits, leaf, false);
 
                             |trees|::syntax_tree_tables_release(move tables);
                             |machines|::clause_page_release(move clauses);
@@ -13312,6 +13312,7 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
         field_b: u32,
         fn_sym: u32,
         expected_field: u32,
+        bits: u32,
         leaf: u32,
         accepted: bool8
     )
@@ -13331,7 +13332,6 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                 |type_declarations|::set_sym_type(@mutable typed, var_a, sum_ty);
                 |type_declarations|::set_sym_type(@mutable typed, var_b, sum_ty);
                 |type_declarations|::set_sym_type(@mutable typed, leaf, |tside|::TYPE_BOOL);
-                let bits: u32 = |rside|::symbol_parent_get(resolved, (leaf - 1) as u64);
                 let first_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, bits, 0, 0);
                 |type_declarations|::set_sym_type(@mutable typed, field_a, first_type);
                 |type_declarations|::set_sym_type(@mutable typed, field_b, |tside|::TYPE_BOOL);
@@ -13356,8 +13356,16 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                         |typer|::type_machine_body(tables, resolved, @parameters, clauses, declaration, fn_sym, @mutable typed);
                         match accepted {
                             true ->
-                                require_ok(|tside|::is_ok(@typed) && |tside|::member_fields_get(@typed, 3) == expected_field && (expected_field != field_a
-                                    || |tside|::member_fields_get(@typed, 4) == leaf) && |tside|::expr_types_get(@typed, tables.expressions.count - 1) == |tside|::TYPE_BOOL),
+                                require_ok(
+                                    |tside|::is_ok(@typed) && |tside|::member_fields_get(@typed, 3) == expected_field && (expected_field != field_a
+                                        || |tside|::member_fields_get(@typed, 4) == leaf) && |tside|::expr_types_get(
+                                        @typed,
+                                        match expected_field == field_a {
+                                            true -> 5u64,
+                                            false -> 4u64
+                                        }
+                                    ) == |tside|::TYPE_BOOL
+                                ),
                             false -> require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNKNOWN_FIELD)
                         };
                         |tside|::typed_syntax_side_table_release(move typed);
