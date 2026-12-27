@@ -833,7 +833,7 @@ machine bind_process_exit(
             transition {
                 head.len == 0 || leaf.len == 0 || slot >= input.boundary_machines.length -> false,
                 primitive && catalog.exit_primitive != 0 || !primitive && catalog.exit_requirement != 0 -> false,
-                !|identities|::encode_process_exit(input, slot, head.start, head.len, revision) -> false,
+                !|identities|::encode_toolchain_callable(input, slot, head.start, head.len, revision, |scalar|::signed_type(32)) -> false,
                 _ -> {
                     match primitive {
                         true -> {

@@ -19,7 +19,8 @@ machine identity_bucket(
     value: u64
 ) -> u64
     requires offset <= text.length
-    terminates by text.length - offset {
+    terminates by text.length - offset
+{
     let wrapped: u64 in |numeric_policy|::Wrapping = step_wrap(text, offset, value as + |numeric_policy|::Wrapping);
     let plain: u64 = wrapped as - |numeric_policy|::Wrapping;
     plain & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64)
@@ -30,7 +31,8 @@ machine identity_bucket(
         accumulator: u64 in |numeric_policy|::Wrapping
     ) -> u64 in |numeric_policy|::Wrapping
         requires position <= bytes.length
-        terminates by bytes.length - position {
+        terminates by bytes.length - position
+    {
         transition {
             bytes.length >= 4u64 && position <= bytes.length - 4u64 -> {
                 let p4: u64 in |numeric_policy|::Wrapping = 1874161u64 as + |numeric_policy|::Wrapping;
@@ -91,7 +93,8 @@ machine intern_identity(
         first: u32,
         id: u64
     ) -> u32
-        terminates by id {
+        terminates by id
+    {
         transition {
             id == 0 -> append_new(scratch, text, bucket, first),
             id > scratch.identity_count || id > |canon|::CANONICAL_MAX_IDENTITIES -> 0,
@@ -144,9 +147,7 @@ machine intern_scalar_type(
         false -> {
             mutable text: [u8; 48];
             mutable writer: |identity|::Writer = |identity|::start();
-            |identity|::append(@mutable text[..], @mutable writer, "named(name(compiler-type\\(atom\\(");
-            |canon|::scalar_spelling(@mutable text[..], @mutable writer, scalar_type);
-            |identity|::append(@mutable text[..], @mutable writer, "\\)\\)))");
+            |canon|::compiler_scalar_coordinate(@mutable text[..], @mutable writer, scalar_type);
             transition writer.ok && writer.length <= 48 {
                 true -> intern_identity(scratch, @text[0..writer.length]),
                 false -> 0
@@ -166,7 +167,8 @@ machine parameter_coordinates(
     writer: @mutable |identity|::Writer
 )
     requires offset <= count, first <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition offset < count && writer.ok {
         true -> {
             let parameter: |canon|::PublishedParameter = input.params[first + offset];
@@ -196,7 +198,8 @@ machine storage_parameter_coordinate(
     output: @mutable [u8],
     writer: @mutable |identity|::Writer
 )
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES {
+    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+{
     let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, storage, 0u64);
     transition tslot < input.structural_type_count {
         false -> {
@@ -263,7 +266,8 @@ machine mixed_parameter_coordinates(
     requires spec.first_param <= |canon|::CANONICAL_MAX_PARAMS, spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
-    terminates by order_count - order_off {
+    terminates by order_count - order_off
+{
     transition order_off < order_count && writer.ok {
         false -> {
             transition order_off == order_count && scalar_off == spec.param_count && struct_off == (spec.structural_param_count as u64) {
@@ -323,7 +327,8 @@ machine intern_formals(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     index: u64
 ) -> bool8
-    requires index < |canon|::CANONICAL_MAX_MACHINES {
+    requires index < |canon|::CANONICAL_MAX_MACHINES
+{
     let first: u64 = input.machines[index].first_param;
     let count: u64 = input.machines[index].param_count;
     transition {
@@ -339,7 +344,8 @@ machine intern_formals(
         param_offset: u64
     ) -> bool8
         requires param_offset <= count, first_param <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first_param
-        terminates by count - param_offset {
+        terminates by count - param_offset
+    {
         transition param_offset == count {
             true -> true,
             false -> {
@@ -370,7 +376,8 @@ machine intern_declaration(
     requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
-    requires machine_text.length >= 8192 && coordinates.length >= 8192 && callable.length >= 8192 {
+    requires machine_text.length >= 8192 && coordinates.length >= 8192 && callable.length >= 8192
+{
     let spec: |canon|::PublishedMachineSpec = input.machines[index];
     mutable nominal: |identity|::Writer = |identity|::start();
     |identity|::nominal(machine_text, @mutable nominal, @input.machines[index].package_key, path);
@@ -425,7 +432,8 @@ machine intern_declaration(
         callable: @[u8],
         text: @mutable [u8]
     ) -> bool8
-        requires index < |canon|::CANONICAL_MAX_MACHINES && nominal_len <= 8192 && nominal_buf.length >= 8192 && text.length >= 8192 {
+        requires index < |canon|::CANONICAL_MAX_MACHINES && nominal_len <= 8192 && nominal_buf.length >= 8192 && text.length >= 8192
+    {
         mutable declaration: |identity|::Writer = |identity|::start();
         |identity|::append(text, @mutable declaration, "package:");
         |identity|::hex(text, @mutable declaration, @owner[..]);
@@ -495,7 +503,8 @@ machine intern_helper(
     bytes: @mutable [u8],
     entry: @mutable [u8]
 ) -> bool8
-    requires index < |canon|::CANONICAL_MAX_MACHINES && bytes.length >= 8192 && entry.length >= 8192 {
+    requires index < |canon|::CANONICAL_MAX_MACHINES && bytes.length >= 8192 && entry.length >= 8192
+{
     let leaf: u64 = |side_table|::leaf_start(path, path.length);
     mutable state: |identity|::Writer = |identity|::start();
     |identity|::append(@mutable entry[..], @mutable state, path);

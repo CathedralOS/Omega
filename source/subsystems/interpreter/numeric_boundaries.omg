@@ -28,11 +28,8 @@ machine bind(
         row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN -> Binding::Invalid,
         row.fixed_reach_count != 0 || row.synchronous_count != 0 || row.structural_parameter_count != 0 -> Binding::Invalid,
         row.parameter_count != row.scalar_parameter_count || row.result_tag != |tags|::CALL_RESULT_SCALAR -> Binding::Invalid,
-        start > bytes.length || |ni|::INTRINSIC_ENCODED_SIZE > bytes.length - start -> Binding::Invalid,
         _ -> {
-            mutable raw: [u8; |ni|::INTRINSIC_ENCODED_SIZE];
-            copy_bytes(@bytes[start..start + |ni|::INTRINSIC_ENCODED_SIZE], @mutable raw[..], 0);
-            let decoded: |ni|::OptNumericIntrinsic = |ni|::numeric_intrinsic_from_canonical_encoding(raw);
+            let decoded: |ni|::OptNumericIntrinsic = |calling|::numeric_intrinsic_at(bytes, start);
             let intrinsic: |ni|::NumericIntrinsic = decoded.value;
             let trapping: bool8 = intrinsic.kind == |ni|::INTRINSIC_CONVERSION && intrinsic.op_tag == |arithmetic|::ARITH_TRAPPING && intrinsic.target.kind == |ni|::NUMERIC_TYPE_INTEGER;
             transition {
@@ -40,22 +37,6 @@ machine bind(
                 !matches_signature(bytes, row, |ni|::numeric_intrinsic_signature(intrinsic)) -> Binding::Invalid,
                 _ -> realize(intrinsic)
             }
-        }
-    }
-
-    machine copy_bytes(
-        source: @[u8],
-        out: @mutable [u8],
-        index: u64
-    )
-        requires index <= out.length
-        terminates by out.length - index {
-        transition index < out.length && index < source.length {
-            true -> {
-                out[index] = source[index];
-                copy_bytes(source, out, index + 1)
-            },
-            false -> {}
         }
     }
 }
@@ -117,7 +98,8 @@ machine read_types(
     index: u64
 ) -> bool8
     requires index <= types.length
-    terminates by types.length - index {
+    terminates by types.length - index
+{
     transition index == types.length {
         true -> true,
         false -> {

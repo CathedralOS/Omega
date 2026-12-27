@@ -3,6 +3,7 @@ use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_operations.omg;
+use production/publication/values/numeric_calls.omg;
 use production/publication/places/place_uses.omg;
 use production/publication/values/scalar_homes.omg;
 use production/publication/places/places.omg;
@@ -1656,8 +1657,21 @@ machine emit_arithmetic_op(
     let opcode: u8 = instruction.op;
     let mode: u64 = instruction.imm_u64;
     let is_fast_binop: bool8 = (mode == 1u64 || mode == 2u64) && (opcode == |lowered_ir|::OP_ADD || opcode == |lowered_ir|::OP_SUB || opcode == |lowered_ir|::OP_MUL);
-    transition is_fast_binop {
-        true -> {
+    transition {
+        |numeric_calls|::float_arithmetic(instruction) -> {
+            let result: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+            transition |numeric_calls|::emit(instruction, result, state.next_op_id, state.next_value_id, workspace, arenas) {
+                true -> {
+                    |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
+                    |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result));
+                    advance_op_and_value(state, true, true);
+                },
+                false -> {
+                    state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                }
+            }
+        },
+        is_fast_binop -> {
             let result_code: u16 = |value_bindings|::pack_builtin_type_id(instruction.type_id as u32);
             let left_code: u16 = |value_bindings|::lookup_remapped_code(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
             let right_code: u16 = |value_bindings|::lookup_remapped_code(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
@@ -1711,7 +1725,7 @@ machine emit_arithmetic_op(
                 false -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
             }
         },
-        false -> {
+        _ -> {
             let safety: u8 = |evidence|::safety_operation(instruction);
             let trapping: u8 = match mode == 3u64 {
                 true -> |scalar_operations|::trapping_primitive(opcode),

@@ -13,6 +13,7 @@ use production/publication/structure/block_state.omg;
 use production/publication/structure/instructions.omg;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_operations.omg;
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use production/publication/places/indexed_access.omg;
 use production/publication/places/atomic_access.omg;
 use production/values/field_projection.omg as projection;
@@ -791,5 +792,67 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+public machine test_float_operators_keep_checked_overloads()
+    satisfies ExtendedOpcodeTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+    mutable state: |block_state|::MachineBlockState = fresh_state();
+    state.next_value_id = 3;
+    |arenas_mod|::set_val_remap(@mutable arenas, 0, 1);
+    |arenas_mod|::set_val_types(@mutable arenas, 0, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_F32));
+    |arenas_mod|::set_val_remap(@mutable arenas, 1, 2);
+    |arenas_mod|::set_val_types(@mutable arenas, 1, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_F64));
+    mutable op: |lpir|::LoweredInst = |lpir|::LoweredInst {
+        op: |lpir|::OP_ADD,
+        type_id: |typed_table|::TYPE_F32,
+        arg_a: 1,
+        arg_b: 1,
+        ..
+    };
+    _ = |lpir|::set_insts_at(@mutable program, 0, op);
+    program.inst_count = 1;
+    check(|scalar_operations|::proved_arithmetic(@program, @verdict, 0));
+    |instructions|::emit_arithmetic_op(@types, @verdict, @program, op, 2, @mutable state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 1);
+    check(workspace.input.struct_ops[0].op_tag == |sop_enc|::OP_BOUNDARY_CALL && workspace.input.struct_ops[0].id_a == 1);
+    check(workspace.input.boundary_machines[0].source.numeric_intrinsic.some);
+    check(|ni|::numeric_intrinsic_eq(
+        workspace.input.boundary_machines[0].source.numeric_intrinsic.value,
+        |ni|::numeric_intrinsic_float_binary(|ni|::PFLOAT_ADD, |ni|::FLOAT_FORMAT_F32)
+    ));
+    op.arg_a = 3;
+    |instructions|::emit_arithmetic_op(@types, @verdict, @program, op, 3, @mutable state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 1);
+    check(workspace.input.struct_ops[1].id_a == 1 && workspace.input.args[2] == 3 && workspace.input.args[3] == 1);
+    op.type_id = |typed_table|::TYPE_F64;
+    op.arg_a = 2;
+    op.arg_b = 2;
+    |instructions|::emit_arithmetic_op(@types, @verdict, @program, op, 4, @mutable state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 2);
+    check(workspace.input.struct_ops[2].id_a == 2 && workspace.input.boundary_scalar_param_count == 4);
+    check(|ni|::numeric_intrinsic_eq(
+        workspace.input.boundary_machines[1].source.numeric_intrinsic.value,
+        |ni|::numeric_intrinsic_float_binary(|ni|::PFLOAT_ADD, |ni|::FLOAT_FORMAT_F64)
+    ));
+    op.arg_b = 1;
+    |instructions|::emit_arithmetic_op(@types, @verdict, @program, op, 5, @mutable state, @mutable workspace, @mutable arenas);
+    check(state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && workspace.input.op_count == 3);
+    // An exact integer add still requires a proof at its own instruction.
+    op.type_id = |typed_table|::TYPE_U32;
+    _ = |lpir|::set_insts_at(@mutable program, 0, op);
+    check(!|scalar_operations|::proved_arithmetic(@program, @verdict, 0));
+    |arenas_mod|::release(move arenas);
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
     |typed_table|::lowered_types_release(move types);
 }

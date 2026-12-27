@@ -8,6 +8,7 @@ and `PSIOEVD\0` evidence header, then wraps them in a `PSIART\0\0` v4 envelope
 using the existing Omega wire and codec encoders.
 */
 
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
@@ -189,6 +190,7 @@ public data ServiceDeclaration [copy] {
 }
 
 public data PublishedBoundarySource [copy] {
+    numeric_intrinsic: |ni|::OptNumericIntrinsic;
     service: ServiceDeclaration;
     // The digest authenticates either the package or the exact toolchain file.
     toolchain: bool8;
@@ -2724,6 +2726,16 @@ public machine push_scalar_spelling(
         true -> push_name_bytes(input, @text[..used]) < CANONICAL_MAX_NAMES,
         false -> false
     }
+}
+
+public machine compiler_scalar_coordinate(
+    text: @mutable [u8],
+    writer: @mutable |identity|::Writer,
+    scalar_type: |scalar|::ScalarType
+) {
+    |identity|::append(text, writer, "named(name(compiler-type\\(atom\\(");
+    scalar_spelling(text, writer, scalar_type);
+    |identity|::append(text, writer, "\\)\\)))");
 }
 
 machine scalar_spelling(

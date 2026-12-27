@@ -1,3 +1,5 @@
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {wire}/codec_bytes.omg as cb;
 use publication/sections/entries/program_interfaces.omg as interfaces;
 use publication/providers/provider_selections.omg as selections;
 use publication/providers/provider_candidates.omg as candidates;
@@ -125,6 +127,7 @@ machine intern_boundary(
                 _ -> {
                     scratch.boundary_sources[slot].present = true;
                     scratch.boundary_sources[slot].execution = row.execution;
+                    scratch.boundary_sources[slot].numeric_intrinsic = row.numeric_intrinsic;
                     scratch.boundary_sources[slot].source.
 
                     machine = scratch.boundary_owner_idx[slot];
@@ -197,11 +200,29 @@ machine intern_boundary(
             _ -> {
                 mutable writer: |identity|::Writer = |identity|::start();
                 |identity|::append(path, @mutable writer, @pool[start..start + size]);
-                let suffix: @[u8] = match !row.toolchain || direct {
-                    true -> "::entry",
-                    false -> ""
+                match row.numeric_intrinsic.some {
+                    true -> {
+                        // A numeric machine's entry is its declared member.
+                        mutable member: [u8; 48];
+                        let end: |cb|::WriteResult = |ni|::numeric_intrinsic_write_float_op_name(row.numeric_intrinsic.value, @mutable member[..], 0);
+                        match end.ok && end.next_pos <= member.length {
+                            true -> {
+                                |identity|::append(path, @mutable writer, "::");
+                                |identity|::append(path, @mutable writer, @member[..end.next_pos]);
+                            },
+                            false -> {
+                                writer.ok = false;
+                            }
+                        }
+                    },
+                    false -> {
+                        let suffix: @[u8] = match !row.toolchain || direct {
+                            true -> "::entry",
+                            false -> ""
+                        };
+                        |identity|::append(path, @mutable writer, suffix);
+                    }
                 };
-                |identity|::append(path, @mutable writer, suffix);
                 let path_length: u64 = writer.length;
                 transition writer.ok && path_length <= path.length {
                     false -> 0,

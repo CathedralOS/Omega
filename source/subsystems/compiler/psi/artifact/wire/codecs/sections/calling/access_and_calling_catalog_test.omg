@@ -2,6 +2,7 @@
 // sections following `root_service_reach` in `module_wire.rs` (lines 200-207)
 // both individually and sequentially via `decode_access_and_calling_catalogs`.
 
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/access_and_calling_catalog.omg as catalog;
 use {psi_declaration_encoding}/wire.omg;
@@ -1964,4 +1965,102 @@ public machine test_boundary_operational_dependencies_wire_decode()
     write_byte_checked(@mutable buffer[..], dep_concrete_offset, 2u8);
     require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
     write_byte_checked(@mutable buffer[..], dep_concrete_offset, saved_conc);
+}
+
+public machine test_numeric_callable_round_trip()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap
+{
+    mutable source: |catalog|::BoundarySource;
+    source.present = true;
+    source.service_declaration = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    source.source.contract = source.service_declaration;
+    source.source.callable = 1;
+    source.source.
+
+    machine = 2;
+
+    source.source.state = 3;
+    source.source.semantic_declaration = 4;
+    source.source.parameter_count = 2;
+    source.source.result_type = 5;
+    source.execution.tag = |execution|::NUMERIC_PRIMITIVE;
+    let addition: |ni|::NumericIntrinsic = |ni|::numeric_intrinsic_float_binary(|ni|::PFLOAT_ADD, |ni|::FLOAT_FORMAT_F64);
+    source.numeric_intrinsic = |ni|::OptNumericIntrinsic { some: true, value: addition };
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    mutable buffer: [u8; 512];
+    require_ok(encode(@source, @mutable writer, @mutable buffer[..]));
+    let size: u64 = writer.offset;
+    require_true(size <= buffer.length);
+    mutable row: |catalog|::BoundaryMachineRow;
+    require_ok(|catalog|::decode_boundary_machine(@buffer[..size], @mutable row));
+    require_true(row.has_numeric_intrinsic && row.execution.tag == |execution|::NUMERIC_PRIMITIVE);
+    require_true(row.has_result_lifetimes && row.result_lifetime_count == 0 && row.has_contract_clauses);
+    let start: u64 = row.numeric_intrinsic_start;
+    let decoded: |ni|::OptNumericIntrinsic = |catalog|::numeric_intrinsic_at(@buffer[..size], start);
+    require_true(decoded.some && |ni|::numeric_intrinsic_eq(decoded.value, addition));
+    require_true(start <= size && |ni|::INTRINSIC_ENCODED_SIZE <= size - start);
+    require_true(!|catalog|::numeric_intrinsic_at(@buffer[..size], size - 1u64).some);
+    writer.offset = 0;
+    require_true(encode(@source, @mutable writer, @mutable buffer[..size - 1u64]) != |codec|::CODEC_OK);
+    require_true(writer.offset == 0);
+    write_byte_checked(@mutable buffer[..], start + 1, |ni|::PFLOAT_COUNT);
+    require_true(|catalog|::decode_boundary_machine(@buffer[..size], @mutable row) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    writer.offset = 1;
+    source.numeric_intrinsic.value.op_tag = |ni|::PFLOAT_COUNT;
+    require_true(encode(@source, @mutable writer, @mutable buffer[..]) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(writer.offset == 1);
+    source.numeric_intrinsic.some = false;
+    require_true(encode(@source, @mutable writer, @mutable buffer[..]) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(writer.offset == 1);
+    source.numeric_intrinsic = |ni|::OptNumericIntrinsic { some: true, value: addition };
+    source.execution.tag = |execution|::PROVIDER;
+    require_true(encode(@source, @mutable writer, @mutable buffer[..]) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(writer.offset == 1);
+
+    machine encode(
+        source: @|catalog|::BoundarySource,
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8]
+    ) -> u8 {
+        let float: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_IEEE_FLOAT,
+            sub_tag: |places|::FLOAT_BINARY64,
+            ..
+        };
+        let header: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
+            boundary_id: 1,
+            identity: 1,
+            owner: 2,
+            role: |catalog|::BOUNDARY_ROLE_CALLABLE,
+            requirement_kind: |catalog|::BOUNDARY_REQUIREMENT_OPERATOR,
+            completion: |catalog|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+            unconditional_termination: true,
+            result: |catalog|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_SCALAR, scalar_type: float, .. },
+            ..
+        };
+        let types: [u32; 2] = [5, 5];
+        let order: [u8; 2] = [
+            |catalog|::PARAMETER_KIND_SCALAR,
+            |catalog|::PARAMETER_KIND_SCALAR
+        ];
+        let params: [|places|::ScalarTypeWire; 2] = [float, float];
+        let structs: [|catalog|::BoundaryStructuralParamWire; 0] = [];
+        let requirements: [|catalog|::BoundaryDomainReqWire; 0] = [];
+        let reach: [u64; 0] = [];
+        |catalog|::encode_boundary_machine_minimal(
+            writer,
+            buffer,
+            @header,
+            source,
+            @types[..],
+            @order[..],
+            @params[..],
+            @structs[..],
+            @requirements[..],
+            @reach[..],
+            @reach[..],
+            @reach[..]
+        )
+    }
 }

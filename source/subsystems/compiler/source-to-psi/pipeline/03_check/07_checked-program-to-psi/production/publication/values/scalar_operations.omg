@@ -3,6 +3,7 @@ use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
 use production/publication/values/value_bindings.omg;
+use production/publication/values/numeric_calls.omg;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/storage_types.omg as storage;
@@ -69,7 +70,7 @@ machine proved_arithmetic(
     {
         transition {
             cursor == limit -> within_capacity,
-            insts[cursor].imm_u64 != 0u64 -> scan(insts, verdict, cursor + 1u64, limit, within_capacity),
+            insts[cursor].imm_u64 != 0u64 || |numeric_calls|::float_arithmetic(insts[cursor]) -> scan(insts, verdict, cursor + 1u64, limit, within_capacity),
             _ -> {
                 let opcode: u8 = insts[cursor].op;
                 let exact_arith: bool8 = opcode == |lowered_ir|::OP_ADD || opcode == |lowered_ir|::OP_SUB || opcode == |lowered_ir|::OP_MUL || opcode == |lowered_ir|::OP_DIV

@@ -72,7 +72,6 @@ public machine append(
         Formals::Requirement { first as _, declare as fresh } -> fresh,
         Formals::Parameters { first as _ } -> false
     };
-    let order: u64 = input.boundary_param_order_count;
     transition {
         index == rows.count -> true,
         source >= program.args.length || source >= (program.arg_count as u64) -> false,
@@ -90,25 +89,28 @@ public machine append(
                 rows.formals in Formals::Parameters && |callbacks|::signature(typed, ty) != 0 ->
                     append(typed, program, values, carriers, places, moves, input, rows, index + 1),
                 !|types|::accepts_call_argument(typed, ty, |ir|::insts_at(program, slot).type_id as u32) -> false,
-                declare && (!|codec|::has_room(input, order, input.boundary_param_order.length) || order >= input.boundary_param_order.length) -> false,
                 primitive && (!|scalar|::same_type(carrier, |value_bindings|::unpack_scalar_type(carriers[slot])) || !scalar_argument(carrier, values[slot], declare, input)) ->
                     false,
                 !primitive && !structural_argument(typed, ty, places[slot], rows, declare, (|checked_verdict|::moved_into_argument_in(moves, slot) as u64) == source +| 1, input) ->
                     false,
-                _ -> {
-                    match declare && order < input.boundary_param_order.length {
-                        true -> {
-                            input.boundary_param_order[order] = match primitive {
-                                true -> |calling|::PARAMETER_KIND_SCALAR,
-                                false -> |calling|::PARAMETER_KIND_STRUCTURAL
-                            };
-                            input.boundary_param_order_count = order + 1;
-                        },
-                        false -> {}
-                    };
-                    append(typed, program, values, carriers, places, moves, input, rows, index + 1)
-                }
+                !primitive && declare && !formal(input, |calling|::PARAMETER_KIND_STRUCTURAL) -> false,
+                _ -> append(typed, program, values, carriers, places, moves, input, rows, index + 1)
             }
+        }
+    }
+}
+
+machine formal(
+    input: @mutable |codec|::CanonicalPublishInput,
+    kind: u8
+) -> bool8 {
+    let order: u64 = input.boundary_param_order_count;
+    transition {
+        !|codec|::has_room(input, order, input.boundary_param_order.length) || order >= input.boundary_param_order.length -> false,
+        _ -> {
+            input.boundary_param_order[order] = kind;
+            input.boundary_param_order_count = order + 1;
+            true
         }
     }
 }
@@ -126,6 +128,7 @@ machine scalar_argument(
         // Boundary formals have a public type even when passed as SSA scalars.
         declare && |codec|::scalar_storage_type(input, carrier, false, 0) == 0 -> false,
         declare && !|codec|::push_boundary_scalar_param(input, carrier) -> false,
+        declare && !formal(input, |calling|::PARAMETER_KIND_SCALAR) -> false,
         _ -> {
             input.args[at] = value;
             input.arg_count = at + 1;

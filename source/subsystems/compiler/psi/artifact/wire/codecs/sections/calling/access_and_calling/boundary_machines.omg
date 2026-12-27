@@ -1,5 +1,6 @@
 // Section 5: boundary_machines decoders and proposition/term skimmers.
 
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
@@ -32,7 +33,8 @@ public machine boundary_declaration_target(
         end: u64
     ) -> u32
         requires start <= end, end <= rows.length
-        terminates by end - start {
+        terminates by end - start
+    {
         transition start == end {
             true -> 0,
             false -> {
@@ -86,7 +88,8 @@ machine read_boundary_machine_rows(
     previous_boundary_id: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output_rows.length
-    terminates by row_count - row_index {
+    terminates by row_count - row_index
+{
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -249,7 +252,8 @@ public machine closed_boundary_envelopes(
         index: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             row == rows.length && index == slots.length -> true,
             remaining == 0 -> false,
@@ -297,7 +301,8 @@ public machine closed_boundary_envelopes(
         invoked: bool8,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -370,7 +375,8 @@ machine skip_boundary_operational_dependency_axes(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -422,7 +428,8 @@ machine skip_reach_argument_entries(
     bytes: @[u8],
     remaining_arguments: u64
 ) -> u8
-    terminates by remaining_arguments {
+    terminates by remaining_arguments
+{
     match remaining_arguments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -447,60 +454,11 @@ public machine skip_numeric_intrinsic(
     bytes: @[u8]
 ) -> u8 {
     let start: u64 = reader.offset;
-    match start <= bytes.length && 24u64 <= bytes.length - start {
-        false -> |codec|::CODEC_ERR_UNEXPECTED_END,
-        true -> {
-            reader.offset = start + 24u64;
-            match validate_numeric_intrinsic_bytes(@bytes[start..start + 24u64]) {
-                true -> |codec|::CODEC_OK,
-                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-            }
-        }
-    }
-}
-
-machine validate_numeric_intrinsic_bytes(
-    intrinsic: @[u8]
-) -> bool8
-    requires intrinsic.length == 24u64 {
-    let kind: u8 = intrinsic[0u64];
-    let first: u8 = intrinsic[1u64];
-    let second: u8 = intrinsic[2u64];
-    let reserved: u8 = intrinsic[3u64];
-    match {
-        reserved != 0u8 -> false,
-        kind == 0u8 -> first <= 28u8 && second <= 1u8 && |ac_wire|::bytes_range_all_zero(intrinsic, 4u64, 20u64, 0u64),
-        kind == 1u8 -> first <= 9u8 && second <= 1u8 && |ac_wire|::bytes_range_all_zero(intrinsic, 4u64, 20u64, 0u64),
-        kind == 2u8 ->
-            first <= 5u8 && second == 0u8 && intrinsic[4u64] == 0u8 && is_valid_numeric_type_bytes(@intrinsic[4u64..14u64]) && |ac_wire|::bytes_range_all_zero(
-                intrinsic,
-                14u64,
-                10u64,
-                0u64
-            ),
-        kind == 3u8 -> first <= 1u8 && second == 0u8 && |ac_wire|::bytes_range_all_zero(intrinsic, 4u64, 20u64, 0u64),
-        kind == 4u8 -> {
-            let domain_ok: bool8 = first == 0u8 || first == 2u8 || first == 3u8;
-            let source_ok: bool8 = is_valid_numeric_type_bytes(@intrinsic[4u64..14u64]);
-            let target_ok: bool8 = is_valid_numeric_type_bytes(@intrinsic[14u64..24u64]);
-            let source_is_float: bool8 = intrinsic[4u64] != 0u8;
-            let target_is_float: bool8 = intrinsic[14u64] != 0u8;
-            let same_type: bool8 = |ac_wire|::bytes_ranges_equal(intrinsic, 4u64, 14u64, 10u64, 0u64);
-            second == 0u8 && domain_ok && source_ok && target_ok && !same_type && (source_is_float || target_is_float) && (!target_is_float || first == 0u8)
-        },
-        _ -> false
-    }
-}
-
-machine is_valid_numeric_type_bytes(
-    type_bytes: @[u8]
-) -> bool8
-    requires type_bytes.length == 10u64 {
-    let type_tag: u8 = type_bytes[0u64];
-    match {
-        type_tag == 0u8 -> type_bytes[1u64] <= 1u8 && !|ac_wire|::bytes_range_all_zero(type_bytes, 2u64, 8u64, 0u64),
-        type_tag == 1u8 || type_tag == 2u8 -> |ac_wire|::bytes_range_all_zero(type_bytes, 1u64, 9u64, 0u64),
-        _ -> false
+    let status: u8 = |ac_wire|::skip_fixed_bytes(reader, bytes, |ni|::INTRINSIC_ENCODED_SIZE);
+    transition {
+        status != |codec|::CODEC_OK -> status,
+        |cat_root|::numeric_intrinsic_at(bytes, start).some -> |codec|::CODEC_OK,
+        _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
     }
 }
 
@@ -509,7 +467,8 @@ public machine skip_parameter_kinds(
     bytes: @[u8],
     remaining_kinds: u64
 ) -> u8
-    terminates by remaining_kinds {
+    terminates by remaining_kinds
+{
     match remaining_kinds == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -528,7 +487,8 @@ public machine skip_scalar_types(
     bytes: @[u8],
     remaining_scalars: u64
 ) -> u8
-    terminates by remaining_scalars {
+    terminates by remaining_scalars
+{
     match remaining_scalars == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -585,7 +545,8 @@ machine skip_path_qualifications(
     bytes: @[u8],
     minimum_element_bytes: u64
 ) -> u8
-    requires minimum_element_bytes >= 1u64 {
+    requires minimum_element_bytes >= 1u64
+{
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, minimum_element_bytes);
     match count_result.status != |codec|::CODEC_OK {
         true -> count_result.status,
@@ -598,7 +559,8 @@ machine skip_path_qualification_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries {
+    terminates by remaining_entries
+{
     match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -631,7 +593,8 @@ machine skip_reference_region_entries(
     bytes: @[u8],
     remaining_regions: u64
 ) -> u8
-    terminates by remaining_regions {
+    terminates by remaining_regions
+{
     match remaining_regions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -687,7 +650,8 @@ machine skip_result_lifetime_entries(
     bytes: @[u8],
     remaining_lifetimes: u64
 ) -> u8
-    terminates by remaining_lifetimes {
+    terminates by remaining_lifetimes
+{
     match remaining_lifetimes == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -734,7 +698,8 @@ machine skip_lifetime_dependencies(
     remaining_dependencies: u64,
     path_mode: |cat_root|::PathKindMode
 ) -> u8
-    terminates by remaining_dependencies {
+    terminates by remaining_dependencies
+{
     match remaining_dependencies == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -772,7 +737,8 @@ machine skip_structural_path_list(
     remaining_paths: u64,
     path_mode: |cat_root|::PathKindMode
 ) -> u8
-    terminates by remaining_paths {
+    terminates by remaining_paths
+{
     match remaining_paths == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -801,7 +767,8 @@ machine skip_domain_requirement_entries(
     bytes: @[u8],
     remaining_requirements: u64
 ) -> u8
-    terminates by remaining_requirements {
+    terminates by remaining_requirements
+{
     match remaining_requirements == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -838,7 +805,8 @@ machine skip_runtime_membership_entries(
     bytes: @[u8],
     remaining_memberships: u64
 ) -> u8
-    terminates by remaining_memberships {
+    terminates by remaining_memberships
+{
     match remaining_memberships == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -892,7 +860,8 @@ machine skip_scalar_domain_requirement_entries(
     previous_argument_index: u32,
     previous_domain: u64
 ) -> u8
-    terminates by remaining_requirements {
+    terminates by remaining_requirements
+{
     match remaining_requirements == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -929,7 +898,8 @@ machine skip_reference_output_entries(
     bytes: @[u8],
     remaining_outputs: u64
 ) -> u8
-    terminates by remaining_outputs {
+    terminates by remaining_outputs
+{
     match remaining_outputs == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -990,7 +960,8 @@ machine skip_root_introduction_entries(
     bytes: @[u8],
     remaining_introductions: u64
 ) -> u8
-    terminates by remaining_introductions {
+    terminates by remaining_introductions
+{
     match remaining_introductions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1035,7 +1006,8 @@ machine skip_content_guarantee_entries(
     bytes: @[u8],
     remaining_guarantees: u64
 ) -> u8
-    terminates by remaining_guarantees {
+    terminates by remaining_guarantees
+{
     match remaining_guarantees == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1090,7 +1062,8 @@ machine skip_content_place_declarations(
     bytes: @[u8],
     remaining_places: u64
 ) -> u8
-    terminates by remaining_places {
+    terminates by remaining_places
+{
     match remaining_places == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1192,7 +1165,8 @@ machine skip_retained_borrow_place_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments {
+    terminates by remaining_segments
+{
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1282,7 +1256,8 @@ machine skip_separated_content_projections(
     bytes: @[u8],
     remaining_members: u64
 ) -> u8
-    terminates by remaining_members {
+    terminates by remaining_members
+{
     match remaining_members == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1338,7 +1313,8 @@ machine skip_content_place_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments {
+    terminates by remaining_segments
+{
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1381,7 +1357,8 @@ machine skip_content_intervals(
     bytes: @[u8],
     remaining_intervals: u64
 ) -> u8
-    terminates by remaining_intervals {
+    terminates by remaining_intervals
+{
     match remaining_intervals == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1418,7 +1395,8 @@ machine skip_capacity_scalar_rows(
     stack: @mutable |term_table|::TermTableStack,
     remaining_rows: u32
 ) -> u8
-    terminates by remaining_rows {
+    terminates by remaining_rows
+{
     match remaining_rows == 0u32 {
         true -> |term_table|::term_table_finish_single_root(stack),
         false -> {
