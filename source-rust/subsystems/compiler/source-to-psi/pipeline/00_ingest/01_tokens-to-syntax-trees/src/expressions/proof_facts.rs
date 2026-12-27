@@ -25,19 +25,18 @@ fn may_have_top_level_logical_operator(input: Input<'_, '_>) -> bool {
 
     let mut group_depth = 0usize;
     for &code in input.compact_kinds() {
-        match code {
-            LEFT_PAREN | LEFT_BRACKET => group_depth += 1,
+        group_depth = match code {
+            LEFT_PAREN | LEFT_BRACKET => group_depth + 1,
             RIGHT_PAREN | RIGHT_BRACKET => {
                 if group_depth == 0 {
                     return false;
                 }
-                group_depth -= 1;
+                group_depth - 1
             }
-            _ if group_depth != 0 => continue,
-            AND_AND | PIPE_PIPE | MATCH => return true,
-            LEFT_BRACE | RIGHT_BRACE | SEMICOLON | COMMA => return false,
-            _ => {}
-        }
+            AND_AND | PIPE_PIPE | MATCH if group_depth == 0 => return true,
+            LEFT_BRACE | RIGHT_BRACE | SEMICOLON | COMMA if group_depth == 0 => return false,
+            _ => group_depth,
+        };
     }
     false
 }

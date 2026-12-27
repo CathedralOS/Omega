@@ -63,10 +63,10 @@ pub(crate) fn starts_positional_arm(input: Input<'_, '_>) -> bool {
                 if !matches!(contents, GroupContents::Separated) {
                     contents = GroupContents::Grouped;
                 }
-                match code {
-                    LEFT_PAREN | LEFT_BRACKET | LEFT_BRACE => depth += 1,
-                    RIGHT_PAREN | RIGHT_BRACKET | RIGHT_BRACE => depth -= 1,
-                    _ => {}
+                if matches!(code, LEFT_PAREN | LEFT_BRACKET | LEFT_BRACE) {
+                    depth += 1;
+                } else if matches!(code, RIGHT_PAREN | RIGHT_BRACKET | RIGHT_BRACE) {
+                    depth -= 1;
                 }
             }
         }

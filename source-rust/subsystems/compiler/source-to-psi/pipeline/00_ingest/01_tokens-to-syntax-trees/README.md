@@ -16,7 +16,7 @@ The [source-files input](../../../representations/source-files/source_files.rs) 
 | Follow this path | It owns |
 | --- | --- |
 | [declarations/items.rs](src/declarations/items.rs) | Root dispatch; sibling files parse machines, data, imports and other declarations |
-| [expressions/parse.rs](src/expressions/parse.rs) | The expression frame loop; siblings handle operators, postfix syntax, primary operands, membership and proof facts |
+| [expressions/parse.rs](src/expressions/parse/parse.rs) | The expression frame loop; siblings handle operators, postfix syntax, primary operands, membership and proof facts |
 | [types/references.rs](src/types/references.rs) | Named, applied, reference and aggregate types; `properties.rs` handles type properties |
 | [parameters/callable.rs](src/parameters/callable.rs), [generics.rs](src/parameters/generics.rs) | Callable and generic binders; requirements and relevance rules are shared here |
 | [contracts/clauses.rs](src/contracts/clauses.rs) | Machine clauses; siblings parse facts, signatures, conformance and external bindings |
@@ -87,7 +87,29 @@ Omega already has indexed syntax tables and iterative expression parsing. This
 change keeps them. Reserving eight expression frames was measured separately and rejected because
 it did not show a reliable gain. The measurement report records both comparisons.
 
+## Parser scratch
+
+Expression and type parsers borrow thread-local stacks. Nested grammar entries
+use spare stacks. On a refusal, the parser clears incomplete rows before the
+next entry. When inline parsing suspends, the expression loop reverses only
+the newly appended continuations and their corresponding payloads.
+
+Type lookahead records nested angle pairs in a 64 KiB window over raw token
+positions. Each opening first points to its parent, then to its closing token.
+The window resets between type parses. Parenthesized comparisons and shifts
+stay outside the enclosing type's angle stack.
+
 ## Benchmark parsing
+
+For a synthetic arithmetic chain, run the following on an available CPU
+(replace `2` with its index). The test lexes once, then times 452 parses
+of 10,000 syntax nodes each. The first parse includes arena growth. Later
+iterations reuse the page. This measures neither the full source corpus nor
+the live size of the syntax tables.
+
+```text
+taskset -c 2 mbx test --release -p source-parser --test parsing_adversarial_dos arithmetic_throughput -- --ignored --nocapture
+```
 
 [benchmarks/parser_timing.rs](benchmarks/parser_timing.rs) measures parsing of
 retained, already-tokenized inputs, including creating and dropping syntax trees.

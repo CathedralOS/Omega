@@ -1471,15 +1471,7 @@ impl Iterator for TokenIter<'_, '_> {
 }
 
 #[inline(always)]
-fn skip_trivia_compact(kinds: &[u8], index: u32, end: u32) -> u32 {
-    if index >= end || !CompactTokenKind(kinds[index as usize]).is_trivia() {
-        return index;
-    }
-    skip_trivia_compact_slow(kinds, index + 1, end)
-}
-
-#[cold]
-fn skip_trivia_compact_slow(kinds: &[u8], mut index: u32, end: u32) -> u32 {
+fn skip_trivia_compact(kinds: &[u8], mut index: u32, end: u32) -> u32 {
     while index < end && CompactTokenKind(kinds[index as usize]).is_trivia() {
         index += 1;
     }

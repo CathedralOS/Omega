@@ -229,7 +229,12 @@ impl<'source> FileQualifiers<'source> {
             let role = QualifierUse::Description(alias);
             self.mark(trees.expressions.identifier_path_members(*members), role);
             if let Some(application) = application {
-                self.mark_application(trees, application, role);
+                self.mark_operands(
+                    trees,
+                    TypeReferenceHandle::invalid(),
+                    Some(application),
+                    role,
+                );
             }
             return;
         }
@@ -326,20 +331,6 @@ impl<'source> FileQualifiers<'source> {
         }
     }
 
-    fn mark_application(
-        &self,
-        trees: &SyntaxTrees,
-        application: &syntax_trees::expression::StaticSymbolApplication,
-        role: QualifierUse<'source>,
-    ) {
-        for argument in application.arguments.iter() {
-            self.mark_argument(trees, argument, role);
-        }
-        if let Some(member) = trees.expressions.static_member(application.member) {
-            self.mark_argument(trees, member, role);
-        }
-    }
-
     fn mark_argument(
         &self,
         trees: &SyntaxTrees,
@@ -347,96 +338,137 @@ impl<'source> FileQualifiers<'source> {
         role: QualifierUse<'source>,
     ) {
         self.mark(&argument.path, role);
-        if let Some(application) = &argument.application {
-            self.mark_application(trees, application, role);
-        }
-        if argument.type_reference.is_valid() {
-            self.mark_type_reference(trees, argument.type_reference, role);
-        }
+        self.mark_operands(
+            trees,
+            argument.type_reference,
+            argument.application.as_ref(),
+            role,
+        );
     }
 
-    fn mark_type_reference(
+    // Every descendant has the same role. Process type edges and scoped
+    // applications in a single worklist so a long chain cannot recurse back
+    // and forth between application and type visitors.
+    fn mark_operands(
         &self,
         trees: &SyntaxTrees,
         reference: TypeReferenceHandle,
+        application: Option<&std::sync::Arc<syntax_trees::expression::StaticSymbolApplication>>,
         role: QualifierUse<'source>,
     ) {
         use syntax_trees::types::FixedArrayLength;
-        if !reference.is_valid() {
-            return;
+        enum Operand {
+            Type(TypeReferenceHandle),
+            Application(std::sync::Arc<syntax_trees::expression::StaticSymbolApplication>),
         }
-        match trees.type_references.type_reference(reference) {
-            TypeReferenceNode::Named(name) | TypeReferenceNode::SomeOpening(name) => {
-                self.mark(std::slice::from_ref(name), role);
+        thread_local! {
+            static OPERANDS: RefCell<Vec<Operand>> = const { RefCell::new(Vec::new()) };
+        }
+        let enqueue = |argument: &StaticMachineArgument, pending: &mut Vec<Operand>| {
+            self.mark(&argument.path, role);
+            if argument.type_reference.is_valid() {
+                pending.push(Operand::Type(argument.type_reference));
             }
-            TypeReferenceNode::Generic {
-                base_name,
-                arguments,
-                ..
-            } => {
-                self.mark(std::slice::from_ref(base_name), role);
-                for &argument in trees.type_references.type_reference_handles(*arguments) {
-                    self.mark_type_reference(trees, argument, role);
-                }
+            if let Some(application) = &argument.application {
+                pending.push(Operand::Application(application.clone()));
             }
-            TypeReferenceNode::FixedArray {
-                element_type,
-                length,
-            } => {
-                self.mark_type_reference(trees, *element_type, role);
-                if let FixedArrayLength::ConstParameter(name) | FixedArrayLength::ConstCall(name) =
-                    length
-                {
-                    self.mark(std::slice::from_ref(name), role);
-                }
+        };
+        OPERANDS.with_borrow_mut(|pending| {
+            debug_assert!(pending.is_empty());
+            if reference.is_valid() {
+                pending.push(Operand::Type(reference));
             }
-            TypeReferenceNode::Slice { element_type } => {
-                self.mark_type_reference(trees, *element_type, role);
+            if let Some(application) = application {
+                pending.push(Operand::Application(application.clone()));
             }
-            TypeReferenceNode::Reference { referee, .. } => {
-                self.mark_type_reference(trees, *referee, role);
-            }
-            TypeReferenceNode::Constrained {
-                base_type,
-                constraints,
-            } => {
-                self.mark_type_reference(trees, *base_type, role);
-                for domain in trees.type_references.constraints(*constraints) {
-                    self.mark(std::slice::from_ref(&domain.name), role);
-                    for &argument in trees
-                        .type_references
-                        .type_reference_handles(domain.arguments)
-                    {
-                        self.mark_type_reference(trees, argument, role);
+            while let Some(operand) = pending.pop() {
+                let reference = match operand {
+                    Operand::Application(application) => {
+                        for argument in application.arguments.iter() {
+                            enqueue(argument, pending);
+                        }
+                        if let Some(member) = trees.expressions.static_member(application.member) {
+                            enqueue(member, pending);
+                        }
+                        continue;
                     }
+                    Operand::Type(reference) if !reference.is_valid() => continue,
+                    Operand::Type(reference) => reference,
+                };
+                match trees.type_references.type_reference(reference) {
+                    TypeReferenceNode::Named(name) | TypeReferenceNode::SomeOpening(name) => {
+                        self.mark(std::slice::from_ref(name), role);
+                    }
+                    TypeReferenceNode::Generic {
+                        base_name,
+                        arguments,
+                        ..
+                    } => {
+                        self.mark(std::slice::from_ref(base_name), role);
+                        for &argument in trees.type_references.type_reference_handles(*arguments) {
+                            pending.push(Operand::Type(argument));
+                        }
+                    }
+                    TypeReferenceNode::FixedArray {
+                        element_type,
+                        length,
+                    } => {
+                        pending.push(Operand::Type(*element_type));
+                        if let FixedArrayLength::ConstParameter(name)
+                        | FixedArrayLength::ConstCall(name) = length
+                        {
+                            self.mark(std::slice::from_ref(name), role);
+                        }
+                    }
+                    TypeReferenceNode::Slice { element_type } => {
+                        pending.push(Operand::Type(*element_type));
+                    }
+                    TypeReferenceNode::Reference { referee, .. } => {
+                        pending.push(Operand::Type(*referee));
+                    }
+                    TypeReferenceNode::Constrained {
+                        base_type,
+                        constraints,
+                    } => {
+                        pending.push(Operand::Type(*base_type));
+                        for domain in trees.type_references.constraints(*constraints) {
+                            self.mark(std::slice::from_ref(&domain.name), role);
+                            for &argument in trees
+                                .type_references
+                                .type_reference_handles(domain.arguments)
+                            {
+                                pending.push(Operand::Type(argument));
+                            }
+                        }
+                    }
+                    TypeReferenceNode::StaticSelection(argument)
+                    | TypeReferenceNode::ConstructorCarrier(argument) => {
+                        enqueue(argument, pending);
+                    }
+                    TypeReferenceNode::Callable { signature } => {
+                        let signature = trees.items.state_signature(*signature);
+                        for &parameter in trees.items.state_parameters(signature.parameters) {
+                            let parameter = trees.items.state_parameter(parameter);
+                            pending.push(Operand::Type(parameter.type_reference));
+                        }
+                        pending.push(Operand::Type(signature.return_type));
+                        for &reach in trees
+                            .type_references
+                            .type_reference_handles(signature.service_reaches)
+                        {
+                            pending.push(Operand::Type(reach));
+                        }
+                        for &invoke in trees
+                            .type_references
+                            .type_reference_handles(signature.invokes)
+                        {
+                            pending.push(Operand::Type(invoke));
+                        }
+                    }
+                    TypeReferenceNode::ConstExpression(_) | TypeReferenceNode::Unit => continue,
                 }
             }
-            TypeReferenceNode::StaticSelection(argument)
-            | TypeReferenceNode::ConstructorCarrier(argument) => {
-                self.mark_argument(trees, argument, role);
-            }
-            TypeReferenceNode::Callable { signature } => {
-                let signature = trees.items.state_signature(*signature);
-                for &parameter in trees.items.state_parameters(signature.parameters) {
-                    let parameter = trees.items.state_parameter(parameter);
-                    self.mark_type_reference(trees, parameter.type_reference, role);
-                }
-                self.mark_type_reference(trees, signature.return_type, role);
-                for &reach in trees
-                    .type_references
-                    .type_reference_handles(signature.service_reaches)
-                {
-                    self.mark_type_reference(trees, reach, role);
-                }
-                for &invoke in trees
-                    .type_references
-                    .type_reference_handles(signature.invokes)
-                {
-                    self.mark_type_reference(trees, invoke, role);
-                }
-            }
-            TypeReferenceNode::ConstExpression(_) | TypeReferenceNode::Unit => {}
-        }
+        });
     }
 
     pub(crate) fn take_occurrences(

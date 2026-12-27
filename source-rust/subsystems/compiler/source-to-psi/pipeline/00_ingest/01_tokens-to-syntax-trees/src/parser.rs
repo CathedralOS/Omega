@@ -17,11 +17,8 @@
 // `import_packed_contracts`, `check_file_aliases`, and
 // `mark_product_operand_imports`).
 //
-// Per-file scratch lives in `FileContext` behind `Cell`/`RefCell` so nested
-// grammar entries reuse heap allocations instead of allocating fresh stacks per
-// expression or type. Calling into a nested grammar rule takes an empty stack
-// while its caller holds the active one, except `pending_machines`, where each
-// nested body owns a suffix of the same vector.
+// Expression and type stacks are local to the parser thread. Reentrant
+// grammar entries borrow a spare stack until the outer rule resumes.
 
 // This stage stops at unresolved syntax trees and file-local import/alias
 // checks. Multi-file page scheduling belongs to `driver/parse_source_batch`,
@@ -52,14 +49,8 @@ pub use parallel_ingest::{
 #[derive(Default)]
 pub(crate) struct FileContext<'tokens> {
     qualifiers: token_input::file_qualifiers::FileQualifiers<'tokens>, // Tracks file-qualified paths, packed instructions, and build/root operands for import finalization.
-    expression: std::cell::Cell<Option<Box<expressions::parse::Machine>>>, // 8-byte pointer swap during active expression parses; debug-asserted empty on return.
-    #[allow(clippy::vec_box)] // Preserves the `Box` identity swapped in and out of `expression`.
-    nested_expressions: std::cell::RefCell<Vec<Box<expressions::parse::Machine>>>, // Spare machines for nested expressions inside match arms and blocks.
     transition_subjects: std::cell::Cell<Vec<ExpressionHandle>>, // Scratch buffer for multi-subject transition headers.
     pending_machines: std::cell::RefCell<Vec<Machine>>, // Shared across nested machine bodies by suffix; callers must drain only their own slice.
-    types: std::cell::Cell<Option<Box<types::references::TypeParser>>>, // 8-byte pointer swap during active type-reference parses.
-    #[allow(clippy::vec_box)] // Preserves the `Box` identity swapped in and out of `types`.
-    nested_types: std::cell::RefCell<Vec<Box<types::references::TypeParser>>>, // Spare type parsers for nested type references.
 }
 
 /// Parses one 5-byte/token SoA [`TokenStream`] into `syntax_trees`.
@@ -98,81 +89,60 @@ pub fn parse_non_trivia_with_shared_source(
     )
 }
 
-// Thread-local pool of cleared parser scratch stacks so multi-file builds
-// recycle expression and type parser capacities instead of allocating ~20 Vecs
-// per source file.
-type ReusableParserScratch = (
-    Option<Box<expressions::parse::Machine>>,
-    Vec<Box<expressions::parse::Machine>>,
-    Vec<ExpressionHandle>,
-    Vec<Machine>,
-    Option<Box<types::references::TypeParser>>,
-    Vec<Box<types::references::TypeParser>>,
-);
+// Keep the primary parser in place. Only a grammar crossing that re-enters
+// an active parser needs a spare, which is returned even on syntax errors.
+fn with_parser<Parser: Default + 'static, Output>(
+    primary: &'static std::thread::LocalKey<std::cell::RefCell<Parser>>,
+    spares: &'static std::thread::LocalKey<std::cell::RefCell<Vec<Parser>>>,
+    parse: impl FnOnce(&mut Parser) -> Output,
+) -> Output {
+    #[cold]
+    #[inline(never)]
+    fn nested<Parser: Default + 'static, Output>(
+        spares: &'static std::thread::LocalKey<std::cell::RefCell<Vec<Parser>>>,
+        parse: impl FnOnce(&mut Parser) -> Output,
+    ) -> Output {
+        let mut parser = spares.with_borrow_mut(Vec::pop).unwrap_or_default();
+        let result = parse(&mut parser);
+        spares.with_borrow_mut(|pool| pool.push(parser));
+        result
+    }
+    primary.with(|slot| match slot.try_borrow_mut() {
+        Ok(mut parser) => parse(&mut parser),
+        Err(_) => nested(spares, parse),
+    })
+}
+
+type ReusableParserScratch = (Vec<ExpressionHandle>, Vec<Machine>);
 
 thread_local! {
-    static THREAD_PARSER_SCRATCH: std::cell::Cell<Option<ReusableParserScratch>> =
-        const { std::cell::Cell::new(None) };
+    static THREAD_PARSER_SCRATCH: std::cell::Cell<ReusableParserScratch> =
+        const { std::cell::Cell::new((Vec::new(), Vec::new())) };
 }
 
 fn take_thread_scratch() -> ReusableParserScratch {
-    THREAD_PARSER_SCRATCH
-        .with(std::cell::Cell::take)
-        .unwrap_or_else(|| {
-            (
-                Some(Box::new(expressions::parse::Machine::default())),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Some(Box::new(types::references::TypeParser::default())),
-                Vec::new(),
-            )
-        })
+    THREAD_PARSER_SCRATCH.with(std::cell::Cell::take)
 }
 
 fn return_thread_scratch(mut scratch: ReusableParserScratch) {
-    if let Some(machine) = scratch.0.as_mut() {
-        machine.clear_scratch();
-    } else {
-        scratch.0 = Some(Box::new(expressions::parse::Machine::default()));
-    }
-    for machine in &mut scratch.1 {
-        machine.clear_scratch();
-    }
-    scratch.2.clear();
-    scratch.3.clear();
-    if let Some(types) = scratch.4.as_mut() {
-        types.clear_scratch();
-    } else {
-        scratch.4 = Some(Box::new(types::references::TypeParser::default()));
-    }
-    for types in &mut scratch.5 {
-        types.clear_scratch();
-    }
-    THREAD_PARSER_SCRATCH.with(|cell| cell.set(Some(scratch)));
+    scratch.0.clear();
+    scratch.1.clear();
+    THREAD_PARSER_SCRATCH.set(scratch);
 }
 
 impl<'tokens> FileContext<'tokens> {
     fn from_scratch(scratch: ReusableParserScratch) -> Self {
         Self {
             qualifiers: Default::default(),
-            expression: std::cell::Cell::new(scratch.0),
-            nested_expressions: std::cell::RefCell::new(scratch.1),
-            transition_subjects: std::cell::Cell::new(scratch.2),
-            pending_machines: std::cell::RefCell::new(scratch.3),
-            types: std::cell::Cell::new(scratch.4),
-            nested_types: std::cell::RefCell::new(scratch.5),
+            transition_subjects: std::cell::Cell::new(scratch.0),
+            pending_machines: std::cell::RefCell::new(scratch.1),
         }
     }
 
     fn take_scratch(&self) -> ReusableParserScratch {
         (
-            self.expression.take(),
-            self.nested_expressions.take(),
             self.transition_subjects.take(),
             self.pending_machines.take(),
-            self.types.take(),
-            self.nested_types.take(),
         )
     }
 }

@@ -294,24 +294,24 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
                      omit it to promise termination or write `terminates?` to opt out",
                 ));
             }
-            _ => {}
+            _ => {
+                return Err(input.expected_one_of_here(&[
+                    "`requires`",
+                    "`ensures`",
+                    "`reaches`",
+                    "`invokes`",
+                    "`suspends`",
+                    "`suspends?`",
+                    "`blocks`",
+                    "`blocks?`",
+                    "`crashes`",
+                    "`crashes?`",
+                    "`terminates?`",
+                    "`;`",
+                    "`{`",
+                ]));
+            }
         }
-
-        return Err(input.expected_one_of_here(&[
-            "`requires`",
-            "`ensures`",
-            "`reaches`",
-            "`invokes`",
-            "`suspends`",
-            "`suspends?`",
-            "`blocks`",
-            "`blocks?`",
-            "`crashes`",
-            "`crashes?`",
-            "`terminates?`",
-            "`;`",
-            "`{`",
-        ]));
     }
 
     let contract_axes = language_core::CallableContractAxes::from_clauses(

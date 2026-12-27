@@ -628,12 +628,8 @@ fn validate_identity_scope(
     Ok(())
 }
 
-// Numbered fields and cases are almost always authored in ascending `#1, #2, ...`
-// order, so we keep `entries` sorted and check `identity > last` in O(1) without
-// allocating `buckets`. Out-of-order sets below this threshold binary-search
-// `entries`; larger out-of-order sets promote to a 2x-sized open-addressed table.
-const FLAT_IDENTITY_HASH_THRESHOLD: usize = 16;
-
+// Ascending field identities need only an append. Promote on the first
+// inversion so out-of-order declarations never shift previously seen rows.
 struct FlatU64Set {
     entries: Vec<u64>,   // Sorted while `buckets` is empty; append-only once hashed.
     buckets: Vec<usize>, // Empty until promoted; power-of-two linear-probing table of `entries` indices (`usize::MAX` = empty).
@@ -680,15 +676,6 @@ impl FlatU64Set {
                 Some(last) if identity == last => return false,
                 Some(_) => {}
             }
-            if self.entries.len() < FLAT_IDENTITY_HASH_THRESHOLD {
-                match self.entries.binary_search(&identity) {
-                    Ok(_) => return false,
-                    Err(slot) => {
-                        self.entries.insert(slot, identity);
-                        return true;
-                    }
-                }
-            }
             self.rebuild_buckets(self.entries.len() + 1);
         } else if (self.entries.len() + 1) * 2 > self.buckets.len() {
             self.rebuild_buckets(self.entries.len() + 1);
@@ -730,34 +717,30 @@ fn parse_data_member<'tokens, 'source>(
     nested_names: &mut Vec<Identifier>,
     family: &mut NestedData,
 ) -> ParseResult<'tokens, 'source, DataMember> {
-    match input.current_word_spelling() {
-        Some("retired") => {
-            let (retired, after_retired) = take_retired_identity(input)?;
-            if let Some(identity) = retired {
-                let input = after_retired.take_punctuation(PunctuationKind::Semicolon, ";")?;
-                return Ok((DataMember::Retired(identity), input));
-            }
+    let word = input.current_word_spelling();
+    if word == Some("retired") {
+        let (retired, after_retired) = take_retired_identity(input)?;
+        if let Some(identity) = retired {
+            let input = after_retired.take_punctuation(PunctuationKind::Semicolon, ";")?;
+            return Ok((DataMember::Retired(identity), input));
         }
-        Some("reserved") => {
-            let after_reserved = input.take_contextual("reserved")?;
-            if after_reserved.at_integer() {
+    } else if word == Some("reserved") {
+        let after_reserved = input.take_contextual("reserved")?;
+        if after_reserved.at_integer() {
+            return Err(input.error_here(
+                "`reserved` is retired: tombstone an identity number with `retired #N;`",
+            ));
+        }
+    } else if word == Some("version") {
+        let after_version = input.take_contextual("version")?;
+        if after_version.at_name_like() {
+            let (_, after_name) = after_version.take_identifier()?;
+            if after_name.at_punctuation(PunctuationKind::LeftBrace) {
                 return Err(input.error_here(
-                    "`reserved` is retired: tombstone an identity number with `retired #N;`",
-                ));
-            }
-        }
-        Some("version") => {
-            let after_version = input.take_contextual("version")?;
-            if after_version.at_name_like() {
-                let (_, after_name) = after_version.take_identifier()?;
-                if after_name.at_punctuation(PunctuationKind::LeftBrace) {
-                    return Err(input.error_here(
                         "data `version` blocks are removed; declare immutable version data types and a sum type instead",
                     ));
-                }
             }
         }
-        _ => {}
     }
 
     let (identity, mut input) = take_optional_identity(input)?;

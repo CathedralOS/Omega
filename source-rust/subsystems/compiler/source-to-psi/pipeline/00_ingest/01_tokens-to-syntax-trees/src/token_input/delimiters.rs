@@ -19,33 +19,99 @@ pub(crate) enum BraceRole {
     BodyBoundary,
 }
 
+// One 64 KiB window per active type parser. An opening slot first links
+// to its parent and then holds the matching closer. Only openings within
+// the window need links. Deeper openings beyond it contribute to depth,
+// and start a new window when the grammar reaches them.
+const ANGLE_SLOTS: usize = 16 * 1024;
+const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
+const GREATER: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Greater);
+
+#[derive(Default)]
+pub(crate) struct AngleTile {
+    links: arena::Arena<u32>,
+    slots: Option<arena::HandleSpan<u32>>,
+    first: u32,
+    covered: usize,
+}
+
+impl AngleTile {
+    pub(crate) fn reset(&mut self) {
+        self.covered = 0;
+    }
+
+    pub(crate) fn closing(&mut self, input: Input<'_, '_>) -> Option<usize> {
+        let kinds = input.compact_kinds();
+        debug_assert_eq!(kinds.first(), Some(&LESS));
+        let start = input.token_position();
+        let offset = start.wrapping_sub(self.first) as usize;
+        if offset < self.covered {
+            let end = self.links.storage_slice()[offset] as usize;
+            // Openings inside parentheses or brackets belong to a separate
+            // grammar context. They were deliberately left unpaired.
+            if end > offset && end - offset < kinds.len() {
+                return Some(end - offset);
+            }
+        }
+
+        self.first = start;
+        self.reset();
+        let span = *self
+            .slots
+            .get_or_insert_with(|| self.links.insert_many(std::iter::repeat_n(0, ANGLE_SLOTS)));
+        let links = self.links.span_mut_or_empty(span);
+        let closing = scan_angles(kinds, BraceRole::BodyBoundary, links)?;
+        links[0] = closing as u32;
+        self.covered = closing.min(links.len());
+        Some(closing)
+    }
+}
+
 /// Find the raw offset of the closing angle without parsing or rewinding.
 /// A group can contain comparisons, shifts and array semicolons. A brace
 /// groups a static argument but ends a declaration prefix outside operands.
 pub(crate) fn closing_angle(kinds: &[u8], braces: BraceRole) -> Option<usize> {
-    const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
-    const GREATER: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Greater);
-    const SEMICOLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
+    scan_angles(kinds, braces, &mut [])
+}
 
+#[inline]
+fn scan_angles(kinds: &[u8], braces: BraceRole, links: &mut [u32]) -> Option<usize> {
+    const SEMICOLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
     let [LESS, body @ ..] = kinds else {
         return None;
     };
-    let mut angle_depth = 1usize;
     let mut group_depth = 0usize;
-    for (offset, &code) in body.iter().enumerate() {
-        match code {
-            LEFT_PAREN | LEFT_BRACKET => group_depth += 1,
-            RIGHT_PAREN | RIGHT_BRACKET => group_depth = group_depth.checked_sub(1)?,
-            LEFT_BRACE if matches!(braces, BraceRole::OperandGroup) => group_depth += 1,
-            RIGHT_BRACE if matches!(braces, BraceRole::OperandGroup) => {
-                group_depth = group_depth.checked_sub(1)?;
+    let mut parent = 0u32;
+    let mut unindexed_depth = 0usize;
+    for (index, &code) in body.iter().enumerate() {
+        let offset = index + 1;
+        if matches!(code, LEFT_PAREN | LEFT_BRACKET)
+            || (code == LEFT_BRACE && matches!(braces, BraceRole::OperandGroup))
+        {
+            group_depth += 1;
+        } else if matches!(code, RIGHT_PAREN | RIGHT_BRACKET)
+            || (code == RIGHT_BRACE && matches!(braces, BraceRole::OperandGroup))
+        {
+            group_depth = group_depth.checked_sub(1)?;
+        } else if code == LESS {
+            if let Some(slot) = links.get_mut(offset) {
+                *slot = parent;
+                if group_depth == 0 {
+                    parent = offset as u32;
+                }
+            } else if group_depth == 0 {
+                unindexed_depth += 1;
             }
-            _ if group_depth != 0 => continue,
-            LESS => angle_depth += 1,
-            GREATER if angle_depth == 1 => return Some(offset + 1),
-            GREATER => angle_depth -= 1,
-            LEFT_BRACE | RIGHT_BRACE | SEMICOLON => return None,
-            _ => {}
+        } else if group_depth == 0 && code == GREATER {
+            if unindexed_depth != 0 {
+                unindexed_depth -= 1;
+            } else if parent == 0 {
+                return Some(offset);
+            } else {
+                parent = std::mem::replace(&mut links[parent as usize], offset as u32);
+            }
+        } else if group_depth == 0 && matches!(code, LEFT_BRACE | RIGHT_BRACE | SEMICOLON) {
+            return None;
         }
     }
     None
@@ -114,23 +180,20 @@ fn scan_top_level(kinds: &[u8], delimiter: PunctuationKind, scope: ScanScope) ->
         if code == target && (paren_depth | bracket_depth | brace_depth) == 0 {
             return Some(offset);
         }
-        match code {
-            LEFT_PAREN => paren_depth += 1,
-            RIGHT_PAREN if paren_depth == 0 && matches!(scope, ScanScope::LeadingGroup) => {
+        let depth = match code {
+            LEFT_PAREN | RIGHT_PAREN => Some(&mut paren_depth),
+            LEFT_BRACKET | RIGHT_BRACKET => Some(&mut bracket_depth),
+            LEFT_BRACE | RIGHT_BRACE => Some(&mut brace_depth),
+            _ => None,
+        };
+        if let Some(depth) = depth {
+            if matches!(code, LEFT_PAREN | LEFT_BRACKET | LEFT_BRACE) {
+                *depth += 1;
+            } else if *depth == 0 && matches!(scope, ScanScope::LeadingGroup) {
                 return None;
+            } else {
+                *depth = depth.saturating_sub(1);
             }
-            RIGHT_PAREN => paren_depth = paren_depth.saturating_sub(1),
-            LEFT_BRACKET => bracket_depth += 1,
-            RIGHT_BRACKET if bracket_depth == 0 && matches!(scope, ScanScope::LeadingGroup) => {
-                return None;
-            }
-            RIGHT_BRACKET => bracket_depth = bracket_depth.saturating_sub(1),
-            LEFT_BRACE => brace_depth += 1,
-            RIGHT_BRACE if brace_depth == 0 && matches!(scope, ScanScope::LeadingGroup) => {
-                return None;
-            }
-            RIGHT_BRACE => brace_depth = brace_depth.saturating_sub(1),
-            _ => {}
         }
     }
     None
@@ -142,6 +205,33 @@ mod tests {
     use crate::frontend_fixture::Lexer;
     use source_text::SourceId;
     use syntax_trees::SyntaxTrees;
+
+    #[test]
+    fn tiled_angles_match_independent_scans_across_groups_boundaries_and_reuse() {
+        let mut tile = AngleTile::default();
+        let wide = format!("<Outer<{}Inner<T>>>", "name ".repeat(ANGLE_SLOTS / 2));
+        for source in [
+            "<A<B<C>>, D<E>>",
+            "<(x < y), [T; a > b], C<D>>",
+            "<A<B>;>",
+            &wide,
+            "<A<B>::C>",
+        ] {
+            let tokens = Lexer::new(source).tokenize().unwrap();
+            let mut trees = SyntaxTrees::new(SourceId(1));
+            let input = Input::new(SourceId(1), &tokens, &mut trees);
+            tile.reset();
+            for (offset, &code) in tokens.kinds_raw().iter().enumerate() {
+                if code == LESS {
+                    let rest = input.after_raw_prefix(offset);
+                    assert_eq!(
+                        tile.closing(rest),
+                        closing_angle(rest.compact_kinds(), BraceRole::BodyBoundary)
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn closing_angle_stays_in_range_and_respects_the_brace_role() {

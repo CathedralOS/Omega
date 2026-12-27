@@ -141,78 +141,68 @@ pub(crate) fn parse_item<'tokens, 'source>(
     const LET: u8 = CompactTokenKind::encode_keyword(KeywordKind::Let);
     const DATA: u8 = CompactTokenKind::encode_keyword(KeywordKind::Data);
 
-    if let Some(code) = input.first_compact_kind() {
-        match code.0 {
-            PUBLIC => {
-                let input = input.after_raw_prefix(1);
-                if input.at_keyword(KeywordKind::Public) {
-                    return Err(input.error_here("duplicate `public` visibility modifier"));
-                }
-                let (mut declaration, rest) = parse_item(syntax_trees, input)?;
-                match &mut declaration {
-                    // A nested data declaration inherits its owner's visibility.
-                    ParsedDeclaration::DataFamily(items) => {
-                        for item in items {
-                            match item {
-                                Item::Data(data) => data.is_public = true,
-                                Item::TypeAlias(alias) => alias.is_public = true,
-                                Item::Capability(_)
-                                | Item::Conformance(_)
-                                | Item::Const(_)
-                                | Item::Domain(_)
-                                | Item::Measure(_)
-                                | Item::Package(_)
-                                | Item::Use(_)
-                                | Item::Machine(_)
-                                | Item::Trait(_) => {
-                                    unreachable!("a data family holds data and type aliases")
-                                }
+    match input.first_compact_kind().map(|code| code.0) {
+        Some(PUBLIC) => {
+            let input = input.after_raw_prefix(1);
+            if input.at_keyword(KeywordKind::Public) {
+                return Err(input.error_here("duplicate `public` visibility modifier"));
+            }
+            let (mut declaration, rest) = parse_item(syntax_trees, input)?;
+            match &mut declaration {
+                // A nested data declaration inherits its owner's visibility.
+                ParsedDeclaration::DataFamily(items) => {
+                    for item in items {
+                        match item {
+                            Item::Data(data) => data.is_public = true,
+                            Item::TypeAlias(alias) => alias.is_public = true,
+                            Item::Capability(_)
+                            | Item::Conformance(_)
+                            | Item::Const(_)
+                            | Item::Domain(_)
+                            | Item::Measure(_)
+                            | Item::Package(_)
+                            | Item::Use(_)
+                            | Item::Machine(_)
+                            | Item::Trait(_) => {
+                                unreachable!("a data family holds data and type aliases")
                             }
                         }
                     }
-                    ParsedDeclaration::Item(item) => match item {
-                        Item::Conformance(conformance) => conformance.is_public = true,
-                        Item::Const(constant) => constant.declaration.is_public = true,
-                        Item::Data(data) => data.is_public = true,
-                        Item::TypeAlias(alias) => alias.is_public = true,
-                        Item::Domain(domain) => domain.is_public = true,
-                        Item::Machine(machine) => machine.is_public = true,
-                        Item::Trait(trait_definition) => trait_definition.is_public = true,
-                        Item::Capability(_)
-                        | Item::Measure(_)
-                        | Item::Package(_)
-                        | Item::Use(_) => {
-                            return Err(rest.error_here(
-                                "`public` is not yet supported on this declaration kind",
-                            ));
-                        }
-                    },
-                    ParsedDeclaration::Mathematical(definition) => definition.is_public = true,
                 }
-                return Ok((declaration, rest));
+                ParsedDeclaration::Item(item) => match item {
+                    Item::Conformance(conformance) => conformance.is_public = true,
+                    Item::Const(constant) => constant.declaration.is_public = true,
+                    Item::Data(data) => data.is_public = true,
+                    Item::TypeAlias(alias) => alias.is_public = true,
+                    Item::Domain(domain) => domain.is_public = true,
+                    Item::Machine(machine) => machine.is_public = true,
+                    Item::Trait(trait_definition) => trait_definition.is_public = true,
+                    Item::Capability(_) | Item::Measure(_) | Item::Package(_) | Item::Use(_) => {
+                        return Err(rest
+                            .error_here("`public` is not yet supported on this declaration kind"));
+                    }
+                },
+                ParsedDeclaration::Mathematical(definition) => definition.is_public = true,
             }
-            LET => {
-                let input = input.after_raw_prefix(1);
-                let (definition, rest) = parse_let_definition(syntax_trees, input, false)?;
-                return Ok((ParsedDeclaration::Mathematical(definition), rest));
-            }
-            DATA => {
-                let input = input.after_raw_prefix(1);
-                return parse_data_family(syntax_trees, input);
-            }
-            CompactTokenKind::IDENTIFIER => {
-                let bytes = input.first_spelling_bytes().unwrap_or_default();
-                if bytes.len() == 8 && bytes == b"boundary" {
-                    let input = input.after_raw_prefix(1);
-                    return parse_boundary_item(syntax_trees, input);
-                }
-            }
-            _ => {}
+            Ok((declaration, rest))
+        }
+        Some(LET) => {
+            let input = input.after_raw_prefix(1);
+            let (definition, rest) = parse_let_definition(syntax_trees, input, false)?;
+            Ok((ParsedDeclaration::Mathematical(definition), rest))
+        }
+        Some(DATA) => {
+            let input = input.after_raw_prefix(1);
+            parse_data_family(syntax_trees, input)
+        }
+        Some(CompactTokenKind::IDENTIFIER) if input.first_spelling_bytes() == Some(b"boundary") => {
+            parse_boundary_item(syntax_trees, input.after_raw_prefix(1))
+        }
+        _ => {
+            let (item, rest) = parse_declared_item(syntax_trees, input)?;
+            Ok((ParsedDeclaration::Item(item), rest))
         }
     }
-
-    let (item, rest) = parse_declared_item(syntax_trees, input)?;
-    Ok((ParsedDeclaration::Item(item), rest))
 }
 
 fn parse_boundary_item<'tokens, 'source>(
@@ -397,19 +387,25 @@ fn parse_declared_item<'tokens, 'source>(
                             "`invariant` declarations were removed; put value invariants in a default domain and behavioral facts in contracts",
                         ));
                     }
-                    _ => {}
-                }
-                if input.at_identifier_then_contextual("provides") {
-                    return Err(input.error_here(
-                        "`provides` declarations are removed; use a `satisfies` adapter or `Build::bind_native` in `build.omg`",
-                    ));
+                    _ => return parse_named_declaration(syntax_trees, input),
                 }
             }
-            _ => {}
+            _ => return parse_declaration_tail(input),
         }
     }
+    parse_declaration_tail(input)
+}
 
-    if input.at_identifier() {
+fn parse_named_declaration<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+) -> ParseResult<'tokens, 'source, Item> {
+    if input.at_identifier_then_contextual("provides") {
+        return Err(input.error_here(
+            "`provides` declarations are removed; use a `satisfies` adapter or `Build::bind_native` in `build.omg`",
+        ));
+    }
+    {
         let (alias, rest) = input.take_identifier()?;
         if has_target_machine_prefix_after(rest) {
             return Err(input.error_here_with_kind(
@@ -427,6 +423,12 @@ fn parse_declared_item<'tokens, 'source>(
         }
     }
 
+    parse_declaration_tail(input)
+}
+
+fn parse_declaration_tail<'tokens, 'source>(
+    input: Input<'tokens, 'source>,
+) -> ParseResult<'tokens, 'source, Item> {
     if input.at_contextual("satisfies") {
         return Err(input.error_here_with_kind(
             diagnostics::ParseRefusalKind::RetiredSyntax,

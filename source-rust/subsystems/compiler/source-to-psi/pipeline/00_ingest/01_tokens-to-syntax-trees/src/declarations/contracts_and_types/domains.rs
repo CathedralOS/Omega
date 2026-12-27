@@ -384,7 +384,7 @@ fn parse_domain_access_policy<'tokens, 'source>(
     'source,
     Option<std::sync::Arc<syntax_trees::expression::StaticMachineArgument>>,
 > {
-    match input.first_punctuation() {
+    let word = match input.first_punctuation() {
         Some(PunctuationKind::Semicolon) => {
             let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
             return Ok((None, input));
@@ -400,10 +400,10 @@ fn parse_domain_access_policy<'tokens, 'source>(
                 "write domain predicates in `requires` and select a policy with `access`; end the declaration with `;`",
             ));
         }
-        _ => {}
-    }
+        _ => input.current_word_spelling(),
+    };
 
-    match input.current_word_spelling() {
+    match word {
         Some("access") => {
             let input = input.after_raw_prefix(1);
             let (policy, input) = parse_static_selection(

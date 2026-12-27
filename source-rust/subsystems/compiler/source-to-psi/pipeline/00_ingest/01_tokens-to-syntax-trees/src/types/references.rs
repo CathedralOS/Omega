@@ -132,7 +132,6 @@ pub(crate) fn parse_binding_type_reference<'tokens, 'source>(
         Step::EnterType {
             position: TypePosition::BindingAnnotation,
         },
-        take_type_parser(input),
     )
 }
 
@@ -150,7 +149,6 @@ pub(crate) fn parse_type_reference_handle<'tokens, 'source>(
         Step::EnterType {
             position: TypePosition::Ordinary,
         },
-        take_type_parser(input),
     )
 }
 
@@ -170,7 +168,6 @@ pub(crate) fn parse_cast_target_type_reference_handle<'tokens, 'source>(
         Step::EnterType {
             position: TypePosition::WithoutDomainSuffix,
         },
-        take_type_parser(input),
     )
 }
 
@@ -187,7 +184,6 @@ pub(crate) fn parse_named_type_reference<'tokens, 'source>(
             base_name,
             position,
         },
-        take_type_parser(input),
     )
 }
 
@@ -195,12 +191,7 @@ pub(crate) fn parse_static_argument_reference<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
-    run_type_parser(
-        syntax_trees,
-        input,
-        Step::StaticArg,
-        take_type_parser(input),
-    )
+    run_type_parser(syntax_trees, input, Step::StaticArg)
 }
 
 pub(crate) fn parse_domain_argument_handles<'tokens, 'source>(
@@ -230,63 +221,64 @@ pub(crate) fn parse_type_list<'tokens, 'source>(
     mut input: Input<'tokens, 'source>,
     list: TypeList,
 ) -> ParseResult<'tokens, 'source, HandleSpan<TypeReferenceHandle>> {
-    let mut parser = take_type_parser(input);
-    loop {
-        let (entry, separator, spelling) = match list {
-            TypeList::TraitParents => (
-                Step::EnterType {
-                    position: TypePosition::Ordinary,
-                },
-                PunctuationKind::Plus,
-                "+",
-            ),
-            TypeList::TraitArguments if input.at_punctuation(PunctuationKind::Apostrophe) => {
-                return Err(input.error_here(LATE_LIFETIME_ARGUMENT));
+    with_types(|parser| {
+        loop {
+            let (entry, separator, spelling) = match list {
+                TypeList::TraitParents => (
+                    Step::EnterType {
+                        position: TypePosition::Ordinary,
+                    },
+                    PunctuationKind::Plus,
+                    "+",
+                ),
+                TypeList::TraitArguments if input.at_punctuation(PunctuationKind::Apostrophe) => {
+                    return Err(input.error_here(LATE_LIFETIME_ARGUMENT));
+                }
+                TypeList::TraitArguments | TypeList::DomainArguments => {
+                    (Step::StaticArg, PunctuationKind::Comma, ",")
+                }
+            };
+            let (current, rest) = parse_reference(syntax_trees, input, entry, parser)?;
+            if rest.at_punctuation(separator) {
+                parser.pending_arguments.push(current);
+                input = rest.take_punctuation(separator, spelling)?;
+                continue;
             }
-            TypeList::TraitArguments | TypeList::DomainArguments => {
-                (Step::StaticArg, PunctuationKind::Comma, ",")
-            }
-        };
-        let (current, rest) = parse_reference(syntax_trees, input, entry, &mut parser)?;
-        if rest.at_punctuation(separator) {
-            parser.pending_arguments.push(current);
-            input = rest.take_punctuation(separator, spelling)?;
-            continue;
+            let rest = match list {
+                TypeList::TraitParents => rest,
+                TypeList::TraitArguments | TypeList::DomainArguments => {
+                    rest.take_punctuation(PunctuationKind::Greater, ">")?
+                }
+            };
+            let handles = syntax_trees
+                .type_references
+                .insert_type_reference_handles(parser.pending_arguments.drain(..).chain([current]));
+            return Ok((handles, rest));
         }
-        let rest = match list {
-            TypeList::TraitParents => rest,
-            TypeList::TraitArguments | TypeList::DomainArguments => {
-                rest.take_punctuation(PunctuationKind::Greater, ">")?
-            }
-        };
-        let handles = syntax_trees
-            .type_references
-            .insert_type_reference_handles(parser.pending_arguments.drain(..).chain([current]));
-        return_type_parser(parser, rest);
-        return Ok((handles, rest));
-    }
+    })
 }
 
 pub(crate) fn parse_type_reference_handle_allowing_borrow<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
-    let mut parser = take_type_parser(input);
-    let input = if input.at_punctuation(PunctuationKind::At) {
-        let ((lifetime, access), rest) = parse_borrow_prefix(input)?;
-        parser.frames.push(TypeFrame::Borrow { lifetime, access });
-        rest
-    } else {
-        input
-    };
-    run_type_parser(
-        syntax_trees,
-        input,
-        Step::EnterType {
-            position: TypePosition::Ordinary,
-        },
-        parser,
-    )
+    with_types(|parser| {
+        let input = if input.at_punctuation(PunctuationKind::At) {
+            let ((lifetime, access), rest) = parse_borrow_prefix(input)?;
+            parser.frames.push(TypeFrame::Borrow { lifetime, access });
+            rest
+        } else {
+            input
+        };
+        run_with_types(
+            syntax_trees,
+            input,
+            Step::EnterType {
+                position: TypePosition::Ordinary,
+            },
+            parser,
+        )
+    })
 }
 
 pub(crate) fn parse_optional_lifetime<'tokens, 'source>(
@@ -329,7 +321,8 @@ enum Step {
 // suffix and publishes the closing argument or constraint directly.
 #[derive(Default)]
 pub(crate) struct TypeParser {
-    frames: Vec<TypeFrame>, // Explicit continuation stack; must be empty when returned to `FileContext`.
+    angles: crate::token_input::delimiters::AngleTile,
+    frames: Vec<TypeFrame>, // Explicit continuation stack; must be empty when returned to the pool.
     pending_arguments: Vec<TypeReferenceHandle>, // Shared scratch across nested generic/domain argument lists; each frame drains `argument_start..` on close.
     pending_constraints: Vec<DomainConstraint>, // Shared scratch for `in A & B` domain chains; each `NextDomainConstraint` drains `constraint_start..` on close.
     pending_checkpoints: Vec<syntax_trees::SyntaxAppendCheckpoint>, // Side stack keeping large checkpoints out of `TypeFrame`.
@@ -344,45 +337,28 @@ impl TypeParser {
     }
 }
 
-#[cold]
-#[inline(never)]
-fn take_nested_type_parser(file: &crate::FileContext<'_>) -> Box<TypeParser> {
-    file.nested_types
-        .borrow_mut()
-        .pop()
-        .unwrap_or_else(|| Box::new(TypeParser::default()))
+thread_local! {
+    static TYPES: std::cell::RefCell<TypeParser> = Default::default();
+    static NESTED_TYPES: std::cell::RefCell<Vec<TypeParser>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-#[cold]
-#[inline(never)]
-fn store_nested_type_parser(file: &crate::FileContext<'_>, parser: Box<TypeParser>) {
-    file.nested_types.borrow_mut().push(parser);
-}
-
-#[inline]
-fn take_type_parser(input: Input<'_, '_>) -> Box<TypeParser> {
-    match input.file {
-        Some(file) => file
-            .types
-            .take()
-            .unwrap_or_else(|| take_nested_type_parser(file)),
-        None => Box::new(TypeParser::default()),
-    }
-}
-
-#[inline]
-fn return_type_parser(parser: Box<TypeParser>, input: Input<'_, '_>) {
-    debug_assert!(
-        parser.frames.is_empty()
-            && parser.pending_arguments.is_empty()
-            && parser.pending_constraints.is_empty()
-            && parser.pending_checkpoints.is_empty()
-    );
-    if let Some(file) = input.file
-        && let Some(previous) = file.types.replace(Some(parser))
-    {
-        store_nested_type_parser(file, previous);
-    }
+fn with_types<Output>(
+    parse: impl FnOnce(&mut TypeParser) -> Result<Output, crate::ParseError>,
+) -> Result<Output, crate::ParseError> {
+    crate::with_parser(&TYPES, &NESTED_TYPES, |parser| {
+        parser.angles.reset();
+        let result = parse(parser);
+        if result.is_err() {
+            parser.clear_scratch();
+        }
+        debug_assert!(
+            parser.frames.is_empty()
+                && parser.pending_arguments.is_empty()
+                && parser.pending_constraints.is_empty()
+                && parser.pending_checkpoints.is_empty()
+        );
+        result
+    })
 }
 
 enum TypeFrame {
@@ -574,13 +550,20 @@ fn run_type_parser<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     step: Step,
-    mut parser: Box<TypeParser>,
+) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
+    with_types(|parser| run_with_types(syntax_trees, input, step, parser))
+}
+
+fn run_with_types<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    step: Step,
+    parser: &mut TypeParser,
 ) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
     let outer_call_depth = input.call_depth();
     let input = input.deepen_call()?;
-    let (handle, rest) = parse_reference(syntax_trees, input, step, &mut parser)?;
+    let (handle, rest) = parse_reference(syntax_trees, input, step, parser)?;
     let rest = rest.with_call_depth(outer_call_depth);
-    return_type_parser(parser, rest);
     Ok((handle, rest))
 }
 
@@ -594,6 +577,7 @@ fn parse_reference<'tokens, 'source>(
     parser: &mut TypeParser,
 ) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
     let TypeParser {
+        angles,
         frames,
         pending_arguments,
         pending_constraints,
@@ -617,77 +601,72 @@ fn parse_reference<'tokens, 'source>(
                 let outer_constant = input.constant_position();
                 input = input.with_constant_position(true).deepen()?;
 
-                if let Some(code) = input.first_compact_kind() {
-                    match code.0 {
-                        AT => {
-                            let ((lifetime, access), rest) = parse_borrow_prefix(input)?;
-                            input = rest;
-                            frames.push(TypeFrame::RestoreDepth {
-                                outer_depth,
-                                outer_constant,
-                            });
-                            frames.push(TypeFrame::Borrow { lifetime, access });
-                            step = Step::EnterType { position };
-                            continue;
-                        }
-                        LEFT_PAREN => {
-                            let rest = input
-                                .after_raw_prefix(1)
-                                .take_punctuation(PunctuationKind::RightParen, ")")?;
-                            let handle = syntax_trees.type_references.insert_unit();
-                            input = rest
-                                .with_depth(outer_depth)
-                                .with_constant_position(outer_constant);
-                            if frames.is_empty() {
-                                return Ok((handle, input));
-                            }
-                            step = Step::Unwind(handle);
-                            continue;
-                        }
-                        LEFT_BRACKET => {
-                            input = input.after_raw_prefix(1);
-                            frames.push(TypeFrame::RestoreDepth {
-                                outer_depth,
-                                outer_constant,
-                            });
-                            frames.push(TypeFrame::BracketElement { position });
-                            step = Step::EnterType {
-                                position: TypePosition::Ordinary,
-                            };
-                            continue;
-                        }
-                        MACHINE => {
-                            return Err(input.error_here(INLINE_CALLABLE_TYPE_ERROR));
-                        }
-                        CompactTokenKind::IDENTIFIER
-                            if input.first_spelling_bytes() == Some(b"dyn") =>
-                        {
-                            // Runtime trait selectors have no source meaning. Reject before
-                            // producing a tree instead of carrying an obsolete selector type
-                            // into resolution and eventually failing during elaboration.
-                            return Err(input.error_here(
-                                "`dyn` types are retired; use machine values and `some` packages",
-                            ));
-                        }
-                        _ => {}
+                let (base_name, rest) = match input.first_compact_kind().map(|kind| kind.0) {
+                    Some(AT) => {
+                        let ((lifetime, access), rest) = parse_borrow_prefix(input)?;
+                        input = rest;
+                        frames.push(TypeFrame::RestoreDepth {
+                            outer_depth,
+                            outer_constant,
+                        });
+                        frames.push(TypeFrame::Borrow { lifetime, access });
+                        step = Step::EnterType { position };
+                        continue;
                     }
-                }
+                    Some(LEFT_PAREN) => {
+                        let rest = input
+                            .after_raw_prefix(1)
+                            .take_punctuation(PunctuationKind::RightParen, ")")?;
+                        let handle = syntax_trees.type_references.insert_unit();
+                        input = rest
+                            .with_depth(outer_depth)
+                            .with_constant_position(outer_constant);
+                        if frames.is_empty() {
+                            return Ok((handle, input));
+                        }
+                        step = Step::Unwind(handle);
+                        continue;
+                    }
+                    Some(LEFT_BRACKET) => {
+                        input = input.after_raw_prefix(1);
+                        frames.push(TypeFrame::RestoreDepth {
+                            outer_depth,
+                            outer_constant,
+                        });
+                        frames.push(TypeFrame::BracketElement { position });
+                        step = Step::EnterType {
+                            position: TypePosition::Ordinary,
+                        };
+                        continue;
+                    }
+                    Some(MACHINE) => {
+                        return Err(input.error_here(INLINE_CALLABLE_TYPE_ERROR));
+                    }
+                    Some(CompactTokenKind::IDENTIFIER)
+                        if input.first_spelling_bytes() == Some(b"dyn") =>
+                    {
+                        // Runtime trait selectors have no source meaning. Reject before
+                        // producing a tree instead of carrying an obsolete selector type
+                        // into resolution and eventually failing during elaboration.
+                        return Err(input.error_here(
+                            "`dyn` types are retired; use machine values and `some` packages",
+                        ));
+                    }
+                    _ => parse_static_name(input)?,
+                };
 
                 let authored_start = input.token_position();
                 let authored_depth = input.depth();
                 let authored_constant = input.constant_position();
-                let (base_name, rest) = parse_static_name(input)?;
                 let rest_code = rest.first_compact_kind().map(|kind| kind.0);
                 if rest_code == Some(LESS) {
                     frames.push(TypeFrame::RestoreDepth {
                         outer_depth,
                         outer_constant,
                     });
-                    if crate::token_input::delimiters::closing_angle(
-                        rest.compact_kinds(),
-                        crate::token_input::delimiters::BraceRole::BodyBoundary,
-                    )
-                    .is_some_and(|closing| rest.after_raw_prefix(closing + 1).at_path_member())
+                    if angles
+                        .closing(rest)
+                        .is_some_and(|closing| rest.after_raw_prefix(closing + 1).at_path_member())
                     {
                         pending_checkpoints.push(syntax_trees.append_checkpoint());
                         frames.push(TypeFrame::NamedPostCheck {

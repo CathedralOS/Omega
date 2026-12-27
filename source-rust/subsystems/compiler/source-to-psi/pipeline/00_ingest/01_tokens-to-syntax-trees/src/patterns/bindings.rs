@@ -358,6 +358,78 @@ fn rewrite_expression_filtered(
         return expression;
     }
 
+    // Left-associative operators and repeated postfixes have no grammar
+    // nesting limit. Walk their first operand down, then rebuild in source
+    // order. Nested scopes and sibling operands own a suffix of the stack.
+    thread_local! {
+        static PARENTS: std::cell::RefCell<Vec<ExpressionHandle>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let mut current = expression;
+    let base = PARENTS.with_borrow_mut(|parents| {
+        let base = parents.len();
+        let expressions = &syntax_trees.expressions;
+        loop {
+            let child = match expressions.expression(current) {
+                ExpressionNode::Binary(binary) => binary.left,
+                ExpressionNode::Unary(unary) => unary.operand,
+                ExpressionNode::Borrow(borrow) => borrow.target,
+                ExpressionNode::Indexed(indexed) => indexed.collection,
+                ExpressionNode::Member(member) => expressions.member(*member).receiver,
+                ExpressionNode::Cast(cast) => expressions.cast(*cast).value,
+                ExpressionNode::Membership(membership) => expressions.membership(*membership).value,
+                ExpressionNode::Call(call) if call.callee.is_valid() => call.callee,
+                ExpressionNode::Call(call)
+                    if !call.target_is_static && call.receiver.is_valid() =>
+                {
+                    call.receiver
+                }
+                ExpressionNode::Call(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::ZeroValue(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::StructLiteral(_) => break,
+            };
+            parents.push(current);
+            current = child;
+        }
+        base
+    });
+    let mut child = ExpressionHandle::invalid();
+    loop {
+        child = rewrite_node(syntax_trees, current, child, fields, filter, captures);
+        let Some(parent) = PARENTS.with_borrow_mut(|parents| {
+            if parents.len() > base {
+                parents.pop()
+            } else {
+                None
+            }
+        }) else {
+            return child;
+        };
+        current = parent;
+    }
+}
+
+fn rewrite_node(
+    syntax_trees: &mut SyntaxTrees,
+    expression: ExpressionHandle,
+    child: ExpressionHandle,
+    fields: &[BoundField],
+    filter: &BindingFilter,
+    captures: &CaptureScope<'_>,
+) -> ExpressionHandle {
     enum RewritePlan {
         Identity,
         Match(syntax_trees::expression::TableMatchExpression),
@@ -563,8 +635,7 @@ fn rewrite_expression_filtered(
             ExpressionNode::ArrayLiteral(rewritten_values)
         }
         RewritePlan::Binary(binary) => {
-            let left =
-                rewrite_expression_filtered(syntax_trees, binary.left, fields, filter, captures);
+            let left = child;
             let right =
                 rewrite_expression_filtered(syntax_trees, binary.right, fields, filter, captures);
             if left == binary.left && right == binary.right {
@@ -584,23 +655,13 @@ fn rewrite_expression_filtered(
             arguments,
             target_is_static,
         } => {
-            let new_callee = rewrite_optional_expression_filtered(
-                syntax_trees,
-                callee,
-                fields,
-                filter,
-                captures,
-            );
-            let new_receiver = if !target_is_static {
-                rewrite_optional_expression_filtered(
-                    syntax_trees,
-                    receiver,
-                    fields,
-                    filter,
-                    captures,
-                )
-            } else {
+            let new_callee = if callee.is_valid() { child } else { callee };
+            let new_receiver = if target_is_static || !receiver.is_valid() {
                 receiver
+            } else if callee.is_valid() {
+                rewrite_expression_filtered(syntax_trees, receiver, fields, filter, captures)
+            } else {
+                child
             };
             let new_arguments =
                 rewrite_expression_span(syntax_trees, arguments, fields, filter, captures);
@@ -619,8 +680,7 @@ fn rewrite_expression_filtered(
             ExpressionNode::Call(call)
         }
         RewritePlan::Cast(cast) => {
-            let value =
-                rewrite_expression_filtered(syntax_trees, cast.value, fields, filter, captures);
+            let value = child;
             if value == cast.value {
                 return expression;
             }
@@ -630,13 +690,7 @@ fn rewrite_expression_filtered(
             ExpressionNode::Cast(cast_handle)
         }
         RewritePlan::Indexed(indexed) => {
-            let collection = rewrite_expression_filtered(
-                syntax_trees,
-                indexed.collection,
-                fields,
-                filter,
-                captures,
-            );
+            let collection = child;
             let index =
                 rewrite_expression_filtered(syntax_trees, indexed.index, fields, filter, captures);
             if collection == indexed.collection && index == indexed.index {
@@ -645,13 +699,7 @@ fn rewrite_expression_filtered(
             ExpressionNode::Indexed(TableIndexedExpression { collection, index })
         }
         RewritePlan::Membership(membership) => {
-            let value = rewrite_expression_filtered(
-                syntax_trees,
-                membership.value,
-                fields,
-                filter,
-                captures,
-            );
+            let value = child;
             if value == membership.value {
                 return expression;
             }
@@ -665,8 +713,7 @@ fn rewrite_expression_filtered(
             ExpressionNode::Membership(membership_handle)
         }
         RewritePlan::Member { receiver } => {
-            let new_receiver =
-                rewrite_expression_filtered(syntax_trees, receiver, fields, filter, captures);
+            let new_receiver = child;
             if new_receiver == receiver {
                 return expression;
             }
@@ -681,8 +728,7 @@ fn rewrite_expression_filtered(
             ExpressionNode::Member(rewritten_handle)
         }
         RewritePlan::Borrow(inner) => {
-            let target =
-                rewrite_expression_filtered(syntax_trees, inner.target, fields, filter, captures);
+            let target = child;
             if target == inner.target {
                 return expression;
             }
@@ -760,8 +806,7 @@ fn rewrite_expression_filtered(
             ExpressionNode::StructLiteral(rewritten_handle)
         }
         RewritePlan::Unary(unary) => {
-            let operand =
-                rewrite_expression_filtered(syntax_trees, unary.operand, fields, filter, captures);
+            let operand = child;
             if operand == unary.operand {
                 return expression;
             }

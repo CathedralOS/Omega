@@ -78,8 +78,6 @@ impl Machine {
                     if self.inline_depth < MAX_INLINE_DEPTH {
                         let index_depth = input.depth();
                         let mut cursor = input.deepen()?;
-                        let frame_base = self.frames.len();
-                        let index_base = self.pending_indexes.len();
                         let prev_inline_parent = self.inline_parent;
                         let prev_inline_depth = self.inline_depth;
                         self.inline_parent = InlineParent::Isolated;
@@ -108,15 +106,17 @@ impl Machine {
                                 return self.finish_index(syntax_trees, site, index_value, cursor);
                             }
                             InlineStep::Descend(descent) => {
-                                self.pending_indexes.insert(index_base, site);
-                                self.insert_frame_at(frame_base, Frame::IndexStart);
+                                self.pending_indexes.push(site);
+                                self.suspended.indexes += 1;
+                                self.suspend(Frame::IndexStart);
                                 return Ok(Step::Descend(descent, cursor));
                             }
                             InlineStep::Error => return Err(self.take_error()),
                         }
                     }
                     self.pending_indexes.push(site);
-                    self.frames.push(Frame::IndexStart);
+                    self.suspended.indexes += 1;
+                    self.suspend(Frame::IndexStart);
                     return Ok(Step::Descend(
                         Descent::Expression(context.expression.value()),
                         input,
@@ -168,7 +168,8 @@ impl Machine {
             return self.finish_index(syntax_trees, site, range, input);
         }
         self.pending_indexes.push(site);
-        self.frames.push(Frame::IndexEnd {
+        self.suspended.indexes += 1;
+        self.suspend(Frame::IndexEnd {
             start,
             end_inclusive,
         });
@@ -277,8 +278,6 @@ impl Machine {
             loop {
                 let argument_depth = input.depth();
                 let mut cursor = input.deepen()?;
-                let frame_base = self.frames.len();
-                let call_base = self.pending_calls.len();
                 let prev_inline_parent = self.inline_parent;
                 let prev_inline_depth = self.inline_depth;
                 self.inline_parent = InlineParent::Isolated;
@@ -307,12 +306,9 @@ impl Machine {
                         return self.finish_arguments(syntax_trees, frame, cursor);
                     }
                     InlineStep::Descend(descent) => {
-                        let call_len = self.pending_calls.len();
                         self.pending_calls.push(frame);
-                        if call_base < call_len {
-                            self.pending_calls[call_base..=call_len].rotate_right(1);
-                        }
-                        self.insert_frame_at(frame_base, Frame::Arguments(context));
+                        self.suspended.calls += 1;
+                        self.suspend(Frame::Arguments(context));
                         return Ok(Step::Descend(descent, cursor));
                     }
                     InlineStep::Error => return Err(self.take_error()),
@@ -321,7 +317,8 @@ impl Machine {
         }
 
         self.pending_calls.push(frame);
-        self.frames.push(Frame::Arguments(context));
+        self.suspended.calls += 1;
+        self.suspend(Frame::Arguments(context));
         Ok(Step::Descend(Descent::Expression(context), input))
     }
 

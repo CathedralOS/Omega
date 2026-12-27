@@ -15,15 +15,14 @@ mod suffixes_and_calls;
 // `Step::Value`, resuming at the exact point a recursive parser would have
 // returned. Because rules run their steps, arena inserts, and checks in the
 // same order as the recursive grammar, the syntax tables and the first reported
-// error stay identical. `with_machine` borrows `FileContext::expression` for
+// error stay identical. `with_machine` borrows the thread-local machine for
 // the duration of a top-level call and debug-asserts every scratch stack is
 // empty before putting it back.
 
 // Rules that leave the expression grammar — type references, static argument
 // lists, and constant-integer probes — re-enter through
 // `parse_expression_handle_in`, where each entry runs its own `Machine` loop
-// (taking an empty default machine if the file's primary one is currently
-// checked out).
+// using a spare if the primary machine is active.
 
 use crate::errors::parse_error::ParseError;
 use crate::expressions::context::ExpressionContext;
@@ -116,7 +115,7 @@ pub(crate) fn parse_expression_handle_in<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
     let outer_call_depth = input.call_depth();
     let input = input.deepen_call()?;
-    let (expression, rest) = with_machine(input, |machine| {
+    let (expression, rest) = with_machine(|machine| {
         let depth = input.depth();
         let mut cursor = input.deepen()?;
         let boolean_context = context.boolean();
@@ -161,37 +160,20 @@ pub(crate) enum Parsed {
     DestructureFields(DestructureFields),
 }
 
-#[cold]
-#[inline(never)]
-fn take_nested_machine(file: &crate::FileContext<'_>) -> Box<Machine> {
-    file.nested_expressions
-        .borrow_mut()
-        .pop()
-        .unwrap_or_else(|| Box::new(Machine::default()))
-}
-
-#[cold]
-#[inline(never)]
-fn store_nested_machine(file: &crate::FileContext<'_>, machine: Box<Machine>) {
-    file.nested_expressions.borrow_mut().push(machine);
+thread_local! {
+    static EXPRESSIONS: std::cell::RefCell<Machine> = Default::default();
+    static NESTED_EXPRESSIONS: std::cell::RefCell<Vec<Machine>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[inline]
 fn with_machine<'tokens, 'source, Output>(
-    input: Input<'tokens, 'source>,
     parse: impl FnOnce(&mut Machine) -> ParseResult<'tokens, 'source, Output>,
 ) -> ParseResult<'tokens, 'source, Output> {
-    let mut machine = match input.file {
-        Some(file) => file
-            .expression
-            .take()
-            .unwrap_or_else(|| take_nested_machine(file)),
-        None => Box::new(Machine::default()),
-    };
-    machine.inline_parent = InlineParent::None;
-    machine.inline_depth = 0;
-    let result = parse(&mut machine)?;
-    if let Some(file) = input.file {
+    crate::with_parser(&EXPRESSIONS, &NESTED_EXPRESSIONS, |machine| {
+        let result = parse(machine);
+        if result.is_err() {
+            machine.clear_scratch();
+        }
         debug_assert!(
             machine.frames.is_empty()
                 && machine.inline_parent == InlineParent::None
@@ -211,11 +193,8 @@ fn with_machine<'tokens, 'source, Output>(
                 && machine.pending_matches.is_empty()
                 && machine.pending_destructure_members.is_empty()
         );
-        if let Some(previous) = file.expression.replace(Some(machine)) {
-            store_nested_machine(file, previous);
-        }
-    }
-    Ok(result)
+        result
+    })
 }
 
 pub(crate) fn run<'tokens, 'source>(
@@ -225,9 +204,8 @@ pub(crate) fn run<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, Parsed> {
     let outer_call_depth = input.call_depth();
     let input = input.deepen_call()?;
-    let (parsed, rest) = with_machine(input, |machine| {
-        run_with_machine(machine, syntax_trees, input, goal)
-    })?;
+    let (parsed, rest) =
+        with_machine(|machine| run_with_machine(machine, syntax_trees, input, goal))?;
     Ok((parsed, rest.with_call_depth(outer_call_depth)))
 }
 
@@ -283,7 +261,7 @@ pub(crate) fn parse_expression_list<'tokens, 'source>(
         | ListKind::Lexicographic
         | ListKind::TypeApplication => {}
     }
-    with_machine(input, |machine| {
+    with_machine(|machine| {
         loop {
             let (Parsed::Expression(value), mut rest) =
                 run_with_machine(machine, syntax_trees, input, Goal::Expression(context))?
@@ -343,7 +321,10 @@ fn run_machine_loop<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, Parsed> {
     loop {
         step = match step {
-            Step::Descend(descent, input) => machine.descend(syntax_trees, descent, input)?,
+            Step::Descend(descent, input) => {
+                machine.order_suspensions();
+                machine.descend(syntax_trees, descent, input)?
+            }
             Step::Value(value, input) => match machine.frames.pop() {
                 None => break Ok((Parsed::Expression(value), input)),
                 Some(frame) => machine.resume(syntax_trees, frame, value, input)?,
@@ -436,7 +417,10 @@ struct PendingOperator {
     left: ExpressionHandle,
     operator: BinaryOperator,
     precedence: u8, // Higher binds tighter (unified 0..=10 Pratt ladder).
-    span: SourceSpan,
+    // The input stream already guarantees u32 byte offsets. All operators
+    // in a reduction belong to the same source, including split shifts.
+    byte_start: u32,
+    byte_length: u8,
     policy: ArithmeticDomain,
 }
 
@@ -537,7 +521,16 @@ enum MatchPhase {
 }
 
 #[derive(Default)]
+struct Suspensions {
+    frames: u32,
+    indexes: u32,
+    structs: u32,
+    calls: u32,
+}
+
+#[derive(Default)]
 pub(crate) struct Machine {
+    suspended: Suspensions,
     frames: Vec<Frame>,
     operators: Vec<PendingOperator>,
     prefixes: Vec<UnaryPrefix>,
@@ -574,6 +567,7 @@ const FLAG_ONLY_LOGICAL: u8 = 1 << 2;
 
 impl Machine {
     pub(crate) fn clear_scratch(&mut self) {
+        self.suspended = Suspensions::default();
         self.frames.clear();
         self.operators.clear();
         self.prefixes.clear();
@@ -611,13 +605,27 @@ impl Machine {
             .expect("failed inline step must record error")
     }
 
+    // Inline rules suspend innermost first. Append during unwind and put
+    // just this batch in pop order once, before the next descent. No outer
+    // continuation or payload moves while a child expression is active.
     #[inline]
-    fn insert_frame_at(&mut self, index: usize, frame: Frame) {
-        let len = self.frames.len();
+    fn suspend(&mut self, frame: Frame) {
         self.frames.push(frame);
-        if index < len {
-            self.frames[index..=len].rotate_right(1);
+        self.suspended.frames += 1;
+    }
+
+    fn order_suspensions(&mut self) {
+        fn order<Row>(rows: &mut [Row], count: u32) {
+            if count > 1 {
+                let first = rows.len() - count as usize;
+                rows[first..].reverse();
+            }
         }
+        let batch = std::mem::take(&mut self.suspended);
+        order(&mut self.frames, batch.frames);
+        order(&mut self.pending_indexes, batch.indexes);
+        order(&mut self.pending_structs, batch.structs);
+        order(&mut self.pending_calls, batch.calls);
     }
 
     #[inline]
@@ -625,6 +633,7 @@ impl Machine {
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         base: usize,
+        source_id: source_text::SourceId,
         min_precedence: u8,
         mut expression: ExpressionHandle,
     ) -> ExpressionHandle {
@@ -639,7 +648,13 @@ impl Machine {
                 pending.operator,
                 pending.policy,
                 expression,
-                pending.span,
+                SourceSpan::new(
+                    source_id,
+                    Span::new(
+                        pending.byte_start as usize,
+                        pending.byte_start as usize + usize::from(pending.byte_length),
+                    ),
+                ),
             );
         }
         expression
@@ -710,19 +725,15 @@ impl Machine {
             return self.primary(syntax_trees, input, context.expression);
         };
         let source_start_token = input.token_position();
-        let frame_base = self.frames.len();
         match self.primary(syntax_trees, input, context.expression)? {
             Step::Value(expression, rest) => {
                 self.suffixes(syntax_trees, context, expression, rest, first_span)
             }
             Step::Descend(descent, next) => {
-                self.insert_frame_at(
-                    frame_base,
-                    Frame::Suffixes {
-                        context,
-                        source_start_token,
-                    },
-                );
+                self.suspend(Frame::Suffixes {
+                    context,
+                    source_start_token,
+                });
                 Ok(Step::Descend(descent, next))
             }
             Step::Fields(..) => unreachable!("primary never returns fields"),
@@ -797,7 +808,7 @@ impl Machine {
                 if input.at_punctuation(PunctuationKind::Comma) {
                     input = input.take_punctuation(PunctuationKind::Comma, ",")?;
                     if !input.at_punctuation(PunctuationKind::RightParen) {
-                        self.frames.push(Frame::Arguments(context));
+                        self.suspend(Frame::Arguments(context));
                         return Ok(Step::Descend(Descent::Expression(context), input));
                     }
                 }
@@ -870,7 +881,7 @@ impl Machine {
             } => {
                 self.pending_values.push(value);
                 if let Some(next) = input.take_comma()? {
-                    self.frames.push(Frame::ArrayLiteral {
+                    self.suspend(Frame::ArrayLiteral {
                         byte_start,
                         value_base,
                     });

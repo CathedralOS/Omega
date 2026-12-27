@@ -20,7 +20,7 @@ impl Machine {
                         input = input.take_punctuation(PunctuationKind::Comma, ",")?;
                         if !input.at_punctuation(PunctuationKind::RightParen) {
                             self.pending_matches.push(state);
-                            self.frames.push(Frame::Match);
+                            self.suspend(Frame::Match);
                             return Ok(Step::Descend(
                                 Descent::Expression(ExpressionContext::NoStructLiteral),
                                 input,
@@ -57,7 +57,7 @@ impl Machine {
                 }
                 state.phase = MatchPhase::Condition;
                 self.pending_matches.push(state);
-                self.frames.push(Frame::Match);
+                self.suspend(Frame::Match);
                 return Ok(Step::Descend(
                     Descent::Expression(ExpressionContext::NoStructLiteral),
                     input,
@@ -114,7 +114,7 @@ impl Machine {
         }
         state.phase = MatchPhase::Value(guard);
         self.pending_matches.push(state);
-        self.frames.push(Frame::Match);
+        self.suspend(Frame::Match);
         Ok(Step::Descend(
             Descent::Expression(ExpressionContext::Default),
             rest,
@@ -182,7 +182,7 @@ impl Machine {
             let (action, rest) = if rest.at_punctuation(PunctuationKind::Colon) {
                 let rest = rest.take_punctuation(PunctuationKind::Colon, ":")?;
                 self.pending_destructure_members.push(member);
-                self.frames.push(Frame::DestructureField);
+                self.suspend(Frame::DestructureField);
                 return Ok(Step::Descend(
                     Descent::Expression(ExpressionContext::NoStructLiteral),
                     rest,
