@@ -18,6 +18,7 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame;
 use {allocate_native_pipeline}/allocate_pipeline.omg as allocator;
+use {allocate_native_pipeline}/hosted_storage.omg as alloc_storage;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/arguments/arguments.omg;
@@ -28,6 +29,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 data BenchWorkspace {
     input: |selected|::SelectedInstructionProgram;
+    si_carriers: [|selected|::ParameterCarrier; 1];
     si_functions: [|selected|::SelectedFunctionEntry; |selected|::MAX_SELECTED_FUNCTIONS];
     si_blocks: [|selected|::SelectedBlockEntry; |selected|::MAX_SELECTED_BLOCKS];
     si_instructions: [|selected|::SelectedInstructionEntry; |selected|::MAX_SELECTED_INSTRUCTIONS];
@@ -59,6 +61,7 @@ machine seed(
     ws.input.block_count = 4u64;
     ws.input.instruction_count = 32u64;
     ws.input.vreg_count = 32u64;
+    ws.si_carriers[0] = |selected|::ParameterCarrier { bits: 64u16, .. };
     ws.si_functions[0] = |selected|::SelectedFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
@@ -163,16 +166,18 @@ machine valid_output(
 
 machine repeat_allocation(
     ws: @mutable BenchWorkspace,
-    bufs: @mutable |allocator|::AllocBuffers,
+    bufs: @mutable |alloc_storage|::AllocBuffers,
     abi: u8,
     remaining: u64,
     checksum: u64
 ) -> u64
+    reaches |vm|::OsPageMemory
     terminates by remaining {
     transition remaining > 0u64 {
         false -> checksum,
         true -> {
-            let status: u32 = |allocator|::allocate_with_buffers(
+            let status: u32 = |alloc_storage|::allocate_with_buffers(
+                @ws.si_carriers[..],
                 @ws.input,
                 @ws.si_functions[..],
                 @ws.si_blocks[..],
@@ -224,23 +229,23 @@ public machine main()
     transition iterations.ok && iterations.value <= 1000000u64 && profile.ok && abi != 0u8 && args.count <= 3u64 {
         false -> |proc_exit|::ProcessExit::exit_process(2),
         true -> {
-            let exit_code: i32 = match |allocator|::alloc_buffers_new() {
-                |allocator|::AllocBuffersOutcome::Failed -> 3i32,
-                |allocator|::AllocBuffersOutcome::Ok { buffers as raw_bufs } -> run_with_buffers(move raw_bufs, abi, profile.value, iterations.value)
+            let exit_code: i32 = match |alloc_storage|::alloc_buffers_new() {
+                |alloc_storage|::AllocBuffersOutcome::Failed -> 3i32,
+                |alloc_storage|::AllocBuffersOutcome::Ok { buffers as raw_bufs } -> run_with_buffers(move raw_bufs, abi, profile.value, iterations.value)
             };
             |proc_exit|::ProcessExit::exit_process(exit_code);
         }
     }
 
     machine run_with_buffers(
-        raw_bufs: |allocator|::AllocBuffers,
+        raw_bufs: |alloc_storage|::AllocBuffers,
         selected_abi: u8,
         profile_value: u64,
         iteration_count: u64
     ) -> i32
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |vm|::OsPageMemory
         terminates? {
-        mutable bufs: |allocator|::AllocBuffers = move raw_bufs;
+        mutable bufs: |alloc_storage|::AllocBuffers = move raw_bufs;
         mutable ws: BenchWorkspace;
         seed(
             @mutable ws,
@@ -250,17 +255,17 @@ public machine main()
             }
         );
         let exit_code: i32 = run_timed(@mutable ws, @mutable bufs, selected_abi, iteration_count);
-        |allocator|::release_alloc_buffers(move bufs);
+        |alloc_storage|::release_alloc_buffers(move bufs);
         exit_code
     }
 
     machine run_timed(
         ws: @mutable BenchWorkspace,
-        bufs: @mutable |allocator|::AllocBuffers,
+        bufs: @mutable |alloc_storage|::AllocBuffers,
         selected_abi: u8,
         iteration_count: u64
     ) -> i32
-        reaches |proc_auth|::StandardOutput + |time_host|::TimeHost
+        reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |vm|::OsPageMemory
         terminates? {
         let warmup: u64 = repeat_allocation(ws, bufs, selected_abi, 1u64, 1u64);
         match {
