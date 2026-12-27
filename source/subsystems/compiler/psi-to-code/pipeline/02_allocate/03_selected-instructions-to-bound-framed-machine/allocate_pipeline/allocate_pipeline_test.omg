@@ -2240,3 +2240,354 @@ public machine test_byte_sequence_equal_requires_exactly_two_valid_extra_args(
     let ok_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(ok_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted && bufs.bf_instructions[4].call_arg_count == 2u16);
 }
+
+machine allocate_program_with_ipra(
+    buffers: @mutable AllocateTestBuffers,
+    abi: u8,
+    ipra_enabled: bool8
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    |allocator|::allocate_selected_instructions_with_ipra(
+        @buffers.carriers[..],
+        @buffers.selected,
+        @buffers.si_functions[..],
+        @buffers.si_blocks[..],
+        @buffers.si_instructions[..],
+        @buffers.si_terminators[..],
+        @buffers.si_trapping[..],
+        @buffers.si_arg_vregs[..],
+        @buffers.si_arg_param_bits[..],
+        abi,
+        @mutable buffers.bound,
+        @mutable buffers.bf_functions[..],
+        @mutable buffers.bf_parameter_moves[..],
+        @mutable buffers.bf_blocks[..],
+        @mutable buffers.bf_instructions[..],
+        @mutable buffers.bf_terminators[..],
+        @mutable buffers.bf_trapping[..],
+        @mutable buffers.bf_arg_rows[..],
+        ipra_enabled
+    )
+}
+
+machine seed_caller_and_leaf(
+    buffers: @mutable AllocateTestBuffers,
+    architecture: u8
+) {
+    buffers.selected.admitted = true;
+    buffers.selected.refusal_code = |selected_ir|::SELECT_OK;
+    buffers.selected.refusal_site = 0u64;
+    buffers.selected.target_arch = architecture;
+    buffers.selected.entry_machine_id = 1u64;
+    buffers.selected.function_count = 2u64;
+    buffers.selected.block_count = 2u64;
+    buffers.selected.instruction_count = 4u64;
+    buffers.selected.vreg_count = 3u64;
+    buffers.selected.arguments.count = 0;
+
+    // Function 0 (caller): v1 = 100; v2 = call leaf(); v3 = v1 + v2; return v3
+    buffers.si_functions[0] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 0u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    buffers.si_blocks[0] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64,
+        ..
+    };
+    buffers.si_instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        immediate_value: 100u64,
+        ..
+    };
+    buffers.si_instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        call_target_id: 2u64,
+        ..
+    };
+    buffers.si_instructions[2] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        ..
+    };
+    buffers.si_terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+
+    // Function 1 (leaf): v1 = 42; return v1
+    buffers.si_functions[1] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 2u64,
+        entry_block_id: 2u64,
+        parameter_count: 0u64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        ..
+    };
+    buffers.si_blocks[1] = |selected_ir|::SelectedBlockEntry {
+        block_id: 2u64,
+        instructions_start: 3u64,
+        instructions_len: 1u64,
+        ..
+    };
+    buffers.si_instructions[3] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        immediate_value: 42u64,
+        ..
+    };
+    buffers.si_terminators[1] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 1u64,
+        ..
+    };
+}
+
+public machine test_ipra_sysv_leaf_preserves_caller_saved_and_rollback_twin(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_X86_64);
+
+    // Positive twin: IPRA enabled keeps caller's live v1 in an unclobbered caller-saved GPR.
+    let refined_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
+    require_ok(refined_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    let live_preg: u8 = bufs.bf_instructions[0].destination_preg;
+    require_ok(live_preg != |bound_ir|::PHYS_REG_NONE && live_preg != 0u8 && live_preg != 10u8 && live_preg != 11u8);
+    require_ok(bufs.bf_instructions[2].source_left_preg == live_preg);
+    require_ok(bufs.bf_functions[0].has_calls);
+    require_ok(bufs.bf_functions[0].callee_saved_count == 0u64 && bufs.bf_functions[0].callee_saved_mask == 0u32 && bufs.bf_functions[0].frame_size_bytes == 0u64);
+
+    // Rollback twin: disabling IPRA restores full ABI caller-saved clobbers.
+    let disabled_status: u32 = allocate_program_with_ipra(bufs, |frame_proto|::ABI_SYSV_AMD64, false);
+    require_ok(disabled_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bf_functions[0].callee_saved_count >= 1u64 && bufs.bf_functions[0].callee_saved_mask != 0u32 && bufs.bf_functions[0].frame_size_bytes >= 16u64);
+}
+
+public machine test_ipra_fail_closed_clobbered_gprs_external_and_cycles(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // A. Leaf keeps 9 values simultaneously live, clobbering all 9 SysV volatile GPRs.
+    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected.instruction_count = 20u64;
+    bufs.selected.vreg_count = 17u64;
+    bufs.si_blocks[1].instructions_start = 3u64;
+    bufs.si_blocks[1].instructions_len = 17u64;
+    bufs.si_instructions[3] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        immediate_value: 1u64,
+        ..
+    };
+    bufs.si_instructions[4] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        immediate_value: 2u64,
+        ..
+    };
+    bufs.si_instructions[5] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u16,
+        immediate_value: 3u64,
+        ..
+    };
+    bufs.si_instructions[6] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u16,
+        immediate_value: 4u64,
+        ..
+    };
+    bufs.si_instructions[7] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5u16,
+        immediate_value: 5u64,
+        ..
+    };
+    bufs.si_instructions[8] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 6u16,
+        immediate_value: 6u64,
+        ..
+    };
+    bufs.si_instructions[9] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 7u16,
+        immediate_value: 7u64,
+        ..
+    };
+    bufs.si_instructions[10] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 8u16,
+        immediate_value: 8u64,
+        ..
+    };
+    bufs.si_instructions[11] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 9u16,
+        immediate_value: 9u64,
+        ..
+    };
+    bufs.si_instructions[12] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 10u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        ..
+    };
+    bufs.si_instructions[13] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 11u16,
+        source_left_vreg: 10u16,
+        source_right_vreg: 3u16,
+        ..
+    };
+    bufs.si_instructions[14] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 12u16,
+        source_left_vreg: 11u16,
+        source_right_vreg: 4u16,
+        ..
+    };
+    bufs.si_instructions[15] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 13u16,
+        source_left_vreg: 12u16,
+        source_right_vreg: 5u16,
+        ..
+    };
+    bufs.si_instructions[16] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 14u16,
+        source_left_vreg: 13u16,
+        source_right_vreg: 6u16,
+        ..
+    };
+    bufs.si_instructions[17] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 15u16,
+        source_left_vreg: 14u16,
+        source_right_vreg: 7u16,
+        ..
+    };
+    bufs.si_instructions[18] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 16u16,
+        source_left_vreg: 15u16,
+        source_right_vreg: 8u16,
+        ..
+    };
+    bufs.si_instructions[19] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 17u16,
+        source_left_vreg: 16u16,
+        source_right_vreg: 9u16,
+        ..
+    };
+    bufs.si_terminators[1].condition_vreg = 17u64;
+    let clobber_all_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
+    require_ok(clobber_all_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bf_functions[0].callee_saved_count >= 1u64 && bufs.bf_functions[0].callee_saved_mask != 0u32);
+
+    // B. Direct external call fails closed to callee-saved preservation.
+    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.si_instructions[1].opcode = |selected_ir|::SEL_OP_CALL_EXTERNAL;
+    bufs.si_instructions[1].call_target_id = 0u64;
+    let ext_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
+    require_ok(ext_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bf_functions[0].callee_saved_count >= 1u64 && bufs.bf_functions[0].callee_saved_mask != 0u32);
+
+    // C. Callee containing external call is excluded from IPRA, so caller fails closed.
+    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.si_instructions[3] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        call_target_id: 0u64,
+        ..
+    };
+    let trans_ext_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
+    require_ok(trans_ext_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bf_functions[0].callee_saved_count >= 1u64 && bufs.bf_functions[0].callee_saved_mask != 0u32);
+
+    // D. Mutual recursion (1 -> 2 -> 1) marks both ineligible and fails closed.
+    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.si_instructions[3] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        call_target_id: 1u64,
+        ..
+    };
+    let cycle_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
+    require_ok(cycle_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bf_functions[0].callee_saved_count >= 1u64 && bufs.bf_functions[0].callee_saved_mask != 0u32);
+
+    // E. Self-recursion (1 -> 1) marks function 0 ineligible and fails closed.
+    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.si_instructions[1].call_target_id = 1u64;
+    let self_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
+    require_ok(self_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bf_functions[0].callee_saved_count >= 1u64 && bufs.bf_functions[0].callee_saved_mask != 0u32);
+}
+
+public machine test_ipra_aarch64_leaf_preserves_caller_saved_and_rollback_twin(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+
+    // Positive twin: IPRA enabled avoids x0/x14/x15/x16/x17 and saves no callee-saved GPR.
+    let refined_status: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
+    require_ok(refined_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    let live_preg: u8 = bufs.bf_instructions[0].destination_preg;
+    require_ok(live_preg != |bound_ir|::PHYS_REG_NONE && live_preg != 0u8 && live_preg != 14u8 && live_preg != 15u8 && live_preg != 16u8 && live_preg != 17u8);
+    require_ok(bufs.bf_instructions[2].source_left_preg == live_preg);
+    require_ok(bufs.bf_functions[0].callee_saved_count == 0u64 && bufs.bf_functions[0].callee_saved_mask == 0u32);
+
+    // Rollback twin: disabling IPRA forces callee-saved preservation across the call.
+    let disabled_status: u32 = allocate_program_with_ipra(bufs, |frame_proto|::ABI_AAPCS64, false);
+    require_ok(disabled_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bf_functions[0].callee_saved_count >= 1u64 && bufs.bf_functions[0].callee_saved_mask != 0u32);
+}
