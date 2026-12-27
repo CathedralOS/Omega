@@ -919,31 +919,41 @@ mod tests {
             inlined_origins: Vec::new(),
         };
 
-        let use_op = |operand, virtual_register| SelectedOperand {
+        let op = |operand, virtual_register, access| SelectedOperand {
             operand,
             virtual_register,
-            access: RegisterOperandAccess::Use,
+            access,
             class: gpr,
             fixed_view: None,
             tied_to: None,
             early_clobber: false,
         };
-        let def_op = |operand, virtual_register| SelectedOperand {
-            operand,
-            virtual_register,
-            access: RegisterOperandAccess::Def,
+        let vreg = |id, origin| VirtualRegister {
+            id,
+            scalar_type: u64_ty,
             class: gpr,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
         };
-
-        let v_param0 = VirtualRegisterId(0);
-        let v_frag0 = VirtualRegisterId(1);
-        let v_param1 = VirtualRegisterId(2);
-        let v_frag1 = VirtualRegisterId(3);
-        let v_sum_reg = VirtualRegisterId(4);
-
+        let sel_inst = |id, kind, constraint, operands: Vec<SelectedOperand>| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let (v_param0, v_frag0, v_param1, v_frag1, v_sum_reg) = (
+            VirtualRegisterId(0),
+            VirtualRegisterId(1),
+            VirtualRegisterId(2),
+            VirtualRegisterId(3),
+            VirtualRegisterId(4),
+        );
+        let (use_a, def_a) = (RegisterOperandAccess::Use, RegisterOperandAccess::Def);
         let selected_fn = SelectedFunction {
             contracts: std::sync::Arc::new(SelectedFunctionContracts {
                 machine,
@@ -958,63 +968,43 @@ mod tests {
                 boundary_settlements: Vec::new(),
                 structural_block_parameters: Vec::new(),
                 virtual_registers: vec![
-                    VirtualRegister {
-                        id: v_param0,
-                        scalar_type: u64_ty,
-                        class: gpr,
-                        origin: VirtualRegisterOrigin::StructuralParameter {
+                    vreg(
+                        v_param0,
+                        VirtualRegisterOrigin::StructuralParameter {
                             place,
                             parameter_index: 0,
                         },
-                        definition_site: None,
-                        entry_fixed_view: None,
-                    },
-                    VirtualRegister {
-                        id: v_frag0,
-                        scalar_type: u64_ty,
-                        class: gpr,
-                        origin: VirtualRegisterOrigin::AbiTransport {
+                    ),
+                    vreg(
+                        v_frag0,
+                        VirtualRegisterOrigin::AbiTransport {
                             instruction: SelectedInstructionId(1),
                             place,
                             byte_offset: frag0_origin_offset,
                         },
-                        definition_site: None,
-                        entry_fixed_view: None,
-                    },
-                    VirtualRegister {
-                        id: v_param1,
-                        scalar_type: u64_ty,
-                        class: gpr,
-                        origin: VirtualRegisterOrigin::StructuralParameter {
+                    ),
+                    vreg(
+                        v_param1,
+                        VirtualRegisterOrigin::StructuralParameter {
                             place,
                             parameter_index: 0,
                         },
-                        definition_site: None,
-                        entry_fixed_view: None,
-                    },
-                    VirtualRegister {
-                        id: v_frag1,
-                        scalar_type: u64_ty,
-                        class: gpr,
-                        origin: VirtualRegisterOrigin::AbiTransport {
+                    ),
+                    vreg(
+                        v_frag1,
+                        VirtualRegisterOrigin::AbiTransport {
                             instruction: SelectedInstructionId(2),
                             place,
                             byte_offset: 8,
                         },
-                        definition_site: None,
-                        entry_fixed_view: None,
-                    },
-                    VirtualRegister {
-                        id: v_sum_reg,
-                        scalar_type: u64_ty,
-                        class: gpr,
-                        origin: VirtualRegisterOrigin::InstructionResult {
+                    ),
+                    vreg(
+                        v_sum_reg,
+                        VirtualRegisterOrigin::InstructionResult {
                             instruction: SelectedInstructionId(3),
                             source_value: v_sum,
                         },
-                        definition_site: None,
-                        entry_fixed_view: None,
-                    },
+                    ),
                 ],
             }),
             entry_block: SelectedBlockId(0),
@@ -1022,56 +1012,39 @@ mod tests {
                 id: SelectedBlockId(0),
                 origin: SelectedBlockOrigin::Source(block_id),
                 instructions: vec![
-                    SelectedInstruction {
-                        id: SelectedInstructionId(1),
-                        kind: SelectedInstructionKind::CopyI64,
-                        constraint: keys.copy_i64,
-                        operands: (vec![use_op(0, v_param0), def_op(1, v_frag0)]).into(),
-                        implicit_uses: Default::default(),
-                        implicit_defs: Default::default(),
-                        clobbers: Default::default(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    SelectedInstruction {
-                        id: SelectedInstructionId(2),
-                        kind: SelectedInstructionKind::CopyI64,
-                        constraint: keys.copy_i64,
-                        operands: (vec![use_op(0, v_param1), def_op(1, v_frag1)]).into(),
-                        implicit_uses: Default::default(),
-                        implicit_defs: Default::default(),
-                        clobbers: Default::default(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    SelectedInstruction {
-                        id: SelectedInstructionId(3),
-                        kind: SelectedInstructionKind::ExactAddI64 {
+                    sel_inst(
+                        1,
+                        SelectedInstructionKind::CopyI64,
+                        keys.copy_i64,
+                        vec![op(0, v_param0, use_a), op(1, v_frag0, def_a)],
+                    ),
+                    sel_inst(
+                        2,
+                        SelectedInstructionKind::CopyI64,
+                        keys.copy_i64,
+                        vec![op(0, v_param1, use_a), op(1, v_frag1, def_a)],
+                    ),
+                    sel_inst(
+                        3,
+                        SelectedInstructionKind::ExactAddI64 {
                             obligation,
                             accepted_fact,
                         },
-                        constraint: keys.add_i64,
-                        operands: (vec![
-                            use_op(0, exact_lhs_vreg),
-                            use_op(1, v_frag1),
-                            def_op(2, v_sum_reg),
-                        ])
-                        .into(),
-                        implicit_uses: Default::default(),
-                        implicit_defs: Default::default(),
-                        clobbers: Default::default(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
+                        keys.add_i64,
+                        vec![
+                            op(0, exact_lhs_vreg, use_a),
+                            op(1, v_frag1, use_a),
+                            op(2, v_sum_reg, def_a),
+                        ],
+                    ),
                 ],
                 terminator: SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(4),
-                        kind: SelectedInstructionKind::ReturnUnit,
-                        constraint: keys.return_unit,
-                        operands: (vec![use_op(0, v_sum_reg)]).into(),
-                        implicit_uses: Default::default(),
-                        implicit_defs: Default::default(),
-                        clobbers: Default::default(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
+                    instruction: sel_inst(
+                        4,
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        vec![op(0, v_sum_reg, use_a)],
+                    ),
                     psi_return_edge: EdgeId::new(1).unwrap(),
                 },
             }]
@@ -1097,25 +1070,29 @@ mod tests {
         let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
         let v_frag0 = VirtualRegisterId(1);
         let v_frag1 = VirtualRegisterId(3);
+        let collect = |field_ty, is_u64, mutated, lhs, off| {
+            let (module, legalized, selected) = build_fixture(
+                pair_record_declaration(type_id, field_ty),
+                is_u64,
+                mutated,
+                lhs,
+                off,
+            );
+            let mut defs = super::super::OperandDefinitions::default();
+            collect_register_fields(
+                &module,
+                &legalized.scalar_functions[0],
+                &selected,
+                &mut defs,
+            );
+            defs.hoisted.sort_unstable();
+            defs.forwarded.sort_unstable();
+            (module, legalized, selected, defs)
+        };
 
         // Positive twin: immutable Pair64 { first: u64, second: u64 } passes frag0 and frag1
         // directly to ExactAddI64 and resolves both operands to their Stage 04 field reads.
-        let (module, legalized, selected) = build_fixture(
-            pair_record_declaration(type_id, u64_ty),
-            true,
-            false,
-            v_frag0,
-            0,
-        );
-        let mut defs = super::super::OperandDefinitions::default();
-        collect_register_fields(
-            &module,
-            &legalized.scalar_functions[0],
-            &selected,
-            &mut defs,
-        );
-        defs.hoisted.sort_unstable();
-        defs.forwarded.sort_unstable();
+        let (module, legalized, selected, defs) = collect(u64_ty, true, false, v_frag0, 0);
         let mut report = super::super::FactTransportAuditReport::default();
         let tokens = super::super::collect_selected_exact_tokens(
             &module,
@@ -1132,21 +1109,8 @@ mod tests {
 
         // Negative twin 1: substituting a different field (frag1 instead of frag0)
         // resolves to ValueId(2) twice, which fails operand checking against (ValueId(1), ValueId(2)).
-        let (module_swapped, legalized_swapped, selected_swapped) = build_fixture(
-            pair_record_declaration(type_id, u64_ty),
-            true,
-            false,
-            v_frag1,
-            0,
-        );
-        let mut defs_swapped = super::super::OperandDefinitions::default();
-        collect_register_fields(
-            &module_swapped,
-            &legalized_swapped.scalar_functions[0],
-            &selected_swapped,
-            &mut defs_swapped,
-        );
-        defs_swapped.hoisted.sort_unstable();
+        let (module_swapped, legalized_swapped, selected_swapped, defs_swapped) =
+            collect(u64_ty, true, false, v_frag1, 0);
         let mut report_swapped = super::super::FactTransportAuditReport::default();
         let tokens_swapped = super::super::collect_selected_exact_tokens(
             &module_swapped,
@@ -1166,65 +1130,23 @@ mod tests {
             "different field fragment must never resolve to the first field's ValueId"
         );
 
-        // Negative twin 2: mutating the parameter place (different storage version)
-        // prevents hoisting the entry fragment register, leaving operands unresolved (None).
-        let (module_mut, legalized_mut, selected_mut) = build_fixture(
-            pair_record_declaration(type_id, u64_ty),
-            true,
-            true,
-            v_frag0,
-            0,
-        );
-        let mut defs_mut = super::super::OperandDefinitions::default();
-        collect_register_fields(
-            &module_mut,
-            &legalized_mut.scalar_functions[0],
-            &selected_mut,
-            &mut defs_mut,
-        );
+        // Negative twin 2: mutating the parameter place prevents hoisting entry fragment registers.
         assert!(
-            defs_mut.hoisted.is_empty(),
+            collect(u64_ty, true, true, v_frag0, 0).3.hoisted.is_empty(),
             "mutated parameter place must never justify entry fragment registers"
         );
-
-        // Negative twin 3: sub-word Pair32 { first: u32, second: u32 } packed in one
-        // 64-bit register must NOT map raw frag0 to first or second without extraction.
-        let (module_u32, legalized_u32, selected_u32) = build_fixture(
-            pair_record_declaration(type_id, u32_ty),
-            false,
-            false,
-            v_frag0,
-            0,
-        );
-        let mut defs_u32 = super::super::OperandDefinitions::default();
-        collect_register_fields(
-            &module_u32,
-            &legalized_u32.scalar_functions[0],
-            &selected_u32,
-            &mut defs_u32,
-        );
+        // Negative twin 3: packed sub-word Pair32 must NOT map raw frag0 without extraction.
         assert!(
-            defs_u32.hoisted.is_empty(),
+            collect(u32_ty, false, false, v_frag0, 0)
+                .3
+                .hoisted
+                .is_empty(),
             "packed sub-word fields must not resolve raw 64-bit ABI fragment registers"
         );
-
         // Negative twin 4: forged AbiTransport byte_offset (16 instead of 0) fails closed.
-        let (module_forged, legalized_forged, selected_forged) = build_fixture(
-            pair_record_declaration(type_id, u64_ty),
-            true,
-            false,
-            v_frag0,
-            16,
-        );
-        let mut defs_forged = super::super::OperandDefinitions::default();
-        collect_register_fields(
-            &module_forged,
-            &legalized_forged.scalar_functions[0],
-            &selected_forged,
-            &mut defs_forged,
-        );
         assert!(
-            !defs_forged
+            !collect(u64_ty, true, false, v_frag0, 16)
+                .3
                 .hoisted
                 .iter()
                 .any(|&(_, reg, _)| reg == v_frag0),
@@ -1302,51 +1224,32 @@ mod tests {
             edge: EdgeId::new(1).unwrap(),
             action_ordinal: 0,
         };
+        let effect = EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let jump_cleanup = |target_place, access| LegalizedScalarTerminator::Jump {
+            successor: legalized_operations::LegalizedScalarSuccessor {
+                edge: EdgeId::new(1).unwrap(),
+                target: BlockId::new(1).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                work: Vec::new().into(),
+                cleanup_calls: vec![(cleanup_owner, make_cleanup_call(target_place, access))]
+                    .into(),
+            },
+            effect,
+            ownership: Vec::new().into(),
+        };
 
         // Positive: Jump cleanup call touching another place preserves `place`.
-        legalized.scalar_functions[0].blocks[0].terminator = LegalizedScalarTerminator::Jump {
-            successor: legalized_operations::LegalizedScalarSuccessor {
-                edge: EdgeId::new(1).unwrap(),
-                target: BlockId::new(1).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                work: Vec::new().into(),
-                cleanup_calls: vec![(
-                    cleanup_owner,
-                    make_cleanup_call(other_place, StructuralAccess::Owned),
-                )]
-                .into(),
-            },
-            effect: EffectLink {
-                input: 0,
-                output: 0,
-            },
-            ownership: Vec::new().into(),
-        };
+        legalized.scalar_functions[0].blocks[0].terminator =
+            jump_cleanup(other_place, StructuralAccess::Owned);
         assert!(place_is_immutable(&legalized.scalar_functions[0], place));
-
         // Negative: Jump cleanup call taking `place` as Owned rejects immutability.
-        legalized.scalar_functions[0].blocks[0].terminator = LegalizedScalarTerminator::Jump {
-            successor: legalized_operations::LegalizedScalarSuccessor {
-                edge: EdgeId::new(1).unwrap(),
-                target: BlockId::new(1).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                work: Vec::new().into(),
-                cleanup_calls: vec![(
-                    cleanup_owner,
-                    make_cleanup_call(place, StructuralAccess::Owned),
-                )]
-                .into(),
-            },
-            effect: EffectLink {
-                input: 0,
-                output: 0,
-            },
-            ownership: Vec::new().into(),
-        };
+        legalized.scalar_functions[0].blocks[0].terminator =
+            jump_cleanup(place, StructuralAccess::Owned);
         assert!(!place_is_immutable(&legalized.scalar_functions[0], place));
-
         // Negative: ReturnCleanup call mutably borrowing `place` rejects immutability.
         legalized.scalar_functions[0].blocks[0].terminator =
             LegalizedScalarTerminator::ReturnCleanup {
@@ -1354,10 +1257,7 @@ mod tests {
                     edge: EdgeId::new(1).unwrap(),
                     value: LegalizedScalarReturnValue::Unit,
                     work: Vec::new().into(),
-                    effect: EffectLink {
-                        input: 0,
-                        output: 0,
-                    },
+                    effect,
                     ownership: Vec::new().into(),
                 },
                 calls: vec![(

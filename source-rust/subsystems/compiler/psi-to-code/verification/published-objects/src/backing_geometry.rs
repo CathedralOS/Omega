@@ -219,21 +219,12 @@ mod incoming_calls {
                 site: InvocationSite,
             ) -> Result<&SourceSite<'a>, &'static str> {
                 let key = (caller, site);
-                let start = self
-                    .rows
-                    .partition_point(|row| (row.caller, row.site) < key);
-                let row = self
-                    .rows
-                    .get(start)
-                    .filter(|row| (row.caller, row.site) == key)
-                    .ok_or("terminal call has no unique abstract snapshot")?;
-                if self
-                    .rows
-                    .get(start + 1)
-                    .is_some_and(|next| (next.caller, next.site) == key)
-                {
-                    return Err("terminal call has no unique abstract snapshot");
-                }
+                let row = super::super::unique_sorted(
+                    &self.rows,
+                    key,
+                    |row| (row.caller, row.site),
+                    "terminal call has no unique abstract snapshot",
+                )?;
                 Ok(&row.source)
             }
         }
@@ -466,22 +457,32 @@ mod incoming_calls {
                             source: TargetStructuralArgumentSource::Placement(placement.clone()),
                             destination: placement,
                         };
-                        assert!(super::super::cleanup_source_matches(
-                            site,
+                        let check =
+                            |callee,
+                             target_arg: &[TargetStructuralArgument],
+                             claims: &[terminal_psi::ClaimTransfer],
+                             obligations: &[ObligationId]| {
+                                super::super::cleanup_source_matches(
+                                    site,
+                                    callee,
+                                    target_arg,
+                                    claims,
+                                    obligations,
+                                )
+                            };
+                        assert!(check(
                             expected.cleanup_machine,
                             std::slice::from_ref(&target),
                             &expected.claim_transfers,
                             &expected.requirement_obligations
                         ));
-                        assert!(!super::super::cleanup_source_matches(
-                            site,
+                        assert!(!check(
                             expected.cleanup_machine,
                             std::slice::from_ref(&target),
                             &expected.claim_transfers,
                             &[ObligationId::new(99).unwrap()]
                         ));
-                        assert!(!super::super::cleanup_source_matches(
-                            site,
+                        assert!(!check(
                             expected.cleanup_machine,
                             std::slice::from_ref(&target),
                             &[],
@@ -489,15 +490,13 @@ mod incoming_calls {
                         ));
                         let mut changed = target.clone();
                         changed.place = PlaceId::new(99).unwrap();
-                        assert!(!super::super::cleanup_source_matches(
-                            site,
+                        assert!(!check(
                             expected.cleanup_machine,
                             &[changed],
                             &expected.claim_transfers,
                             &expected.requirement_obligations
                         ));
-                        assert!(!super::super::cleanup_source_matches(
-                            site,
+                        assert!(!check(
                             MachineId::new(9).unwrap(),
                             &[target],
                             &expected.claim_transfers,
@@ -651,23 +650,12 @@ mod incoming_calls {
                 }
                 self.prepared = true;
             }
-            let start = self
-                .entries
-                .partition_point(|(entry_owner, _, _)| *entry_owner < owner);
-            let Some((_, position, call)) = self
-                .entries
-                .get(start)
-                .filter(|(entry_owner, _, _)| *entry_owner == owner)
-            else {
-                return Err("selected call has no unique reference-origin owner observation");
-            };
-            if self
-                .entries
-                .get(start + 1)
-                .is_some_and(|(next_owner, _, _)| *next_owner == owner)
-            {
-                return Err("selected call has no unique reference-origin owner observation");
-            }
+            let (_, position, call) = super::unique_sorted(
+                &self.entries,
+                owner,
+                |(entry_owner, _, _)| *entry_owner,
+                "selected call has no unique reference-origin owner observation",
+            )?;
             validate_invocation(*position, call, owner, callee)
         }
     }
@@ -1216,7 +1204,7 @@ mod incoming_calls {
         ) -> Result<((BlockId, u32), DescriptorInvocationOwner), &'static str> {
             result.map(|inputs| match inputs {
                 Inputs::Invocation { position, owner } => (position, owner),
-                Inputs::Entry { .. } => unreachable!("expected invocation inputs"),
+                Inputs::Entry { .. } => panic!("expected invocation inputs"),
             })
         }
 
@@ -1291,6 +1279,26 @@ use terminal_semantics::descriptor_results::{
     DescriptorAnalysis, DescriptorCallOrigin, DescriptorDefinition, DescriptorMachine,
     DescriptorSourceOrigin, descriptor_machine,
 };
+
+fn unique_sorted<'a, T, K: Ord>(
+    entries: &'a [T],
+    key: K,
+    key_of: impl Fn(&T) -> K,
+    missing: &'static str,
+) -> Result<&'a T, &'static str> {
+    let start = entries.partition_point(|entry| key_of(entry) < key);
+    let entry = entries
+        .get(start)
+        .filter(|entry| key_of(entry) == key)
+        .ok_or(missing)?;
+    if entries
+        .get(start + 1)
+        .is_some_and(|next| key_of(next) == key)
+    {
+        return Err(missing);
+    }
+    Ok(entry)
+}
 
 pub(crate) struct BackingGeometry<'a> {
     abstracted: &'a AbstractOperationPlan, // Stage 02 abstract program supplying source places and types.
@@ -1673,17 +1681,13 @@ impl<'a> BackingGeometry<'a> {
             }
             indexed
         });
-        let start = sorted.partition_point(|plan| plan.carrier < carrier);
-        let Some(&plan) = sorted.get(start).filter(|plan| plan.carrier == carrier) else {
-            return Err("resident backing has no unique retained placement");
-        };
-        if sorted
-            .get(start + 1)
-            .is_some_and(|next| next.carrier == carrier)
-        {
-            return Err("resident backing has no unique retained placement");
-        }
-        Ok(plan)
+        unique_sorted(
+            sorted,
+            carrier,
+            |plan| plan.carrier,
+            "resident backing has no unique retained placement",
+        )
+        .copied()
     }
 
     fn unique_payload_producer(
@@ -1716,24 +1720,13 @@ impl<'a> BackingGeometry<'a> {
             }
             self.producer_machine = Some(machine);
         }
-        let start = self
-            .producer_entries
-            .partition_point(|(place, _)| *place < result);
-        let Some(&(_, position)) = self
-            .producer_entries
-            .get(start)
-            .filter(|(place, _)| *place == result)
-        else {
-            return Err("formation has no unique reference-origin position");
-        };
-        if self
-            .producer_entries
-            .get(start + 1)
-            .is_some_and(|(next_place, _)| *next_place == result)
-        {
-            return Err("formation has no unique reference-origin position");
-        }
-        Ok(position)
+        unique_sorted(
+            &self.producer_entries,
+            result,
+            |(place, _)| *place,
+            "formation has no unique reference-origin position",
+        )
+        .map(|&(_, position)| position)
     }
 
     pub(crate) fn proves(
