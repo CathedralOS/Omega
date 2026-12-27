@@ -23,6 +23,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
@@ -969,8 +970,8 @@ machine verify_populated_report_with_header(
 {
     mutable position: u64 = 0u64;
     match artifact {
-        true -> expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n"),
-        false -> expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n")
+        true -> expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=machine:1\n"),
+        false -> expect_segment(actual, @mutable position, "psi selected_machine=None entry=machine:1\n")
     };
     expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
@@ -1348,7 +1349,7 @@ public machine test_module_report_populated_and_fail_closed(
     let count: u64 = inspected.written;
     require_ok(inspected.ok && count > 0 && count <= bufs.report.length);
     mutable offset: u64 = 0;
-    expect_segment(@bufs.report[0..count], @mutable offset, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(@bufs.report[0..count], @mutable offset, "psi selected_machine=artifact entry=machine:1\n");
     let short: |report|::ReportWriteResult = |report|::inspect_non_scalar(
         @bufs.artifact[0..art_len],
         |cm|::default_load_limits(),
@@ -1929,7 +1930,7 @@ machine verify_boundary_and_contract_report(
     crashes? Trap
 {
     mutable position: u64 = 0u64;
-    expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable position, "psi selected_machine=None entry=machine:1\n");
     expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
         actual,
@@ -2163,6 +2164,131 @@ public machine test_module_report_boundary_and_contract_details(
         },
         _ -> require_ok(false)
     };
+    verify_export_report(bufs);
+}
+
+// The formatter consumes the already verified catalog. Its live export
+// count controls visibility, even if an old row remains in reusable storage.
+machine verify_export_report(
+    bufs: @mutable ModuleReportTestBufs
+)
+    crashes? Trap
+{
+    mutable summary: |mi|::ModuleSummary;
+    summary.entry = |prefix|::CallableEntry::None;
+    summary.identity_count = 5;
+    summary.counts.provider_candidate_count = 3;
+    mutable writer: |wire|::WireWriter;
+    put_bytes(@mutable writer, @mutable bufs.semantic[..], "SATP");
+    bufs.identities[0] = |prefix|::IdentitySlot { start: 0, end: 0 };
+    bufs.identities[1] = |prefix|::IdentitySlot { start: 0, end: 1 };
+    bufs.identities[2] = |prefix|::IdentitySlot { start: 1, end: 2 };
+    bufs.identities[3] = |prefix|::IdentitySlot { start: 2, end: 3 };
+    bufs.identities[4] = |prefix|::IdentitySlot { start: 3, end: 4 };
+    bufs.tables.provider_candidates[0] = |providers|::ProviderCandidateRow {
+        boundary: 11,
+        requirement_identity: 1,
+        provider_identity: 3,
+        candidate_identity: 2,
+        candidate: 17,
+        ..
+    };
+    bufs.tables.provider_candidates[1] = |providers|::ProviderCandidateRow {
+        boundary: 19,
+        requirement_identity: 1,
+        provider_identity: 4,
+        candidate_identity: 3,
+        candidate: 400,
+        ..
+    };
+    bufs.tables.provider_candidates[2] = |providers|::ProviderCandidateRow {
+        boundary: 301,
+        requirement_identity: 2,
+        provider_identity: 4,
+        candidate_identity: 1,
+        candidate: 13,
+        ..
+    };
+    let start: u64 = writer.offset;
+    put_id(@mutable writer, @mutable bufs.semantic[..], 19);
+    put_id(@mutable writer, @mutable bufs.semantic[..], 400);
+    put_id(@mutable writer, @mutable bufs.semantic[..], 301);
+    put_id(@mutable writer, @mutable bufs.semantic[..], 13);
+    bufs.tables.provider_exports[0] = |providers|::ProviderExportRow {
+        schema_declaration: 1,
+        schema_application: 2,
+        provider_identity: 4,
+        provider_declaration: 3,
+        members_start: start,
+        member_count: 2,
+        end: writer.offset,
+        ..
+    };
+    summary.entry = |prefix|::CallableEntry::Boundary { id: 11 };
+    check(bufs, @summary, false);
+    summary.entry = |prefix|::CallableEntry::None;
+    summary.counts.provider_export_count = 1;
+    check(bufs, @summary, true);
+    bufs.tables.provider_exports[0].end = writer.offset -| 1;
+    let truncated: |report|::ReportWriteResult = render(bufs, @summary, 8192);
+    require_ok(!truncated.ok && truncated.written == 0);
+    bufs.tables.provider_exports[0].end = writer.offset;
+    bufs.tables.provider_exports[0].provider_identity = 5;
+    let unknown: |report|::ReportWriteResult = render(bufs, @summary, 8192);
+    require_ok(!unknown.ok && unknown.written == 0);
+
+    machine check(
+        bufs: @mutable ModuleReportTestBufs,
+        summary: @|mi|::ModuleSummary,
+        exported: bool8
+    )
+        crashes? Trap
+    {
+        let report: |report|::ReportWriteResult = render(bufs, summary, 8192);
+        require_ok(report.ok && report.written <= bufs.report.length);
+        let actual: @[u8] = @bufs.report[..report.written];
+        mutable position: u64 = 0;
+        match exported {
+            true -> expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=none\n"),
+            false -> expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=boundary:11\n")
+        };
+        expect_segment(actual, @mutable position, "provider_candidate boundary=boundary:11 requirement=S provider=T candidate=A callable=machine:17\n");
+        expect_segment(actual, @mutable position, "provider_candidate boundary=boundary:19 requirement=S provider=P candidate=T callable=machine:400\n");
+        expect_segment(actual, @mutable position, "provider_candidate boundary=boundary:301 requirement=A provider=P candidate=S callable=machine:13\n");
+        match exported {
+            true -> {
+                expect_segment(actual, @mutable position, "provider_export schema=S application=A provider=P boundary=boundary:19 callable=machine:400\n");
+                expect_segment(actual, @mutable position, "provider_export schema=S application=A provider=P boundary=boundary:301 callable=machine:13\n");
+            },
+            false -> {}
+        };
+        let after: u64 = position;
+        expect_segment(actual, @mutable position, "psisync-v6.1 report ");
+        let short: |report|::ReportWriteResult = render(bufs, summary, after -| 1);
+        require_ok(!short.ok && short.written == 0);
+    }
+
+    machine render(
+        bufs: @mutable ModuleReportTestBufs,
+        summary: @|mi|::ModuleSummary,
+        size: u64
+    ) -> |report|::ReportWriteResult
+        crashes? Trap
+    {
+        require_ok(size <= bufs.report.length);
+        |report|::format_module_summary_selected(
+            @bufs.semantic[..],
+            @bufs.identities[..],
+            summary,
+            @bufs.tables,
+            @bufs.slices.structural_types[..],
+            @bufs.slices.boundary_machines[..],
+            @bufs.slices.callable_descriptors[..],
+            @bufs.slices.machines[..],
+            "artifact",
+            @mutable bufs.report[..size]
+        )
+    }
 }
 
 machine verify_content_projection_and_sync_report(
@@ -2172,7 +2298,7 @@ machine verify_content_projection_and_sync_report(
     crashes? Trap
 {
     mutable position: u64 = 0u64;
-    expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=machine:1\n");
     expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
         actual,
@@ -2704,7 +2830,7 @@ machine verify_machine_bodies_report(
     crashes? Trap
 {
     mutable position: u64 = 0u64;
-    expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable position, "psi selected_machine=None entry=machine:1\n");
     expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
         actual,
@@ -3281,7 +3407,7 @@ public machine test_module_report_sync_retry_skips_control_cycle_and_fails_close
                             // Positive twin: tag-4 SynchronizationRetry skips cleanly and emits no control_cycle line.
                             let actual: @[u8] = @bufs.report[0u64..written];
                             mutable position: u64 = 0u64;
-                            expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+                            expect_segment(actual, @mutable position, "psi selected_machine=None entry=machine:1\n");
                             expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
                             expect_segment(
                                 actual,
