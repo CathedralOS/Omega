@@ -106,7 +106,6 @@ pub fn materialize_selected_fixed_occurrences(
     };
     let base_plan = source.selected_plan();
     let function_count = base_plan.functions.len();
-    let mut scratch = FixedOccurrenceScratch::default();
     let process_function = |function_index: usize,
                             scratch: &mut FixedOccurrenceScratch|
      -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
@@ -236,17 +235,21 @@ pub fn materialize_selected_fixed_occurrences(
             scratch,
         )
     };
-    let mut changed_updates: Vec<(usize, Arc<SelectedFunction>)> = Vec::new();
-    for function_index in 0..function_count {
-        if let Some(updated) = process_function(function_index, &mut scratch)? {
-            changed_updates.push((function_index, updated));
-        }
-    }
+    let updates = crate::allocation::map_function_tiles(
+        function_count,
+        |index| {
+            let function = &base_plan.functions[index];
+            function.virtual_registers.len() * size_of::<PreparedOccurrenceRegister>()
+                + function.blocks.len() * size_of::<PreparedInstruction>()
+        },
+        FixedOccurrenceScratch::default,
+        |scratch, index| process_function(index, scratch),
+    );
     let mut transformed = base_plan.clone();
-    for (function_index, updated) in changed_updates {
-        transformed
-            .functions
-            .replace_shared(function_index, updated);
+    for (index, result) in updates.enumerate() {
+        if let Some(updated) = result? {
+            transformed.functions.replace_shared(index, updated);
+        }
     }
     Ok(super::sealed!(
         ValidatedFixedOccurrences,
@@ -432,8 +435,10 @@ fn rewrite_function_with_counts(
         &mut scratch.settlement_csr,
         &mut scratch.dense_roster,
     );
-    let mut before_buf: Vec<SelectedInstruction> = Vec::new();
-    let mut after_buf: Vec<SelectedInstruction> = Vec::new();
+    let before = &mut scratch.before;
+    let after = &mut scratch.after;
+    before.clear();
+    after.clear();
     let mut prepared_instructions = occurrences.instructions.iter();
     let mut registers: Option<Vec<VirtualRegister>> = None;
     let mut block_updates = Vec::new();
@@ -540,10 +545,10 @@ fn rewrite_function_with_counts(
                 prepared,
                 copy_rows,
                 &mut copies,
-                &mut before_buf,
-                &mut after_buf,
+                before,
+                after,
             )?;
-            let inst_changed = inst_changed || !before_buf.is_empty() || !after_buf.is_empty();
+            let inst_changed = inst_changed || !before.is_empty() || !after.is_empty();
             if inst_changed {
                 block_changed = true;
                 let vec = new_instructions.get_or_insert_with(|| {
@@ -551,7 +556,7 @@ fn rewrite_function_with_counts(
                     vec.extend_from_slice(&block.instructions[..inst_index]);
                     vec
                 });
-                vec.append(&mut before_buf);
+                vec.append(before);
                 super::settlement_gaps::push_position(
                     &mut positions,
                     carries_settlements,
@@ -559,7 +564,7 @@ fn rewrite_function_with_counts(
                 )
                 .ok_or(FixedOccurrencesError::IdentityOverflow)?;
                 vec.push(instruction);
-                vec.append(&mut after_buf);
+                vec.append(after);
             } else {
                 super::settlement_gaps::push_position(
                     &mut positions,
@@ -599,20 +604,20 @@ fn rewrite_function_with_counts(
                 term_prepared,
                 copy_rows,
                 &mut copies,
-                &mut before_buf,
-                &mut after_buf,
+                before,
+                after,
             )?;
-            if !after_buf.is_empty() {
+            if !after.is_empty() {
                 return Err(FixedOccurrencesError::ConstraintMismatch);
             }
-            if term_changed || !before_buf.is_empty() {
+            if term_changed || !before.is_empty() {
                 block_changed = true;
                 let vec = new_instructions.get_or_insert_with(|| {
                     let mut vec = Vec::with_capacity(block_inst_count + 4);
                     vec.extend_from_slice(&block.instructions);
                     vec
                 });
-                vec.append(&mut before_buf);
+                vec.append(before);
                 new_terminator = Some(candidate_terminator);
             }
         } else {
@@ -1039,6 +1044,8 @@ const NO_ROSTER_INDEX: u32 = u32::MAX;
 
 #[derive(Default)]
 struct FixedOccurrenceScratch {
+    before: Vec<SelectedInstruction>,
+    after: Vec<SelectedInstruction>,
     registers: Vec<PreparedOccurrenceRegister>,
     instructions: Vec<PreparedInstruction>,
     prepared_operands: Vec<u32>,

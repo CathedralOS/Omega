@@ -5,8 +5,80 @@ use super::*;
 use crate::selected_rewrites::address_and_load_rewrites::address_fold::admission::fold_displacement;
 use selected_instructions::scratch::{StampMap, StampSet};
 
-/// Compact sorted vector map with O(1) in-order append, cache-friendly binary
-/// search, and contiguous `retain`.
+/// A definition kills expressions that name the register as a result or input.
+/// Check those versions at the point of use instead of walking every live
+/// expression on each write. Only registers producing this kind need payloads.
+struct LocalExpressions<Value> {
+    indices: StampMap<usize>,
+    rows: Vec<(usize, Value)>,
+}
+
+impl<Value> Default for LocalExpressions<Value> {
+    fn default() -> Self {
+        Self {
+            indices: StampMap::new(),
+            rows: Vec::new(),
+        }
+    }
+}
+
+impl<Value: Copy> LocalExpressions<Value> {
+    fn clear(&mut self) {
+        self.indices.clear();
+        self.rows.clear();
+    }
+
+    fn insert(&mut self, destination: VirtualRegisterId, position: usize, value: Value) {
+        self.indices.insert(destination.0, self.rows.len());
+        self.rows.push((position, value));
+    }
+
+    fn get<const INPUTS: usize>(
+        &self,
+        destination: VirtualRegisterId,
+        definitions: &StampMap<usize>,
+        inputs: impl FnOnce(Value) -> [VirtualRegisterId; INPUTS],
+    ) -> Option<&Value> {
+        let (position, value) = &self.rows[*self.indices.get(destination.0)?];
+        let overwritten = |register: VirtualRegisterId| {
+            definitions
+                .get(register.0)
+                .is_some_and(|latest| latest > position)
+        };
+        if overwritten(destination) || inputs(*value).into_iter().any(overwritten) {
+            return None;
+        }
+        Some(value)
+    }
+}
+
+#[test]
+fn block_local_expression_tracks_both_inputs_and_result() {
+    let base = VirtualRegisterId(2);
+    let index = VirtualRegisterId(u32::MAX);
+    let destination = VirtualRegisterId(7);
+    let mut definitions = StampMap::new();
+    let mut sums = LocalExpressions::default();
+    for changed in [base, index, destination] {
+        definitions.clear();
+        sums.clear();
+        let lookup = |sums: &LocalExpressions<_>, definitions: &StampMap<_>| {
+            sums.get(destination, definitions, |(base, index)| [base, index])
+                .copied()
+        };
+        assert_eq!(lookup(&sums, &definitions), None);
+        definitions.insert(destination.0, 1);
+        sums.insert(destination, 1, (base, index));
+        definitions.insert(10, 2);
+        assert_eq!(lookup(&sums, &definitions), Some((base, index)));
+        definitions.insert(changed.0, 3);
+        assert_eq!(lookup(&sums, &definitions), None);
+        sums.insert(destination, 4, (index, base));
+        assert_eq!(lookup(&sums, &definitions), Some((index, base)));
+    }
+}
+
+/// Compact sorted vector map with O(1) in-order append and binary search.
 struct SortedFlatMap<K, V> {
     entries: Vec<(K, V)>,
 }
@@ -30,10 +102,6 @@ impl<K, V> SortedFlatMap<K, V> {
 
     fn push_raw(&mut self, key: K, value: V) {
         self.entries.push((key, value));
-    }
-
-    fn retain(&mut self, mut predicate: impl FnMut(&K, &mut V) -> bool) {
-        self.entries.retain_mut(|(k, v)| predicate(k, v));
     }
 }
 
@@ -137,11 +205,12 @@ pub(super) struct AddressFoldScratch {
     keep_aarch64_outgoing_ptr: StampSet,
     local_frame_addr: StampMap<(FrameStorageSlotId, u32)>,
     local_incoming_addr: StampMap<(FrameStorageSlotId, u32)>,
-    local_addr_off: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u32)>,
-    local_exact_add_imm: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, i64)>,
-    local_shift_left: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u8)>,
-    local_add_pair: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
-    local_shifted_add: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId, u8)>,
+    local_definitions: StampMap<usize>,
+    local_addr_off: LocalExpressions<(VirtualRegisterId, u32)>,
+    local_exact_add_imm: LocalExpressions<(VirtualRegisterId, i64)>,
+    local_shift_left: LocalExpressions<(VirtualRegisterId, u8)>,
+    local_add_pair: LocalExpressions<(VirtualRegisterId, VirtualRegisterId)>,
+    local_shifted_add: LocalExpressions<(VirtualRegisterId, VirtualRegisterId, u8)>,
     live_implicit_after_bits: StampMap<u128>,
     bad_vregs: StampSet,
     sext_width: StampMap<u8>,
@@ -363,6 +432,7 @@ fn fold_addressing_modes(
     // Hoisted local per-block maps (cleared per block without releasing capacity).
     let local_frame_addr = &mut scratch.local_frame_addr;
     let local_incoming_addr = &mut scratch.local_incoming_addr;
+    let local_definitions = &mut scratch.local_definitions;
     let local_addr_off = &mut scratch.local_addr_off;
     let local_exact_add_imm = &mut scratch.local_exact_add_imm;
     let local_shift_left = &mut scratch.local_shift_left;
@@ -792,6 +862,7 @@ fn fold_addressing_modes(
             // Local per-block maps also cover multi-def vregs safely within one block.
             local_frame_addr.clear();
             local_incoming_addr.clear();
+            local_definitions.clear();
             local_addr_off.clear();
             local_exact_add_imm.clear();
             local_shift_left.clear();
@@ -873,7 +944,7 @@ fn fold_addressing_modes(
                     if allow_address_offset_fold && inst.operands.len() == 2 {
                         let ptr = inst.operands[0].virtual_register;
                         if let Some(&(base, off1)) = local_addr_off
-                            .get(&ptr)
+                            .get(ptr, local_definitions, |(base, _)| [base])
                             .or_else(|| global_addr_off.get(ptr.0))
                             && let Ok(new_kind) = fold_displacement(inst.kind, off1, arch, true)
                         {
@@ -1308,22 +1379,22 @@ fn fold_addressing_modes(
                             };
                             let base_idx_scale = if let Some(&(base, idx, scale)) =
                                 local_shifted_add
-                                    .get(&ptr)
+                                    .get(ptr, local_definitions, |(base, index, _)| [base, index])
                                     .or_else(|| global_shifted_add.get(ptr.0))
                             {
                                 Some((base, idx, scale))
                             } else if let Some(&(a, b)) = local_add_pair
-                                .get(&ptr)
+                                .get(ptr, local_definitions, |(base, index)| [base, index])
                                 .or_else(|| global_add_pair.get(ptr.0))
                             {
                                 if let Some(&(idx, s)) = local_shift_left
-                                    .get(&b)
+                                    .get(b, local_definitions, |(base, _)| [base])
                                     .or_else(|| global_shift_left.get(b.0))
                                     && shift_admitted(s)
                                 {
                                     Some((a, idx, 1u8 << s))
                                 } else if let Some(&(idx, s)) = local_shift_left
-                                    .get(&a)
+                                    .get(a, local_definitions, |(base, _)| [base])
                                     .or_else(|| global_shift_left.get(a.0))
                                     && shift_admitted(s)
                                 {
@@ -1340,7 +1411,7 @@ fn fold_addressing_modes(
                                 let (base, total_offset) = if is_x86_64
                                     && allow_address_offset_fold
                                     && let Some(&(orig_base, off1)) = local_addr_off
-                                        .get(&raw_base)
+                                        .get(raw_base, local_definitions, |(base, _)| [base])
                                         .or_else(|| global_addr_off.get(raw_base.0))
                                     && let Some(sum) = raw_offset.checked_add(off1)
                                 {
@@ -1567,11 +1638,11 @@ fn fold_addressing_modes(
                         let raw_idx = inst.operands[1].virtual_register;
                         let val_or_dst = inst.operands[2].virtual_register;
                         let base_fold = local_addr_off
-                            .get(&raw_base)
+                            .get(raw_base, local_definitions, |(base, _)| [base])
                             .or_else(|| global_addr_off.get(raw_base.0))
                             .copied();
                         let idx_fold = local_exact_add_imm
-                            .get(&raw_idx)
+                            .get(raw_idx, local_definitions, |(base, _)| [base])
                             .or_else(|| global_exact_add_imm.get(raw_idx.0))
                             .copied();
                         if base_fold.is_some() || idx_fold.is_some() {
@@ -1728,13 +1799,13 @@ fn fold_addressing_modes(
                         let b = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
                         let folded = if let Some(&(idx, shift)) = local_shift_left
-                            .get(&b)
+                            .get(b, local_definitions, |(base, _)| [base])
                             .or_else(|| global_shift_left.get(b.0))
                             && (1..=max_add_shift).contains(&shift)
                         {
                             Some((a, idx, shift))
                         } else if let Some(&(idx, shift)) = local_shift_left
-                            .get(&a)
+                            .get(a, local_definitions, |(base, _)| [base])
                             .or_else(|| global_shift_left.get(a.0))
                             && (1..=max_add_shift).contains(&shift)
                         {
@@ -1763,12 +1834,7 @@ fn fold_addressing_modes(
                         let def = op.virtual_register;
                         local_frame_addr.remove(def.0);
                         local_incoming_addr.remove(def.0);
-                        local_addr_off.retain(|&k, &mut (b, _)| k != def && b != def);
-                        local_exact_add_imm.retain(|&k, &mut (b, _)| k != def && b != def);
-                        local_shift_left.retain(|&k, &mut (s, _)| k != def && s != def);
-                        local_add_pair.retain(|&k, &mut (a, b)| k != def && a != def && b != def);
-                        local_shifted_add
-                            .retain(|&k, &mut (a, b, _)| k != def && a != def && b != def);
+                        local_definitions.insert(def.0, inst_idx);
                     }
                 }
 
@@ -1802,7 +1868,7 @@ fn fold_addressing_modes(
                     let base = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
                     if base != dst {
-                        local_addr_off.insert(dst, (base, byte_offset));
+                        local_addr_off.insert(dst, inst_idx, (base, byte_offset));
                     }
                 } else if let SelectedInstructionKind::WrappingAddI64Immediate { offset } =
                     inst.kind
@@ -1813,7 +1879,7 @@ fn fold_addressing_modes(
                     let base = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
                     if base != dst {
-                        local_addr_off.insert(dst, (base, offset as u32));
+                        local_addr_off.insert(dst, inst_idx, (base, offset as u32));
                     }
                 } else if let SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } =
                     inst.kind
@@ -1829,7 +1895,7 @@ fn fold_addressing_modes(
                     if let Some(d) = delta
                         && base != dst
                     {
-                        local_exact_add_imm.insert(dst, (base, d));
+                        local_exact_add_imm.insert(dst, inst_idx, (base, d));
                     }
                 } else if let SelectedInstructionKind::ExactSubtractI64Immediate {
                     immediate, ..
@@ -1848,7 +1914,7 @@ fn fold_addressing_modes(
                     if let Some(d) = delta
                         && base != dst
                     {
-                        local_exact_add_imm.insert(dst, (base, d));
+                        local_exact_add_imm.insert(dst, inst_idx, (base, d));
                     }
                 } else if let SelectedInstructionKind::ShiftLeftI64Immediate { shift } = inst.kind
                     && inst.operands.len() == 2
@@ -1857,7 +1923,7 @@ fn fold_addressing_modes(
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
                     if src != dst {
-                        local_shift_left.insert(dst, (src, shift));
+                        local_shift_left.insert(dst, inst_idx, (src, shift));
                     }
                 } else if let SelectedInstructionKind::WrappingAddI64
                 | SelectedInstructionKind::ExactAddI64 { .. }
@@ -1868,7 +1934,7 @@ fn fold_addressing_modes(
                     let b = inst.operands[1].virtual_register;
                     let dst = inst.operands[2].virtual_register;
                     if a != dst && b != dst {
-                        local_add_pair.insert(dst, (a, b));
+                        local_add_pair.insert(dst, inst_idx, (a, b));
                     }
                 } else if let SelectedInstructionKind::AddShiftedLeftI64 { shift }
                 | SelectedInstructionKind::ShiftedAluI64 {
@@ -1883,7 +1949,7 @@ fn fold_addressing_modes(
                     let idx = inst.operands[1].virtual_register;
                     let dst = inst.operands[2].virtual_register;
                     if base != dst && idx != dst {
-                        local_shifted_add.insert(dst, (base, idx, 1u8 << shift));
+                        local_shifted_add.insert(dst, inst_idx, (base, idx, 1u8 << shift));
                     }
                 } else if let SelectedInstructionKind::CopyI64 = inst.kind
                     && inst.operands.len() == 2
@@ -1907,41 +1973,41 @@ fn fold_addressing_modes(
                             local_incoming_addr.insert(dst.0, entry);
                         }
                         if let Some(&(base, off)) = local_addr_off
-                            .get(&src)
+                            .get(src, local_definitions, |(base, _)| [base])
                             .or_else(|| global_addr_off.get(src.0))
                             && base != dst
                         {
-                            local_addr_off.insert(dst, (base, off));
+                            local_addr_off.insert(dst, inst_idx, (base, off));
                         }
                         if let Some(&(base, delta)) = local_exact_add_imm
-                            .get(&src)
+                            .get(src, local_definitions, |(base, _)| [base])
                             .or_else(|| global_exact_add_imm.get(src.0))
                             && base != dst
                         {
-                            local_exact_add_imm.insert(dst, (base, delta));
+                            local_exact_add_imm.insert(dst, inst_idx, (base, delta));
                         }
                         if let Some(&(orig, shift)) = local_shift_left
-                            .get(&src)
+                            .get(src, local_definitions, |(base, _)| [base])
                             .or_else(|| global_shift_left.get(src.0))
                             && orig != dst
                         {
-                            local_shift_left.insert(dst, (orig, shift));
+                            local_shift_left.insert(dst, inst_idx, (orig, shift));
                         }
                         if let Some(&(a, b)) = local_add_pair
-                            .get(&src)
+                            .get(src, local_definitions, |(base, index)| [base, index])
                             .or_else(|| global_add_pair.get(src.0))
                             && a != dst
                             && b != dst
                         {
-                            local_add_pair.insert(dst, (a, b));
+                            local_add_pair.insert(dst, inst_idx, (a, b));
                         }
                         if let Some(&(base, idx, scale)) = local_shifted_add
-                            .get(&src)
+                            .get(src, local_definitions, |(base, index, _)| [base, index])
                             .or_else(|| global_shifted_add.get(src.0))
                             && base != dst
                             && idx != dst
                         {
-                            local_shifted_add.insert(dst, (base, idx, scale));
+                            local_shifted_add.insert(dst, inst_idx, (base, idx, scale));
                         }
                     }
                 }

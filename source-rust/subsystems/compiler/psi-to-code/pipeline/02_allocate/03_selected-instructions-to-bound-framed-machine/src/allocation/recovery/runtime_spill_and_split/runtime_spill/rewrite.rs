@@ -613,7 +613,7 @@ pub(crate) fn apply_runtime_spills_batch(
         .ok_or(RuntimeSpillError::SourceMismatch)?;
     // Verify every reload from a shared (non-private) spill slot against that
     // spill's own write boundaries before returning the batch-rewritten plan.
-    let verifier = crate::allocation::invariants::SpillReloadVerifier::new(
+    let mut verifier = crate::allocation::invariants::SpillReloadVerifier::new(
         &transformed.functions[function_index],
     );
     for ((spill_reloads, spill_boundaries), spill_block_starts) in reused_reloads
@@ -1778,7 +1778,7 @@ pub(crate) fn apply_runtime_spill(
         .ok_or(RuntimeSpillError::SourceMismatch)?;
     // Every reload from a shared (non-private) spill slot must be verified not
     // to cross a clobbering write to that slot before we return the plan.
-    let verifier = crate::allocation::invariants::SpillReloadVerifier::new(
+    let mut verifier = crate::allocation::invariants::SpillReloadVerifier::new(
         &transformed.functions[function_index],
     );
     for (slot, reloads) in &reused_reloads.entries {

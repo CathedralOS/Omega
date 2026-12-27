@@ -1022,41 +1022,19 @@ impl PreparedConflicts {
         // reproduce the same ordered conflict rows, including clobber direction.
         self.all_domains_affine = affinities.covers_all_domains();
         if !self.all_domains_affine && !affinities.is_empty() {
-            // The conflict graph is symmetric (`REV_MASK` commutes with OR), so
-            // scanning only the rows of domains that actually carry affinities
-            // finds every `(u, v)` where `v` has affinities in ascending `v`
-            // order without scanning unrelated conflict rows.
-            let active = (0..domain_count)
-                .filter(|&domain| !affinities.get_domain_affinities(domain).is_empty());
-            for domain_index in active.clone() {
-                let range = self.domains[domain_index];
-                for entry in &self.entries[range.start as usize..range.end as usize] {
-                    self.domains[entry.neighbor() as usize].affinity_end += 1;
-                }
-            }
-            let mut total_aff = 0u32;
-            for domain_range in &mut self.domains {
-                let count = domain_range.affinity_end;
-                domain_range.affinity_start = total_aff;
-                domain_range.affinity_end = total_aff;
-                total_aff += count;
-            }
-            if total_aff > 0 {
+            // The rows already carry the directed relation from this
+            // domain to each neighbor. Filter in place order, without
+            // counting and scattering the transposed graph a second time.
+            for range in &mut self.domains {
+                range.affinity_start = self.affinity_entries.len() as u32;
+                let row = &self.entries[range.start as usize..range.end as usize];
                 self.affinity_entries
-                    .resize(total_aff as usize, PreparedNeighbor::default());
-                for domain_index in active {
-                    let range = self.domains[domain_index];
-                    let domain_shifted = (domain_index as u32) << 3;
-                    for entry in &self.entries[range.start as usize..range.end as usize] {
-                        let neighbor_index = entry.neighbor() as usize;
-                        let neighbor_range = &mut self.domains[neighbor_index];
-                        let entry_position = neighbor_range.affinity_end as usize;
-                        self.affinity_entries[entry_position] = PreparedNeighbor(
-                            domain_shifted | u32::from(entry.rev_relations_mask()),
-                        );
-                        neighbor_range.affinity_end = (entry_position + 1) as u32;
-                    }
-                }
+                    .extend(row.iter().copied().filter(|entry| {
+                        !affinities
+                            .get_domain_affinities(entry.neighbor() as usize)
+                            .is_empty()
+                    }));
+                range.affinity_end = self.affinity_entries.len() as u32;
             }
         }
         self.view_count = view_count;

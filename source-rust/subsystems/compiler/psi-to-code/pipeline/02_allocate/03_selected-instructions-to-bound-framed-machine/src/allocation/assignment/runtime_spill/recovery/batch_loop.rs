@@ -315,6 +315,16 @@ fn recover_over_unsealed(
             .flatten();
         let env_id = environment.identity();
         let mut failing = Vec::new();
+        let mut independent = Vec::with_capacity(if ipra_ctx.is_none() { count } else { 0 });
+        let inputs = |index: usize| PlacementInputs {
+            function: 0,
+            legality: &legality_functions[index],
+            ranges: &range_functions[index],
+            selected: selected_plan.functions.get(index),
+            physical,
+            avoid_mask: RegisterMask::EMPTY,
+            avoid_views: &[],
+        };
         let mut probe_function = |index: usize,
                                   ipra_eligible: bool,
                                   preserve_arg_regs: bool|
@@ -375,16 +385,19 @@ fn recover_over_unsealed(
                 failing.push((index, remapped_err, local_pressure));
                 return Ok(());
             }
+            // Callees publish their clobbers before dependent callers. All
+            // other placements read only the frozen legality and range rows.
+            if ipra_ctx.is_none() {
+                independent.push(index);
+                return Ok(());
+            }
             let placement = probe_placement(
                 home_reuse.scratch_mut(),
                 PlacementInputs {
-                    function: 0,
                     legality: refined.as_ref().unwrap_or(legality),
-                    ranges,
-                    selected,
-                    physical,
                     avoid_mask,
                     avoid_views,
+                    ..inputs(index)
                 },
             );
             if let Some(homes) = collect_placement(index, placement, &mut failing)? {
@@ -417,7 +430,39 @@ fn recover_over_unsealed(
                 probe_function(entry.index, entry.ipra_eligible, entry.preserve_arg_regs)?;
             }
         } else {
-            (0..count).try_for_each(|index| probe_function(index, false, false))?;
+            let prepared = (0..count).try_for_each(|index| probe_function(index, false, false));
+            let placements = crate::allocation::map_function_tiles(
+                independent.len(),
+                |position| {
+                    let ranges = &range_functions[independent[position]];
+                    std::mem::size_of_val(ranges.virtual_registers.as_slice())
+                        + ranges.interference.len() * size_of::<[u32; 2]>()
+                },
+                || {
+                    let mut scratch = PlacementScratch::default();
+                    scratch.post_coloring_coalescing = search.post_coloring_coalescing;
+                    scratch
+                },
+                |scratch, position| {
+                    let index = independent[position];
+                    (index, probe_placement(scratch, inputs(index)))
+                },
+            );
+            // Consume in source order so a worker finishing early cannot
+            // change the first diagnostic or pressure backlog.
+            for (index, placement) in placements {
+                if let Some(homes) = collect_placement(index, placement, &mut failing)? {
+                    home_reuse.insert_cached(
+                        env_id,
+                        index,
+                        std::sync::Arc::clone(&legality_functions[index]),
+                        None,
+                        std::sync::Arc::clone(&range_functions[index]),
+                        homes,
+                    );
+                }
+            }
+            prepared?;
         }
         if failing.is_empty() {
             return publish_recovery(

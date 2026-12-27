@@ -1199,7 +1199,13 @@ fn removing_a_body_preserves_shifted_ranges_without_restoring_obsolete_facts() {
     let (program, _) = neighboring_extensions(NativeTarget::linux_x64());
     let first = program.plan.functions[0].clone();
     let second = program.plan.functions[1].clone();
-    let shortened = crate::rewritten_plan(&program.plan, vec![second.clone()]);
+    let shortened = crate::rewritten_plan_with_call_rewrites(
+        &program.plan,
+        vec![second.clone()],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
     assert_eq!(
         shortened.contracts.selected_value_ranges(second.machine),
         Some(&selected_input_range(0, 256))
@@ -1210,7 +1216,13 @@ fn removing_a_body_preserves_shifted_ranges_without_restoring_obsolete_facts() {
             .selected_value_ranges(first.machine)
             .is_none()
     );
-    let restored = crate::rewritten_plan(&shortened, vec![first, second]);
+    let restored = crate::rewritten_plan_with_call_rewrites(
+        &shortened,
+        vec![first, second],
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
     assert_eq!(restored.contracts, shortened.contracts);
 }
 

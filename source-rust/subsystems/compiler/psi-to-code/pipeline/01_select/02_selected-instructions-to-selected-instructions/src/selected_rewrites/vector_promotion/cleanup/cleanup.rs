@@ -274,6 +274,13 @@ fn collect_foreign_transport_into(
 }
 
 pub(super) fn collect_used_vregs_into(function: &SelectedFunction, used: &mut StampSet) {
+    collect_storage_uses(function, used);
+    for block in &function.blocks {
+        collect_block_uses(block, used);
+    }
+}
+
+fn collect_storage_uses(function: &SelectedFunction, used: &mut StampSet) {
     used.clear();
     used.prepare_len(function.virtual_registers.len());
     for reg in &function.virtual_registers {
@@ -291,28 +298,29 @@ pub(super) fn collect_used_vregs_into(function: &SelectedFunction, used: &mut St
             used.insert(register.0);
         }
     }
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            for operand in &inst.operands {
-                if matches!(
-                    operand.access,
-                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                ) {
-                    used.insert(operand.virtual_register.0);
-                }
+}
+
+fn collect_block_uses(block: &selected_instructions::SelectedBlock, used: &mut StampSet) {
+    for inst in &block.instructions {
+        for operand in &inst.operands {
+            if matches!(
+                operand.access,
+                RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+            ) {
+                used.insert(operand.virtual_register.0);
             }
         }
-        let term = terminator_instruction(&block.terminator);
-        for operand in &term.operands {
-            used.insert(operand.virtual_register.0);
-        }
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, register| {
-                if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
-                    used.insert(register.0);
-                }
-            });
-        }
+    }
+    let term = terminator_instruction(&block.terminator);
+    for operand in &term.operands {
+        used.insert(operand.virtual_register.0);
+    }
+    for succ in terminator_successors(&block.terminator) {
+        successor_registers(succ, |role, register| {
+            if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
+                used.insert(register.0);
+            }
+        });
     }
 }
 
