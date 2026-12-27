@@ -60,7 +60,9 @@ public data ValidatorReportHeader [copy] {
 }
 
 public machine empty_validator_report_header(
-) -> ValidatorReportHeader {
+) -> ValidatorReportHeader
+    ensures result.row_count == 0u64
+{
     ValidatorReportHeader {
         emit_roster: false,
         mode_reason_code: MODE_REASON_NONE,
