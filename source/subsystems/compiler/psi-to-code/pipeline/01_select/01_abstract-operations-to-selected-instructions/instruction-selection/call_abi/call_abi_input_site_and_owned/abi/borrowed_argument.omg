@@ -354,7 +354,7 @@ public machine validate_borrowed_argument(
         (!spec.has_opaque_transport && !spec.has_internal_borrow_shape) || !|nf|::abi_shape_eq(expected, spec.target_shape) -> BA_ERR_SHAPE_RESOLUTION,
         !spec.dest_matches_stored || !stored_argument_placement_matches(spec.stored_plan_placements_valid, spec.uses_direct_only_inputs, spec.target_is_machine, args, call_plan_param_shapes, argument_index, expected, spec.system_v_direct_slice) ->
             BA_ERR_STORED_PLACEMENT,
-        !valid_derivation(spec, slots, projected_slots) -> BA_ERR_SOURCE,
-        _ -> BA_OK
+        valid_derivation(spec, slots, projected_slots) -> BA_OK,
+        _ -> BA_ERR_SOURCE
     }
 }
