@@ -1,7 +1,8 @@
 // One-screen workload report renderer, `# omega-bench-results/1` TSV serializer, and scaling-ratio table formatter for `tools/bench/`.
 
+use {omega}/language/core/collections/slice.omg;
 use text.omg;
-use timings_tsv.omg as tsv;
+use timings_tsv.omg;
 
 public const OUTCOME_EXITED: u64 = 0;
 public const OUTCOME_START_FAILED: u64 = 1;
@@ -23,541 +24,284 @@ public data WorkloadMeasurement [copy] {
     exit_code: u32; // Meaningful only when `outcome_kind == OUTCOME_EXITED`.
 }
 
-// Compute dispersion spread `(max - min) / median` in tenths of a percent (per-mille).
-// Returns 0 when `med_v == 0` or `max_v < min_v`.
+// Compute dispersion spread `(max_value - min_value) / median_value` in tenths of a percent (per-mille).
+// Returns 0 when `median_value == 0` or `max_value < min_value`.
 public machine spread_per_mille(
-    min_v: u64,
-    max_v: u64,
-    med_v: u64
+    min_value: u64,
+    max_value: u64,
+    median_value: u64
 ) -> u64
-    terminates? {
-    transition med_v > 0 && max_v >= min_v {
-        true -> |text|::scaled_per_mille(max_v - min_v, med_v),
+    terminates?
+{
+    transition median_value > 0 && max_value >= min_value {
+        true -> |text|::scaled_per_mille(max_value - min_value, median_value),
         false -> 0
     }
 }
 
-// Push a compact one-screen stage label padded/truncated to `width` into `buf`,
+// Push a compact one-screen stage label padded/truncated to `column_width` into `buffer`,
 // keeping exact un-abbreviated names in `results.tsv`.
 public machine push_stage_label(
-    buffer: @mutable |text|::TextBuf,
-    raw: @[u8],
-    width: u64
+    buffer: @mutable |text|::TextBuffer,
+    raw_stage: @[u8],
+    column_width: u64
 )
-    terminates? {
-    match |text|::bytes_starts_with(raw, "Source acquisition:") {
-        true -> push_truncated_left(buffer, "Source acquisition", width),
-        false -> s0(buffer, raw, width)
+    terminates?
+{
+    let compact_label: @[u8] = match {
+        |text|::bytes_starts_with(raw_stage, "Source acquisition:") -> "Source acquisition",
+        |text|::bytes_starts_with(raw_stage, "Psi 00:") -> "Psi 00: lex (bytes -> tokens)",
+        |text|::bytes_starts_with(raw_stage, "Psi 01:") -> "Psi 01: parse (tokens -> syntax)",
+        |text|::bytes_starts_with(raw_stage, "Psi 02:") -> "Psi 02: resolve (syntax -> symbols)",
+        |text|::bytes_starts_with(raw_stage, "Psi 03:") -> "Psi 03: type (symbols -> typed)",
+        |text|::bytes_starts_with(raw_stage, "Psi 04:") || |text|::bytes_starts_with(raw_stage, "typed-source-preparation:") ->
+            "Psi 04: prepare (typed -> bodies)",
+        |text|::bytes_starts_with(raw_stage, "Psi 05:") -> "Psi 05: lower (bodies -> lowered)",
+        |text|::bytes_starts_with(raw_stage, "Psi 06:") -> "Psi 06: check (lowered -> checked)",
+        |text|::bytes_starts_with(raw_stage, "Psi 07:") || |text|::bytes_starts_with(raw_stage, "terminal-production/publication:") ->
+            "Psi 07: publish (checked -> psi)",
+        |text|::bytes_starts_with(raw_stage, "Native 00") -> "Native 00: admit (psi -> demand)",
+        |text|::bytes_starts_with(raw_stage, "Native 01") -> "Native 01: bind (admit -> bound)",
+        |text|::bytes_starts_with(raw_stage, "Native 02") -> "Native 02: lower (psi -> abstract)",
+        |text|::bytes_starts_with(raw_stage, "Native 03:") -> "Native 03: legalize (abstract -> tgt)",
+        |text|::bytes_starts_with(raw_stage, "Native 04:") -> "Native 04: select (tgt -> insns)",
+        |text|::bytes_starts_with(raw_stage, "Native 05:") -> "Native 05: optimize (insns -> opt)",
+        |text|::bytes_starts_with(raw_stage, "Native 06:") -> "Native 06: allocate (opt -> homes)",
+        |text|::bytes_starts_with(raw_stage, "Native 07:") -> "Native 07: encode (bound -> encoded)",
+        |text|::bytes_starts_with(raw_stage, "Native 08:") -> "Native 08: layout (enc -> layout)",
+        |text|::bytes_starts_with(raw_stage, "Native 09:") -> "Native 09: link (objs -> image)",
+        _ -> raw_stage
     };
-
-    machine s0(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Psi 00:") {
-            true -> push_truncated_left(buffer, "Psi 00: lex (bytes -> tokens)", width),
-            false -> s1(buffer, raw, width)
-        };
-    }
-
-    machine s1(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Psi 01:") {
-            true -> push_truncated_left(buffer, "Psi 01: parse (tokens -> syntax)", width),
-            false -> s2(buffer, raw, width)
-        };
-    }
-
-    machine s2(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Psi 02:") {
-            true -> push_truncated_left(buffer, "Psi 02: resolve (syntax -> symbols)", width),
-            false -> s3(buffer, raw, width)
-        };
-    }
-
-    machine s3(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Psi 03:") {
-            true -> push_truncated_left(buffer, "Psi 03: type (symbols -> typed)", width),
-            false -> s4(buffer, raw, width)
-        };
-    }
-
-    machine s4(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Psi 04:") || |text|::bytes_starts_with(raw, "typed-source-preparation:") {
-            true -> push_truncated_left(buffer, "Psi 04: prepare (typed -> bodies)", width),
-            false -> s5(buffer, raw, width)
-        };
-    }
-
-    machine s5(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Psi 05:") {
-            true -> push_truncated_left(buffer, "Psi 05: lower (bodies -> lowered)", width),
-            false -> s6(buffer, raw, width)
-        };
-    }
-
-    machine s6(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Psi 06:") {
-            true -> push_truncated_left(buffer, "Psi 06: check (lowered -> checked)", width),
-            false -> s7(buffer, raw, width)
-        };
-    }
-
-    machine s7(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Psi 07:") || |text|::bytes_starts_with(raw, "terminal-production/publication:") {
-            true -> push_truncated_left(buffer, "Psi 07: publish (checked -> psi)", width),
-            false -> n00(buffer, raw, width)
-        };
-    }
-
-    machine n00(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Native 00") {
-            true -> push_truncated_left(buffer, "Native 00: admit (psi -> demand)", width),
-            false -> n01(buffer, raw, width)
-        };
-    }
-
-    machine n01(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Native 01") {
-            true -> push_truncated_left(buffer, "Native 01: bind (admit -> bound)", width),
-            false -> n02(buffer, raw, width)
-        };
-    }
-
-    machine n02(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Native 02") {
-            true -> push_truncated_left(buffer, "Native 02: lower (psi -> abstract)", width),
-            false -> n03(buffer, raw, width)
-        };
-    }
-
-    machine n03(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Native 03:") {
-            true -> push_truncated_left(buffer, "Native 03: legalize (abstract -> tgt)", width),
-            false -> n04(buffer, raw, width)
-        };
-    }
-
-    machine n04(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Native 04:") {
-            true -> push_truncated_left(buffer, "Native 04: select (tgt -> insns)", width),
-            false -> n05(buffer, raw, width)
-        };
-    }
-
-    machine n05(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Native 05:") {
-            true -> push_truncated_left(buffer, "Native 05: optimize (insns -> opt)", width),
-            false -> n06(buffer, raw, width)
-        };
-    }
-
-    machine n06(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Native 06:") {
-            true -> push_truncated_left(buffer, "Native 06: allocate (opt -> homes)", width),
-            false -> n07(buffer, raw, width)
-        };
-    }
-
-    machine n07(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Native 07:") {
-            true -> push_truncated_left(buffer, "Native 07: encode (bound -> encoded)", width),
-            false -> n08(buffer, raw, width)
-        };
-    }
-
-    machine n08(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Native 08:") {
-            true -> push_truncated_left(buffer, "Native 08: layout (enc -> layout)", width),
-            false -> n09(buffer, raw, width)
-        };
-    }
-
-    machine n09(
-        buffer: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        match |text|::bytes_starts_with(raw, "Native 09:") {
-            true -> push_truncated_left(buffer, "Native 09: link (objs -> image)", width),
-            false -> push_truncated_left(buffer, raw, width)
-        };
-    }
+    push_truncated_left(buffer, compact_label, column_width);
 }
 
 public machine push_truncated_left(
-    buffer: @mutable |text|::TextBuf,
-    slice: @[u8],
-    width: u64
+    buffer: @mutable |text|::TextBuffer,
+    text_slice: @[u8],
+    column_width: u64
 )
-    terminates? {
-    transition slice.length <= width {
-        true -> |text|::buf_push_padded_left(buffer, slice, width),
-        false -> |text|::buf_push_bytes(buffer, @slice[0..width])
+    terminates?
+{
+    transition text_slice.length <= column_width {
+        true -> |text|::buffer_push_padded_left(buffer, text_slice, column_width),
+        false -> |text|::buffer_push_bytes(buffer, @text_slice[0..column_width])
     }
 }
 
-public machine push_ms_col(
-    buffer: @mutable |text|::TextBuf,
-    us: u64,
-    width: u64
+public machine push_ms_column(
+    buffer: @mutable |text|::TextBuffer,
+    elapsed_us: u64,
+    column_width: u64
 )
-    terminates? {
-    let tenths_ms: u64 = us / 100;
-    mutable temporary: [u8; 32];
-    let count: u64 = |text|::format_tenths_into(tenths_ms, @mutable temporary);
-    |text|::buf_push_padded_right(buffer, @temporary[0..count], width);
+    terminates?
+{
+    mutable formatted: [u8; 32];
+    let formatted_length: u64 = |text|::format_tenths_into(elapsed_us / 100, @mutable formatted);
+    |text|::buffer_push_padded_right(buffer, @formatted[0..formatted_length], column_width);
 }
 
-public machine push_pct_col(
-    buffer: @mutable |text|::TextBuf,
+public machine push_percent_column(
+    buffer: @mutable |text|::TextBuffer,
     part_us: u64,
     total_us: u64,
-    width: u64
+    column_width: u64
 )
-    terminates? {
-    let pm: u64 = |text|::scaled_per_mille(part_us, total_us);
-    mutable temporary: [u8; 32];
-    let count: u64 = |text|::format_tenths_into(pm, @mutable temporary);
-    let pad_w: u64 = match width > 1 {
-        true -> width - 1,
-        false -> 0
-    };
-    |text|::buf_push_padded_right(buffer, @temporary[0..count], pad_w);
-    |text|::buf_push(buffer, 37);
+    terminates?
+{
+    mutable formatted: [u8; 32];
+    let formatted_length: u64 = |text|::format_tenths_into(|text|::scaled_per_mille(part_us, total_us), @mutable formatted);
+    let padded_width: u64 = |text|::saturating_sub(column_width, 1);
+    |text|::buffer_push_padded_right(buffer, @formatted[0..formatted_length], padded_width);
+    |text|::buffer_push_byte(buffer, 37);
 }
 
-// Render the complete one-screen report for one workload into `buf`.
+// Render the complete one-screen report for one workload into `buffer`.
 public machine render_workload_screen(
-    name: @[u8],
-    target: @[u8],
+    workload_name: @[u8],
+    target_name: @[u8],
     ms_only: bool8,
-    meas: @WorkloadMeasurement,
-    profile: @|tsv|::TimingsProfile,
-    buffer: @mutable |text|::TextBuf
+    measurement: @WorkloadMeasurement,
+    profile: @|timings_tsv|::TimingsProfile,
+    buffer: @mutable |text|::TextBuffer
 )
-    terminates? {
-    |text|::buf_clear(buffer);
-    // Headline line
-    |text|::buf_push_bytes(buffer, "[suite/v1] ");
-    |text|::buf_push_bytes(buffer, name);
-    |text|::buf_push_bytes(buffer, " (");
-    |text|::buf_push_bytes(buffer, target);
-    |text|::buf_push_bytes(buffer, ") | wall: ");
-    |text|::buf_push_tenths(buffer, meas.wall_ns / 100000);
-    |text|::buf_push_bytes(buffer, " ms (median of ");
-    |text|::buf_push_u64(buffer, meas.runs);
-    match meas.warmup > 0 {
+    terminates?
+{
+    |text|::buffer_clear(buffer);
+    |text|::buffer_push_bytes(buffer, "[suite/v1] ");
+    |text|::buffer_push_bytes(buffer, workload_name);
+    |text|::buffer_push_bytes(buffer, " (");
+    |text|::buffer_push_bytes(buffer, target_name);
+    |text|::buffer_push_bytes(buffer, ") | wall: ");
+    |text|::buffer_push_tenths(buffer, measurement.wall_ns / 100000);
+    |text|::buffer_push_bytes(buffer, " ms (median of ");
+    |text|::buffer_push_u64(buffer, measurement.runs);
+    match measurement.warmup > 0 {
         true -> {
-            |text|::buf_push_bytes(buffer, ", +");
-            |text|::buf_push_u64(buffer, meas.warmup);
-            |text|::buf_push_bytes(buffer, " warmup");
+            |text|::buffer_push_bytes(buffer, ", +");
+            |text|::buffer_push_u64(buffer, measurement.warmup);
+            |text|::buffer_push_bytes(buffer, " warmup");
         },
         false -> {}
     };
-    |text|::buf_push_bytes(buffer, ")");
-    match meas.ok && meas.runs >= 2 && meas.wall_ns > 0 && meas.wall_max_ns >= meas.wall_min_ns {
+    |text|::buffer_push_bytes(buffer, ")");
+    match measurement.ok && measurement.runs >= 2 && measurement.wall_ns > 0 && measurement.wall_max_ns >= measurement.wall_min_ns {
         true -> {
-            let spread_pm: u64 = spread_per_mille(meas.wall_min_ns, meas.wall_max_ns, meas.wall_ns);
-            |text|::buf_push_bytes(buffer, " [");
-            |text|::buf_push_tenths(buffer, meas.wall_min_ns / 100000);
-            |text|::buf_push_bytes(buffer, "..");
-            |text|::buf_push_tenths(buffer, meas.wall_max_ns / 100000);
-            |text|::buf_push_bytes(buffer, " ms, spread ");
-            |text|::buf_push_tenths(buffer, spread_pm);
-            |text|::buf_push_bytes(buffer, "%]");
+            let spread_pm: u64 = spread_per_mille(measurement.wall_min_ns, measurement.wall_max_ns, measurement.wall_ns);
+            |text|::buffer_push_bytes(buffer, " [");
+            |text|::buffer_push_tenths(buffer, measurement.wall_min_ns / 100000);
+            |text|::buffer_push_bytes(buffer, "..");
+            |text|::buffer_push_tenths(buffer, measurement.wall_max_ns / 100000);
+            |text|::buffer_push_bytes(buffer, " ms, spread ");
+            |text|::buffer_push_tenths(buffer, spread_pm);
+            |text|::buffer_push_bytes(buffer, "%]");
             // Flag >10% spread (`100` per-mille) as noisy so unstable runs stand out on screen.
             match spread_pm > 100 {
-                true -> |text|::buf_push_bytes(buffer, " NOISY"),
+                true -> |text|::buffer_push_bytes(buffer, " NOISY"),
                 false -> {}
             };
         },
         false -> {}
     };
-    |text|::buf_push_bytes(buffer, " | cpu: ");
-    |text|::buf_push_tenths(buffer, meas.cpu_ns / 100000);
-    |text|::buf_push_bytes(buffer, " ms (");
-    let ratio_hundredths: u64 = |text|::scaled_hundredths(meas.cpu_ns, meas.wall_ns);
-    |text|::buf_push_hundredths(buffer, ratio_hundredths);
-    |text|::buf_push_bytes(buffer, "x) | rss: ");
-    let rss_tenths_mib: u64 = |text|::scaled_tenths(meas.rss_bytes, 1048576);
-    |text|::buf_push_tenths(buffer, rss_tenths_mib);
-    |text|::buf_push_bytes(buffer, " MiB");
-    match meas.stage_runs > 1 {
+    |text|::buffer_push_bytes(buffer, " | cpu: ");
+    |text|::buffer_push_tenths(buffer, measurement.cpu_ns / 100000);
+    |text|::buffer_push_bytes(buffer, " ms (");
+    |text|::buffer_push_hundredths(buffer, |text|::scaled_hundredths(measurement.cpu_ns, measurement.wall_ns));
+    |text|::buffer_push_bytes(buffer, "x) | rss: ");
+    |text|::buffer_push_tenths(buffer, |text|::scaled_tenths(measurement.rss_bytes, 1048576));
+    |text|::buffer_push_bytes(buffer, " MiB");
+    match measurement.stage_runs > 1 {
         true -> {
-            |text|::buf_push_bytes(buffer, " | stage medians of ");
-            |text|::buf_push_u64(buffer, meas.stage_runs);
+            |text|::buffer_push_bytes(buffer, " | stage medians of ");
+            |text|::buffer_push_u64(buffer, measurement.stage_runs);
         },
         false -> {}
     };
-    |text|::buf_push_bytes(buffer, " | status: ");
-    render_status(meas, buffer);
-    |text|::buf_push(buffer, 10);
+    |text|::buffer_push_bytes(buffer, " | status: ");
+    match measurement.ok {
+        true -> |text|::buffer_push_bytes(buffer, "PASS"),
+        false ->
+            match measurement.outcome_kind {
+                0 -> {
+                    |text|::buffer_push_bytes(buffer, "FAIL (exit=");
+                    |text|::buffer_push_u64(buffer, measurement.exit_code as u64);
+                    |text|::buffer_push_bytes(buffer, ")");
+                },
+                1 -> |text|::buffer_push_bytes(buffer, "FAIL (StartFailed)"),
+                2 -> |text|::buffer_push_bytes(buffer, "FAIL (AbnormalExit)"),
+                4 -> |text|::buffer_push_bytes(buffer, "FAIL (stage order or work counts changed between instrumented runs)"),
+                _ -> |text|::buffer_push_bytes(buffer, "FAIL (TimedOut)")
+            }
+    };
+    |text|::buffer_push_byte(buffer, 10);
 
-    transition meas.ok && profile.row_count > 0 {
-        true -> render_table(ms_only, profile, buffer),
+    match measurement.ok && profile.row_count > 0 {
+        true -> {
+            |text|::buffer_push_bytes(
+                buffer,
+                "  Scope                 | Stage                                  |  Wall ms |     % | Input -> Output                    | Throughput\n"
+            );
+            |text|::buffer_push_bytes(
+                buffer,
+                "  ----------------------+----------------------------------------+----------+-------+------------------------------------+------------------------\n"
+            );
+            walk_rows(ms_only, profile, 0, buffer);
+            render_counters(@profile.counters, buffer);
+        },
         false -> {}
-    }
-
-    machine render_status(
-        meas: @WorkloadMeasurement,
-        buffer: @mutable |text|::TextBuf
-    )
-        terminates? {
-        transition meas.ok {
-            true -> |text|::buf_push_bytes(buffer, "PASS"),
-            false -> fail_detail(meas, buffer)
-        }
-    }
-
-    machine fail_detail(
-        meas: @WorkloadMeasurement,
-        buffer: @mutable |text|::TextBuf
-    )
-        terminates? {
-        match meas.outcome_kind {
-            0 -> {
-                |text|::buf_push_bytes(buffer, "FAIL (exit=");
-                |text|::buf_push_u64(buffer, meas.exit_code as u64);
-                |text|::buf_push_bytes(buffer, ")");
-            },
-            1 -> |text|::buf_push_bytes(buffer, "FAIL (StartFailed)"),
-            2 -> |text|::buf_push_bytes(buffer, "FAIL (AbnormalExit)"),
-            4 -> |text|::buf_push_bytes(buffer, "FAIL (stage order or work counts changed between instrumented runs)"),
-            _ -> |text|::buf_push_bytes(buffer, "FAIL (TimedOut)")
-        };
-    }
-
-    machine render_table(
-        ms_only: bool8,
-        profile: @|tsv|::TimingsProfile,
-        buffer: @mutable |text|::TextBuf
-    )
-        terminates? {
-        |text|::buf_push_bytes(
-            buffer,
-            "  Scope                 | Stage                                  |  Wall ms |     % | Input -> Output                    | Throughput\n"
-        );
-        |text|::buf_push_bytes(
-            buffer,
-            "  ----------------------+----------------------------------------+----------+-------+------------------------------------+------------------------\n"
-        );
-        walk_rows(ms_only, profile, 0, buffer);
-        render_counters(@profile.counters, buffer);
-    }
+    };
 
     machine walk_rows(
         ms_only: bool8,
-        profile: @|tsv|::TimingsProfile,
-        index: u64,
-        buffer: @mutable |text|::TextBuf
+        profile: @|timings_tsv|::TimingsProfile,
+        row_index: u64,
+        buffer: @mutable |text|::TextBuffer
     )
-        requires index <= |tsv|::MAX_STAGE_ROWS
-        terminates? {
-        transition index < profile.row_count && index < |tsv|::MAX_STAGE_ROWS {
-            true -> step_row(ms_only, profile, index, buffer),
+        requires row_index <= |timings_tsv|::MAX_STAGE_ROWS
+        terminates?
+    {
+        transition row_index < profile.row_count && row_index < |timings_tsv|::MAX_STAGE_ROWS {
+            true -> step_row(ms_only, profile, row_index, buffer),
             false -> {}
         }
     }
 
     machine step_row(
         ms_only: bool8,
-        profile: @|tsv|::TimingsProfile,
-        index: u64,
-        buffer: @mutable |text|::TextBuf
+        profile: @|timings_tsv|::TimingsProfile,
+        row_index: u64,
+        buffer: @mutable |text|::TextBuffer
     )
-        requires index < |tsv|::MAX_STAGE_ROWS
-        terminates? {
-        let slen: u64 = profile.rows[index].scope_len;
-        let tlen: u64 = profile.rows[index].stage_len;
-        transition slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP {
-            true -> step_row_finish(ms_only, profile, index, buffer, tlen, slen),
-            false -> walk_rows(ms_only, profile, index + 1, buffer)
-        }
-
-        machine step_row_finish(ms_only: bool8, profile: @|tsv|::TimingsProfile, index: u64, buffer: @mutable |text|::TextBuf, tlen: u64, slen: u64)
-        requires index < |tsv|::MAX_STAGE_ROWS && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
-        terminates? {
-                emit_row(ms_only, profile, @profile.rows[index], slen, tlen, buffer);
-                walk_rows(ms_only, profile, index + 1, buffer)
-            }
+        requires row_index < |timings_tsv|::MAX_STAGE_ROWS
+        terminates?
+    {
+        let scope_length: u64 = profile.rows[row_index].scope_len;
+        let stage_length: u64 = profile.rows[row_index].stage_len;
+        match scope_length <= |timings_tsv|::SCOPE_CAP && stage_length <= |timings_tsv|::STAGE_CAP {
+            true -> emit_row(ms_only, profile, @profile.rows[row_index], scope_length, stage_length, buffer),
+            false -> {}
+        };
+        walk_rows(ms_only, profile, row_index + 1, buffer)
     }
 
     machine emit_row(
         ms_only: bool8,
-        profile: @|tsv|::TimingsProfile,
-        row: @|tsv|::StageRow,
-        slen: u64,
-        tlen: u64,
-        buffer: @mutable |text|::TextBuf
+        profile: @|timings_tsv|::TimingsProfile,
+        row: @|timings_tsv|::StageRow,
+        scope_length: u64,
+        stage_length: u64,
+        buffer: @mutable |text|::TextBuffer
     )
-        requires slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
-        terminates? {
-        |text|::buf_push_bytes(buffer, "  ");
-        push_truncated_left(buffer, @row.scope[0..slen], 21);
-        |text|::buf_push_bytes(buffer, " | ");
-        push_stage_label(buffer, @row.stage[0..tlen], 38);
-        |text|::buf_push_bytes(buffer, " | ");
-        push_ms_col(buffer, row.elapsed_us, 8);
-        |text|::buf_push_bytes(buffer, " | ");
-        let denom_us: u64 = match profile.counters.present && profile.counters.total_elapsed_us > 0 {
+        requires scope_length <= |timings_tsv|::SCOPE_CAP && stage_length <= |timings_tsv|::STAGE_CAP
+        terminates?
+    {
+        |text|::buffer_push_bytes(buffer, "  ");
+        push_truncated_left(buffer, @row.scope[0..scope_length], 21);
+        |text|::buffer_push_bytes(buffer, " | ");
+        push_stage_label(buffer, @row.stage[0..stage_length], 38);
+        |text|::buffer_push_bytes(buffer, " | ");
+        push_ms_column(buffer, row.elapsed_us, 8);
+        |text|::buffer_push_bytes(buffer, " | ");
+        let denominator_us: u64 = match profile.counters.present && profile.counters.total_elapsed_us > 0 {
             true -> profile.counters.total_elapsed_us,
             false -> profile.total_stage_us
         };
-        push_pct_col(buffer, row.elapsed_us, denom_us, 5);
-        |text|::buf_push_bytes(buffer, " | ");
-        emit_io_col(row, buffer);
-        |text|::buf_push_bytes(buffer, " | ");
-        emit_rate_col(ms_only, row, buffer);
-        |text|::buf_push(buffer, 10);
-    }
-
-    machine emit_io_col(
-        row: @|tsv|::StageRow,
-        buffer: @mutable |text|::TextBuf
-    )
-        terminates? {
-        mutable cell: [u8; 64];
-        let mut_len: u64 = format_io_cell(row, @mutable cell);
-        push_truncated_left(buffer, @cell[0..mut_len], 34);
-    }
-
-    machine emit_rate_col(
-        ms_only: bool8,
-        row: @|tsv|::StageRow,
-        buffer: @mutable |text|::TextBuf
-    )
-        terminates? {
-        transition ms_only {
-            true -> |text|::buf_push_bytes(buffer, "- (ms only)"),
-            false -> check_in(row, buffer)
-        }
-    }
-
-    machine check_in(
-        row: @|tsv|::StageRow,
-        buffer: @mutable |text|::TextBuf
-    )
-        terminates? {
-        let klen: u64 = row.input_kind_len;
-        transition row.has_input && klen <= |tsv|::KIND_CAP {
-            true -> emit_tp(row.input_units, row.elapsed_us, @row.input_kind[0..klen], buffer),
-            false -> |text|::buf_push_bytes(buffer, "-")
-        }
-    }
-
-    machine emit_tp(
-        units: u64,
-        us: u64,
-        kind: @[u8],
-        buffer: @mutable |text|::TextBuf
-    )
-        terminates? {
-        |text|::buf_push_throughput(buffer, units, us, kind);
+        push_percent_column(buffer, row.elapsed_us, denominator_us, 5);
+        |text|::buffer_push_bytes(buffer, " | ");
+        mutable io_cell: [u8; 64];
+        let cell_length: u64 = format_io_cell(row, @mutable io_cell);
+        push_truncated_left(buffer, @io_cell[0..cell_length], 34);
+        |text|::buffer_push_bytes(buffer, " | ");
+        let input_kind_length: u64 = row.input_kind_len;
+        match {
+            ms_only -> |text|::buffer_push_bytes(buffer, "- (ms only)"),
+            row.has_input && input_kind_length <= |timings_tsv|::KIND_CAP ->
+                |text|::buffer_push_throughput(buffer, row.input_units, row.elapsed_us, @row.input_kind[0..input_kind_length]),
+            _ -> |text|::buffer_push_bytes(buffer, "-")
+        };
+        |text|::buffer_push_byte(buffer, 10);
     }
 
     machine render_counters(
-        count: @|tsv|::WorkCounters,
-        buffer: @mutable |text|::TextBuf
+        counters: @|timings_tsv|::WorkCounters,
+        buffer: @mutable |text|::TextBuffer
     )
-        terminates? {
-        match count.present {
+        terminates?
+    {
+        match counters.present {
             true -> {
-                |text|::buf_push_bytes(buffer, "  counters: kernel_verifications=");
-                |text|::buf_push_u64(buffer, count.kernel_verifications);
-                |text|::buf_push_bytes(buffer, "  join_prepares=");
-                |text|::buf_push_u64(buffer, count.join_prepares);
-                |text|::buf_push_bytes(buffer, "  join_plan_discards=");
-                |text|::buf_push_u64(buffer, count.join_plan_discards);
-                |text|::buf_push_bytes(buffer, "  result_summary_evals=");
-                |text|::buf_push_u64(buffer, count.result_summary_evals);
-                |text|::buf_push_bytes(buffer, "  compile_time_judgments=");
-                |text|::buf_push_u64(buffer, count.compile_time_judgments);
-                |text|::buf_push_bytes(buffer, "  lowered_machines=");
-                |text|::buf_push_u64(buffer, count.lowered_machines);
-                |text|::buf_push(buffer, 10);
+                |text|::buffer_push_bytes(buffer, "  counters: kernel_verifications=");
+                |text|::buffer_push_u64(buffer, counters.kernel_verifications);
+                |text|::buffer_push_bytes(buffer, "  join_prepares=");
+                |text|::buffer_push_u64(buffer, counters.join_prepares);
+                |text|::buffer_push_bytes(buffer, "  join_plan_discards=");
+                |text|::buffer_push_u64(buffer, counters.join_plan_discards);
+                |text|::buffer_push_bytes(buffer, "  result_summary_evals=");
+                |text|::buffer_push_u64(buffer, counters.result_summary_evals);
+                |text|::buffer_push_bytes(buffer, "  compile_time_judgments=");
+                |text|::buffer_push_u64(buffer, counters.compile_time_judgments);
+                |text|::buffer_push_bytes(buffer, "  lowered_machines=");
+                |text|::buffer_push_u64(buffer, counters.lowered_machines);
+                |text|::buffer_push_byte(buffer, 10);
             },
             false -> {}
         };
@@ -566,330 +310,265 @@ public machine render_workload_screen(
 
 machine append_into_64(
     destination: @mutable [u8; 64],
-    position: u64,
+    offset: u64,
     source: @[u8]
 ) -> u64
-    requires position <= 64
+    requires offset <= 64
     ensures result <= 64
-    terminates? {
-    walk(destination, position, source, 0)
-
-    machine walk(
-        destination: @mutable [u8; 64],
-        position: u64,
-        source: @[u8],
-        index: u64
-    ) -> u64
-        requires position <= 64 && index <= source.length
-        ensures result <= 64
-        terminates? {
-        transition index < source.length && position < 64 {
-            true -> step(destination, position, source, index),
-            false -> position
-        }
-    }
-
-    machine step(
-        destination: @mutable [u8; 64],
-        position: u64,
-        source: @[u8],
-        index: u64
-    ) -> u64
-        requires position < 64 && index < source.length
-        ensures result <= 64
-        terminates? {
-        destination[position] = source[index];
-        transition {
-            _ -> walk(destination, position + 1, source, index + 1)
-        }
-    }
+    terminates?
+{
+    let available: u64 = 64 - offset;
+    let copy_count: u64 = match source.length < available {
+        true -> source.length,
+        false -> available
+    };
+    _ = |slice|::copy_bytes_range(source, @mutable destination[..], 0, offset, copy_count);
+    offset + copy_count
 }
 
 machine format_io_cell(
-    row: @|tsv|::StageRow,
-    out: @mutable [u8; 64]
+    row: @|timings_tsv|::StageRow,
+    cell: @mutable [u8; 64]
 ) -> u64
     ensures result <= 64
-    terminates? {
-    transition !row.has_input && !row.has_output {
-        true -> append_into_64(out, 0, "-"),
-        false -> build_both(row, out)
-    }
-
-    machine build_both(
-        row: @|tsv|::StageRow,
-        out: @mutable [u8; 64]
-    ) -> u64
-        ensures result <= 64
-        terminates? {
-        mutable position: u64 = 0;
-        mutable number: [u8; 24];
-        let ik: u64 = row.input_kind_len;
-        match row.has_input && ik <= |tsv|::KIND_CAP {
-            true -> {
-                let nlen: u64 = |text|::format_u64_into(row.input_units, @mutable number);
-                position = append_into_64(out, position, @number[0..nlen]);
-                position = append_into_64(out, position, " ");
-                position = append_into_64(out, position, @row.input_kind[0..ik]);
-            },
-            false -> {
-                position = append_into_64(out, position, "-");
-            }
-        };
-        position = append_into_64(out, position, " -> ");
-        let ok: u64 = row.output_kind_len;
-        match row.has_output && ok <= |tsv|::KIND_CAP {
-            true -> {
-                let nlen2: u64 = |text|::format_u64_into(row.output_units, @mutable number);
-                position = append_into_64(out, position, @number[0..nlen2]);
-                position = append_into_64(out, position, " ");
-                position = append_into_64(out, position, @row.output_kind[0..ok]);
-            },
-            false -> {
-                position = append_into_64(out, position, "-");
-            }
-        };
-        position
-    }
+    terminates?
+{
+    let outcome: u64 = match !row.has_input && !row.has_output {
+        true -> append_into_64(cell, 0, "-"),
+        false -> {
+            mutable offset: u64 = 0;
+            mutable digits: [u8; 24];
+            let input_kind_length: u64 = row.input_kind_len;
+            match row.has_input && input_kind_length <= |timings_tsv|::KIND_CAP {
+                true -> {
+                    let digit_count: u64 = |text|::format_u64_into(row.input_units, @mutable digits);
+                    offset = append_into_64(cell, offset, @digits[0..digit_count]);
+                    offset = append_into_64(cell, offset, " ");
+                    offset = append_into_64(cell, offset, @row.input_kind[0..input_kind_length]);
+                },
+                false -> {
+                    offset = append_into_64(cell, offset, "-");
+                }
+            };
+            offset = append_into_64(cell, offset, " -> ");
+            let output_kind_length: u64 = row.output_kind_len;
+            match row.has_output && output_kind_length <= |timings_tsv|::KIND_CAP {
+                true -> {
+                    let digit_count: u64 = |text|::format_u64_into(row.output_units, @mutable digits);
+                    offset = append_into_64(cell, offset, @digits[0..digit_count]);
+                    offset = append_into_64(cell, offset, " ");
+                    offset = append_into_64(cell, offset, @row.output_kind[0..output_kind_length]);
+                },
+                false -> {
+                    offset = append_into_64(cell, offset, "-");
+                }
+            };
+            offset
+        }
+    };
+    outcome
 }
 
 // Serialize one workload's headline (`W`) and stage rows (`S`) into `# omega-bench-results/1` TSV.
 public machine render_tsv_workload(
-    name: @[u8],
-    target: @[u8],
-    mode: @[u8],
-    meas: @WorkloadMeasurement,
-    profile: @|tsv|::TimingsProfile,
-    buffer: @mutable |text|::TextBuf
+    workload_name: @[u8],
+    target_name: @[u8],
+    mode_label: @[u8],
+    measurement: @WorkloadMeasurement,
+    profile: @|timings_tsv|::TimingsProfile,
+    buffer: @mutable |text|::TextBuffer
 )
-    terminates? {
-    |text|::buf_clear(buffer);
-    |text|::buf_push_bytes(buffer, "W\t");
-    |text|::buf_push_bytes(buffer, name);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_bytes(buffer, target);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_bytes(buffer, mode);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, meas.runs);
-    |text|::buf_push(buffer, 9);
-    match meas.ok {
-        true -> |text|::buf_push_bytes(buffer, "PASS"),
-        false -> |text|::buf_push_bytes(buffer, "FAIL")
+    terminates?
+{
+    |text|::buffer_clear(buffer);
+    |text|::buffer_push_bytes(buffer, "W\t");
+    |text|::buffer_push_bytes(buffer, workload_name);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_bytes(buffer, target_name);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_bytes(buffer, mode_label);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, measurement.runs);
+    |text|::buffer_push_byte(buffer, 9);
+    match measurement.ok {
+        true -> |text|::buffer_push_bytes(buffer, "PASS"),
+        false -> |text|::buffer_push_bytes(buffer, "FAIL")
     };
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, meas.wall_ns);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, meas.cpu_ns);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, meas.rss_bytes);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, profile.counters.kernel_verifications);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, profile.counters.join_prepares);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, profile.counters.join_plan_discards);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, profile.counters.result_summary_evals);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, profile.counters.compile_time_judgments);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, profile.counters.lowered_machines);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, meas.stage_runs);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, meas.wall_min_ns);
-    |text|::buf_push(buffer, 9);
-    |text|::buf_push_u64(buffer, meas.wall_max_ns);
-    |text|::buf_push(buffer, 10);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, measurement.wall_ns);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, measurement.cpu_ns);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, measurement.rss_bytes);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, profile.counters.kernel_verifications);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, profile.counters.join_prepares);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, profile.counters.join_plan_discards);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, profile.counters.result_summary_evals);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, profile.counters.compile_time_judgments);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, profile.counters.lowered_machines);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, measurement.stage_runs);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, measurement.wall_min_ns);
+    |text|::buffer_push_byte(buffer, 9);
+    |text|::buffer_push_u64(buffer, measurement.wall_max_ns);
+    |text|::buffer_push_byte(buffer, 10);
 
-    walk_stages(name, profile, 0, buffer)
+    walk_stages(workload_name, profile, 0, buffer)
 
     machine walk_stages(
-        name: @[u8],
-        profile: @|tsv|::TimingsProfile,
-        index: u64,
-        buffer: @mutable |text|::TextBuf
+        workload_name: @[u8],
+        profile: @|timings_tsv|::TimingsProfile,
+        row_index: u64,
+        buffer: @mutable |text|::TextBuffer
     )
-        requires index <= |tsv|::MAX_STAGE_ROWS
-        terminates? {
-        transition index < profile.row_count && index < |tsv|::MAX_STAGE_ROWS {
-            true -> step_stage(name, profile, index, buffer),
+        requires row_index <= |timings_tsv|::MAX_STAGE_ROWS
+        terminates?
+    {
+        transition row_index < profile.row_count && row_index < |timings_tsv|::MAX_STAGE_ROWS {
+            true -> step_stage(workload_name, profile, row_index, buffer),
             false -> {}
         }
     }
 
     machine step_stage(
-        name: @[u8],
-        profile: @|tsv|::TimingsProfile,
-        index: u64,
-        buffer: @mutable |text|::TextBuf
+        workload_name: @[u8],
+        profile: @|timings_tsv|::TimingsProfile,
+        row_index: u64,
+        buffer: @mutable |text|::TextBuffer
     )
-        requires index < |tsv|::MAX_STAGE_ROWS
-        terminates? {
-        let slen: u64 = profile.rows[index].scope_len;
-        let tlen: u64 = profile.rows[index].stage_len;
-        let ilen: u64 = profile.rows[index].input_kind_len;
-        let olen: u64 = profile.rows[index].output_kind_len;
-        transition slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP && ilen <= |tsv|::KIND_CAP && olen <= |tsv|::KIND_CAP {
-            true -> step_stage_finish(name, profile, index, buffer, olen, ilen, tlen, slen),
-            false -> walk_stages(name, profile, index + 1, buffer)
-        }
-
-        machine step_stage_finish(name: @[u8], profile: @|tsv|::TimingsProfile, index: u64, buffer: @mutable |text|::TextBuf, olen: u64, ilen: u64, tlen: u64, slen: u64)
-        requires index < |tsv|::MAX_STAGE_ROWS && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP && ilen <= |tsv|::KIND_CAP && olen <= |tsv|::KIND_CAP
-        terminates? {
-                write_s(name, @profile.rows[index], slen, tlen, ilen, olen, buffer);
-                walk_stages(name, profile, index + 1, buffer)
-            }
+        requires row_index < |timings_tsv|::MAX_STAGE_ROWS
+        terminates?
+    {
+        let scope_length: u64 = profile.rows[row_index].scope_len;
+        let stage_length: u64 = profile.rows[row_index].stage_len;
+        let input_kind_length: u64 = profile.rows[row_index].input_kind_len;
+        let output_kind_length: u64 = profile.rows[row_index].output_kind_len;
+        match scope_length <= |timings_tsv|::SCOPE_CAP && stage_length <= |timings_tsv|::STAGE_CAP && input_kind_length <= |timings_tsv|::KIND_CAP
+                && output_kind_length <= |timings_tsv|::KIND_CAP {
+            true -> write_stage_line(workload_name, @profile.rows[row_index], scope_length, stage_length, input_kind_length, output_kind_length, buffer),
+            false -> {}
+        };
+        walk_stages(workload_name, profile, row_index + 1, buffer)
     }
 
-    machine write_s(
-        name: @[u8],
-        row: @|tsv|::StageRow,
-        slen: u64,
-        tlen: u64,
-        ilen: u64,
-        olen: u64,
-        buffer: @mutable |text|::TextBuf
+    machine write_stage_line(
+        workload_name: @[u8],
+        row: @|timings_tsv|::StageRow,
+        scope_length: u64,
+        stage_length: u64,
+        input_kind_length: u64,
+        output_kind_length: u64,
+        buffer: @mutable |text|::TextBuffer
     )
-        requires slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP && ilen <= |tsv|::KIND_CAP && olen <= |tsv|::KIND_CAP
-        terminates? {
-        |text|::buf_push_bytes(buffer, "S\t");
-        |text|::buf_push_bytes(buffer, name);
-        |text|::buf_push(buffer, 9);
-        |text|::buf_push_bytes(buffer, @row.scope[0..slen]);
-        |text|::buf_push(buffer, 9);
-        |text|::buf_push_bytes(buffer, @row.stage[0..tlen]);
-        |text|::buf_push(buffer, 9);
-        |text|::buf_push_u64(buffer, row.elapsed_us);
-        |text|::buf_push(buffer, 9);
-        |text|::buf_push_u64(buffer, row.measurements);
-        |text|::buf_push(buffer, 9);
+        requires scope_length <= |timings_tsv|::SCOPE_CAP
+            && stage_length <= |timings_tsv|::STAGE_CAP
+            && input_kind_length <= |timings_tsv|::KIND_CAP
+            && output_kind_length <= |timings_tsv|::KIND_CAP
+        terminates?
+    {
+        |text|::buffer_push_bytes(buffer, "S\t");
+        |text|::buffer_push_bytes(buffer, workload_name);
+        |text|::buffer_push_byte(buffer, 9);
+        |text|::buffer_push_bytes(buffer, @row.scope[0..scope_length]);
+        |text|::buffer_push_byte(buffer, 9);
+        |text|::buffer_push_bytes(buffer, @row.stage[0..stage_length]);
+        |text|::buffer_push_byte(buffer, 9);
+        |text|::buffer_push_u64(buffer, row.elapsed_us);
+        |text|::buffer_push_byte(buffer, 9);
+        |text|::buffer_push_u64(buffer, row.measurements);
+        |text|::buffer_push_byte(buffer, 9);
         match row.has_input {
             true -> {
-                |text|::buf_push_u64(buffer, row.input_units);
-                |text|::buf_push(buffer, 9);
-                |text|::buf_push_bytes(buffer, @row.input_kind[0..ilen]);
+                |text|::buffer_push_u64(buffer, row.input_units);
+                |text|::buffer_push_byte(buffer, 9);
+                |text|::buffer_push_bytes(buffer, @row.input_kind[0..input_kind_length]);
             },
-            false -> |text|::buf_push_bytes(buffer, "-\t-")
+            false -> |text|::buffer_push_bytes(buffer, "-\t-")
         };
-        |text|::buf_push(buffer, 9);
+        |text|::buffer_push_byte(buffer, 9);
         match row.has_output {
             true -> {
-                |text|::buf_push_u64(buffer, row.output_units);
-                |text|::buf_push(buffer, 9);
-                |text|::buf_push_bytes(buffer, @row.output_kind[0..olen]);
+                |text|::buffer_push_u64(buffer, row.output_units);
+                |text|::buffer_push_byte(buffer, 9);
+                |text|::buffer_push_bytes(buffer, @row.output_kind[0..output_kind_length]);
             },
-            false -> |text|::buf_push_bytes(buffer, "-\t-")
+            false -> |text|::buffer_push_bytes(buffer, "-\t-")
         };
-        |text|::buf_push(buffer, 10);
+        |text|::buffer_push_byte(buffer, 10);
     }
 }
 
 machine row_matches_stage(
-    row: @|tsv|::StageRow,
-    slen: u64,
-    tlen: u64,
+    row: @|timings_tsv|::StageRow,
     scope: @[u8],
     stage: @[u8]
 ) -> bool8
-    requires slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
-    terminates? {
-    |text|::bytes_eq(@row.scope[0..slen], scope) && |text|::bytes_eq(@row.stage[0..tlen], stage)
+    terminates?
+{
+    let scope_length: u64 = row.scope_len;
+    let stage_length: u64 = row.stage_len;
+    let outcome: bool8 = match scope_length == scope.length && stage_length == stage.length && scope_length <= |timings_tsv|::SCOPE_CAP && stage_length <= |timings_tsv|::STAGE_CAP {
+        true -> |text|::bytes_equal(@row.scope[0..scope_length], scope) && |text|::bytes_equal(@row.stage[0..stage_length], stage),
+        false -> false
+    };
+    outcome
 }
 
 // Find a matching `(scope, stage)` row in `profile` and return its `elapsed_us`
-// (or 0 if absent). Checks `hint` first so aligned profiles resolve in O(1).
+// (or 0 if absent). Checks `hint_index` first so aligned profiles resolve in O(1).
 machine find_stage_us(
-    profile: @|tsv|::TimingsProfile,
-    hint: u64,
+    profile: @|timings_tsv|::TimingsProfile,
+    hint_index: u64,
     scope: @[u8],
     stage: @[u8]
 ) -> u64
-    terminates? {
-    transition hint < profile.row_count && hint < |tsv|::MAX_STAGE_ROWS {
-        true -> check_hint(profile, hint, scope, stage),
+    terminates?
+{
+    let outcome: u64 = match hint_index < profile.row_count && hint_index < |timings_tsv|::MAX_STAGE_ROWS {
+        true ->
+            match row_matches_stage(@profile.rows[hint_index], scope, stage) {
+                true -> profile.rows[hint_index].elapsed_us,
+                false -> walk(profile, scope, stage, 0)
+            },
         false -> walk(profile, scope, stage, 0)
-    }
-
-    machine check_hint(
-        profile: @|tsv|::TimingsProfile,
-        hint: u64,
-        scope: @[u8],
-        stage: @[u8]
-    ) -> u64
-        requires hint < |tsv|::MAX_STAGE_ROWS
-        terminates? {
-        let slen: u64 = profile.rows[hint].scope_len;
-        let tlen: u64 = profile.rows[hint].stage_len;
-        transition slen == scope.length && tlen == stage.length && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP {
-            true -> verify_hint(profile, hint, slen, tlen, scope, stage),
-            false -> walk(profile, scope, stage, 0)
-        }
-    }
-
-    machine verify_hint(
-        profile: @|tsv|::TimingsProfile,
-        hint: u64,
-        slen: u64,
-        tlen: u64,
-        scope: @[u8],
-        stage: @[u8]
-    ) -> u64
-        requires hint < |tsv|::MAX_STAGE_ROWS && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
-        terminates? {
-        let outcome: u64 = match row_matches_stage(@profile.rows[hint], slen, tlen, scope, stage) {
-            true -> profile.rows[hint].elapsed_us,
-            false -> walk(profile, scope, stage, 0)
-        };
-        outcome
-    }
+    };
+    outcome
 
     machine walk(
-        profile: @|tsv|::TimingsProfile,
+        profile: @|timings_tsv|::TimingsProfile,
         scope: @[u8],
         stage: @[u8],
-        index: u64
+        row_index: u64
     ) -> u64
-        requires index <= |tsv|::MAX_STAGE_ROWS
-        terminates? {
-        transition index < profile.row_count && index < |tsv|::MAX_STAGE_ROWS {
-            true -> step(profile, scope, stage, index),
+        requires row_index <= |timings_tsv|::MAX_STAGE_ROWS
+        terminates?
+    {
+        transition row_index < profile.row_count && row_index < |timings_tsv|::MAX_STAGE_ROWS {
+            true -> step(profile, scope, stage, row_index),
             false -> 0
         }
     }
 
     machine step(
-        profile: @|tsv|::TimingsProfile,
+        profile: @|timings_tsv|::TimingsProfile,
         scope: @[u8],
         stage: @[u8],
-        index: u64
+        row_index: u64
     ) -> u64
-        requires index < |tsv|::MAX_STAGE_ROWS
-        terminates? {
-        let slen: u64 = profile.rows[index].scope_len;
-        let tlen: u64 = profile.rows[index].stage_len;
-        transition slen == scope.length && tlen == stage.length && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP {
-            true -> check_match(profile, scope, stage, index, slen, tlen),
-            false -> walk(profile, scope, stage, index + 1)
-        }
-    }
-
-    machine check_match(
-        profile: @|tsv|::TimingsProfile,
-        scope: @[u8],
-        stage: @[u8],
-        index: u64,
-        slen: u64,
-        tlen: u64
-    ) -> u64
-        requires index < |tsv|::MAX_STAGE_ROWS && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
-        terminates? {
-        let selected_branch: bool8 = row_matches_stage(@profile.rows[index], slen, tlen, scope, stage);
-        transition selected_branch {
-            true -> profile.rows[index].elapsed_us,
-            false -> walk(profile, scope, stage, index + 1)
+        requires row_index < |timings_tsv|::MAX_STAGE_ROWS
+        terminates?
+    {
+        let matched: bool8 = row_matches_stage(@profile.rows[row_index], scope, stage);
+        transition matched {
+            true -> profile.rows[row_index].elapsed_us,
+            false -> walk(profile, scope, stage, row_index + 1)
         }
     }
 }
@@ -900,7 +579,8 @@ public machine exceeds_fivefold(
     later: u64,
     earlier: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     earlier > 0 && later > 0 && (later - 1) / 5 >= earlier
 }
 
@@ -910,139 +590,134 @@ public machine exceeds_fivefold(
 public machine render_scaling_summary(
     family_name: @[u8],
     stage_runs: u64,
-    second_param: @|tsv|::TimingsProfile,
-    p4: @|tsv|::TimingsProfile,
-    p16: @|tsv|::TimingsProfile,
-    buffer: @mutable |text|::TextBuf
+    profile_1x: @|timings_tsv|::TimingsProfile,
+    profile_4x: @|timings_tsv|::TimingsProfile,
+    profile_16x: @|timings_tsv|::TimingsProfile,
+    buffer: @mutable |text|::TextBuffer
 )
-    terminates? {
-    |text|::buf_clear(buffer);
-    |text|::buf_push_bytes(buffer, "[suite/v1] ");
-    |text|::buf_push_bytes(buffer, family_name);
-    |text|::buf_push_bytes(buffer, " scaling ratios (flag > 5.0x, >= 5.0 ms");
+    terminates?
+{
+    |text|::buffer_clear(buffer);
+    |text|::buffer_push_bytes(buffer, "[suite/v1] ");
+    |text|::buffer_push_bytes(buffer, family_name);
+    |text|::buffer_push_bytes(buffer, " scaling ratios (flag > 5.0x, >= 5.0 ms");
     match stage_runs <= 1 {
-        true -> |text|::buf_push_bytes(buffer, "; 1 stage run"),
+        true -> |text|::buffer_push_bytes(buffer, "; 1 stage run"),
         false -> {
-            |text|::buf_push_bytes(buffer, "; median of ");
-            |text|::buf_push_u64(buffer, stage_runs);
-            |text|::buf_push_bytes(buffer, " stage runs");
+            |text|::buffer_push_bytes(buffer, "; median of ");
+            |text|::buffer_push_u64(buffer, stage_runs);
+            |text|::buffer_push_bytes(buffer, " stage runs");
         }
     };
-    |text|::buf_push_bytes(buffer, ")\n");
-    |text|::buf_push_bytes(
+    |text|::buffer_push_bytes(buffer, ")\n");
+    |text|::buffer_push_bytes(
         buffer,
         "  Scope                 | Stage                                  |    1x ms |    4x ms |   16x ms | 4x/1x | 16x/4x | Flag\n"
     );
-    |text|::buf_push_bytes(
+    |text|::buffer_push_bytes(
         buffer,
         "  ----------------------+----------------------------------------+----------+----------+----------+-------+--------+---------------------\n"
     );
-    walk(second_param, p4, p16, 0, buffer)
+    walk(profile_1x, profile_4x, profile_16x, 0, buffer)
 
     machine walk(
-        second_param: @|tsv|::TimingsProfile,
-        p4: @|tsv|::TimingsProfile,
-        p16: @|tsv|::TimingsProfile,
-        index: u64,
-        buffer: @mutable |text|::TextBuf
+        profile_1x: @|timings_tsv|::TimingsProfile,
+        profile_4x: @|timings_tsv|::TimingsProfile,
+        profile_16x: @|timings_tsv|::TimingsProfile,
+        row_index: u64,
+        buffer: @mutable |text|::TextBuffer
     )
-        requires index <= |tsv|::MAX_STAGE_ROWS
-        terminates? {
-        transition index < p16.row_count && index < |tsv|::MAX_STAGE_ROWS {
-            true -> step(second_param, p4, p16, index, buffer),
+        requires row_index <= |timings_tsv|::MAX_STAGE_ROWS
+        terminates?
+    {
+        transition row_index < profile_16x.row_count && row_index < |timings_tsv|::MAX_STAGE_ROWS {
+            true -> step(profile_1x, profile_4x, profile_16x, row_index, buffer),
             false -> {}
         }
     }
 
     machine step(
-        second_param: @|tsv|::TimingsProfile,
-        p4: @|tsv|::TimingsProfile,
-        p16: @|tsv|::TimingsProfile,
-        index: u64,
-        buffer: @mutable |text|::TextBuf
+        profile_1x: @|timings_tsv|::TimingsProfile,
+        profile_4x: @|timings_tsv|::TimingsProfile,
+        profile_16x: @|timings_tsv|::TimingsProfile,
+        row_index: u64,
+        buffer: @mutable |text|::TextBuffer
     )
-        requires index < |tsv|::MAX_STAGE_ROWS
-        terminates? {
-        let slen: u64 = p16.rows[index].scope_len;
-        let tlen: u64 = p16.rows[index].stage_len;
-        transition slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP {
-            true -> step_finish(second_param, p4, p16, index, buffer, tlen, slen),
-            false -> walk(second_param, p4, p16, index + 1, buffer)
-        }
-
-        machine step_finish(second_param: @|tsv|::TimingsProfile, p4: @|tsv|::TimingsProfile, p16: @|tsv|::TimingsProfile, index: u64, buffer: @mutable |text|::TextBuf, tlen: u64, slen: u64)
-        requires index < |tsv|::MAX_STAGE_ROWS && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
-        terminates? {
-                emit_row(second_param, p4, @p16.rows[index], index, slen, tlen, buffer);
-                walk(second_param, p4, p16, index + 1, buffer)
-            }
+        requires row_index < |timings_tsv|::MAX_STAGE_ROWS
+        terminates?
+    {
+        let scope_length: u64 = profile_16x.rows[row_index].scope_len;
+        let stage_length: u64 = profile_16x.rows[row_index].stage_len;
+        match scope_length <= |timings_tsv|::SCOPE_CAP && stage_length <= |timings_tsv|::STAGE_CAP {
+            true -> emit_row(profile_1x, profile_4x, @profile_16x.rows[row_index], row_index, scope_length, stage_length, buffer),
+            false -> {}
+        };
+        walk(profile_1x, profile_4x, profile_16x, row_index + 1, buffer)
     }
 
     machine emit_row(
-        second_param: @|tsv|::TimingsProfile,
-        p4: @|tsv|::TimingsProfile,
-        row: @|tsv|::StageRow,
-        index: u64,
-        slen: u64,
-        tlen: u64,
-        buffer: @mutable |text|::TextBuf
+        profile_1x: @|timings_tsv|::TimingsProfile,
+        profile_4x: @|timings_tsv|::TimingsProfile,
+        row_16x: @|timings_tsv|::StageRow,
+        row_index: u64,
+        scope_length: u64,
+        stage_length: u64,
+        buffer: @mutable |text|::TextBuffer
     )
-        requires index < |tsv|::MAX_STAGE_ROWS && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
-        terminates? {
-        let t1: u64 = find_stage_us(second_param, index, @row.scope[0..slen], @row.stage[0..tlen]);
-        let t4: u64 = find_stage_us(p4, index, @row.scope[0..slen], @row.stage[0..tlen]);
-        let t16: u64 = row.elapsed_us;
-        let r4_1: u64 = |text|::scaled_tenths(t4, t1);
-        let r16_4: u64 = |text|::scaled_tenths(t16, t4);
+        requires row_index < |timings_tsv|::MAX_STAGE_ROWS && scope_length <= |timings_tsv|::SCOPE_CAP && stage_length <= |timings_tsv|::STAGE_CAP
+        terminates?
+    {
+        let time_1x_us: u64 = find_stage_us(profile_1x, row_index, @row_16x.scope[0..scope_length], @row_16x.stage[0..stage_length]);
+        let time_4x_us: u64 = find_stage_us(profile_4x, row_index, @row_16x.scope[0..scope_length], @row_16x.stage[0..stage_length]);
+        let time_16x_us: u64 = row_16x.elapsed_us;
 
-        |text|::buf_push_bytes(buffer, "  ");
-        push_truncated_left(buffer, @row.scope[0..slen], 21);
-        |text|::buf_push_bytes(buffer, " | ");
-        push_stage_label(buffer, @row.stage[0..tlen], 38);
-        |text|::buf_push_bytes(buffer, " | ");
-        push_ms_col(buffer, t1, 8);
-        |text|::buf_push_bytes(buffer, " | ");
-        push_ms_col(buffer, t4, 8);
-        |text|::buf_push_bytes(buffer, " | ");
-        push_ms_col(buffer, t16, 8);
-        |text|::buf_push_bytes(buffer, " | ");
-        push_ratio_col(buffer, r4_1, t1 > 0, 5);
-        |text|::buf_push_bytes(buffer, " | ");
-        push_ratio_col(buffer, r16_4, t4 > 0, 6);
-        |text|::buf_push_bytes(buffer, " | ");
+        |text|::buffer_push_bytes(buffer, "  ");
+        push_truncated_left(buffer, @row_16x.scope[0..scope_length], 21);
+        |text|::buffer_push_bytes(buffer, " | ");
+        push_stage_label(buffer, @row_16x.stage[0..stage_length], 38);
+        |text|::buffer_push_bytes(buffer, " | ");
+        push_ms_column(buffer, time_1x_us, 8);
+        |text|::buffer_push_bytes(buffer, " | ");
+        push_ms_column(buffer, time_4x_us, 8);
+        |text|::buffer_push_bytes(buffer, " | ");
+        push_ms_column(buffer, time_16x_us, 8);
+        |text|::buffer_push_bytes(buffer, " | ");
+        push_ratio_column(buffer, |text|::scaled_tenths(time_4x_us, time_1x_us), time_1x_us > 0, 5);
+        |text|::buffer_push_bytes(buffer, " | ");
+        push_ratio_column(buffer, |text|::scaled_tenths(time_16x_us, time_4x_us), time_4x_us > 0, 6);
+        |text|::buffer_push_bytes(buffer, " | ");
         // Flag > 5.0x superlinear jumps when baseline duration is >= 0.5 ms (500 us)
         // AND the scaled duration is >= 5.0 ms (5000 us) to avoid sub-5ms jitter false positives.
-        let jump_1: bool8 = t1 >= 500 && exceeds_fivefold(t4, t1);
-        let jump_2: bool8 = t4 >= 500 && exceeds_fivefold(t16, t4);
-        let bad_1: bool8 = jump_1 && t4 >= 5000;
-        let bad_2: bool8 = jump_2 && t16 >= 5000;
-        match bad_1 || bad_2 {
-            true -> |text|::buf_push_bytes(buffer, "SUPERLINEAR (>5.0x)"),
-            false ->
-                match jump_1 || jump_2 {
-                    true -> |text|::buf_push_bytes(buffer, "noisy (>5x, <5ms)"),
-                    false -> |text|::buf_push_bytes(buffer, "ok")
-                }
+        let jump_4x: bool8 = time_1x_us >= 500 && exceeds_fivefold(time_4x_us, time_1x_us);
+        let jump_16x: bool8 = time_4x_us >= 500 && exceeds_fivefold(time_16x_us, time_4x_us);
+        let bad_4x: bool8 = jump_4x && time_4x_us >= 5000;
+        let bad_16x: bool8 = jump_16x && time_16x_us >= 5000;
+        let flag_label: @[u8] = match {
+            bad_4x || bad_16x -> "SUPERLINEAR (>5.0x)",
+            jump_4x || jump_16x -> "noisy (>5x, <5ms)",
+            _ -> "ok"
         };
-        |text|::buf_push(buffer, 10);
+        |text|::buffer_push_bytes(buffer, flag_label);
+        |text|::buffer_push_byte(buffer, 10);
     }
 
-    machine push_ratio_col(
-        buffer: @mutable |text|::TextBuf,
+    machine push_ratio_column(
+        buffer: @mutable |text|::TextBuffer,
         tenths: u64,
         valid: bool8,
-        width: u64
+        column_width: u64
     )
-        requires width >= 1
-        terminates? {
+        requires column_width >= 1
+        terminates?
+    {
         match valid {
             true -> {
-                mutable temporary: [u8; 32];
-                let count: u64 = |text|::format_tenths_into(tenths, @mutable temporary);
-                |text|::buf_push_padded_right(buffer, @temporary[0..count], width - 1);
-                |text|::buf_push(buffer, 120);
+                mutable formatted: [u8; 32];
+                let formatted_length: u64 = |text|::format_tenths_into(tenths, @mutable formatted);
+                |text|::buffer_push_padded_right(buffer, @formatted[0..formatted_length], column_width - 1);
+                |text|::buffer_push_byte(buffer, 120);
             },
-            false -> |text|::buf_push_padded_right(buffer, "-", width)
+            false -> |text|::buffer_push_padded_right(buffer, "-", column_width)
         };
     }
 }

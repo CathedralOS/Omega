@@ -1,0 +1,281 @@
+// Shared safe filesystem helpers with exhaustive result matching for `tools/bench/`.
+
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
+
+public data OutputStream {
+    is_open: bool8;
+    file: |filesystem|::File; // Valid only when `is_open` is true.
+}
+
+public machine ensure_directory(
+    directory_path: @[u8]
+) -> bool8
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    terminates?
+{
+    let outcome: bool8 = match |byte_observation|::no_nul(directory_path) {
+        true -> blocks? create_directory_checked(directory_path),
+        false -> false
+    };
+    outcome
+
+    machine create_directory_checked(
+        valid_path: @[u8]
+    ) -> bool8
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+        terminates?
+    {
+        let create_result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::create_dir_all(valid_path as + |filesystem_paths|::Path);
+        transition create_result {
+            |filesystem|::UnitResult::Ok -> true,
+            |filesystem|::UnitResult::Error { kind as _error_kind } -> false
+        }
+    }
+}
+
+public machine write_whole_file(
+    file_path: @[u8],
+    content: @[u8]
+) -> bool8
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    let outcome: bool8 = match |byte_observation|::no_nul(file_path) {
+        true -> blocks? write_file_checked(file_path, content),
+        false -> false
+    };
+    outcome
+
+    machine write_file_checked(
+        valid_path: @[u8],
+        content: @[u8]
+    ) -> bool8
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let write_result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::write_all(valid_path as + |filesystem_paths|::Path, content);
+        transition write_result {
+            |filesystem|::UnitResult::Ok -> true,
+            |filesystem|::UnitResult::Error { kind as _error_kind } -> false
+        }
+    }
+}
+
+public machine query_file_size(
+    file_path: @[u8]
+) -> u64
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+    terminates?
+{
+    let outcome: u64 = match |byte_observation|::no_nul(file_path) {
+        true -> blocks? stat_file_checked(file_path),
+        false -> 0
+    };
+    outcome
+
+    machine stat_file_checked(
+        valid_path: @[u8]
+    ) -> u64
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+        terminates?
+    {
+        let metadata_result: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path(valid_path as + |filesystem_paths|::Path);
+        let size_bytes: u64 = match metadata_result {
+            |filesystem|::MetadataResult::Ok { meta } ->
+                match meta.length > 0 {
+                    true -> meta.length as u64,
+                    false -> 0
+                },
+            |filesystem|::MetadataResult::Error { kind as _error_kind } -> 0
+        };
+        size_bytes
+    }
+}
+
+// Read an entire file into `destination_buffer`, returning `false` on I/O failure or if the file fills the entire buffer without EOF.
+public machine read_whole_file(
+    file_path: @[u8],
+    destination_buffer: @mutable [u8],
+    bytes_read: @mutable u64
+) -> bool8
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    $bytes_read = 0;
+    let outcome: bool8 = match |byte_observation|::no_nul(file_path) {
+        true -> blocks? open_and_read(file_path, destination_buffer, bytes_read),
+        false -> false
+    };
+    outcome
+
+    machine open_and_read(
+        valid_path: @[u8],
+        destination_buffer: @mutable [u8],
+        bytes_read: @mutable u64
+    ) -> bool8
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        terminates?
+    {
+        let open_result: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::open(valid_path as + |filesystem_paths|::Path);
+        let outcome: bool8 = match open_result {
+            |filesystem|::OpenResult::Ok { file } -> {
+                let read_ok: bool8 = blocks? read_loop(file, destination_buffer, 0, bytes_read);
+                let close_result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
+                match close_result {
+                    |filesystem|::UnitResult::Ok -> read_ok,
+                    |filesystem|::UnitResult::Error { kind as _error_kind } -> false
+                }
+            },
+            |filesystem|::OpenResult::Error { kind as _error_kind } -> false
+        };
+        outcome
+    }
+
+    machine read_loop(
+        file: |filesystem|::File,
+        destination_buffer: @mutable [u8],
+        used_bytes: u64,
+        bytes_read: @mutable u64
+    ) -> bool8
+        requires used_bytes <= destination_buffer.length
+        blocks?
+        terminates?
+    {
+        transition used_bytes < destination_buffer.length {
+            true -> blocks? read_chunk(file, destination_buffer, used_bytes, bytes_read),
+            false -> false
+        }
+    }
+
+    machine read_chunk(
+        file: |filesystem|::File,
+        destination_buffer: @mutable [u8],
+        used_bytes: u64,
+        bytes_read: @mutable u64
+    ) -> bool8
+        requires used_bytes < destination_buffer.length
+        blocks?
+        terminates?
+    {
+        let total_capacity: u64 = destination_buffer.length;
+        let remaining_bytes: u64 = total_capacity - used_bytes;
+        let read_result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(
+            file,
+            @mutable destination_buffer[used_bytes..total_capacity],
+            remaining_bytes
+        );
+        let read_ok: bool8 = match read_result {
+            |filesystem|::IoResult::Ok { count as _count } -> true,
+            |filesystem|::IoResult::Error { kind as _error_kind } -> false
+        };
+        let chunk_count: u64 = match read_result {
+            |filesystem|::IoResult::Ok { count } -> count,
+            |filesystem|::IoResult::Error { kind as _error_kind } -> 0
+        };
+        match read_ok && chunk_count == 0 {
+            true -> {
+                $bytes_read = used_bytes;
+            },
+            false -> {}
+        };
+        transition {
+            !read_ok -> false,
+            chunk_count == 0 -> true,
+            chunk_count <= remaining_bytes -> blocks? read_loop(file, destination_buffer, used_bytes + chunk_count, bytes_read),
+            _ -> false
+        }
+    }
+}
+
+// Create an optional output TSV stream and write its header line. An empty `file_path` leaves `stream.is_open` false and succeeds.
+public machine open_output_stream(
+    file_path: @[u8],
+    header_bytes: @[u8],
+    stream: @mutable OutputStream
+) -> bool8
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    stream.is_open = false;
+    let outcome: bool8 = match file_path.length == 0 {
+        true -> true,
+        false ->
+            match |byte_observation|::no_nul(file_path) {
+                true -> blocks? create_with_header(file_path, header_bytes, stream),
+                false -> false
+            }
+    };
+    outcome
+
+    machine create_with_header(
+        valid_path: @[u8],
+        header_bytes: @[u8],
+        stream: @mutable OutputStream
+    ) -> bool8
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let open_result: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::create(valid_path as + |filesystem_paths|::Path);
+        let outcome: bool8 = match open_result {
+            |filesystem|::OpenResult::Ok { file } -> {
+                stream.file = file;
+                stream.is_open = true;
+                let write_result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::write(file, header_bytes);
+                match write_result {
+                    |filesystem|::IoResult::Ok { count } -> count == header_bytes.length,
+                    |filesystem|::IoResult::Error { kind as _error_kind } -> false
+                }
+            },
+            |filesystem|::OpenResult::Error { kind as _error_kind } -> false
+        };
+        outcome
+    }
+}
+
+public machine write_output_chunk(
+    stream: @OutputStream,
+    bytes: @[u8]
+)
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentWrite
+    terminates?
+{
+    match stream.is_open && bytes.length > 0 {
+        true -> {
+            _ = blocks? |filesystem|::Filesystem::write(stream.file, bytes);
+        },
+        false -> {}
+    };
+}
+
+public machine close_output_stream(
+    stream: @mutable OutputStream
+)
+    blocks?
+    terminates?
+{
+    match stream.is_open {
+        true -> {
+            _ = blocks? |filesystem|::Filesystem::close(stream.file);
+            stream.is_open = false;
+        },
+        false -> {}
+    };
+}
