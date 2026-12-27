@@ -443,6 +443,280 @@ pub(in crate::auto_vectorize) struct ForwardedMapDisjointness<'a> {
     pub(in crate::auto_vectorize) place_index: &'a MemoryPlaceIndex,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CanonicalAddressRoot {
+    Local(selected_instructions::LocalStorageSlotId),
+    Register(VirtualRegisterId),
+}
+
+fn resolve_canonical_register_root(
+    function: &SelectedFunction,
+    start_vreg: VirtualRegisterId,
+    initial_offset: u64,
+) -> Option<(CanonicalAddressRoot, u64)> {
+    let mut current_vreg = start_vreg;
+    let mut accumulated_offset = initial_offset;
+    for _ in 0..4 {
+        // If `current_vreg` is defined as a block parameter or by a terminator
+        // edge binding / structural case payload, stop here at `Register(current_vreg)`
+        // rather than walking through a non-unique or loop-carried definition.
+        let is_block_param = function.virtual_register(current_vreg).is_some_and(|vreg| {
+            matches!(vreg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+        });
+        if is_block_param {
+            return Some((
+                CanonicalAddressRoot::Register(current_vreg),
+                accumulated_offset,
+            ));
+        }
+        let mut unique_def: Option<&SelectedInstruction> = None;
+        let mut ambiguous_or_edge_def = false;
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                if inst.vreg_defs().any(|defined| defined == current_vreg) {
+                    if unique_def.is_some() {
+                        ambiguous_or_edge_def = true;
+                        break;
+                    }
+                    unique_def = Some(inst);
+                }
+            }
+            if ambiguous_or_edge_def {
+                break;
+            }
+            if terminator_instruction(&block.terminator)
+                .vreg_defs()
+                .any(|defined| defined == current_vreg)
+            {
+                ambiguous_or_edge_def = true;
+                break;
+            }
+            for edge in terminator_successors(&block.terminator) {
+                if edge.bindings.iter().any(|binding| {
+                    matches!(
+                        binding.transport,
+                        selected_instructions::SelectedValueTransport::Registers { parameter, .. }
+                            if parameter == current_vreg
+                    )
+                }) {
+                    ambiguous_or_edge_def = true;
+                    break;
+                }
+                if let Some(case) = &edge.structural_case && case.payloads.iter().any(|payload| {
+                    matches!(
+                        payload.transport,
+                        selected_instructions::SelectedCasePayloadTransport::Registers {
+                            parameter,
+                            ..
+                        } | selected_instructions::SelectedCasePayloadTransport::Unmaterialized {
+                            parameter
+                        } if parameter == current_vreg
+                    )
+                }) {
+                    ambiguous_or_edge_def = true;
+                    break;
+                }
+            }
+            if ambiguous_or_edge_def {
+                break;
+            }
+        }
+        if ambiguous_or_edge_def {
+            return None;
+        }
+        let Some(def_inst) = unique_def else {
+            return Some((
+                CanonicalAddressRoot::Register(current_vreg),
+                accumulated_offset,
+            ));
+        };
+        if let SelectedInstructionKind::FrameAddress {
+            slot: selected_instructions::FrameStorageSlotId::Local(local_slot),
+            byte_offset,
+        } = def_inst.kind
+        {
+            let total = accumulated_offset.checked_add(u64::from(byte_offset))?;
+            return Some((CanonicalAddressRoot::Local(local_slot), total));
+        } else if let SelectedInstructionKind::AddressOffset { byte_offset } = def_inst.kind {
+            let [source, result] = def_inst.operands.as_slice() else {
+                return None;
+            };
+            if result.virtual_register != current_vreg || source.virtual_register == current_vreg {
+                return None;
+            }
+            accumulated_offset = accumulated_offset.checked_add(u64::from(byte_offset))?;
+            current_vreg = source.virtual_register;
+        } else if def_inst.kind == SelectedInstructionKind::CopyI64 {
+            let [source, result] = def_inst.operands.as_slice() else {
+                return None;
+            };
+            if result.virtual_register != current_vreg || source.virtual_register == current_vreg {
+                return None;
+            }
+            current_vreg = source.virtual_register;
+        } else {
+            return Some((
+                CanonicalAddressRoot::Register(current_vreg),
+                accumulated_offset,
+            ));
+        }
+    }
+    None
+}
+
+fn resolve_address_base_root(
+    function: &SelectedFunction,
+    addr_base: selected_instructions::SelectedAddressBase,
+) -> Option<(CanonicalAddressRoot, u64)> {
+    match addr_base {
+        selected_instructions::SelectedAddressBase::Local(local_slot) => {
+            Some((CanonicalAddressRoot::Local(local_slot), 0))
+        }
+        selected_instructions::SelectedAddressBase::Register(register) => {
+            resolve_canonical_register_root(function, register, 0)
+        }
+    }
+}
+
+fn direct_root_load_disjoint_from_forwarded_store(
+    function: &SelectedFunction,
+    entry_edge: &SelectedSuccessor,
+    place_index: &MemoryPlaceIndex,
+    limit: LoopLimit,
+    dst: &ForwardedBindingInfo,
+    load_place: PlaceId,
+    load_base: BasePointerSource,
+    load_instruction: SelectedInstructionId,
+    lane_bytes: u8,
+    tap_elements: u32,
+) -> bool {
+    let (dst_root, dst_base_offset) = match resolve_address_base_root(function, dst.addr_base) {
+        Some(resolved) => resolved,
+        None => return false,
+    };
+    let Some(dst_start) = dst_base_offset.checked_add(u64::from(dst.byte_offset)) else {
+        return false;
+    };
+    let Some(dst_end) = dst_start.checked_add(u64::from(dst.byte_count)) else {
+        return false;
+    };
+    let (start_vreg, field_offset) = match load_base {
+        BasePointerSource::Direct { ptr_vreg } => (ptr_vreg, 0u64),
+        BasePointerSource::Field { root, byte_offset } => (root, u64::from(byte_offset)),
+        BasePointerSource::Descriptor { .. } => return false,
+    };
+    let Some((src_root, src_base_offset)) =
+        resolve_canonical_register_root(function, start_vreg, field_offset)
+    else {
+        return false;
+    };
+    if src_root != dst_root {
+        return false;
+    }
+    let Some(load_access) = place_index.access(function, load_instruction) else {
+        return false;
+    };
+    let SelectedMemoryAccessRole::ReadIndexedPrimitive {
+        stride: load_stride,
+        extent: Some(load_extent),
+        ..
+    } = load_access.role
+    else {
+        return false;
+    };
+    if load_access.place != load_place
+        || load_stride != u32::from(lane_bytes)
+        || load_access.byte_count != load_stride
+    {
+        return false;
+    }
+    let load_elems = match limit {
+        LoopLimit::Constant(end) => {
+            let Some(max_end) = end.checked_add(u64::from(tap_elements)) else {
+                return false;
+            };
+            if max_end > load_extent {
+                return false;
+            }
+            max_end
+        }
+        LoopLimit::Register(_) => load_extent,
+    };
+    let Some(load_bytes) = load_elems.checked_mul(u64::from(load_stride)) else {
+        return false;
+    };
+    if load_place == dst.root_place {
+        if u64::from(load_access.byte_offset) != src_base_offset {
+            return false;
+        }
+        let Some(src_end) = src_base_offset.checked_add(load_bytes) else {
+            return false;
+        };
+        return src_end <= dst_start || dst_end <= src_base_offset;
+    }
+    // Check if `load_place` is a `StructuralBlockParameter` on `entry_edge`
+    // bound to `dst.root_place` whose reload slot was forwarded to a direct
+    // base pointer (clearing or bypassing its `ForwardedBases` entry).
+    let mut matched_binding = None;
+    for binding in &entry_edge.structural_bindings {
+        if binding.semantic.parameter != load_place {
+            continue;
+        }
+        if matched_binding.is_some()
+            || !binding.source_indices.is_empty()
+            || binding.semantic.argument.place != dst.root_place
+        {
+            return false;
+        }
+        matched_binding = Some(binding);
+    }
+    let Some(binding) = matched_binding else {
+        return false;
+    };
+    match binding.transport {
+        selected_instructions::SelectedStructuralTransport::Unused => {
+            let Some(src_start) = src_base_offset.checked_add(u64::from(load_access.byte_offset))
+            else {
+                return false;
+            };
+            let Some(src_end) = src_start.checked_add(load_bytes) else {
+                return false;
+            };
+            src_end <= dst_start || dst_end <= src_start
+        }
+        selected_instructions::SelectedStructuralTransport::Address {
+            base: binding_addr_base,
+            byte_offset: binding_offset,
+            byte_count: binding_count,
+            ..
+        } => {
+            let Some((binding_root, binding_base_offset)) =
+                resolve_address_base_root(function, binding_addr_base)
+            else {
+                return false;
+            };
+            let Some(binding_start) = binding_base_offset.checked_add(u64::from(binding_offset))
+            else {
+                return false;
+            };
+            if binding_root != dst_root || binding_start != src_base_offset {
+                return false;
+            }
+            let Some(binding_end) = binding_start.checked_add(u64::from(binding_count)) else {
+                return false;
+            };
+            let Some(accessed_bytes) = load_bytes.checked_add(u64::from(load_access.byte_offset))
+            else {
+                return false;
+            };
+            accessed_bytes <= u64::from(binding_count)
+                && (binding_end <= dst_start || dst_end <= binding_start)
+        }
+        selected_instructions::SelectedStructuralTransport::ScalarReference { .. }
+        | selected_instructions::SelectedStructuralTransport::WholeValue { .. } => false,
+    }
+}
+
 /// Prove Stage-03 non-aliasing for a map loop whose loop-header
 /// `StructuralBlockParameter` base pointers are reloaded via `ForwardedBases`
 /// and bound on the sole non-loop incoming edge `entry_edge`.
@@ -581,6 +855,22 @@ pub(in crate::auto_vectorize) fn proves_forwarded_block_parameter_disjointness(
             if load_bytes > u64::from(src.byte_count) {
                 return false;
             }
+        } else if place != dst_place
+            && bases.slot_for_register(base.root_vreg()).is_none()
+            && direct_root_load_disjoint_from_forwarded_store(
+                function,
+                entry_edge,
+                place_index,
+                limit,
+                &dst,
+                place,
+                base,
+                instruction,
+                lane_bytes,
+                tap_elements,
+            )
+        {
+            continue;
         } else {
             if place == dst_place
                 || place == dst.root_place
@@ -1091,5 +1381,270 @@ mod tests {
             &ref_contract,
             &make_edge(1730, 2942, 173, StructuralAccess::MutableBorrow),
         ));
+    }
+
+    #[test]
+    fn direct_root_load_from_cleared_block_parameter_proves_disjointness_and_fails_closed() {
+        use operation_operands::values::AbstractStructuralBinding;
+        use selected_instructions::{
+            FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedBlockOrigin,
+            SelectedStructuralBinding, SelectedStructuralTransport, SelectedSuccessorRole,
+        };
+        use semantic_vocabulary::{PlaceId, StructuralPlaceKind, StructuralTypeId};
+        use target_vocabulary::LegalizedStructuralContract;
+        use terminal_psi::{
+            StructuralAccess, StructuralArgument, StructuralMultiplicity,
+            StructuralPlaceDeclaration, StructuralTypeDeclaration, StructuralTypeShape,
+        };
+
+        let block_id = BlockId::new(11).unwrap();
+        let root_place = PlaceId::new(20).unwrap();
+        let src_place = PlaceId::new(21).unwrap();
+        let dst_place = PlaceId::new(22).unwrap();
+        let root_slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: root_place,
+        };
+        let other_slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(2).unwrap(),
+            place: PlaceId::new(99).unwrap(),
+        };
+        let dst_slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: block_id,
+            place: dst_place,
+        };
+        let src_direct_ptr = VirtualRegisterId(3);
+        let dst_addr = VirtualRegisterId(10);
+        let dst_ptr = VirtualRegisterId(11);
+        let header = empty_entry(vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(44),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(dst_slot),
+                    byte_offset: 0,
+                },
+                constraint: RegisterConstraintKey::instruction(0),
+                operands: vec![SelectedOperand {
+                    operand: 0,
+                    virtual_register: dst_addr,
+                    class: RegisterClassId(0),
+                    access: RegisterOperandAccess::Def,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }]
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            simple_inst(
+                45,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                dst_addr,
+                dst_ptr,
+            ),
+        ]);
+        let bases = reduction::ForwardedBases::parse(&header).expect("valid forwarded bases");
+
+        let idx_val = ValueId::new(120).unwrap();
+        let val_id = ValueId::new(132).unwrap();
+        let obligation = ObligationId::new(1).unwrap();
+        let accepted_fact = AcceptedObligationFactIdentity::from_bytes([7; 32]);
+        let load_inst = SelectedInstructionId(48);
+        let store_inst = SelectedInstructionId(51);
+
+        let build_fn = |src_slot: LocalStorageSlotId, src_frame_offset: u32| {
+            let (mut function, _, _, _) = crate::auto_vectorize::tests::build_loop_fixture(
+                target::NativeTarget::linux_x64(),
+                crate::auto_vectorize::tests::TestLoopKind::I32Copy,
+            );
+            function.blocks[0].instructions.insert(
+                0,
+                SelectedInstruction {
+                    id: SelectedInstructionId(10),
+                    kind: SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(src_slot),
+                        byte_offset: src_frame_offset,
+                    },
+                    constraint: RegisterConstraintKey::instruction(0),
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: src_direct_ptr,
+                        class: RegisterClassId(0),
+                        access: RegisterOperandAccess::Def,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }]
+                    .into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            );
+            function.blocks[0].origin = SelectedBlockOrigin::Source(BlockId::new(1).unwrap());
+            function.memory_accesses = vec![
+                SelectedMemoryAccess {
+                    instruction: load_inst,
+                    origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(135).unwrap()),
+                    place: src_place,
+                    byte_offset: 0,
+                    byte_count: 4,
+                    role: SelectedMemoryAccessRole::ReadIndexedPrimitive {
+                        index: idx_val,
+                        stride: 4,
+                        extent: Some(173),
+                        obligation,
+                        accepted_fact,
+                    },
+                },
+                SelectedMemoryAccess {
+                    instruction: store_inst,
+                    origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(137).unwrap()),
+                    place: dst_place,
+                    byte_offset: 0,
+                    byte_count: 4,
+                    role: SelectedMemoryAccessRole::WriteIndexedPrimitive {
+                        index: idx_val,
+                        value: val_id,
+                        stride: 4,
+                        extent: Some(173),
+                        obligation,
+                        accepted_fact,
+                    },
+                },
+            ];
+            let place_index = MemoryPlaceIndex::build(&function);
+            (function, place_index)
+        };
+
+        let record_type = StructuralTypeId::new(8).unwrap();
+        let contract = LegalizedStructuralContract {
+            result: None,
+            structural_types: vec![StructuralTypeDeclaration {
+                id: record_type,
+                declaration_identity: Default::default(),
+                identity: Default::default(),
+                shape: StructuralTypeShape::FixedArray {
+                    element: record_type,
+                    length: terminal_psi::ArrayExtent::Literal(3116),
+                },
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                requires: Vec::new(),
+            }]
+            .into(),
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([
+                StructuralPlaceDeclaration {
+                    id: root_place,
+                    kind: StructuralPlaceKind::OperationResult {
+                        producer: OperationId::new(1).unwrap(),
+                        structural_type: record_type,
+                    },
+                },
+                StructuralPlaceDeclaration {
+                    id: src_place,
+                    kind: StructuralPlaceKind::BlockParameter {
+                        block: block_id,
+                        position: 0,
+                    },
+                },
+                StructuralPlaceDeclaration {
+                    id: dst_place,
+                    kind: StructuralPlaceKind::BlockParameter {
+                        block: block_id,
+                        position: 1,
+                    },
+                },
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
+        };
+
+        let entry_edge = SelectedSuccessor {
+            role: SelectedSuccessorRole::EdgeTransferContinuation,
+            psi_edge: Some(EdgeId::new(89).unwrap()),
+            block: SelectedBlockId(7),
+            source_target: block_id,
+            bindings: Vec::new(),
+            structural_bindings: vec![
+                SelectedStructuralBinding {
+                    semantic: AbstractStructuralBinding {
+                        parameter: src_place,
+                        argument: StructuralArgument {
+                            place: root_place,
+                            path: Vec::new(),
+                            access: StructuralAccess::SharedBorrow,
+                        },
+                    },
+                    transport: SelectedStructuralTransport::Unused,
+                    source_indices: Vec::new(),
+                },
+                SelectedStructuralBinding {
+                    semantic: AbstractStructuralBinding {
+                        parameter: dst_place,
+                        argument: StructuralArgument {
+                            place: root_place,
+                            path: Vec::new(),
+                            access: StructuralAccess::MutableBorrow,
+                        },
+                    },
+                    transport: SelectedStructuralTransport::Address {
+                        base: SelectedAddressBase::Local(root_slot),
+                        byte_offset: 1904,
+                        byte_count: 692,
+                        destination: dst_slot,
+                    },
+                    source_indices: Vec::new(),
+                },
+            ],
+            structural_case: None,
+            work: Vec::new(),
+        };
+
+        let dag = vec![VecDagNode::Load {
+            lane_bytes: 4,
+            base: BasePointerSource::Direct {
+                ptr_vreg: src_direct_ptr,
+            },
+            place: src_place,
+            instruction: load_inst,
+            tap_elements: 0,
+            offset_exact: true,
+        }];
+        let check = |src_slot: LocalStorageSlotId, src_frame_offset: u32| {
+            let (function, place_index) = build_fn(src_slot, src_frame_offset);
+            proves_forwarded_block_parameter_disjointness(ForwardedMapDisjointness {
+                function: &function,
+                structural: Some(&contract),
+                entry_edge: &entry_edge,
+                bases: &bases,
+                limit: LoopLimit::Constant(172),
+                elem_size: 4,
+                dst_place,
+                dst_base: BasePointerSource::Direct { ptr_vreg: dst_ptr },
+                store_instruction: store_inst,
+                dag: &dag,
+                place_index: &place_index,
+            })
+        };
+
+        // Positive: [0, 688) and [1904, 2596) in the same local slot are disjoint.
+        assert!(check(root_slot, 0));
+        // Negative: overlapping range [1500, 2188) vs [1904, 2596) fails closed.
+        assert!(!check(root_slot, 1500));
+        // Negative: mismatched local slot fails closed.
+        assert!(!check(other_slot, 0));
     }
 }

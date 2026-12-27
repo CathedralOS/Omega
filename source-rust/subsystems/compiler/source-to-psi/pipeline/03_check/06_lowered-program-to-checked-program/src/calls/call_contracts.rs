@@ -630,27 +630,45 @@ fn provider_forwards_result_memberships(
             let mut active_case: Option<semantic_vocabulary::StructuralCaseId> = None;
             for step in path {
                 let decl = module.structural_type(current)?;
-                match (step, &decl.shape) {
-                    (terminal_psi::StructuralPathSegment::Case(case_id), shape) => {
-                        if !shape.cases().iter().any(|case| case.id == *case_id) {
+                match step {
+                    terminal_psi::StructuralPathSegment::Case(case_id) => {
+                        if !decl.shape.cases().iter().any(|case| case.id == *case_id) {
                             return None;
                         }
                         active_case = Some(*case_id);
                     }
-                    (terminal_psi::StructuralPathSegment::Field(field_identity), shape) => {
+                    terminal_psi::StructuralPathSegment::Field(field_identity) => {
                         let fields = match active_case {
-                            Some(case_id) => shape
+                            Some(case_id) => decl
+                                .shape
                                 .cases()
                                 .iter()
                                 .find(|case| case.id == case_id)
                                 .map(|case| case.fields.as_slice()),
-                            None => shape.direct_fields(),
+                            None => decl.shape.direct_fields(),
                         }?;
                         let field = fields.iter().find(|field| field.identity == *field_identity)?;
                         current = field.field_type.as_structural()?;
                         active_case = None;
                     }
-                    _ => return None,
+                    terminal_psi::StructuralPathSegment::Referent => {
+                        if active_case.is_some() {
+                            return None;
+                        }
+                        let terminal_psi::StructuralTypeShape::Reference { referent, .. } =
+                            &decl.shape
+                        else {
+                            return None;
+                        };
+                        current = *referent;
+                    }
+                    terminal_psi::StructuralPathSegment::AllElements
+                    | terminal_psi::StructuralPathSegment::FixedIndex(_)
+                    | terminal_psi::StructuralPathSegment::FixedRange { .. }
+                    | terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+                    | terminal_psi::StructuralPathSegment::RepresentationView { .. } => {
+                        return None;
+                    }
                 }
             }
             Some(current)
@@ -1190,4 +1208,230 @@ pub(crate) fn invocation_with_inputs<'a>(
         }
     };
     Ok(Invocation { inputs, contract })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::provider_forwards_result_memberships;
+    use semantic_vocabulary::{
+        BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind, DomainSemanticId,
+        MachineId, PlaceId, StructuralDomainId, StructuralFieldId, StructuralTypeId,
+    };
+    use std::sync::Arc;
+    use terminal_psi::{
+        BindingRelevance, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+        BoundaryMachineResult, BoundaryStructuralResultDeclaration, CheckedBoundaryCallable,
+        CheckedBoundaryExecution, CheckedMachineDeclaration, NominalDeclarationIdentity,
+        StructuralAccess, StructuralDomainDeclaration, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralParameterDeclaration,
+        StructuralPathQualification, StructuralPathSegment, StructuralRecordStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex, TerminalModule,
+    };
+
+    #[test]
+    fn provider_forwards_result_memberships_follows_referent_projections() {
+        let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        let mut identities = module.identities.into_builder();
+        let lock_type = StructuralTypeId::new(1).unwrap();
+        let lock_ref_type = StructuralTypeId::new(2).unwrap();
+        let guard_type = StructuralTypeId::new(3).unwrap();
+        let lock_domain = StructuralDomainId::new(1).unwrap();
+        let guard_domain = StructuralDomainId::new(2).unwrap();
+        let lock_field = identities.intern("lock");
+        let lock_name = identities.intern("Lock");
+        let lock_ref_name = identities.intern("@Lock");
+        let guard_name = identities.intern("Guard");
+        let lock_domain_name = identities.intern("Lock::Initialized");
+        let guard_domain_name = identities.intern("Guard::Held");
+        module.identities = identities.build();
+
+        module.types.structural_types = vec![
+            StructuralTypeDeclaration {
+                id: lock_type,
+                identity: lock_name,
+                declaration_identity: lock_name,
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                id: lock_ref_type,
+                identity: lock_ref_name,
+                declaration_identity: lock_ref_name,
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Reference {
+                    referent: lock_type,
+                    access: StructuralAccess::SharedBorrow,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                id: guard_type,
+                identity: guard_name,
+                declaration_identity: guard_name,
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Linear,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: lock_field,
+                        inline_carrier: None,
+                        id: StructuralFieldId::new(1).unwrap(),
+                        identity: lock_field,
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Structural(lock_ref_type),
+                        storage: None,
+                    }],
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ];
+        let make_domain = |id: StructuralDomainId,
+                           carrier: StructuralTypeId,
+                           identity: TerminalIdentityIndex,
+                           subject: TerminalIdentityIndex| {
+            StructuralDomainDeclaration {
+                required_memberships: None,
+                complete_predicate_theory: false,
+                predicate: None,
+                id,
+                semantic_domain: DomainSemanticId::new(id.get()).unwrap(),
+                identity,
+                carrier,
+                subject_identity: subject,
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: None,
+                access_policy: None,
+            }
+        };
+        module.types.structural_domains = vec![
+            make_domain(lock_domain, lock_type, lock_domain_name, lock_name),
+            make_domain(guard_domain, guard_type, guard_domain_name, guard_name),
+        ];
+
+        let identity = TerminalIdentityIndex::ABSENT;
+        let result = BoundaryStructuralResultDeclaration {
+            structural_type: guard_type,
+            multiplicity: StructuralMultiplicity::Linear,
+            qualifications: Vec::new(),
+            projected_qualifications: vec![StructuralPathQualification {
+                path: Arc::from([
+                    StructuralPathSegment::Field(lock_field),
+                    StructuralPathSegment::Referent,
+                ]),
+                domain: lock_domain,
+            }],
+        };
+        let boundary = BoundaryMachineDeclaration {
+            id: BoundaryMachineId::new(1).unwrap(),
+            declaration: Some(CheckedBoundaryCallable {
+                service_declaration: [1; 32],
+                source: CheckedMachineDeclaration {
+                    crypto_round: None,
+                    machine: NominalDeclarationIdentity::new(identity),
+                    state: NominalDeclarationIdentity::new(identity),
+                    semantic_declaration: identity,
+                    parameter_types: Vec::new(),
+                    callable: identity,
+                    result_type: identity,
+                    contract: [2; 32],
+                    published_may_suspend: false,
+                    published_may_block: false,
+                    specialization: None,
+                },
+                execution: CheckedBoundaryExecution::Provider,
+                method_arguments: Vec::new(),
+                operational_dependencies: None,
+            }),
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Machine,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: false,
+            identity,
+            owner: NominalDeclarationIdentity::new(identity),
+            attachment: None,
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters: vec![StructuralParameterDeclaration {
+                place: PlaceId::new(1).unwrap(),
+                position: 0,
+                structural_type: lock_type,
+                access: StructuralAccess::SharedBorrow,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: vec![lock_domain],
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            }],
+            result: BoundaryMachineResult::Structural(result.clone()),
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        };
+
+        // Positive: `Field(lock) -> Referent` resolves to `Lock`, and `lock_domain` is forwarded.
+        assert!(provider_forwards_result_memberships(
+            &module, &boundary, &result,
+        ));
+
+        // Negative: missing formal qualification on the lock parameter fails closed.
+        let mut missing_formal = boundary.clone();
+        missing_formal.structural_parameters[0]
+            .qualifications
+            .clear();
+        assert!(!provider_forwards_result_memberships(
+            &module,
+            &missing_formal,
+            &result,
+        ));
+
+        // Negative: applying `Referent` to a non-reference carrier fails closed.
+        let mut non_ref_result = result.clone();
+        non_ref_result.projected_qualifications[0].path =
+            Arc::from([StructuralPathSegment::Referent]);
+        assert!(!provider_forwards_result_memberships(
+            &module,
+            &boundary,
+            &non_ref_result,
+        ));
+    }
 }

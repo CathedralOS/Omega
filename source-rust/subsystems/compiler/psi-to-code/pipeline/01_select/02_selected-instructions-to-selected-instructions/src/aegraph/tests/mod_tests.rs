@@ -221,6 +221,69 @@ fn immediate_products_preserve_the_original_checked_operands() {
 }
 
 #[test]
+fn external_identity_copy_preserves_original_operand_for_checked_add() {
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+    let obligation_zero = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let obligation_one = semantic_vocabulary::ObligationId::new(2).unwrap();
+    let accepted_zero = optimization_core::AcceptedObligationFactIdentity::from_bytes([11; 32]);
+    let accepted_one = optimization_core::AcceptedObligationFactIdentity::from_bytes([12; 32]);
+    let build = |node, destination, id| {
+        rows.build_instruction(
+            node,
+            VirtualRegisterId(destination),
+            SelectedInstructionId(id),
+            SelectedInstructionProvenance::default(),
+            |child| Some(VirtualRegisterId(child.0)),
+        )
+        .unwrap()
+    };
+    let const_zero = build(ENode::Const(0), 1, 0);
+    let mut add_zero = build(ENode::Add(EClassId(0), EClassId(1)), 2, 1);
+    add_zero.kind = Kind::ExactAddI64 {
+        obligation: obligation_zero,
+        accepted_fact: accepted_zero,
+    };
+    let const_one = build(ENode::Const(1), 3, 2);
+    let mut add_one = build(ENode::Add(EClassId(0), EClassId(3)), 4, 3);
+    add_one.kind = Kind::ExactAddI64 {
+        obligation: obligation_one,
+        accepted_fact: accepted_one,
+    };
+    let combine = build(ENode::Xor(EClassId(2), EClassId(4)), 5, 4);
+    let final_add = build(ENode::Add(EClassId(2), EClassId(5)), 6, 5);
+    let (mut function, env, keys, class) = build_single_block_fn(
+        target,
+        1,
+        6,
+        vec![const_zero, add_zero, const_one, add_one, combine, final_add],
+        VirtualRegisterId(6),
+    );
+
+    optimize_function_aegraph(&mut function, &env, &keys, class, None);
+    selected_instructions::verify_selected_function_invariants(&function).unwrap();
+    let checked_add_one = function.blocks[0]
+        .instructions
+        .iter()
+        .find(|inst| {
+            matches!(
+                inst.kind,
+                Kind::ExactAddI64 { obligation, .. }
+                    | Kind::ExactAddI64Immediate { obligation, .. }
+                    if obligation == obligation_one
+            )
+        })
+        .expect("checked addition for obligation_one must survive aegraph");
+    assert_eq!(
+        checked_add_one.operands[0].virtual_register,
+        VirtualRegisterId(0),
+        "checked add must keep external operand v0 instead of substituting copy v2: {checked_add_one:?}"
+    );
+}
+
+#[test]
 fn aegraph_dp_prefers_add_shifted_left_over_mul_by_3_5_9_on_both_isas() {
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         for (multiplier, expected_shift) in [(3u64, 1u8), (5, 2), (9, 3)] {

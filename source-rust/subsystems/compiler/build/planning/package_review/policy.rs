@@ -1323,7 +1323,24 @@ pub(super) fn project(
 
         (!all_native_bindings_covered, "native bindings"),
         (
-            !policy.native_export_machines.is_empty(),
+            !policy.native_export_machines.iter().all(|exported| {
+                syntax.ast.root_item_handles().iter().copied().any(|handle| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, handle)
+                        == Some(exported.symbol)
+                        && matches!(
+                            syntax.ast.root_item(handle),
+                            Item::Machine(machine)
+                                if !machine.bodyless
+                                    && !machine.boundary
+                                    && machine.is_public
+                                    && machine.type_parameters.is_empty()
+                        )
+                }) && declarations
+                    .bodies
+                    .iter()
+                    .find(|(candidate, _)| *candidate == exported.symbol.raw())
+                    .is_some_and(|(_, body)| public_retained_ids.contains(body))
+            }),
             "native export machines",
         ),
         (

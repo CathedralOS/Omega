@@ -906,3 +906,149 @@ machine build(builder: @mutable BuildPlan) {{
         }
     }
 }
+
+#[test]
+fn review_accepts_some_openings_native_export_machines_and_layout_domain_contracts() {
+    // 1. `some` existential type opening (`Reader<some S>`) erases to the public `Reader` carrier.
+    {
+        let project = TemporaryDirectory::create("review-some-reader", false).unwrap();
+        fs::write(
+            project.path().join("main.omg"),
+            include_str!("../../fixtures/callables/run/some_reader/main.omg"),
+        )
+        .unwrap();
+        fs::write(
+            project.path().join("build.omg"),
+            r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "saved_readers" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#,
+        )
+        .unwrap();
+        let output = project::omega(
+            project.path(),
+            &["packages", "audit", "--offline", "--target", "linux_x86_64"],
+        );
+        let report = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{report}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!report.contains("fresh-analysis unavailable"), "{report}");
+    }
+
+    // 2. Public native-exported product machine is retained and passes package review.
+    {
+        let project = TemporaryDirectory::create("review-native-export-machine", false).unwrap();
+        fs::write(
+            project.path().join("main.omg"),
+            r#"public machine exported_add(value: u64) -> u64 { value +% 1u64 }"#,
+        )
+        .unwrap();
+        fs::write(
+            project.path().join("build.omg"),
+            r#"use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "native_export_review" };
+    Build::export_native::<|app|::exported_add>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "exported_add",
+            version: "",
+            section: "",
+        },
+    );
+}"#,
+        )
+        .unwrap();
+        let output = project::omega(
+            project.path(),
+            &["packages", "audit", "--offline", "--target", "linux_x86_64"],
+        );
+        let report = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{report}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !report.contains("fresh-analysis unavailable")
+                && report.contains("main.omg::exported_add"),
+            "{report}"
+        );
+    }
+
+    // 3. Domain membership contracts over `CLayout<T>` (`LayoutStorage`) carriers pass review.
+    {
+        let project = TemporaryDirectory::create("review-clayout-domain", false).unwrap();
+        fs::write(
+            project.path().join("main.omg"),
+            r#"use {omega}/language/core/memory/access.omg as policy;
+use {omega}/language/core/memory/c_layout.omg as abi;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflection;
+public data ProtocolFields { marker: u8; apply: address; }
+public data Protocol = |abi|::CLayout<ProtocolFields>;
+public domain ProtocolFields::Initialized access ProtocolIssuance;
+ProtocolIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        |policy|::new_plan(@schema, |layout|::Issuance::Only { routes: [
+            |reflection|::callable(TableSource::provide)
+        ] })
+    }
+}
+public data IssuedTable { table: Protocol in ProtocolFields::Initialized; }
+public boundary trait TableSource {
+    machine provide(slot: u32) -> IssuedTable reaches none ensures result.table in ProtocolFields::Initialized;
+}
+public machine main() reaches none {
+    _ = TableSource::provide(0u32);
+}"#,
+        )
+        .unwrap();
+        fs::write(
+            project.path().join("build.omg"),
+            r#"use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "clayout_domain_review" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::TableSource::provide>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "/tmp/libomega_reference.so",
+                symbol: "provide",
+                version: "TABLE_1",
+            },
+        },
+    );
+}"#,
+        )
+        .unwrap();
+        let output = project::omega(
+            project.path(),
+            &["packages", "audit", "--offline", "--target", "linux_x86_64"],
+        );
+        let report = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "{report}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !report.contains("fresh-analysis unavailable")
+                && report.contains("ProtocolFields::Initialized")
+                && report.contains("used in predicate of"),
+            "{report}"
+        );
+    }
+}

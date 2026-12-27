@@ -1431,6 +1431,13 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                         spawned: false,
                     });
                 };
+                if boundary
+                    .crash_routes
+                    .iter()
+                    .any(|route| route.cause == CrashCause::Trap)
+                {
+                    record(Action::Crash);
+                }
                 if let Some(declaration) = &boundary.declaration {
                     if declaration.source.published_may_block {
                         let reaches_wait_wake = self
@@ -1448,13 +1455,6 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                     if declaration.source.published_may_suspend {
                         record(Action::Suspend);
                     }
-                }
-                if boundary
-                    .crash_routes
-                    .iter()
-                    .any(|route| route.cause == CrashCause::Trap)
-                {
-                    record(Action::Crash);
                 }
                 let Ok(bodies) = self.callees(slot) else {
                     record(Action::Unknown);

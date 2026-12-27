@@ -1416,16 +1416,7 @@ impl RegionScratch {
                         (register, id, SelectedInstructionProvenance::default(), None)
                     };
 
-                let mut inst = emit_rows.build_instruction(
-                    node,
-                    destination_register,
-                    inst_id,
-                    provenance,
-                    |child| class_vreg[graph.find_const(child).0 as usize],
-                )?;
-                if let Some(original_position) = original_position_option {
-                    preserved_original_position[original_position] = true;
-                }
+                let mut preferred = None;
                 if !checked_arithmetic.is_empty() {
                     let start =
                         checked_arithmetic.partition_point(|(result, ..)| result.0 < root.0);
@@ -1434,7 +1425,6 @@ impl RegionScratch {
                         .map(|(_, position)| position);
                     // Reserve each deferred output's proof for its own emission.
                     // A scratch computation must never spend that occurrence twice.
-                    let mut preferred = None;
                     for &(result, position, checked, obligation, accepted_fact) in
                         &checked_arithmetic[start..]
                     {
@@ -1463,33 +1453,71 @@ impl RegionScratch {
                             }
                         }
                     }
-                    if let Some((position, kind)) = preferred {
-                        inst.kind = kind;
-                        let source_provenance = &region[position].provenance;
-                        if !preserved_original_position[position] {
-                            merge_provenance_into(&mut inst.provenance, source_provenance);
-                            preserved_original_position[position] = true;
+                }
+                let mut matched_checked_uses: u8 = 0;
+                let mut inst = emit_rows.build_instruction(
+                    node,
+                    destination_register,
+                    inst_id,
+                    provenance,
+                    |child| {
+                        let child_root = graph.find_const(child);
+                        if let Some((orig_pos, _)) = preferred {
+                            for (use_index, orig_reg) in region[orig_pos].vreg_uses().enumerate() {
+                                if use_index < 8 && (matched_checked_uses & (1u8 << use_index)) != 0
+                                {
+                                    continue;
+                                }
+                                let reg_index = orig_reg.0 as usize;
+                                if reg_index < virtual_register_capacity {
+                                    let raw_class = scratch.vregs[reg_index].register_to_class;
+                                    if raw_class != NO_REGION_POS
+                                        && graph.find_const(EClassId(raw_class)) == child_root
+                                        && (!scratch.vregs[reg_index].defined_in_region
+                                            || class_vreg[child_root.0 as usize] == Some(orig_reg)
+                                            || emitted.iter().any(|prior| {
+                                                prior.vreg_defs().any(|defined| defined == orig_reg)
+                                            }))
+                                    {
+                                        if use_index < 8 {
+                                            matched_checked_uses |= 1u8 << use_index;
+                                        }
+                                        return Some(orig_reg);
+                                    }
+                                }
+                            }
                         }
-                        if let Some(inlined_machine) = source_provenance.inlined_machine() {
-                            inst.provenance.set_inlined_machine(inlined_machine);
-                            inst.provenance.set_inlined_call_chain(
-                                source_provenance.inlined_call_chain().to_vec(),
-                            );
-                        } else if inst.provenance.inlined_machine().is_some()
-                            || !inst.provenance.inlined_call_chain().is_empty()
-                        {
-                            let inlined_obligations =
-                                inst.provenance.inlined_obligations().to_vec();
-                            let mut cleared = SelectedInstructionProvenance::from_data(
-                                inst.provenance.as_data().clone(),
-                            );
-                            cleared.extend_inlined_obligations(inlined_obligations);
-                            inst.provenance = cleared;
-                        }
-                        #[cfg(feature = "dag-bytes")]
-                        if let Some(capture) = capture.as_deref_mut() {
-                            capture.transport(position);
-                        }
+                        class_vreg[child_root.0 as usize]
+                    },
+                )?;
+                if let Some(original_position) = original_position_option {
+                    preserved_original_position[original_position] = true;
+                }
+                if let Some((position, kind)) = preferred {
+                    inst.kind = kind;
+                    let source_provenance = &region[position].provenance;
+                    if !preserved_original_position[position] {
+                        merge_provenance_into(&mut inst.provenance, source_provenance);
+                        preserved_original_position[position] = true;
+                    }
+                    if let Some(inlined_machine) = source_provenance.inlined_machine() {
+                        inst.provenance.set_inlined_machine(inlined_machine);
+                        inst.provenance.set_inlined_call_chain(
+                            source_provenance.inlined_call_chain().to_vec(),
+                        );
+                    } else if inst.provenance.inlined_machine().is_some()
+                        || !inst.provenance.inlined_call_chain().is_empty()
+                    {
+                        let inlined_obligations = inst.provenance.inlined_obligations().to_vec();
+                        let mut cleared = SelectedInstructionProvenance::from_data(
+                            inst.provenance.as_data().clone(),
+                        );
+                        cleared.extend_inlined_obligations(inlined_obligations);
+                        inst.provenance = cleared;
+                    }
+                    #[cfg(feature = "dag-bytes")]
+                    if let Some(capture) = capture.as_deref_mut() {
+                        capture.transport(position);
                     }
                 }
                 class_vreg[root.0 as usize] = Some(destination_register);
@@ -1584,12 +1612,45 @@ impl RegionScratch {
                         ) {
                             let original = &region[position];
                             let provenance = original.provenance.clone();
+                            let mut matched_checked_uses: u8 = 0;
                             if let Some(mut exact_inst) = emit_rows.build_instruction(
                                 selected_node,
                                 destination,
                                 original.id,
                                 provenance,
-                                |child| class_vreg[graph.find_const(child).0 as usize],
+                                |child| {
+                                    let child_root = graph.find_const(child);
+                                    for (use_index, orig_reg) in original.vreg_uses().enumerate() {
+                                        if use_index < 8
+                                            && (matched_checked_uses & (1u8 << use_index)) != 0
+                                        {
+                                            continue;
+                                        }
+                                        let reg_index = orig_reg.0 as usize;
+                                        if reg_index < virtual_register_capacity {
+                                            let raw_class =
+                                                scratch.vregs[reg_index].register_to_class;
+                                            if raw_class != NO_REGION_POS
+                                                && graph.find_const(EClassId(raw_class))
+                                                    == child_root
+                                                && (!scratch.vregs[reg_index].defined_in_region
+                                                    || class_vreg[child_root.0 as usize]
+                                                        == Some(orig_reg)
+                                                    || emitted.iter().any(|prior| {
+                                                        prior
+                                                            .vreg_defs()
+                                                            .any(|defined| defined == orig_reg)
+                                                    }))
+                                            {
+                                                if use_index < 8 {
+                                                    matched_checked_uses |= 1u8 << use_index;
+                                                }
+                                                return Some(orig_reg);
+                                            }
+                                        }
+                                    }
+                                    class_vreg[child_root.0 as usize]
+                                },
                             ) {
                                 exact_inst.kind = kind;
                                 #[cfg(feature = "dag-bytes")]

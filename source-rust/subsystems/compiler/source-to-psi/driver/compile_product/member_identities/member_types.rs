@@ -48,6 +48,23 @@ pub(super) fn member_type(
     .reference(reference, 0)
 }
 
+pub(super) fn authenticated_layout_subject(
+    program: &TypedSyntaxProgram,
+    files: &SourceMap,
+    carrier: TypeId,
+) -> Option<TypeId> {
+    Encoder {
+        program,
+        files,
+        qualification: Qualification::PackageQualified,
+        exact_toolchain: true,
+        lifetimes: RefCell::new(Vec::new()),
+        in_callable: Cell::new(false),
+    }
+    .layout_subject(carrier)
+    .ok()
+}
+
 struct Encoder<'program> {
     program: &'program TypedSyntaxProgram,
     files: &'program SourceMap,
@@ -593,7 +610,13 @@ impl Encoder<'_> {
                             let data_params =
                                 program.ast.items.type_parameters(data.type_parameters);
                             let arg_handles = types.type_reference_handles(*arguments);
-                            if arg_handles.len() == data_params.len()
+                            let public_param_count = data_params
+                                .iter()
+                                .filter(|param| !matches!(param.kind, TypeParameterKind::SomeType))
+                                .count();
+                            let includes_some_openings = arg_handles.len() == data_params.len();
+                            let omits_some_openings = arg_handles.len() == public_param_count;
+                            if (includes_some_openings || omits_some_openings)
                                 && (lifetime_arguments.is_empty()
                                     || lifetime_arguments.len() == data.lifetime_parameters.len())
                             {
@@ -611,53 +634,97 @@ impl Encoder<'_> {
                                         pool.arguments_slice(row.data_second, row.data_third)
                                     });
                                 let mut parts = Vec::with_capacity(
-                                    1 + lifetime_arguments.len() + arg_handles.len(),
+                                    1 + lifetime_arguments.len() + public_param_count,
                                 );
                                 parts.push(atom(Label::Name, &nominal));
                                 for lt in lifetime_arguments {
                                     let ordinal = self.region_ordinal(lt.as_str(&program.ast));
                                     parts.push(schema_region(ordinal));
                                 }
-                                for (arg_index, (param, &arg_handle)) in
-                                    data_params.iter().zip(arg_handles).enumerate()
-                                {
-                                    let encoded = match param.kind {
+                                let mut arg_cursor = 0usize;
+                                let mut public_arg_index = 0usize;
+                                for param in data_params {
+                                    match param.kind {
+                                        TypeParameterKind::SomeType => {
+                                            if includes_some_openings {
+                                                let arg_handle = arg_handles[arg_cursor];
+                                                arg_cursor += 1;
+                                                if !matches!(
+                                                    types.type_reference(arg_handle),
+                                                    TypeReferenceNode::SomeOpening(_)
+                                                ) {
+                                                    return Err(
+                                                        "member type requires an unsupported argument kind"
+                                                            .into(),
+                                                    );
+                                                }
+                                            }
+                                            continue;
+                                        }
                                         TypeParameterKind::Type => {
-                                            self.reference(arg_handle, depth + 1)?
+                                            let arg_handle = arg_handles[arg_cursor];
+                                            arg_cursor += 1;
+                                            if matches!(
+                                                types.type_reference(arg_handle),
+                                                TypeReferenceNode::SomeOpening(_)
+                                            ) {
+                                                return Err(
+                                                    "member type requires an unsupported argument kind"
+                                                        .into(),
+                                                );
+                                            }
+                                            parts.push(self.reference(arg_handle, depth + 1)?);
+                                            public_arg_index += 1;
                                         }
                                         TypeParameterKind::Const { .. }
                                         | TypeParameterKind::Value { .. } => {
+                                            let arg_handle = arg_handles[arg_cursor];
+                                            arg_cursor += 1;
+                                            if matches!(
+                                                types.type_reference(arg_handle),
+                                                TypeReferenceNode::SomeOpening(_)
+                                            ) {
+                                                return Err(
+                                                    "member type requires an unsupported argument kind"
+                                                        .into(),
+                                                );
+                                            }
                                             let arg_id = carrier_args
-                                                .and_then(|slice| slice.get(arg_index))
+                                                .and_then(|slice| slice.get(public_arg_index))
                                                 .copied()
                                                 .and_then(TypeId::new)
                                                 .ok_or("member type lost a const argument")?;
-                                            if (pool.row(arg_id).is_some_and(|row| {
-                                                row.kind == TypeKind::GenericParam
-                                            }) || (matches!(
-                                                param.kind,
-                                                TypeParameterKind::Value { .. }
-                                            ) && !pool.row(arg_id).is_some_and(|row| {
-                                                row.kind == TypeKind::ConstInteger
-                                            }))) && let TypeReferenceNode::Named(param_name) =
-                                                types.type_reference(arg_handle)
-                                            {
-                                                atom(
-                                                    IndexForm::ConstName,
-                                                    param_name.as_str(&program.ast),
-                                                )
-                                            } else {
-                                                self.closed(arg_id, true, depth + 1)?
-                                            }
+                                            let encoded =
+                                                if (pool.row(arg_id).is_some_and(|row| {
+                                                    row.kind == TypeKind::GenericParam
+                                                }) || (matches!(
+                                                    param.kind,
+                                                    TypeParameterKind::Value { .. }
+                                                ) && !pool.row(arg_id).is_some_and(
+                                                    |row| row.kind == TypeKind::ConstInteger,
+                                                ))) && let TypeReferenceNode::Named(param_name) =
+                                                    types.type_reference(arg_handle)
+                                                {
+                                                    atom(
+                                                        IndexForm::ConstName,
+                                                        param_name.as_str(&program.ast),
+                                                    )
+                                                } else {
+                                                    self.closed(arg_id, true, depth + 1)?
+                                                };
+                                            parts.push(encoded);
+                                            public_arg_index += 1;
                                         }
-                                        _ => {
+                                        TypeParameterKind::Implementation
+                                        | TypeParameterKind::Proof { .. }
+                                        | TypeParameterKind::Machine { .. }
+                                        | TypeParameterKind::Proposition { .. } => {
                                             return Err(
                                                 "member type requires an unsupported argument kind"
                                                     .into(),
                                             );
                                         }
-                                    };
-                                    parts.push(encoded);
+                                    }
                                 }
                                 return Ok(if parts.len() == 1 {
                                     compound(TypeForm::Named, parts)
@@ -1031,12 +1098,12 @@ impl Encoder<'_> {
                 ],
             ));
         }
-        let (name, parameters) = match self.declaration(symbol)? {
+        let (name, parameters, allow_some_type) = match self.declaration(symbol)? {
             Item::Data(data) if !index && data.generic_instance.is_none() => {
-                (&data.name, data.type_parameters)
+                (&data.name, data.type_parameters, true)
             }
             Item::Trait(definition) if !index && definition.lifetime_parameters.is_empty() => {
-                (&definition.name, definition.type_parameters)
+                (&definition.name, definition.type_parameters, false)
             }
             Item::Conformance(implementation)
                 if (index || self.qualification == Qualification::PackageQualified)
@@ -1072,13 +1139,20 @@ impl Encoder<'_> {
                         .as_ref()
                         .ok_or("member type lost its selected implementation")?,
                     implementation.type_parameters,
+                    false,
                 )
             }
             _ => return Err("member type has an unsupported nominal owner".into()),
         };
         let syntax = &self.program.ast;
         let parameters = syntax.items.type_parameters(parameters);
-        if arguments.len() != parameters.len() || arguments.len() != row.data_third as usize {
+        let public_parameter_count = parameters
+            .iter()
+            .filter(|parameter| {
+                !(allow_some_type && matches!(parameter.kind, TypeParameterKind::SomeType))
+            })
+            .count();
+        if arguments.len() != public_parameter_count || arguments.len() != row.data_third as usize {
             return Err("member type lost its closed argument tuple".into());
         }
         let nominal = super::nominal_name(
@@ -1096,11 +1170,23 @@ impl Encoder<'_> {
         } else {
             atom(Label::Name, &nominal)
         });
-        for (parameter, &argument) in parameters.iter().zip(arguments) {
+        for (parameter, &argument) in parameters
+            .iter()
+            .filter(|parameter| {
+                !(allow_some_type && matches!(parameter.kind, TypeParameterKind::SomeType))
+            })
+            .zip(arguments)
+        {
             let index = match parameter.kind {
                 TypeParameterKind::Type => false,
                 TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => true,
-                _ => return Err("member type requires an unsupported argument kind".into()),
+                TypeParameterKind::SomeType
+                | TypeParameterKind::Implementation
+                | TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. } => {
+                    return Err("member type requires an unsupported argument kind".into());
+                }
             };
             parts.push(self.closed(
                 TypeId::new(argument).ok_or("member type lost an argument")?,

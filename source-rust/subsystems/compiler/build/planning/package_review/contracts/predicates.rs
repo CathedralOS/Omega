@@ -153,12 +153,16 @@ impl<'a> Scope<'a> {
                     }));
                 }
                 let subject_matches_target_exact = |subject, target| -> bool {
-                    subject == target || syntax.typed.type_pool.peel_references(subject) == target
+                    let peeled = syntax.typed.type_pool.peel_references(subject);
+                    subject == target
+                        || peeled == target
+                        || declarations.authenticated_layout_subject(files, peeled) == Some(target)
                 };
                 let subject_matches_target = |subject, target| -> bool {
                     let peeled = syntax.typed.type_pool.peel_references(subject);
                     subject == target
                         || peeled == target
+                        || declarations.authenticated_layout_subject(files, peeled) == Some(target)
                         || syntax.typed.type_pool.array_matches_slice(peeled, target)
                 };
                 let symbol = if let Some(symbol) = resolved_symbol

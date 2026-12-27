@@ -1075,6 +1075,16 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                             | language_core::sealed_intrinsics::ActivationOperation::StepSplitProgress
                     ))
                 );
+                // Record recoverable crash effects before blocking/suspension so
+                // `token_wait_dag::verify` reports stranded tokens at the same
+                // precedence as single-site crash diagnostics.
+                if boundary
+                    .crash_routes
+                    .iter()
+                    .any(|route| route.cause == CrashCause::Trap)
+                {
+                    record(Action::Crash);
+                }
                 if let Some(declaration) = &boundary.declaration {
                     if declaration.source.published_may_block {
                         let reaches_wait_wake = self
@@ -1094,13 +1104,6 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                     } else if declaration.source.published_may_suspend {
                         record(Action::Suspend);
                     }
-                }
-                if boundary
-                    .crash_routes
-                    .iter()
-                    .any(|route| route.cause == CrashCause::Trap)
-                {
-                    record(Action::Crash);
                 }
                 // The selected body contributes its waits in addition to the
                 // boundary's declared blocking, suspension and crash effects.

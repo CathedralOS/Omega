@@ -2412,15 +2412,27 @@ impl Inventory<'_> {
                         .items
                         .type_parameters(data.type_parameters)
                         .iter()
-                        .all(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+                        .all(|parameter| {
+                            matches!(
+                                parameter.kind,
+                                TypeParameterKind::Type | TypeParameterKind::SomeType
+                            )
+                        })
                 {
+                    let data_params = syntax.ast.items.type_parameters(data.type_parameters);
                     let arguments = syntax
                         .ast
                         .type_references
                         .type_reference_handles(*arguments);
-                    if data.lifetime_parameters.len() != lifetime_arguments.len()
-                        || syntax.ast.items.type_parameters(data.type_parameters).len()
-                            != arguments.len()
+                    let public_param_count = data_params
+                        .iter()
+                        .filter(|parameter| !matches!(parameter.kind, TypeParameterKind::SomeType))
+                        .count();
+                    let includes_some_openings = arguments.len() == data_params.len();
+                    let omits_some_openings = arguments.len() == public_param_count;
+                    if (!lifetime_arguments.is_empty()
+                        && data.lifetime_parameters.len() != lifetime_arguments.len())
+                        || (!includes_some_openings && !omits_some_openings)
                     {
                         return Err(unavailable("the signature constructor arguments"));
                     }
@@ -2445,10 +2457,54 @@ impl Inventory<'_> {
                             .ok_or_else(|| unavailable("a declared parameter lifetime"))?;
                         parts.push(schema_region(ordinal));
                     }
-                    for &argument in arguments {
-                        parts.push(self.signature_type(argument, regions, result, depth + 1)?);
+                    let mut argument_cursor = 0usize;
+                    for parameter in data_params {
+                        match parameter.kind {
+                            TypeParameterKind::SomeType => {
+                                if includes_some_openings {
+                                    let argument = arguments[argument_cursor];
+                                    argument_cursor += 1;
+                                    if !matches!(
+                                        syntax.ast.type_references.type_reference(argument),
+                                        TypeReferenceNode::SomeOpening(_)
+                                    ) {
+                                        return Err(unavailable(
+                                            "the signature constructor arguments",
+                                        ));
+                                    }
+                                }
+                            }
+                            TypeParameterKind::Type => {
+                                let argument = arguments[argument_cursor];
+                                argument_cursor += 1;
+                                if matches!(
+                                    syntax.ast.type_references.type_reference(argument),
+                                    TypeReferenceNode::SomeOpening(_)
+                                ) {
+                                    return Err(unavailable("the signature constructor arguments"));
+                                }
+                                parts.push(self.signature_type(
+                                    argument,
+                                    regions,
+                                    result,
+                                    depth + 1,
+                                )?);
+                            }
+                            TypeParameterKind::Const { .. }
+                            | TypeParameterKind::Value { .. }
+                            | TypeParameterKind::Implementation
+                            | TypeParameterKind::Proof { .. }
+                            | TypeParameterKind::Machine { .. }
+                            | TypeParameterKind::Proposition { .. } => {
+                                return Err(unavailable("the signature constructor arguments"));
+                            }
+                        }
                     }
-                    Ok(compound(TypeForm::Generic, parts))
+                    if parts.len() == 1 {
+                        Ok(compound(TypeForm::Named, parts))
+                    } else {
+                        Ok(compound(TypeForm::Generic, parts))
+                    }
                 } else {
                     declared_type(
                         self.declarations,
@@ -2731,7 +2787,10 @@ pub(super) fn declared_type(
                                 peel_ref_handle(candidate.target_type),
                             );
                             let carrier_matches = (subject_carrier.is_some()
-                                && target_carrier == subject_carrier)
+                                && (target_carrier == subject_carrier
+                                    || subject_carrier.and_then(|carrier| {
+                                        declarations.authenticated_layout_subject(files, carrier)
+                                    }) == target_carrier))
                                 || (subject_nominal.is_some() && target_nominal == subject_nominal);
                             if carrier_matches
                                 && (candidate.name.as_str(&syntax.ast) == lookup_name

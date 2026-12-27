@@ -2305,14 +2305,18 @@ impl VectorSsaPlan {
                             reject_reason = Some(reason);
                             break;
                         }
-                        if let Some(chunk_index) = staged_scalar_lane_read_chunk(
-                            source,
-                            target_env,
-                            inst,
-                            place,
-                            spec,
-                            constraints,
-                        ) {
+                        // Loop-carried block parameters stay in vector registers so
+                        // post-loop scalar lane extraction does not spill the loop body.
+                        if !matches!(kind, CandidateKind::BlockParameter { .. })
+                            && let Some(chunk_index) = staged_scalar_lane_read_chunk(
+                                source,
+                                target_env,
+                                inst,
+                                place,
+                                spec,
+                                constraints,
+                            )
+                        {
                             staged_reads_per_chunk[chunk_index] =
                                 staged_reads_per_chunk[chunk_index].saturating_add(1);
                             if staged_reads_per_chunk[chunk_index] > 1 {
