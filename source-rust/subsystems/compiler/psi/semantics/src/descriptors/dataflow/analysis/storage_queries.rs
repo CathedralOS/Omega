@@ -570,9 +570,13 @@ impl<'a> DescriptorAnalysis<'a> {
     }
 
     /// Return the sorted set of caller local/parameter roots reachable from any
-    /// structural argument of the direct call at `position`. Returns `None`
-    /// (fail-closed) if any argument lacks a resolved location or carries an
-    /// unresolved/opaque origin that could alias an arbitrary local.
+    /// writable or potentially mutating structural argument of the direct call
+    /// at `position`. A `SharedBorrow` argument to a checked machine in typed
+    /// memory without native write reach (and with no native-address scalar
+    /// arguments) whose formal type permits no shared interior mutation
+    /// (`SharedMutation::None`) cannot mutate caller storage. Returns `None`
+    /// (fail-closed) if any remaining argument lacks a resolved location or
+    /// carries an unresolved/opaque origin that could alias an arbitrary local.
     pub(crate) fn direct_call_exposed_roots(
         &mut self,
         identity: MachineId,
@@ -594,6 +598,36 @@ impl<'a> DescriptorAnalysis<'a> {
         self.dataflow.prepare_states(identity)?;
         let machine = self.dataflow.machine(identity)?;
         let call = machine.direct_call(position)?;
+        let callee = match call.target {
+            DescriptorInvocationTarget::Machine(callee_id) => self.dataflow.machine(callee_id),
+            _ => None,
+        };
+        let typed_immutable_callee = callee.filter(|callee| {
+            callee.private_storage.typed_memory
+                && callee.private_storage.no_native_write_reach
+                && call.native_address_arguments.is_empty()
+        });
+        let immutable_shared_arg = |arg_index: usize| -> bool {
+            let Some(callee) = typed_immutable_callee else {
+                return false;
+            };
+            let Some(formal_type) = callee
+                .places
+                .iter()
+                .find_map(|place| match place.definition {
+                    DescriptorDefinition::Parameter {
+                        position,
+                        access: StructuralAccess::SharedBorrow,
+                        structural_type,
+                    } if position == arg_index => Some(structural_type),
+                    _ => None,
+                })
+            else {
+                return false;
+            };
+            crate::shared_mutation_indexed(&self.dataflow.type_index, formal_type, &[])
+                == crate::SharedMutation::None
+        };
         let state = self
             .dataflow
             .snapshots
@@ -601,7 +635,10 @@ impl<'a> DescriptorAnalysis<'a> {
             .ready()?
             .state_at(&position)?;
         let mut exposed = Vec::new();
-        for argument in &call.arguments {
+        for (arg_index, argument) in call.arguments.iter().enumerate() {
+            if immutable_shared_arg(arg_index) {
+                continue;
+            }
             let location = argument.as_ref()?;
             exposed.push(location.root);
             if let Some(origins) = self.dataflow.read(machine, state, location) {
