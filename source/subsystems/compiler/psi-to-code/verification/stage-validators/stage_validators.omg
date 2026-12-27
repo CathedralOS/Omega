@@ -22,6 +22,7 @@ public const ARTIFACT_DIRECT: u8 = 0u8;
 public const ARTIFACT_DYNAMIC_ELF: u8 = 1u8;
 public const ARTIFACT_WASM: u8 = 2u8;
 public const ARTIFACT_ALPHA: u8 = 3u8;
+public const ARTIFACT_RISCV64: u8 = 4u8;
 
 public const RESULT_PASSED: u8 = 0u8;
 public const RESULT_FAILED: u8 = 1u8;
@@ -31,6 +32,7 @@ public const INAPPLICABLE_NONE: u8 = 0u8;
 public const INAPPLICABLE_WASM_NO_NATIVE: u8 = 1u8;
 public const INAPPLICABLE_STAGES_NOT_PRODUCED: u8 = 2u8;
 public const INAPPLICABLE_ALPHA_NO_NATIVE: u8 = 3u8;
+public const INAPPLICABLE_RISCV_NO_OBJECT_RECORDS: u8 = 4u8;
 
 public const FAIL_NONE: u8 = 0u8;
 public const FAIL_TARGET_OP_MISMATCH: u8 = 1u8;
@@ -124,6 +126,58 @@ public machine validator_stage(
             }
     };
     outcome
+}
+
+public machine validator_name(
+    validator: u8
+) -> @[u8] {
+    transition {
+        validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE -> "TargetOperationCorrespondence",
+        validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE -> "FixedFrameCorrespondence",
+        validator == VALIDATOR_FACT_TRANSPORT_ACCOUNTING -> "FactTransportAccounting",
+        _ -> ""
+    }
+}
+
+public machine validator_stage_name(
+    stage: u8
+) -> @[u8] {
+    transition {
+        stage == STAGE_TARGET_OPERATIONS -> "target operations",
+        stage == STAGE_FIXED_FRAME_MACHINE_CODE -> "fixed-frame machine code",
+        stage == STAGE_SEMANTIC_FACT_TRANSPORT -> "semantic fact transport",
+        _ -> ""
+    }
+}
+
+public machine inapplicable_reason_text(
+    reason: u8
+) -> @[u8] {
+    transition {
+        reason == INAPPLICABLE_WASM_NO_NATIVE -> "WebAssembly does not produce native machine code",
+        reason == INAPPLICABLE_ALPHA_NO_NATIVE -> "Alpha emits a raw tape",
+        reason == INAPPLICABLE_RISCV_NO_OBJECT_RECORDS -> "the RISC-V scalar pipeline does not issue published object correspondence records",
+        reason == INAPPLICABLE_STAGES_NOT_PRODUCED -> "stages not produced",
+        reason == INAPPLICABLE_NONE -> "",
+        _ -> ""
+    }
+}
+
+public machine failure_kind_text(
+    failure_kind: u8
+) -> @[u8] {
+    transition {
+        failure_kind == FAIL_TARGET_OP_MISMATCH -> "target operation correspondence mismatch",
+        failure_kind == FAIL_FIXED_FRAME_MISMATCH -> "fixed-frame correspondence mismatch",
+        failure_kind == FAIL_COMPONENT_REPLAY_UNAVAILABLE -> "component audit requires retained originals (ReplayUnavailable)",
+        failure_kind == FAIL_COMPONENT_TARGET_OP_MISMATCH -> "component target operation correspondence mismatch",
+        failure_kind == FAIL_COMPONENT_FIXED_FRAME_MISMATCH -> "component fixed-frame correspondence mismatch",
+        failure_kind == FAIL_FACT_TRANSPORT_MISMATCH -> "semantic fact transport mismatch",
+        failure_kind == FAIL_COMPONENT_FACT_TRANSPORT_MISMATCH -> "component semantic fact transport mismatch",
+        failure_kind == FAIL_INVALID_INPUT -> "invalid validator input",
+        failure_kind == FAIL_NONE -> "",
+        _ -> ""
+    }
 }
 
 public machine roster_validator_at(
@@ -575,7 +629,7 @@ public machine check_single_validator(
 ) -> SingleCheckOutcome
     requires component_count <= components.length
 {
-    let outcome: SingleCheckOutcome = match validator > VALIDATOR_FACT_TRANSPORT_ACCOUNTING || artifact_kind > ARTIFACT_ALPHA {
+    let outcome: SingleCheckOutcome = match validator > VALIDATOR_FACT_TRANSPORT_ACCOUNTING || artifact_kind > ARTIFACT_RISCV64 {
         true ->
             SingleCheckOutcome {
                 result: RESULT_FAILED,
@@ -596,30 +650,41 @@ public machine check_single_validator(
                         failing_component_index: 0u64
                     },
                 false -> {
-                    let root_ok: bool8 = match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
-                        true -> root_target_op_ok,
-                        _ ->
-                            match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
-                                true -> root_fixed_frame_ok,
-                                _ -> root_fact_transport_ok
-                            }
-                    };
-                    match !root_ok {
+                    match artifact_kind == ARTIFACT_RISCV64 && validator != VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
                         true ->
                             SingleCheckOutcome {
-                                result: RESULT_FAILED,
-                                failure_kind: match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
-                                    true -> FAIL_TARGET_OP_MISMATCH,
-                                    _ ->
-                                        match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
-                                            true -> FAIL_FIXED_FRAME_MISMATCH,
-                                            _ -> FAIL_FACT_TRANSPORT_MISMATCH
-                                        }
-                                },
-                                inapplicable_reason: INAPPLICABLE_NONE,
+                                result: RESULT_INAPPLICABLE,
+                                failure_kind: FAIL_NONE,
+                                inapplicable_reason: INAPPLICABLE_RISCV_NO_OBJECT_RECORDS,
                                 failing_component_index: 0u64
                             },
-                        false -> check_components_step(validator, components, 0u64, component_count)
+                        false -> {
+                            let root_ok: bool8 = match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
+                                true -> root_target_op_ok,
+                                _ ->
+                                    match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
+                                        true -> root_fixed_frame_ok,
+                                        _ -> root_fact_transport_ok
+                                    }
+                            };
+                            match !root_ok {
+                                true ->
+                                    SingleCheckOutcome {
+                                        result: RESULT_FAILED,
+                                        failure_kind: match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
+                                            true -> FAIL_TARGET_OP_MISMATCH,
+                                            _ ->
+                                                match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
+                                                    true -> FAIL_FIXED_FRAME_MISMATCH,
+                                                    _ -> FAIL_FACT_TRANSPORT_MISMATCH
+                                                }
+                                        },
+                                        inapplicable_reason: INAPPLICABLE_NONE,
+                                        failing_component_index: 0u64
+                                    },
+                                false -> check_components_step(validator, components, 0u64, component_count)
+                            }
+                        }
                     }
                 }
             }
@@ -783,7 +848,7 @@ public machine check_request(
                 unavailable_validator: VALIDATOR_INVALID
             },
         false -> {
-            match artifact_kind > ARTIFACT_ALPHA {
+            match artifact_kind > ARTIFACT_RISCV64 {
                 true -> CheckRequestOutcome {
                         status: ERR_INVALID_ARTIFACT,
                         row_count: 0u64,

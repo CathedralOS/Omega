@@ -431,3 +431,110 @@ public machine test_check_execution_components_wasm_and_error_precedence()
     require_true(check_two_ok.status == |sv|::ERR_NONE && check_two_ok.row_count == 2u64 && check_two_ok.failed_count == 0u64);
     require_true(cap_rows[0].validator == |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE && cap_rows[1].validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
 }
+
+machine bytes_eq_step(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires left.length == right.length
+    requires index <= left.length
+    terminates by left.length - index
+{
+    transition {
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> bytes_eq_step(left, right, index + 1u64)
+    }
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length != right.length {
+        true -> false,
+        false -> bytes_eq_step(left, right, 0u64)
+    }
+}
+
+public machine test_riscv64_and_text_accessors()
+    satisfies StageValidatorsTests::run
+    crashes? Trap
+{
+    mutable rows: [|sv|::StageValidationRow; 3];
+    let no_comps: [|sv|::ComponentProductCheck; 0] = [];
+    let every_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 0u8, every: true };
+
+    // 1. RISC-V `--every-validator`: TargetOperationCorrespondence passes; FixedFrame and FactTransport are inapplicable.
+    let rv_every: |sv|::CheckRequestOutcome = |sv|::check_request(
+        every_only,
+        16u64,
+        |sv|::ARTIFACT_RISCV64,
+        true,
+        false,
+        false,
+        @no_comps[..],
+        0u64,
+        @mutable rows[..]
+    );
+    require_true(rv_every.status == |sv|::ERR_NONE && rv_every.row_count == 3u64 && rv_every.failed_count == 0u64);
+    require_true(rows[0].result == |sv|::RESULT_PASSED);
+    require_true(rows[1].result == |sv|::RESULT_INAPPLICABLE && rows[1].inapplicable_reason == |sv|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS);
+    require_true(rows[2].result == |sv|::RESULT_INAPPLICABLE && rows[2].inapplicable_reason == |sv|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS);
+
+    // 2. RISC-V explicit FixedFrameCorrespondence returns ERR_UNAVAILABLE.
+    let named_fixed: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 2u8, every: false };
+    let rv_fixed: |sv|::CheckRequestOutcome = |sv|::check_request(
+        named_fixed,
+        16u64,
+        |sv|::ARTIFACT_RISCV64,
+        true,
+        true,
+        true,
+        @no_comps[..],
+        0u64,
+        @mutable rows[..]
+    );
+    require_true(rv_fixed.status == |sv|::ERR_UNAVAILABLE && rv_fixed.unavailable_validator == |sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE);
+
+    // 3. RISC-V failure precedence: TargetOperationCorrespondence mismatch beats inapplicable named FixedFrameCorrespondence.
+    let both_req: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 3u8, every: false };
+    let rv_prec: |sv|::CheckRequestOutcome = |sv|::check_request(
+        both_req,
+        16u64,
+        |sv|::ARTIFACT_RISCV64,
+        false,
+        true,
+        true,
+        @no_comps[..],
+        0u64,
+        @mutable rows[..]
+    );
+    require_true(rv_prec.status == |sv|::ERR_FAILED && rv_prec.failed_count == 1u64);
+    require_true(rows[0].result == |sv|::RESULT_FAILED && rows[0].failure_kind == |sv|::FAIL_TARGET_OP_MISMATCH);
+    require_true(rows[1].result == |sv|::RESULT_INAPPLICABLE && rows[1].inapplicable_reason == |sv|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS);
+
+    // 4. Invalid validator ID fails closed on RISC-V too.
+    let bad_rv: |sv|::SingleCheckOutcome = |sv|::check_single_validator(9u8, |sv|::ARTIFACT_RISCV64, true, true, true, @no_comps[..], 0u64);
+    require_true(bad_rv.result == |sv|::RESULT_FAILED && bad_rv.failure_kind == |sv|::FAIL_INVALID_INPUT);
+
+    // 5. Canonical text accessors match stage_validators.rs verbatim and fail closed to empty on invalid tags.
+    require_true(bytes_eq(|sv|::validator_name(|sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE), "TargetOperationCorrespondence"));
+    require_true(bytes_eq(|sv|::validator_name(|sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE), "FixedFrameCorrespondence"));
+    require_true(bytes_eq(|sv|::validator_name(|sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING), "FactTransportAccounting"));
+    require_true(bytes_eq(|sv|::validator_name(|sv|::VALIDATOR_INVALID), ""));
+    require_true(bytes_eq(|sv|::validator_stage_name(|sv|::STAGE_TARGET_OPERATIONS), "target operations"));
+    require_true(bytes_eq(|sv|::validator_stage_name(|sv|::STAGE_FIXED_FRAME_MACHINE_CODE), "fixed-frame machine code"));
+    require_true(bytes_eq(|sv|::validator_stage_name(|sv|::STAGE_SEMANTIC_FACT_TRANSPORT), "semantic fact transport"));
+    require_true(bytes_eq(|sv|::validator_stage_name(|sv|::STAGE_INVALID), ""));
+    require_true(bytes_eq(|sv|::inapplicable_reason_text(|sv|::INAPPLICABLE_WASM_NO_NATIVE), "WebAssembly does not produce native machine code"));
+    require_true(bytes_eq(|sv|::inapplicable_reason_text(|sv|::INAPPLICABLE_ALPHA_NO_NATIVE), "Alpha emits a raw tape"));
+    require_true(bytes_eq(
+        |sv|::inapplicable_reason_text(|sv|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS),
+        "the RISC-V scalar pipeline does not issue published object correspondence records"
+    ));
+    require_true(bytes_eq(|sv|::inapplicable_reason_text(99u8), ""));
+    require_true(bytes_eq(|sv|::failure_kind_text(|sv|::FAIL_COMPONENT_REPLAY_UNAVAILABLE), "component audit requires retained originals (ReplayUnavailable)"));
+    require_true(bytes_eq(|sv|::failure_kind_text(99u8), ""));
+}
