@@ -19,6 +19,8 @@ use {syntax_trees_text}/names/machine_declarations.omg as syntax;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/storage/relocation.omg as spans;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Result [copy] {
     case Parsed(rest: |input|::ParserCursor);
@@ -29,6 +31,142 @@ public data Result [copy] {
     case MissingTerminator;
     case MissingSeparator(site: |input|::ParserCursor);
     case Incomplete;
+}
+
+public const OUTCOME_ENTRY_GROUP: u8 = 0u8;
+public const OUTCOME_ENTRY_SELECTOR: u8 = 1u8;
+
+public data OutcomeEntry [copy] {
+    kind: u8;
+    start_tok: u32;
+    end_tok: u32;
+    span: |tokens|::TokenSpan;
+}
+
+public data OutcomeConflict [copy] {
+    case None;
+    case DuplicateGroup(span: |tokens|::TokenSpan, site: |input|::ParserCursor);
+    case DuplicateSelector(span: |tokens|::TokenSpan, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+// Compare only earlier source-backed ensures selectors in this machine.
+public machine has_plain_selector(
+    source: @[u8],
+    clauses: @[|syntax|::OperationalClause],
+    index: u64,
+    end: u64,
+    name: |tokens|::TokenSpan
+) -> bool8
+    terminates by 18446744073709551615u64 - index
+{
+    let outcome: bool8 = match index < end && index < clauses.length {
+        false -> false,
+        true -> {
+            let clause: |syntax|::OperationalClause = clauses[index];
+            let span: |spans|::SyntaxSpan = clause.binding.source_span.span;
+            match (clause.kind in |syntax|::ClauseKind::Ensures) && |ids|::ident_is_source_backed(clause.binding) && span.start < span.end && span.end <= source.length
+                    && |keywords|::lexeme_equals(@source[(span.start as u64)..(span.end as u64)], |text|::spelling(source, name)) {
+                true -> true,
+                false -> has_plain_selector(source, clauses, index + 1u64, end, name)
+            }
+        }
+    };
+    outcome
+}
+
+public machine has_outcome_selector(
+    source: @[u8],
+    entries: @[OutcomeEntry],
+    name: |tokens|::TokenSpan
+) -> bool8
+    terminates by entries.length
+{
+    let outcome: bool8 = match entries.length == 0u64 {
+        true -> false,
+        false -> {
+            let entry: OutcomeEntry = entries[0u64];
+            match entry.kind == OUTCOME_ENTRY_SELECTOR && |tokens|::same_spelling(source, entry.span, name) {
+                true -> true,
+                false -> has_outcome_selector(source, @entries[1u64..], name)
+            }
+        }
+    };
+    outcome
+}
+
+machine advance_outcome_member(
+    stream: @|tokens|::CompactTokenStream,
+    position: u32,
+    limit: u32
+) -> u32 {
+    let current: |input|::ParserCursor = |input|::ParserCursor { pos: position, end: limit, .. };
+    let after_member: |input|::ParserCursor = |input|::cursor_advance(stream, current);
+    let outcome: u32 = match after_member.pos < limit && |input|::cursor_code(stream, after_member) == |input|::PUNCT_COLON_COLON {
+        true -> |input|::cursor_advance(stream, after_member).pos,
+        false -> after_member.pos
+    };
+    outcome
+}
+
+// Compare two qualified outcome-case paths member-by-member, ignoring trivia around `::`.
+machine same_outcome_group_path(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    left_pos: u32,
+    left_end: u32,
+    right_pos: u32,
+    right_end: u32
+) -> bool8
+    requires left_pos <= left_end && right_pos <= right_end
+    terminates by left_end - left_pos
+{
+    let left_done: bool8 = left_pos >= left_end;
+    let right_done: bool8 = right_pos >= right_end;
+    let outcome: bool8 = match {
+        left_done && right_done -> true,
+        left_done || right_done -> false,
+        !|tokens|::same_spelling(source, |tokens|::stream_span(stream, left_pos as u64), |tokens|::stream_span(stream, right_pos as u64)) -> false,
+        _ -> {
+            let next_left: u32 = advance_outcome_member(stream, left_pos, left_end);
+            let next_right: u32 = advance_outcome_member(stream, right_pos, right_end);
+            match next_left > left_pos && next_left <= left_end && next_right > right_pos && next_right <= right_end {
+                true -> same_outcome_group_path(source, stream, next_left, left_end, next_right, right_end),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine has_outcome_group(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    entries: @[OutcomeEntry],
+    start_tok: u32,
+    end_tok: u32
+) -> bool8
+    terminates by entries.length
+{
+    let outcome: bool8 = match entries.length == 0u64 {
+        true -> false,
+        false -> {
+            let entry: OutcomeEntry = entries[0u64];
+            let matches_group: bool8 = entry.kind == OUTCOME_ENTRY_GROUP && entry.start_tok <= entry.end_tok && start_tok <= end_tok && same_outcome_group_path(
+                source,
+                stream,
+                entry.start_tok,
+                entry.end_tok,
+                start_tok,
+                end_tok
+            );
+            match matches_group {
+                true -> true,
+                false -> has_outcome_group(source, stream, @entries[1u64..], start_tok, end_tok)
+            }
+        }
+    };
+    outcome
 }
 
 machine clause_word_is_an_operand(
@@ -310,6 +448,49 @@ public machine parse_machine_facts(
     outcome
 }
 
+public machine parse_machine_facts_with_outcomes(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    label: |input|::OptionalLabel,
+    kind: |syntax|::ClauseKind,
+    generation: u32,
+    refinement: bool8,
+    assembly: bool8,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    prior_first: u64,
+    prior_end: u64,
+    outcomes: @mutable |dyn|::DynamicBuffer<OutcomeEntry>,
+    conflict: @mutable OutcomeConflict
+) -> Result
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    $conflict = OutcomeConflict::None;
+    let cursor: |input|::ParserCursor = label.rest;
+    let owner: FactOwner = FactOwner::Machine {
+        assembly: assembly,
+        allows_outcome_group: kind in |syntax|::ClauseKind::Ensures
+    };
+    let capacity: u64 = page.facts.length;
+    let required: bool8 = (kind in |syntax|::ClauseKind::Requires) || (kind in |syntax|::ClauseKind::Ensures);
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let outcome: Result = match {
+        !required && !(kind in |syntax|::ClauseKind::Crashes) -> Result::Parsed { rest: cursor },
+        (kind in |syntax|::ClauseKind::Requires) && |ids|::ident_is_source_backed(label.binding) -> Result::NamedRequires,
+        required && cursor.pos >= cursor.end -> Result::MissingTerminator,
+        required && code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> Result::Incomplete,
+        !required && boundary_at(owner, source, stream, cursor) -> Result::Parsed { rest: cursor },
+        refinement -> parse_fact_list(FactOwner::Refinement, source, stream, cursor, generation, page, table, stack, capacity),
+        (kind in |syntax|::ClauseKind::Ensures) && !|ids|::ident_is_source_backed(label.binding) && starts_outcome_case_group(stream, cursor) ->
+            parse_outcome_group_checked(source, stream, cursor, generation, page, table, stack, prior_first, prior_end, outcomes, conflict, capacity),
+        (kind in |syntax|::ClauseKind::Ensures) -> parse_plain_ensures_facts(owner, source, stream, cursor, generation, page, table, stack, capacity),
+        _ -> parse_fact_list(owner, source, stream, cursor, generation, page, table, stack, capacity)
+    };
+    outcome
+}
+
 machine parse_plain_ensures_facts(
     owner: FactOwner,
     source: @[u8],
@@ -531,7 +712,7 @@ machine is_outcome_case_path(
     scanned.has_member && scanned.rest.pos == arrow.pos
 }
 
-machine starts_outcome_case_group(
+public machine starts_outcome_case_group(
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor
 ) -> bool8 {
@@ -699,6 +880,219 @@ machine parse_outcome_group_rows(
                             parse_outcome_group_rows(source, stream, |input|::cursor_advance(stream, rest), generation, page, table, stack, true, remaining - 1),
                         after_code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, rest) },
                         _ -> Result::ExpectedSeparator { site: rest }
+                    }
+                },
+                _ -> parsed
+            }
+        }
+    };
+    outcome
+}
+
+const OUTCOME_RECORD_OK: u8 = 0u8;
+const OUTCOME_RECORD_DUPLICATE: u8 = 1u8;
+const OUTCOME_RECORD_INCOMPLETE: u8 = 2u8;
+
+machine parse_outcome_group_checked(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    prior_first: u64,
+    prior_end: u64,
+    outcomes: @mutable |dyn|::DynamicBuffer<OutcomeEntry>,
+    conflict: @mutable OutcomeConflict,
+    remaining: u64
+) -> Result
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let scanned: OutcomePathScan = scan_outcome_case_head(stream, cursor, cursor.end);
+    let outcome: Result = match !scanned.has_member || |input|::cursor_code(stream, scanned.rest) != |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
+        true -> Result::Expected {
+                site: scanned.rest,
+                code: |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW
+            },
+        false -> {
+            let after_arrow: |input|::ParserCursor = |input|::cursor_advance(stream, scanned.rest);
+            match |input|::cursor_code(stream, after_arrow) != |input|::PUNCT_LEFT_BRACE {
+                true -> Result::Expected { site: after_arrow, code: |input|::PUNCT_LEFT_BRACE },
+                false -> {
+                    let group_src: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, scanned.rest);
+                    let group_span: |tokens|::TokenSpan = |tokens|::TokenSpan { start: group_src.start as u32, end: group_src.end as u32 };
+                    let duplicate_group: bool8 = has_outcome_group(source, stream, |dyn|::as_slice::<OutcomeEntry>(outcomes), cursor.pos, scanned.rest.pos);
+                    match duplicate_group {
+                        true -> {
+                            $conflict = OutcomeConflict::DuplicateGroup { span: group_span, site: cursor };
+                            Result::ExpectedSeparator { site: cursor }
+                        },
+                        false -> {
+                            let entry: OutcomeEntry = OutcomeEntry {
+                                kind: OUTCOME_ENTRY_GROUP,
+                                start_tok: cursor.pos,
+                                end_tok: scanned.rest.pos,
+                                span: group_span
+                            };
+                            match |dyn|::push_in_place::<OutcomeEntry>(outcomes, entry) {
+                                false -> {
+                                    $conflict = OutcomeConflict::Incomplete;
+                                    Result::Incomplete
+                                },
+                                true ->
+                                    parse_outcome_group_rows_checked(
+                                        source,
+                                        stream,
+                                        |input|::cursor_advance(stream, after_arrow),
+                                        generation,
+                                        page,
+                                        table,
+                                        stack,
+                                        prior_first,
+                                        prior_end,
+                                        outcomes,
+                                        conflict,
+                                        false,
+                                        remaining
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine record_outcome_selector_checked(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    page: @|syntax|::ClausePage,
+    prior_first: u64,
+    prior_end: u64,
+    outcomes: @mutable |dyn|::DynamicBuffer<OutcomeEntry>,
+    binding: |ids|::Identifier,
+    selector_cursor: |input|::ParserCursor,
+    conflict: @mutable OutcomeConflict
+) -> u8
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u8 = match !|ids|::ident_is_source_backed(binding) {
+        true -> OUTCOME_RECORD_OK,
+        false -> {
+            let selector_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, selector_cursor.pos as u64);
+            let duplicate_selector: bool8 = has_plain_selector(source, |syntax|::clause_items_slice(page), prior_first, prior_end, selector_span)
+                || has_outcome_selector(source, |dyn|::as_slice::<OutcomeEntry>(outcomes), selector_span);
+            match duplicate_selector {
+                true -> {
+                    $conflict = OutcomeConflict::DuplicateSelector { span: selector_span, site: selector_cursor };
+                    OUTCOME_RECORD_DUPLICATE
+                },
+                false -> {
+                    let entry: OutcomeEntry = OutcomeEntry {
+                        kind: OUTCOME_ENTRY_SELECTOR,
+                        start_tok: 0u32,
+                        end_tok: 0u32,
+                        span: selector_span
+                    };
+                    match |dyn|::push_in_place::<OutcomeEntry>(outcomes, entry) {
+                        true -> OUTCOME_RECORD_OK,
+                        false -> {
+                            $conflict = OutcomeConflict::Incomplete;
+                            OUTCOME_RECORD_INCOMPLETE
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_outcome_group_rows_checked(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    prior_first: u64,
+    prior_end: u64,
+    outcomes: @mutable |dyn|::DynamicBuffer<OutcomeEntry>,
+    conflict: @mutable OutcomeConflict,
+    has_rows: bool8,
+    remaining: u64
+) -> Result
+    terminates by remaining
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let outcome: Result = match {
+        code == |input|::PUNCT_RIGHT_BRACE -> {
+            match has_rows {
+                true -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
+                false -> Result::MissingTerminator
+            }
+        },
+        remaining == 0 -> Result::Incomplete,
+        _ -> {
+            let label: |input|::OptionalLabel = |input|::take_optional_label(stream, cursor, generation);
+            let row_start: |input|::ParserCursor = label.rest;
+            let row_index: u32 = page.fact_count;
+            let parsed: Result = parse_fact(FactOwner::OutcomeGroup, source, stream, row_start, generation, page, table, stack);
+            match parsed {
+                Result::Parsed { rest } -> {
+                    let row_end: u32 = page.fact_count;
+                    let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, row_start, rest);
+                    let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                        source_id: span.source_id as u32,
+                        span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                    };
+                    let after_code: u8 = |input|::cursor_code(stream, rest);
+                    match {
+                        row_end <= row_index -> Result::Incomplete,
+                        row_end - row_index != 1u32 -> Result::ExpectedSeparator { site: row_start },
+                        !record_spans(page, location, row_index as u64, row_end as u64) -> Result::Incomplete,
+                        after_code != |input|::PUNCT_SEMICOLON && after_code != |input|::PUNCT_RIGHT_BRACE -> Result::ExpectedSeparator { site: rest },
+                        _ -> {
+                            let status: u8 = record_outcome_selector_checked(
+                                source,
+                                stream,
+                                page,
+                                prior_first,
+                                prior_end,
+                                outcomes,
+                                label.binding,
+                                cursor,
+                                conflict
+                            );
+                            match {
+                                status == OUTCOME_RECORD_DUPLICATE -> Result::ExpectedSeparator { site: cursor },
+                                status == OUTCOME_RECORD_INCOMPLETE -> Result::Incomplete,
+                                after_code == |input|::PUNCT_SEMICOLON ->
+                                    parse_outcome_group_rows_checked(
+                                        source,
+                                        stream,
+                                        |input|::cursor_advance(stream, rest),
+                                        generation,
+                                        page,
+                                        table,
+                                        stack,
+                                        prior_first,
+                                        prior_end,
+                                        outcomes,
+                                        conflict,
+                                        true,
+                                        remaining - 1
+                                    ),
+                                _ -> Result::Parsed { rest: |input|::cursor_advance(stream, rest) }
+                            }
+                        }
                     }
                 },
                 _ -> parsed
