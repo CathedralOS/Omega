@@ -151,7 +151,7 @@ machine parse_hex64(
         }
 
         machine step_finish(source: @[u8], destination: @mutable [u8; 64], index: u64, is_hi: bool8, ch: u8) -> bool8
-        requires source.length == 64 && index < 64
+        requires source.length == 64 && index < 64 && (!is_hi || (ch >= 65 && ch <= 70))
         terminates? {
                 destination[index] = match is_hi {
                     true -> ch + 32,
@@ -481,7 +481,7 @@ machine read_whole_file(
         blocks?
         terminates?
                     requires count != 0 {
-                        transition count <= remaining {
+                        transition count <= destination.length - used {
                             true -> blocks? read_loop(file, destination, used + count, out_len),
                             false -> false
                         }
@@ -663,7 +663,7 @@ machine collect_existing_apps(
         machine find_profile_advance(doc: @[u8], position: u64, arr_end: u64, profile_id: @[u8], table: @mutable AppTable, apps_buf: @[u8], elem: |jscan|::ArrayElem)
         requires position <= arr_end && arr_end <= doc.length
         terminates?
-            requires elem.ok {
+            requires elem.ok && elem.val_start < elem.val_end && elem.val_end <= arr_end && elem.next_pos <= arr_end {
                 let id_span: |jscan|::Span = |jscan|::object_get(doc, elem.val_start, elem.val_end, "id");
                 let selected_branch: bool8 = id_span.ok && id_span.end >= 2 && id_span.start <= id_span.end - 2 && |jscan|::string_eq(doc, id_span.start, id_span.end, profile_id);
                 transition selected_branch {
@@ -710,7 +710,7 @@ machine collect_existing_apps(
         machine walk_apps_advance(doc: @[u8], position: u64, arr_end: u64, table: @mutable AppTable, apps_buf: @[u8], elem: |jscan|::ArrayElem)
         requires position <= arr_end && arr_end <= doc.length
         terminates?
-            requires elem.ok {
+            requires elem.ok && elem.val_start < elem.val_end && elem.val_end <= arr_end && elem.next_pos <= arr_end {
                 let id_span: |jscan|::Span = |jscan|::object_get(doc, elem.val_start, elem.val_end, "id");
                 match id_span.ok && id_span.end > 2 && id_span.start < id_span.end - 2 {
                     true ->
@@ -813,7 +813,7 @@ machine load_extra_apps(
         terminates?
             requires plen > 0 && plen <= 128 && base < APPS_BUF_CAP
                     requires ok && got <= APPS_BUF_CAP - base
-                            requires obj.ok {
+                            requires obj.ok && end <= APPS_BUF_CAP && obj.start < obj.end && obj.end <= end {
                                 let id_span: |jscan|::Span = |jscan|::object_get(@apps_buf[0..end], obj.start, obj.end, "id");
                                 match id_span.ok && id_span.end > 2 && id_span.start < id_span.end - 2 {
                                     true ->
@@ -906,7 +906,7 @@ machine emit_compile_json(
         }
 
         machine emit_workloads_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, index: u64)
-        requires index <= |dtsv|::MAX_WORKLOADS
+        requires index < |dtsv|::MAX_WORKLOADS
         blocks?
         terminates? {
                 match index > 0 {
@@ -1045,7 +1045,7 @@ machine emit_compile_json(
             }
 
             machine sum_stages_advance(wl: @|dtsv|::WorkloadEntry, index: u64, accumulator: u64) -> u64
-            requires index <= |dtsv|::TOTAL_STAGES
+            requires index < |dtsv|::TOTAL_STAGES
             terminates? {
                     let add: u64 = match wl.stages[index].present {
                         true -> |dtsv|::round_us_tenths(wl.stages[index].elapsed_us),
@@ -1068,7 +1068,7 @@ machine emit_compile_json(
             }
 
             machine sum_overhead_advance(wl: @|dtsv|::WorkloadEntry, index: u64, accumulator: u64) -> u64
-            requires index <= |dtsv|::OVERHEAD_STAGE_COUNT
+            requires index < |dtsv|::OVERHEAD_STAGE_COUNT
             terminates? {
                     let add: u64 = match wl.has_overhead && wl.overhead_present[index] {
                         true -> |dtsv|::round_us_tenths(|dtsv|::overhead_net_us(wl, index)),
@@ -1093,7 +1093,7 @@ machine emit_compile_json(
         }
 
         machine emit_overhead_group_advance(writer: @mutable |jw|::JsonWriter, wl: @|dtsv|::WorkloadEntry, index: u64)
-        requires index <= |dtsv|::OVERHEAD_STAGE_COUNT
+        requires index < |dtsv|::OVERHEAD_STAGE_COUNT
         blocks?
         terminates? {
                 blocks? |jw|::jw_bytes(writer, "              \"");
@@ -1141,7 +1141,7 @@ machine emit_compile_json(
             }
 
             machine walk_subs_advance(writer: @mutable |jw|::JsonWriter, wl: @|dtsv|::WorkloadEntry, index: u64, first: @mutable bool8)
-            requires index <= |dtsv|::SUB_STAGE_COUNT
+            requires index < |dtsv|::SUB_STAGE_COUNT
             blocks?
             terminates? {
                     match wl.sub_present[index] {
@@ -1230,7 +1230,7 @@ machine emit_compile_json(
         }
 
         machine walk_metrics_advance(writer: @mutable |jw|::JsonWriter, wl: @|dtsv|::WorkloadEntry, index: u64, first: @mutable bool8)
-        requires index <= |dtsv|::TOTAL_STAGES
+        requires index < |dtsv|::TOTAL_STAGES
         blocks?
         terminates? {
                 match wl.stages[index].present {
@@ -1402,7 +1402,7 @@ machine emit_runtime_json(
         }
 
         machine emit_kernels_advance(writer: @mutable |jw|::JsonWriter, rt: @|dtsv|::RuntimeSummary, index: u64, first: @mutable bool8)
-        requires index <= |dtsv|::KERNEL_ORDER_COUNT
+        requires index < |dtsv|::KERNEL_ORDER_COUNT
         blocks?
         terminates? {
                 let kname: @[u8] = |dtsv|::kernel_order_name(index);
@@ -1693,7 +1693,7 @@ machine emit_history_entry(
             }
 
             machine walk_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, index: u64, first: @mutable bool8)
-            requires index <= |dtsv|::MAX_WORKLOADS
+            requires index < |dtsv|::MAX_WORKLOADS
             blocks?
             terminates? {
                     match cmp.workloads[index].is_pass {
@@ -1744,7 +1744,7 @@ machine emit_history_entry(
             }
 
             machine walk_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, index: u64, first: @mutable bool8, peak: @mutable u64)
-            requires index <= |dtsv|::MAX_WORKLOADS
+            requires index < |dtsv|::MAX_WORKLOADS
             blocks?
             terminates? {
                     match cmp.workloads[index].is_pass {
@@ -1910,7 +1910,7 @@ machine emit_history_entry(
             }
 
             machine emit_kernel_bins_advance(writer: @mutable |jw|::JsonWriter, rt: @|dtsv|::RuntimeSummary, index: u64, started: @mutable bool8)
-            requires index <= |dtsv|::KERNEL_ORDER_COUNT
+            requires index < |dtsv|::KERNEL_ORDER_COUNT
             blocks?
             terminates? {
                     let kname: @[u8] = |dtsv|::kernel_order_name(index);
@@ -1944,7 +1944,7 @@ machine emit_history_entry(
             }
 
             machine emit_cmp_bins_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, index: u64, started: @mutable bool8)
-            requires index <= |dtsv|::MAX_WORKLOADS
+            requires index < |dtsv|::MAX_WORKLOADS
             blocks?
             terminates? {
                     match cmp.workloads[index].is_pass && cmp.workloads[index].has_bin_kib {
@@ -2029,7 +2029,7 @@ machine emit_history_entry(
             }
 
             machine walk_kernels_advance(writer: @mutable |jw|::JsonWriter, rt: @|dtsv|::RuntimeSummary, index: u64, started: @mutable bool8)
-            requires index <= |dtsv|::KERNEL_ORDER_COUNT
+            requires index < |dtsv|::KERNEL_ORDER_COUNT
             blocks?
             terminates? {
                     let kname: @[u8] = |dtsv|::kernel_order_name(index);
@@ -2077,7 +2077,7 @@ machine emit_history_entry(
             }
 
             machine walk_overhead_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, ok: u64, outer_started: @mutable bool8)
-            requires ok <= |dtsv|::OVERHEAD_STAGE_COUNT
+            requires ok < |dtsv|::OVERHEAD_STAGE_COUNT
             blocks?
             terminates? {
                     match overhead_has_any(cmp, ok, 0) {
@@ -2114,7 +2114,7 @@ machine emit_history_entry(
             }
 
             machine overhead_has_any_advance(cmp: @|dtsv|::CompileSummary, ok: u64, wi: u64) -> bool8
-            requires ok < |dtsv|::OVERHEAD_STAGE_COUNT && wi <= |dtsv|::MAX_WORKLOADS
+            requires ok < |dtsv|::OVERHEAD_STAGE_COUNT && wi < |dtsv|::MAX_WORKLOADS
             terminates? {
                     transition cmp.workloads[wi].is_pass && cmp.workloads[wi].has_overhead && cmp.workloads[wi].overhead_present[ok] {
                         true -> true,
@@ -2139,7 +2139,7 @@ machine emit_history_entry(
             }
 
             machine walk_ov_wl_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, ok: u64, wi: u64, first: @mutable bool8)
-            requires ok < |dtsv|::OVERHEAD_STAGE_COUNT && wi <= |dtsv|::MAX_WORKLOADS
+            requires ok < |dtsv|::OVERHEAD_STAGE_COUNT && wi < |dtsv|::MAX_WORKLOADS
             blocks?
             terminates? {
                     blocks? emit_wl_ov(writer, @cmp.workloads[wi], ok, first);
@@ -2187,7 +2187,7 @@ machine emit_history_entry(
             }
 
             machine walk_stages_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, sk: u64, outer_started: @mutable bool8)
-            requires sk <= |dtsv|::TOTAL_STAGES
+            requires sk < |dtsv|::TOTAL_STAGES
             blocks?
             terminates? {
                     match stage_has_any(cmp, sk, 0) {
@@ -2224,7 +2224,7 @@ machine emit_history_entry(
             }
 
             machine stage_has_any_advance(cmp: @|dtsv|::CompileSummary, sk: u64, wi: u64) -> bool8
-            requires sk < |dtsv|::TOTAL_STAGES && wi <= |dtsv|::MAX_WORKLOADS
+            requires sk < |dtsv|::TOTAL_STAGES && wi < |dtsv|::MAX_WORKLOADS
             terminates? {
                     transition cmp.workloads[wi].is_pass && cmp.workloads[wi].stages[sk].present {
                         true -> true,
@@ -2249,7 +2249,7 @@ machine emit_history_entry(
             }
 
             machine walk_wl_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, sk: u64, wi: u64, first: @mutable bool8)
-            requires sk < |dtsv|::TOTAL_STAGES && wi <= |dtsv|::MAX_WORKLOADS
+            requires sk < |dtsv|::TOTAL_STAGES && wi < |dtsv|::MAX_WORKLOADS
             blocks?
             terminates? {
                     blocks? emit_wl_stage(writer, @cmp.workloads[wi], sk, first);
@@ -2451,7 +2451,7 @@ machine emit_history_entry(
             requires position <= arr_end && arr_end <= source.length
             blocks?
             terminates?
-                requires elem.ok {
+                requires elem.ok && elem.val_start < elem.val_end && elem.val_end <= arr_end && elem.next_pos <= arr_end {
                     let wn: |jscan|::Span = |jscan|::object_get(source, elem.val_start, elem.val_end, "name");
                     match wn.ok && wn.end > 2 && wn.start < wn.end - 2 {
                         true -> {
@@ -2618,7 +2618,7 @@ machine emit_updated_doc(
         requires position <= obj_end && obj_end <= doc.length
         blocks?
         terminates?
-            requires kh.ok {
+            requires kh.ok && kh.key_end >= 2 && kh.key_start <= kh.key_end - 2 && kh.key_end <= obj_end && kh.val_pos <= obj_end {
                 blocks? write_kv_sep(writer, first, 2);
                 blocks? |jw|::jw_bytes(writer, @doc[kh.key_start..kh.key_end]);
                 blocks? |jw|::jw_bytes(writer, ": ");
@@ -2874,7 +2874,7 @@ machine emit_updated_doc(
             ensures result <= limit
             blocks?
             terminates?
-                requires elem.ok {
+                requires elem.ok && elem.val_start < elem.val_end && elem.val_end <= limit && elem.next_pos <= limit {
                     match $pfirst {
                         true -> {
                             $pfirst = false;
@@ -2969,7 +2969,7 @@ machine emit_updated_doc(
             ensures result <= limit
             blocks?
             terminates?
-                requires elem.ok {
+                requires elem.ok && elem.val_start < elem.val_end && elem.val_end <= limit && elem.next_pos <= limit {
                     match $hfirst {
                         true -> {
                             $hfirst = false;

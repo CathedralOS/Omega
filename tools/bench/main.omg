@@ -1914,7 +1914,7 @@ machine read_file_into(
         blocks?
         terminates?
                     requires count != 0 {
-                        transition count <= remaining {
+                        transition count <= destination.length - used {
                             true -> blocks? read_to_end(file, destination, used + count, out_len),
                             false -> false
                         }
