@@ -267,7 +267,7 @@ public machine test_baseline_needs_reasons_and_existing_concern_headings()
             require_eq_u64(count, 2);
         }
     };
-    let bad: @[u8] = "S.m | limit < 4 | windows_x86_64 | known | A fixed divergence\nS.m | limit < 5 | windows_x86_64 | maybe | ?\nS.m | limit < 6 | windows_x86_64\n";
+    let bad: @[u8] = "BadMember | limit < 4 | windows_x86_64 | known | missing dot\nS.m | limit < 5 | windows_x86_64 | maybe | ?\nS.m | limit < 6 | windows_x86_64\n";
     match |portable_mod|::parse_baseline(bad, @headings) {
         |portable_mod|::ParseBaselineOutcome::Ok { baseline } -> {
             |portable_mod|::release_baseline(move baseline);
