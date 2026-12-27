@@ -1122,21 +1122,25 @@ public machine bounded_tail(
         pair: |guards|::Test,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = slot(clauses.start, remaining -| 1);
         transition {
             remaining == 0 || clauses.start.arena_index == 0 || index >= page.used as u64 || index >= page.items.length -> false,
             _ -> {
                 let clause: |machines|::OperationalClause = |machines|::clause_items_get(page, index);
-                (clause.kind in |machines|::ClauseKind::Requires && clause.facts.start.generation == clauses.start.generation && bound_fact(
-                    table,
-                    resolved,
-                    typed,
-                    page,
-                    clause.facts,
-                    pair,
-                    clause.facts.count
-                )) || required(table, resolved, typed, page, clauses, pair, remaining - 1)
+                transition (clause.kind in |machines|::ClauseKind::Requires) && clause.facts.start.generation == clauses.start.generation && bound_fact(
+                        table,
+                        resolved,
+                        typed,
+                        page,
+                        clause.facts,
+                        pair,
+                        clause.facts.count
+                    ) {
+                    true -> true,
+                    false -> required(table, resolved, typed, page, clauses, pair, remaining - 1)
+                }
             }
         }
     }
@@ -1150,7 +1154,8 @@ public machine bounded_tail(
         pair: |guards|::Test,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = slot(facts.start, remaining -| 1);
         transition {
             remaining == 0 || facts.start.arena_index == 0 || index >= page.fact_count as u64 || index >= page.facts.length || index >= typed.fact_values.length ->
@@ -1170,7 +1175,10 @@ public machine bounded_tail(
                         ),
                     _ -> false
                 };
-                found || bound_fact(table, resolved, typed, page, facts, pair, remaining - 1)
+                transition found {
+                    true -> true,
+                    false -> bound_fact(table, resolved, typed, page, facts, pair, remaining - 1)
+                }
             }
         }
     }

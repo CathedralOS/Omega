@@ -1254,44 +1254,11 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
                                                             ..
                                                         }
                                                     );
-                                                    |exprs|::expr_nodes_set(
-                                                        @mutable tables.expressions,
-                                                        9,
-                                                        |exprs|::ExpressionNode::Binary {
-                                                            expression: |exprs|::TableBinaryExpression {
-                                                                left: make_handle(1),
-                                                                right: make_handle(2),
-                                                                operator: |exprs|::BinaryOperator::Less,
-                                                                ..
-                                                            }
-                                                        }
-                                                    );
+                                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 9, binary(|exprs|::BinaryOperator::Less, 1, 2));
                                                     |tside|::expr_types_set(@mutable typed, 9, |tside|::TYPE_BOOL);
-                                                    |exprs|::expr_nodes_set(
-                                                        @mutable tables.expressions,
-                                                        10,
-                                                        |exprs|::ExpressionNode::Binary {
-                                                            expression: |exprs|::TableBinaryExpression {
-                                                                left: make_handle(1),
-                                                                right: make_handle(2),
-                                                                operator: |exprs|::BinaryOperator::Equal,
-                                                                ..
-                                                            }
-                                                        }
-                                                    );
+                                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 10, binary(|exprs|::BinaryOperator::Equal, 1, 2));
                                                     |tside|::expr_types_set(@mutable typed, 10, |tside|::TYPE_BOOL);
-                                                    |exprs|::expr_nodes_set(
-                                                        @mutable tables.expressions,
-                                                        11,
-                                                        |exprs|::ExpressionNode::Binary {
-                                                            expression: |exprs|::TableBinaryExpression {
-                                                                left: make_handle(1),
-                                                                right: make_handle(2),
-                                                                operator: |exprs|::BinaryOperator::LessOrEqual,
-                                                                ..
-                                                            }
-                                                        }
-                                                    );
+                                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 11, binary(|exprs|::BinaryOperator::LessOrEqual, 1, 2));
                                                     |tside|::expr_types_set(@mutable typed, 11, |tside|::TYPE_BOOL);
                                                     tables.expressions.count = 12;
                                                     |machines|::clause_items_set(
