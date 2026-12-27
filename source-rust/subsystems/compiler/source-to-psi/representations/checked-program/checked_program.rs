@@ -252,8 +252,7 @@ impl CheckedProgram {
         let Some(existing) = &self.semantic_facts else {
             return CheckedSemanticFacts::default().account_publication_boundary(published);
         };
-        let mut module = clone_terminal_module(&self.elaboration.module);
-        let (withheld, _) = withhold_unpublishable_guarantees(&mut module, true);
+        let withheld = collect_unpublishable_guarantees(&self.elaboration.module);
         if withheld.is_empty() {
             return existing.account_publication_boundary(published);
         }
@@ -594,6 +593,91 @@ fn clone_terminal_module(module: &terminal_psi::TerminalModule) -> terminal_psi:
     }
 }
 
+fn proposition_is_publishable(proposition: &semantic_vocabulary::Proposition) -> bool {
+    use semantic_vocabulary::Proposition;
+    match proposition {
+        Proposition::DeclarationIdentity(identity) => identity.is_portable(),
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            parts.iter().all(proposition_is_publishable)
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => proposition_is_publishable(premise) && proposition_is_publishable(conclusion),
+        Proposition::IsMere(inner)
+        | Proposition::Squash(inner)
+        | Proposition::Boxed(inner)
+        | Proposition::Universal { body: inner, .. } => proposition_is_publishable(inner),
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => true,
+    }
+}
+
+/// Read-only scan of machine `ensures` clauses that `withhold_unpublishable_guarantees`
+/// would drop on publication, avoiding a full `TerminalModule` clone during boundary accounting.
+fn collect_unpublishable_guarantees(
+    module: &terminal_psi::TerminalModule,
+) -> Vec<WithheldGuaranteeFact> {
+    let mut withheld = Vec::new();
+    if worker_budget::current_workers() > 1 && module.machines.len() >= 64 {
+        use worker_budget::prelude::*;
+        let chunks: Vec<Vec<WithheldGuaranteeFact>> = module
+            .machines
+            .par_chunks(128)
+            .map(|chunk| {
+                let mut local = Vec::new();
+                for machine in chunk {
+                    let machine_id = machine.id;
+                    for clause in &machine.contract.ensures {
+                        if !proposition_is_publishable(&clause.proposition) {
+                            local.push(WithheldGuaranteeFact {
+                                machine: machine_id,
+                                obligation: clause.obligation,
+                            });
+                        }
+                    }
+                }
+                local
+            })
+            .collect();
+        for chunk in chunks {
+            if !chunk.is_empty() {
+                withheld.extend(chunk);
+            }
+        }
+    } else {
+        for machine in &module.machines {
+            let machine_id = machine.id;
+            for clause in &machine.contract.ensures {
+                if !proposition_is_publishable(&clause.proposition) {
+                    withheld.push(WithheldGuaranteeFact {
+                        machine: machine_id,
+                        obligation: clause.obligation,
+                    });
+                }
+            }
+        }
+    }
+    withheld
+}
+
 /// A guarantee that equates a call with a value built from earlier values,
 /// such as `Identity(decode(frame), Ok { value: pair })`, was checked in this
 /// program, and its callers here used it. A Psi module never publishes a
@@ -607,42 +691,6 @@ pub fn withhold_unpublishable_guarantees(
     module: &mut terminal_psi::TerminalModule,
     record_withheld: bool,
 ) -> (Vec<WithheldGuaranteeFact>, bool) {
-    fn publishable(proposition: &semantic_vocabulary::Proposition) -> bool {
-        use semantic_vocabulary::Proposition;
-        match proposition {
-            Proposition::DeclarationIdentity(identity) => identity.is_portable(),
-            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
-                parts.iter().all(publishable)
-            }
-            Proposition::Implication {
-                premise,
-                conclusion,
-            } => publishable(premise) && publishable(conclusion),
-            Proposition::IsMere(inner)
-            | Proposition::Squash(inner)
-            | Proposition::Boxed(inner)
-            | Proposition::Universal { body: inner, .. } => publishable(inner),
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => true,
-        }
-    }
     let mut withheld = Vec::new();
     let mut any_withheld = false;
     if worker_budget::current_workers() > 1 && module.machines.len() >= 64 {
@@ -656,7 +704,7 @@ pub fn withhold_unpublishable_guarantees(
                 for machine in chunk {
                     let machine_id = machine.id;
                     machine.contract.ensures.retain(|clause| {
-                        let keep = publishable(&clause.proposition);
+                        let keep = proposition_is_publishable(&clause.proposition);
                         if !keep {
                             local_any = true;
                             if record_withheld {
@@ -682,7 +730,7 @@ pub fn withhold_unpublishable_guarantees(
         for machine in &mut module.machines {
             let machine_id = machine.id;
             machine.contract.ensures.retain(|clause| {
-                let keep = publishable(&clause.proposition);
+                let keep = proposition_is_publishable(&clause.proposition);
                 if !keep {
                     any_withheld = true;
                     if record_withheld {
@@ -698,7 +746,7 @@ pub fn withhold_unpublishable_guarantees(
     }
     for contract in &mut module.execution.declaration_contracts {
         contract.ensures.retain(|clause| {
-            let keep = publishable(&clause.proposition);
+            let keep = proposition_is_publishable(&clause.proposition);
             if !keep {
                 any_withheld = true;
             }
@@ -1117,8 +1165,10 @@ mod tests {
             contract,
         });
 
+        let collected = collect_unpublishable_guarantees(&module);
         let (withheld, any_withheld) = withhold_unpublishable_guarantees(&mut module, true);
         assert!(any_withheld);
+        assert_eq!(collected, withheld);
         let withheld_obligations: Vec<u64> =
             withheld.iter().map(|fact| fact.obligation.get()).collect();
         assert_eq!(withheld_obligations, vec![1, 2, 3, 4]);
