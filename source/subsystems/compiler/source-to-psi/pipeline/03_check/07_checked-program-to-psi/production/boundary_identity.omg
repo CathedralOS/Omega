@@ -81,10 +81,15 @@ machine atom(
 machine write_nominal(
     value: @mutable Text,
     key: @[u8; 32],
-    path: @[u8]
+    path: @[u8],
+    toolchain: bool8
 ) {
     transition value.bytes in |dyn|::CreateOutcome::Ok {
-        true -> |encoding|::nominal(|dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer), @mutable value.writer, key, path),
+        true ->
+            match toolchain {
+                true -> |encoding|::toolchain_nominal(|dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer), @mutable value.writer, key, path),
+                false -> |encoding|::nominal(|dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer), @mutable value.writer, key, path)
+            },
         false -> {
             value.writer.ok = false;
         }
@@ -168,7 +173,7 @@ public machine format_service_identity(
         false -> {
             mutable declaration: Text = create_text(output.length -| position);
             declaration.writer = |encoding|::start();
-            write_nominal(@mutable declaration, key, path);
+            write_nominal(@mutable declaration, key, path, false);
             mutable application: Text = create_text(output.length -| position);
             trait_application(text(@declaration), @mutable application);
             let encoded: @[u8] = text(@application);
@@ -300,7 +305,7 @@ machine package_application(
         _ -> {
             mutable declaration: Text = create_text(input.name_pool.length -| first);
             declaration.writer = |encoding|::start();
-            write_nominal(@mutable declaration, key, @input.name_pool[first..end]);
+            write_nominal(@mutable declaration, key, @input.name_pool[first..end], false);
             mutable application: Text = create_text(input.name_pool.length -| first);
             write_application(@mutable application, service, text(@declaration));
             let outcome: bool8 = match declaration.writer.ok && application.writer.ok {
@@ -313,6 +318,70 @@ machine package_application(
             release_text(move application);
             release_text(move declaration);
             outcome
+        }
+    }
+}
+
+// Toolchain declarations use the exact source revision for proof ownership
+// and a revision-independent nominal in the overload signature.
+public machine encode_process_exit(
+    input: @mutable |codec|::CanonicalPublishInput,
+    slot: u64,
+    start: u64,
+    owner_length: u64,
+    revision: [u8; 32]
+) -> bool8 {
+    let end: u64 = input.name_len;
+    transition {
+        start >= end || end > input.name_pool.length || owner_length == 0 || owner_length > end - start || slot >= input.boundary_machines.length -> false,
+        _ -> {
+            let spec: |codec|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+            let order: u64 = spec.first_param_order;
+            let limit: u64 = input.name_pool.length - end;
+            mutable owner: Text = create_text(limit);
+            write_nominal(@mutable owner, @revision, @input.name_pool[start..start + owner_length], true);
+            mutable path: Text = create_text(limit);
+            nominal(@mutable path, @input.name_pool[start..end]);
+            mutable params: Text = create_text(limit);
+            write_parameters(@mutable params, input, order, spec.first_scalar_param, spec.first_struct_param);
+            mutable callable: Text = create_text(limit);
+            write_callable(@mutable callable, text(@path), text(@params));
+            let result: bool8 = match {
+                !owner.writer.ok || !path.writer.ok || !params.writer.ok || !callable.writer.ok -> false,
+                spec.param_order_count != 1 || spec.scalar_param_count != 1 || order >= input.boundary_parameter_types.length -> false,
+                _ -> {
+                    let owner_start: u64 = |codec|::push_name_bytes(input, text(@owner));
+                    let name_start: u64 = |codec|::push_name_bytes(input, text(@callable));
+                    let param: @[u8] = "named(name(compiler-type\\(atom\\(i32\\)\\)))";
+                    let never: @[u8] = "named(name(nominal\\(toolchain-owner\\,path\\(Never\\)\\)))";
+                    let param_start: u64 = |codec|::push_name_bytes(input, param);
+                    let result_start: u64 = |codec|::push_name_bytes(input, never);
+                    match {
+                        input.exhausted || slot >= input.boundary_machines.length || order >= input.boundary_parameter_types.length -> false,
+                        _ -> {
+                            mutable boundary: |codec|::PublishedBoundaryMachineSpec = spec;
+                            boundary.name_start = name_start;
+                            boundary.name_len = callable.writer.length;
+                            boundary.owner_start = owner_start;
+                            boundary.owner_len = owner.writer.length;
+                            boundary.source.present = true;
+                            boundary.source.toolchain = true;
+                            boundary.source.package_key = revision;
+                            boundary.source.path = |codec|::boundary_span(start, end - start);
+                            boundary.source.requirement = |codec|::boundary_span(name_start, callable.writer.length);
+                            boundary.source.result = |codec|::boundary_span(result_start, never.length);
+                            input.boundary_parameter_types[order] = |codec|::boundary_span(param_start, param.length);
+                            input.boundary_machines[slot] = boundary;
+                            true
+                        }
+                    }
+                }
+            };
+            release_text(move callable);
+            release_text(move params);
+            release_text(move path);
+            release_text(move owner);
+            result
         }
     }
 }
@@ -336,10 +405,10 @@ public machine encode_requirement(
         _ -> {
             mutable owner: Text = create_text(input.name_pool.length -| first);
             owner.writer = |encoding|::start();
-            write_nominal(@mutable owner, key, @input.name_pool[first..member]);
+            write_nominal(@mutable owner, key, @input.name_pool[first..member], false);
             mutable path: Text = create_text(input.name_pool.length -| first);
             path.writer = |encoding|::start();
-            write_nominal(@mutable path, key, @input.name_pool[first..end]);
+            write_nominal(@mutable path, key, @input.name_pool[first..end], false);
             mutable params: Text = create_text(input.name_pool.length -| first);
             params.writer = |encoding|::start();
             write_parameters(@mutable params, input, order, scalar, structural);

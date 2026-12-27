@@ -610,3 +610,79 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
         };
     }
 }
+
+// Completion binds to a distinct requirement, even when the primitive is
+// declared first and IDs do not correspond to positions in the table.
+public machine test_process_exit_links_to_its_checked_requirement(
+    bufs: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ProviderCandidateTests::run
+    crashes? Trap {
+    |fixture|::unit_program(bufs);
+    let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExit");
+    let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExit::exit_process");
+    let primitive: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExitPrimitive");
+    let output: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Never");
+    let argument: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "i32");
+    bufs.input.services[0] = |canon|::PublishedServiceSpec { id: 1, name_start: owner.start, name_len: owner.len, .. };
+    bufs.input.service_count = 1;
+    bufs.input.boundary_service_ids[0] = 1;
+    bufs.input.boundary_service_id_count = 1;
+    bufs.input.boundary_param_order[0] = |calling|::PARAMETER_KIND_SCALAR;
+    bufs.input.boundary_param_order_count = 1;
+    bufs.input.boundary_parameter_types[0] = argument;
+    check(|canon|::push_boundary_scalar_spec_param(@mutable bufs.input, |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 32 }));
+    mutable row: |canon|::PublishedBoundaryMachineSpec = |canon|::PublishedBoundaryMachineSpec {
+        id: 2,
+        name_start: primitive.start,
+        name_len: primitive.len,
+        owner_start: primitive.start,
+        owner_len: primitive.len,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+        completion: |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        unconditional_termination: true,
+        fixed_reach_count: 1,
+        service_ceiling_count: 1,
+        param_order_count: 1,
+        scalar_param_count: 1,
+        source: |canon|::PublishedBoundarySource {
+            present: true,
+            toolchain: true,
+            execution: |execution|::Execution { tag: |execution|::HOSTED_PRIMITIVE, id: 5, .. },
+            package_key: |program|::sample_digest(17),
+            path: primitive,
+            requirement: primitive,
+            result: output,
+            ..
+        },
+        result: |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
+        ..
+    };
+    bufs.input.boundary_machines[0] = row;
+    row.id = 5;
+    row.name_start = member.start;
+    row.name_len = member.len;
+    row.owner_start = owner.start;
+    row.owner_len = owner.len;
+    row.kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    row.has_owning_service = true;
+    row.owning_service = 1;
+    row.source.execution = |execution|::Execution { tag: |execution|::PROVIDER, .. };
+    row.source.path = member;
+    row.source.requirement = member;
+    bufs.input.boundary_machines[1] = row;
+    bufs.input.boundary_machine_count = 2;
+    check(publish(bufs));
+    check(bufs.scratch.boundary_sources[0].execution.id == 5);
+    bufs.input.boundary_machines[0].source.execution.id = 2;
+    check(!publish(bufs));
+    bufs.input.boundary_machines[0].source.execution.id = 3;
+    check(!publish(bufs));
+    bufs.input.boundary_machines[0].source.execution.id = 5;
+    bufs.input.boundary_machines[1].source.toolchain = false;
+    check(!publish(bufs));
+    bufs.input.boundary_machines[1].source.toolchain = true;
+    bufs.input.boundary_scalar_params[0].width_bits = 16;
+    check(!publish(bufs));
+}

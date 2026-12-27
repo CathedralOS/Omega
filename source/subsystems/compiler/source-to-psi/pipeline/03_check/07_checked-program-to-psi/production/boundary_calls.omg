@@ -28,6 +28,8 @@ use production/storage_types.omg as storage;
 use production/boundary_identity.omg as identities;
 
 public data Catalog {
+    exit_requirement: u64;
+    exit_primitive: u64;
     package_key: [u8; 32];
     collect_requests: bool8;
     has_pending: bool8;
@@ -44,6 +46,8 @@ public machine reset(
     package_key: [u8; 32],
     collect_requests: bool8
 ) {
+    catalog.exit_requirement = 0;
+    catalog.exit_primitive = 0;
     catalog.package_key = package_key;
     catalog.collect_requests = collect_requests;
     catalog.has_pending = false;
@@ -793,6 +797,59 @@ public machine emit(
     }
 }
 
+// The sealed primitive can be visited before its requirement. Resolve the
+// link in either order, without relying on adjacent boundary IDs or names.
+machine bind_process_exit(
+    resolved: @|symbols|::Publication,
+    owner: u32,
+    member: u32,
+    primitive: bool8,
+    root: |storage|::Name,
+    slot: u64,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool8 {
+    transition root.owner {
+        |symbols|::FileOwner::Package { .. } -> false,
+        |symbols|::FileOwner::Toolchain { revision } -> {
+            let symbol: u32 = match primitive {
+                true -> member,
+                false -> owner
+            };
+            input.name_len = root.start;
+            let head: |storage|::Name = |storage|::push_name(resolved, symbol, "", input);
+            let leaf: |storage|::Name = match primitive {
+                true -> head,
+                false -> |storage|::push_name(resolved, member, "::", input)
+            };
+            transition {
+                head.len == 0 || leaf.len == 0 || slot >= input.boundary_machines.length -> false,
+                primitive && catalog.exit_primitive != 0 || !primitive && catalog.exit_requirement != 0 -> false,
+                !|identities|::encode_process_exit(input, slot, head.start, head.len, revision) -> false,
+                _ -> {
+                    match primitive {
+                        true -> {
+                            catalog.exit_primitive = slot + 1;
+                        },
+                        false -> {
+                            catalog.exit_requirement = slot + 1;
+                        }
+                    };
+                    let id: u64 = catalog.exit_primitive;
+                    transition {
+                        id == 0 -> true,
+                        id > input.boundary_machines.length -> false,
+                        _ -> {
+                            input.boundary_machines[id - 1].source.execution.id = catalog.exit_requirement;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine declare(
     resolved: @|symbols|::Publication,
     program: @|ir|::LoweredProgram,
@@ -815,6 +872,7 @@ machine declare(
     let terminal: bool8 = !core_memory && owner != 0 && owner == resolved.primitives.process_exit.service;
     let op_entry: u8 = match {
         core_memory -> core_binding.tag,
+        primitive && terminal -> |execution|::HOSTED_PRIMITIVE,
         primitive && member == resolved.primitives.read_byte.primitive -> |execution|::ALPHA_CONSOLE_READ_BYTE,
         primitive && member == resolved.primitives.write_byte.primitive -> |execution|::ALPHA_CONSOLE_WRITE_BYTE,
         _ -> |execution|::PROVIDER
@@ -923,9 +981,14 @@ machine declare(
                         result: result,
                         ..
                     };
-                    catalog.applications[at] = application;
-                    input.boundary_machine_count = at + 1;
-                    at + 1
+                    transition terminal && !bind_process_exit(resolved, owner, member, primitive, root, at, catalog, input) {
+                        true -> 0,
+                        false -> {
+                            catalog.applications[at] = application;
+                            input.boundary_machine_count = at + 1;
+                            at + 1
+                        }
+                    }
                 }
             }
         }

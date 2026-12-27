@@ -105,8 +105,11 @@ machine intern_boundary(
             let requirement: @[u8] = @input.name_pool[start..start + size];
             let output: @[u8] = @input.name_pool[result..result + length];
             let types: bool8 = formals(@input.name_pool[..input.name_len], @input.boundary_parameter_types[first..first + count], scratch, first, 0);
-            let state: u32 = entry(@input.name_pool[..input.name_len], scratch, row, text_a, text_b);
-            let semantic: u32 = coordinate(scratch, "side_table::boundary::", requirement, "", text_a);
+            let state: u32 = entry(@input.name_pool[..input.name_len], scratch, row, spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE, text_a, text_b);
+            let semantic: u32 = match row.toolchain {
+                true -> toolchain_declaration(@input.name_pool[..input.name_len], scratch, row, requirement, text_a),
+                false -> coordinate(scratch, "side_table::boundary::", requirement, "", text_a)
+            };
             let result_id: u32 = |identity_table|::intern_identity(scratch, output);
             mutable enc: |digest|::DomainDigestEncoder;
             |boundary_contract|::begin(@mutable enc, requirement, output, spec.unconditional_termination);
@@ -146,10 +149,34 @@ machine intern_boundary(
         }
     }
 
+    machine toolchain_declaration(
+        pool: @[u8],
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        row: |canon|::PublishedBoundarySource,
+        callable: @[u8],
+        text: @mutable [u8]
+    ) -> u32 {
+        let start: u64 = row.path.start;
+        let length: u64 = row.path.len;
+        transition {
+            length == 0 || start > pool.length || length > pool.length - start -> 0,
+            _ -> {
+                mutable writer: |identity|::Writer = |identity|::start();
+                |identity|::append(text, @mutable writer, "toolchain::");
+                |identity|::callable_declaration_path(text, @mutable writer, @pool[start..start + length], callable);
+                transition writer.ok && writer.length <= text.length {
+                    true -> |identity_table|::intern_identity(scratch, @text[..writer.length]),
+                    false -> 0
+                }
+            }
+        }
+    }
+
     machine entry(
         pool: @[u8],
         scratch: @mutable |canon|::CanonicalPublishScratch,
         row: |canon|::PublishedBoundarySource,
+        direct: bool8,
         path: @mutable [u8],
         text: @mutable [u8]
     ) -> u32
@@ -161,12 +188,18 @@ machine intern_boundary(
             _ -> {
                 mutable writer: |identity|::Writer = |identity|::start();
                 |identity|::append(path, @mutable writer, @pool[start..start + size]);
-                |identity|::append(path, @mutable writer, "::entry");
+                match !row.toolchain || direct {
+                    true -> |identity|::append(path, @mutable writer, "::entry"),
+                    false -> {}
+                };
                 transition writer.ok && writer.length <= path.length {
                     false -> 0,
                     true -> {
                         mutable state: |identity|::Writer = |identity|::start();
-                        |identity|::nominal(text, @mutable state, @row.package_key, @path[..writer.length]);
+                        match row.toolchain {
+                            true -> |identity|::toolchain_nominal(text, @mutable state, @row.package_key, @path[..writer.length]),
+                            false -> |identity|::nominal(text, @mutable state, @row.package_key, @path[..writer.length])
+                        };
                         transition state.ok && state.length <= text.length {
                             true -> |identity_table|::intern_identity(scratch, @text[..state.length]),
                             false -> 0

@@ -686,15 +686,64 @@ machine validate_root_service_reach(
     }
 }
 
-// The scalar publisher produces provider declarations and the two sealed
-// stream primitives. The execution tag belongs to a checked callable, never
-// to a bare requirement, an ordinary provider method or a terminal exit.
+// A sealed exit transfers to the checked requirement of the same service.
+// Boundary IDs are ordered, but the requirement can occur on either side.
+machine checked_exit(
+    input: @|canon|::CanonicalPublishInput,
+    primitive: |canon|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    let execution: |execution|::Execution = primitive.source.execution;
+    transition {
+        execution.operation != 0 || execution.secondary_id != 0 || execution.id == 0 || execution.id == primitive.id -> false,
+        primitive.kind != |acall|::BOUNDARY_REQUIREMENT_MACHINE || primitive.has_owning_service || primitive.owning_service != 0 -> false,
+        !exit_signature(input, primitive) || primitive.fixed_reach_count != 1 || primitive.first_fixed_reach >= input.boundary_service_ids.length -> false,
+        input.boundary_machine_count > input.boundary_machines.length -> false,
+        _ -> requirement(input, execution.id, input.boundary_service_ids[primitive.first_fixed_reach], 0)
+    }
+
+    machine requirement(
+        input: @|canon|::CanonicalPublishInput,
+        id: u64,
+        service: u64,
+        index: u64
+    ) -> bool8
+        requires index <= input.boundary_machine_count && input.boundary_machine_count <= input.boundary_machines.length
+        terminates by input.boundary_machine_count - index {
+        transition {
+            index == input.boundary_machine_count -> false,
+            input.boundary_machines[index].id < id -> requirement(input, id, service, index + 1),
+            _ -> {
+                let row: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[index];
+                row.id == id && row.kind == |acall|::BOUNDARY_REQUIREMENT_TRAIT && row.source.execution.tag == |execution|::PROVIDER && row.has_owning_service
+                    && service != 0 && row.owning_service == service && exit_signature(input, row)
+            }
+        }
+    }
+
+    machine exit_signature(
+        input: @|canon|::CanonicalPublishInput,
+        row: |canon|::PublishedBoundaryMachineSpec
+    ) -> bool8 {
+        row.role == |acall|::BOUNDARY_ROLE_CALLABLE && row.source.present && row.source.toolchain && !row.source.may_suspend && !row.source.may_block
+            && !row.has_attachment && row.unconditional_termination && row.completion == |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT && row.param_order_count == 1
+            && row.scalar_param_count == 1 && row.struct_param_count == 0 && row.result.tag == |decl_tags|::CALL_RESULT_UNIT && row.first_scalar_param < input.boundary_scalar_params.length
+            && integer(input.boundary_scalar_params[row.first_scalar_param])
+
+        machine integer(
+            ty: |types|::ScalarTypeWire
+        ) -> bool8 {
+            ty.tag == |types|::SCALAR_INTEGER && ty.sub_tag == |types|::INT_WIRE_SIGNED && ty.width_bits == 32
+        }
+    }
+}
+
 machine checked_execution(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedBoundaryMachineSpec
 ) -> bool8 {
     let op_entry: |execution|::Execution = spec.source.execution;
     transition {
+        op_entry.tag == |execution|::HOSTED_PRIMITIVE -> checked_exit(input, spec),
         op_entry.id != 0 -> false,
         op_entry.tag == |execution|::CORE_RESIDENT ->
             (op_entry.operation == 10u8 || op_entry.operation == 11u8 || op_entry.operation == 12u8 || op_entry.operation == 14u8) && spec.source.present

@@ -183,6 +183,8 @@ public data PublishedBoundaryDomainReq [copy] {
 // A checked method retains its declaration types independently of its
 // lowered parameter lanes. Accessors and compiler primitives omit it.
 public data PublishedBoundarySource [copy] {
+    // The digest authenticates either the package or the exact toolchain file.
+    toolchain: bool8;
     present: bool8;
     execution: |execution|::Execution;
     package_key: [u8; 32];
@@ -1838,6 +1840,14 @@ machine append_name_pool_slice(
             }
         }
     }
+}
+
+// Boundary source coordinates point into the canonical name pool.
+public machine boundary_span(
+    start: u64,
+    length: u64
+) -> |entry_wire|::ByteSpan {
+    |entry_wire|::ByteSpan { start: start, len: length }
 }
 
 public machine push_name_bytes(
@@ -4886,7 +4896,7 @@ public machine retain_direct_boundary_sources(
                             _ -> "place"
                         };
                         let result_span: |entry_wire|::ByteSpan = push_span(input, result_name);
-                        let req_span: |entry_wire|::ByteSpan = |entry_wire|::ByteSpan { start: spec.name_start, len: spec.name_len };
+                        let req_span: |entry_wire|::ByteSpan = boundary_span(spec.name_start, spec.name_len);
                         transition {
                             result_span.len == 0 || req_span.len == 0 -> false,
                             !fill_params(input, spec.first_param_order, spec.param_order_count, 0u64) -> false,

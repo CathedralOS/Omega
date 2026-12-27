@@ -205,6 +205,7 @@ machine retain_sources(
             slot >= input.boundary_machines.length || requirement.len == 0 || result.len == 0 -> false,
             _ -> {
                 input.boundary_machines[slot].source = |canon|::PublishedBoundarySource {
+                    toolchain: false,
                     present: true,
                     execution: source.execution,
                     package_key: source.package_key,
