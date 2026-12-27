@@ -71,15 +71,15 @@ public machine encode_semantic_module_with_all_extensions(
         count > scratch.identity_slots.length || text > scratch.identity_text.length || input.machine_count > |canon|::CANONICAL_MAX_MACHINES -> failed,
         proofs.length < 68 || scalar_catalogs.length < 44 || folded_and_apps.length < 21 || middle.length < 32 || tail.length < 32 -> failed,
         _ -> {
-            mutable declarations: [u8; |canon|::CANONICAL_MAX_SEMANTIC_BYTES];
-            mutable nested: [u8; |canon|::CANONICAL_MAX_SEMANTIC_BYTES];
+            // Both spans share the expanded module's byte budget.
+            mutable arena: [u8; |canon|::CANONICAL_MAX_SEMANTIC_BYTES];
             mutable entry: |fields|::WireWriter;
-            transition !|prefix|::write_entry(@mutable declarations[..], @mutable entry, input.entry) {
+            transition !|prefix|::write_entry(@mutable arena[..], @mutable entry, input.entry) {
                 true -> failed,
                 false -> {
-                    let lists: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable declarations[..], entry.offset, scalar_catalogs);
+                    let lists: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable arena[..], entry.offset, scalar_catalogs);
                     let apps: |codec_bytes|::WriteResult = match lists.ok {
-                        true -> |codec_bytes|::write_bytes(@mutable declarations[..], lists.next_pos, folded_and_apps),
+                        true -> |codec_bytes|::write_bytes(@mutable arena[..], lists.next_pos, folded_and_apps),
                         false -> failed
                     };
                     let declared: |codec_bytes|::WriteResult = match apps.ok {
@@ -88,7 +88,7 @@ public machine encode_semantic_module_with_all_extensions(
                                 input,
                                 scratch,
                                 rows,
-                                @mutable declarations[..],
+                                @mutable arena[..],
                                 apps.next_pos,
                                 middle,
                                 qualification_changes,
@@ -99,20 +99,20 @@ public machine encode_semantic_module_with_all_extensions(
                             ),
                         false -> failed
                     };
-                    let number: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable nested[..], 0, input.machine_count as u32);
+                    let number: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable arena[..], declared.next_pos, input.machine_count as u32);
                     let bodies: |codec_bytes|::WriteResult = match declared.ok && number.ok {
-                        true -> |machine_bodies|::write_machine_bodies(input, scratch, @mutable nested[..], number.next_pos, 0),
+                        true -> |machine_bodies|::write_machine_bodies(input, scratch, @mutable arena[..], number.next_pos, 0),
                         false -> failed
                     };
-                    transition !bodies.ok || bodies.next_pos > nested.length || declared.next_pos > declarations.length {
+                    transition !bodies.ok || bodies.next_pos > arena.length || declared.next_pos > bodies.next_pos {
                         true -> failed,
                         false ->
                             pack(
                                 @scratch.identity_text[..text],
                                 @scratch.identity_slots[..count],
-                                @declarations[..declared.next_pos],
+                                @arena[..declared.next_pos],
                                 proofs,
-                                @nested[..bodies.next_pos],
+                                @arena[declared.next_pos..bodies.next_pos],
                                 output
                             )
                     }
@@ -130,10 +130,26 @@ machine pack(
     nested: @[u8],
     output: @mutable [u8]
 ) -> |codec_bytes|::WriteResult {
+    // Machine and block rows shrink when split. The compact operation
+    // header fits within twice the digest row's width, including varints.
+    transition nested.length <= 524288 {
+        true -> pack_rows::<1048576>(text, slots, declarations, proofs, nested, output),
+        false -> pack_rows::<134217728>(text, slots, declarations, proofs, nested, output)
+    }
+}
+
+machine pack_rows<const Capacity: u64>(
+    text: @[u8],
+    slots: @[|prefix|::IdentitySlot],
+    declarations: @[u8],
+    proofs: @[u8],
+    nested: @[u8],
+    output: @mutable [u8]
+) -> |codec_bytes|::WriteResult {
     mutable names: [u8; |canon|::CANONICAL_MAX_ID_TEXT + |canon|::CANONICAL_MAX_IDENTITIES * 4 + 8];
-    mutable machines: [u8; |canon|::CANONICAL_MAX_SEMANTIC_BYTES];
-    mutable blocks: [u8; |canon|::CANONICAL_MAX_SEMANTIC_BYTES];
-    mutable operations: [u8; |canon|::CANONICAL_MAX_SEMANTIC_BYTES];
+    mutable machines: [u8; Capacity];
+    mutable blocks: [u8; Capacity];
+    mutable operations: [u8; Capacity];
     mutable page: |prefix|::PageScratch;
     let identities: |codec_bytes|::WriteResult = |prefix|::write_identity_table(@mutable names[..], text, slots);
     transition !identities.ok || identities.next_pos > names.length {

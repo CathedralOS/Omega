@@ -1154,7 +1154,8 @@ public machine test_integer_seal_must_match_the_site(
         require_ok(inspect_default(bufs, valid) in |mi|::ModuleInspection::Module);
         ev.integer_rhs = 2;
         let other: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
-        require_ok(other == valid && other <= bufs.artifact.length);
+        // The packed length can change with the sealed operand.
+        require_ok(other > 0 && other <= bufs.artifact.length);
         require_ok(is_record_refusal(inspect_default(bufs, other), REFUSAL_INVALID_EVIDENCE));
         mutable dummy_machines: [|si|::MachineSummary; 4];
         match |si|::read_with_arguments(

@@ -681,16 +681,28 @@ machine verify_non_canonical_machine_id_order_rejected(
     let dup_length: u64 = dup_offsets.total_length;
     match dup_length <= 4096u64 {
         true -> {
-            let dup_result: |catalog|::SemanticModuleResult = decode_test_semantic(
+            // The column splitter also rejects the duplicate before framing.
+            mutable machines: [u8; 4096];
+            mutable blocks: [u8; 4096];
+            mutable operations: [u8; 4096];
+            let start: u64 = dup_offsets.machines_offset;
+            require_true(start < dup_length && !|rows|::split(
+                @buffers.encoded[start..dup_length],
+                @mutable machines[..],
+                @mutable blocks[..],
+                @mutable operations[..]
+            ).valid);
+            let dup_result: |catalog|::ModuleCatalogResult = decode_test_catalog(
                 @buffers.encoded[0u64..dup_length],
-                @mutable buffers.identity_slots[..],
+                dup_offsets.first_table_offset,
+                @mutable buffers.identity_slots[5..10],
                 @mutable buffers.tables,
                 @mutable buffers.slices
             );
             require_true(dup_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             require_true(dup_result.failed_section == |catalog|::SECTION_MACHINES);
             require_true(dup_result.failed_offset == dup_offsets.machines_offset);
-            require_true(dup_result.next == 0u64);
+            require_true(dup_result.next == dup_offsets.first_table_offset);
             verify_zero_counts(dup_result.counts);
         },
         false -> {
@@ -978,17 +990,44 @@ public machine test_portable_entry_links()
     }
 }
 
-public machine test_module_catalog_end_to_end()
+public machine test_empty_full_semantic_module()
     satisfies ModuleCatalogTests::run
     crashes? Trap
 {
     mutable storage: ModuleCatalogTestBuffers;
-    let buffers: @mutable ModuleCatalogTestBuffers = @mutable storage;
-    verify_empty_full_semantic_module(buffers);
-    verify_populated_full_semantic_module(buffers);
-    verify_trailing_bytes_rejected_at_eof(buffers);
-    verify_non_canonical_machine_id_order_rejected(buffers);
-    verify_truncation_rollback_and_machine_capacity_limit(buffers);
+    verify_empty_full_semantic_module(@mutable storage);
+}
+
+public machine test_populated_full_semantic_module()
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    mutable storage: ModuleCatalogTestBuffers;
+    verify_populated_full_semantic_module(@mutable storage);
+}
+
+public machine test_trailing_bytes_rejected_at_eof()
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    mutable storage: ModuleCatalogTestBuffers;
+    verify_trailing_bytes_rejected_at_eof(@mutable storage);
+}
+
+public machine test_non_canonical_machine_id_order_rejected()
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    mutable storage: ModuleCatalogTestBuffers;
+    verify_non_canonical_machine_id_order_rejected(@mutable storage);
+}
+
+public machine test_truncation_rollback_and_machine_capacity_limit()
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    mutable storage: ModuleCatalogTestBuffers;
+    verify_truncation_rollback_and_machine_capacity_limit(@mutable storage);
 }
 
 public machine test_machine_operations_resolve_only_live_callables()

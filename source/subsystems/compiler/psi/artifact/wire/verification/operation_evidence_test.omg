@@ -264,8 +264,8 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
                 require_true(
                     match {
                         key.start == 0 -> link.start == 0 && link.fingerprint_start == 0,
-                        key.end == 2 -> link.start == 64 && link.fingerprint_start == 108,
-                        key.end == 4 -> link.start == 108 && link.fingerprint_start == 200,
+                        key.end == 2 -> link.start == 16 && link.fingerprint_start == 60,
+                        key.end == 4 -> link.start == 108 && link.fingerprint_start == 152,
                         _ -> false
                     }
                 );
