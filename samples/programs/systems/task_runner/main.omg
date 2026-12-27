@@ -55,8 +55,7 @@ machine run_task(
         Task::Compute { value } -> do_compute(main, value),
         Task::Double -> do_double(main),
         Task::Reset -> do_reset(main),
-        Task::Clamp { max } -> do_clamp(main, max),
-        _ -> done()
+        Task::Clamp { max } -> do_clamp(main, max)
     }
 
     machine do_compute(

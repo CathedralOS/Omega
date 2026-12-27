@@ -90,8 +90,7 @@ machine apply(
     transition event {
         Event::Score { player, points } -> add_score(main, player, points),
         Event::Bonus { player } -> double_score(main, player),
-        Event::Reset { player } -> reset_score(main, player),
-        _ -> done(main)
+        Event::Reset { player } -> reset_score(main, player)
     }
 
     machine add_score(

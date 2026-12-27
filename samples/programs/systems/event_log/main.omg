@@ -63,8 +63,7 @@ machine apply(
     transition event {
         Event::Deposit { amount } -> do_deposit(main, amount),
         Event::Withdraw { amount } -> do_withdraw(main, amount),
-        Event::Reset -> do_reset(main),
-        _ -> done()
+        Event::Reset -> do_reset(main)
     }
 
     machine do_deposit(

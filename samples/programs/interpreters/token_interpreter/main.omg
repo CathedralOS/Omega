@@ -55,8 +55,7 @@ machine exec(
     transition tok {
         Token::Literal { value } -> do_literal(main, value),
         Token::Add -> do_add(main),
-        Token::Clamp { max } -> do_clamp(main, max),
-        _ -> done()
+        Token::Clamp { max } -> do_clamp(main, max)
     }
 
     // Literal: add value to accumulator.

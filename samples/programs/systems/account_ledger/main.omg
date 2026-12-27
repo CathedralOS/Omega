@@ -450,8 +450,7 @@ machine apply(
         Transaction::Transfer { to, amount } -> xfer(main, index, to, amount),
         Transaction::Freeze -> do_freeze_now(main, index),
         Transaction::Unfreeze -> do_unfreeze_now(main, index),
-        Transaction::Query -> do_query(main),
-        _ -> done(main)
+        Transaction::Query -> do_query(main)
     }
 
     machine check_frozen_dep(
