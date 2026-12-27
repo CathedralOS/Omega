@@ -2446,13 +2446,11 @@ machine atom_is_u64_or_address(
     carrier == |types|::TYPE_ADDRESS || (kind == |types|::TY_KIND_INT && signed_flag == 0u32 && width > 0u32 && width <= 64u32)
 }
 
-machine poly_le_zero_directly(
+machine poly_le_zero_reduced(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    poly: ValPoly,
-    active: @ActivePolySet
+    reduced: ValPoly
 ) -> bool8 {
-    let reduced: ValPoly = reduce_poly_linear(poly, active);
     transition !reduced.valid {
         true -> false,
         false ->
@@ -2481,6 +2479,47 @@ machine poly_le_zero_directly(
                 },
                 _ -> false
             }
+    }
+}
+
+machine poly_le_zero_directly(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    poly: ValPoly,
+    active: @ActivePolySet
+) -> bool8 {
+    let reduced: ValPoly = reduce_poly_linear(poly, active);
+    transition !reduced.valid {
+        true -> false,
+        false ->
+            match poly_le_zero_reduced(program, facts, reduced) {
+                true -> true,
+                false -> try_active_eq_shift(program, facts, reduced, active, 0u64)
+            }
+    }
+
+    machine try_active_eq_shift(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        reduced: ValPoly,
+        active: @ActivePolySet,
+        index: u64
+    ) -> bool8
+        requires index <= ACTIVE_POLY_SLOTS
+        terminates by ACTIVE_POLY_SLOTS - index
+    {
+        transition index >= active.count || index >= ACTIVE_POLY_SLOTS {
+            true -> false,
+            false -> {
+                let eq_poly: ValPoly = active.polys[index];
+                let plus_ok: bool8 = poly_le_zero_reduced(program, facts, val_poly_combine(reduced, eq_poly, 1i128));
+                let minus_ok: bool8 = !plus_ok && poly_le_zero_reduced(program, facts, val_poly_combine(reduced, eq_poly, -1i128));
+                transition plus_ok || minus_ok {
+                    true -> true,
+                    false -> try_active_eq_shift(program, facts, reduced, active, index + 1u64)
+                }
+            }
+        }
     }
 }
 
