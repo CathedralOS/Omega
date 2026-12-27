@@ -1,5 +1,14 @@
 # Interpreter
 
+A native application can call [contained::run](contained.omg) to run a saved
+program with a target, Psi load limits and a positive work budget. The host
+keeps the bytes for the duration of the call. The interpreter sizes decoding
+scratch from the artifact and creates a fresh instance without arguments,
+provider bindings or a trusted manifest. The first event ends the call,
+including any service request. The result carries the current machine and
+block IDs, both zero when no frame is active. The interpreter releases all
+guest storage before returning. Allocation failure has its own result.
+
 The [run command](../../application/commands/run/run.omg) chooses between
 source and saved Psi. Start in [engine.omg](engine.omg) at
 `execute_compilation` for source or `execute_artifact` for a saved program.

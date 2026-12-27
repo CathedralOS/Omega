@@ -1,0 +1,220 @@
+// A single saved program, a fresh VM, and no host services. The caller
+// retains the artifact. Only the first event and its location survive.
+use engine.omg;
+use memory/storage.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as buffers;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {compiler_build_model}/native_bindings.omg as native;
+use {psi_artifact_codec}/inspection/inspection_records.omg as records;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {wire}/record_views.omg as views;
+
+public data Outcome [copy] {
+    case StorageUnavailable;
+    case Stopped(event: |engine|::RunEvent, machine_id: u64, block_id: u64);
+}
+
+data Workspace {
+    metadata: |inspection|::EntryMetadataBuffer;
+    tables: |catalog|::ModuleCatalogTables;
+}
+
+public machine run(
+    artifact: @[u8],
+    target: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    work_budget: u64
+) -> Outcome
+    reaches |memory|::OsPageMemory
+    terminates?
+{
+    transition work_budget == 0 {
+        true -> stopped(|engine|::RunEvent::SynchronizationRefused),
+        false -> {
+            let required: u64 = |records|::identity_slots(artifact, limits);
+            let slots: u64 = match required > |prefix|::MAX_DECODE_IDENTITIES {
+                true -> |prefix|::MAX_DECODE_IDENTITIES,
+                false -> required
+            };
+            transition slots == 0 {
+                true -> stopped(|engine|::RunEvent::InvalidArtifact),
+                false -> with_identities(artifact, target, limits, work_budget, slots)
+            }
+        }
+    }
+}
+
+machine stopped(
+    event: |engine|::RunEvent
+) -> Outcome {
+    Outcome::Stopped { event: event, machine_id: 0, block_id: 0 }
+}
+
+machine with_identities(
+    artifact: @[u8],
+    target: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    work_budget: u64,
+    slots: u64
+) -> Outcome
+    reaches |memory|::OsPageMemory
+    terminates?
+{
+    transition |pages|::allocate_zeroed::<|prefix|::IdentitySlot>(slots) {
+        |pages|::ZeroedAllocation::Failed -> Outcome::StorageUnavailable,
+        |pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable identities: |pages|::PageBuffer<|prefix|::IdentitySlot> = move owned;
+            let outcome: Outcome = with_declarations(
+                artifact,
+                target,
+                limits,
+                work_budget,
+                |pages|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identities)
+            );
+            |pages|::release_plain::<|prefix|::IdentitySlot>(move identities);
+            outcome
+        }
+    }
+}
+
+machine with_declarations(
+    artifact: @[u8],
+    target: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot]
+) -> Outcome
+    reaches |memory|::OsPageMemory
+    terminates?
+{
+    transition |pages|::allocate_zeroed::<u8>(artifact.length) {
+        |pages|::ZeroedAllocation::Failed -> Outcome::StorageUnavailable,
+        |pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable declarations: |pages|::PageBuffer<u8> = move owned;
+            let outcome: Outcome = with_workspace(artifact, target, limits, work_budget, identities, |pages|::as_mut_slice::<u8>(@mutable declarations));
+            |pages|::release_plain::<u8>(move declarations);
+            outcome
+        }
+    }
+}
+
+machine with_workspace(
+    artifact: @[u8],
+    target: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declarations: @mutable [u8]
+) -> Outcome
+    reaches |memory|::OsPageMemory
+    terminates?
+{
+    transition |pages|::allocate_zeroed::<Workspace>(1) {
+        |pages|::ZeroedAllocation::Failed -> Outcome::StorageUnavailable,
+        |pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable spaces: |pages|::PageBuffer<Workspace> = move owned;
+            let outcome: Outcome = with_state(
+                artifact,
+                target,
+                limits,
+                work_budget,
+                identities,
+                declarations,
+                |pages|::as_mut_slice::<Workspace>(@mutable spaces)
+            );
+            |pages|::release_plain::<Workspace>(move spaces);
+            outcome
+        }
+    }
+}
+
+machine with_state(
+    artifact: @[u8],
+    target: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declarations: @mutable [u8],
+    spaces: @mutable [Workspace]
+) -> Outcome
+    reaches |memory|::OsPageMemory
+    terminates?
+{
+    transition spaces.length == 1 {
+        false -> Outcome::StorageUnavailable,
+        true ->
+            match |storage|::create_interpreter_state() {
+                |storage|::CreateStateOutcome::Failed -> Outcome::StorageUnavailable,
+                |storage|::CreateStateOutcome::Ok { vm as owned } -> {
+                    mutable state: |storage|::InterpreterState = move owned;
+                    let outcome: Outcome = execute(artifact, target, limits, work_budget, identities, declarations, @mutable spaces[0], @mutable state);
+                    |storage|::release_interpreter_state(move state);
+                    outcome
+                }
+            }
+    }
+}
+
+machine execute(
+    artifact: @[u8],
+    target: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declarations: @mutable [u8],
+    space: @mutable Workspace,
+    state: @mutable |storage|::InterpreterState
+) -> Outcome
+    reaches |memory|::OsPageMemory
+    terminates?
+{
+    transition |storage|::create_catalog_buffers() {
+        |storage|::CatalogBuffersOutcome::Failed -> Outcome::StorageUnavailable,
+        |storage|::CatalogBuffersOutcome::Ok { buffers as owned } -> {
+            mutable tables: |storage|::CatalogBuffers = move owned;
+            let arguments: [|views|::FieldSpan; 0] = [];
+            let supplies: [|native|::Binding; 0] = [];
+            let event: |engine|::RunEvent = |engine|::execute_artifact(
+                artifact,
+                limits,
+                "",
+                true,
+                target,
+                "",
+                @arguments[..],
+                "",
+                work_budget,
+                identities,
+                declarations,
+                @mutable space.metadata,
+                @mutable space.tables,
+                @mutable tables,
+                "",
+                @supplies[..],
+                state
+            );
+            |storage|::release_catalog_buffers(move tables);
+            capture(event, state)
+        }
+    }
+}
+
+machine capture(
+    event: |engine|::RunEvent,
+    state: @|storage|::InterpreterState
+) -> Outcome {
+    let frames: @[|storage|::CallFrame] = |buffers|::as_slice::<|storage|::CallFrame>(@state.frames);
+    let depth: u64 = state.frame_depth;
+    transition depth > 0 && depth <= frames.length {
+        true -> Outcome::Stopped {
+                event: event,
+                machine_id: frames[depth - 1].machine_id,
+                block_id: frames[depth - 1].block_id
+            },
+        false -> stopped(event)
+    }
+}
