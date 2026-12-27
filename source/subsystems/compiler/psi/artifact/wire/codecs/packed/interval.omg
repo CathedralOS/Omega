@@ -163,10 +163,11 @@ machine bits(
             let previous: u32 = match model[index] == 0u32 {
                 true -> {
                     let left: u64 = index +% node;
-                    match remaining > 1 && left < model.length && model.length - left >= 2 {
+                    let right: u64 = left +% 1u64;
+                    match remaining > 1 && left < model.length && right < model.length {
                         true -> {
                             model[left] = 0;
-                            model[left + 1] = 0;
+                            model[right] = 0;
                         },
                         false -> {}
                     };
