@@ -1564,7 +1564,7 @@ public machine prov_read(
                 false ->
                     match mseq.value <= PROV_MAX_MACHINES {
                         true -> {
-                            let st1: |rlim|::RecordStatus = read_machines(reader, bytes, out, mseq.value, 0u64);
+                            let st1: |rlim|::RecordStatus = read_machines(reader, bytes, out, mseq.value, 0u64, 0u64);
                             match st1.code != |rlim|::REC_OK {
                                 true -> {
                                     |rr|::rr_leave_record(reader);
@@ -1580,7 +1580,7 @@ public machine prov_read(
                                         false ->
                                             match cseq.value <= PROV_MAX_CALLERS {
                                                 true -> {
-                                                    let st2: |rlim|::RecordStatus = read_callers(reader, bytes, out, cseq.value, 0u64);
+                                                    let st2: |rlim|::RecordStatus = read_callers(reader, bytes, out, cseq.value, 0u64, 0u64);
                                                     |rr|::rr_leave_record(reader);
                                                     st2
                                                 },
@@ -1608,7 +1608,8 @@ public machine prov_read(
         bytes: @[u8],
         out: @mutable TerminalMachineProvenance,
         machine_count: u64,
-        machine_index: u64
+        machine_index: u64,
+        previous_machine: u64
     ) -> |rlim|::RecordStatus
         requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
         terminates by machine_count - machine_index
@@ -1618,39 +1619,43 @@ public machine prov_read(
                 let mid: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(reader, bytes);
                 match mid.status.code != |rlim|::REC_OK {
                     true -> mid.status,
-                    false -> {
-                        let name_tk: |rr|::TakeResult = |rr|::rr_read_str(reader, bytes);
-                        match name_tk.status.code != |rlim|::REC_OK {
-                            true -> name_tk.status,
-                            false ->
-                                match name_tk.start <= name_tk.end && name_tk.end <= bytes.length {
-                                    true -> {
-                                        let name_span: TextSpan = prov_push_str(out, @bytes[name_tk.start..name_tk.end]);
-                                        match name_span.len as u64 == name_tk.end - name_tk.start {
+                    false ->
+                        match machine_index > 0u64 && mid.value <= previous_machine {
+                            true -> |rlim|::status_err(|rlim|::REC_ERR_SHARED_ORDER, reader.position),
+                            false -> {
+                                let name_tk: |rr|::TakeResult = |rr|::rr_read_str(reader, bytes);
+                                match name_tk.status.code != |rlim|::REC_OK {
+                                    true -> name_tk.status,
+                                    false ->
+                                        match name_tk.start <= name_tk.end && name_tk.end <= bytes.length {
                                             true -> {
-                                                mutable location: |st|::SourceSpan;
-                                                let tag: |rr|::ReadU8Res = read_opt_span(reader, bytes, @mutable location);
-                                                match tag.status.code != |rlim|::REC_OK {
-                                                    true -> tag.status,
-                                                    false -> {
-                                                        out.machines[machine_index] = MachineNameEntry {
-                                                            machine: mid.value,
-                                                            name: name_span,
-                                                            has_span: tag.value == 1,
-                                                            span: location
-                                                        };
-                                                        out.machine_count = machine_index + 1u64;
-                                                        read_machines(reader, bytes, out, machine_count, machine_index + 1u64)
-                                                    }
+                                                let name_span: TextSpan = prov_push_str(out, @bytes[name_tk.start..name_tk.end]);
+                                                match name_span.len as u64 == name_tk.end - name_tk.start {
+                                                    true -> {
+                                                        mutable location: |st|::SourceSpan;
+                                                        let tag: |rr|::ReadU8Res = read_opt_span(reader, bytes, @mutable location);
+                                                        match tag.status.code != |rlim|::REC_OK {
+                                                            true -> tag.status,
+                                                            false -> {
+                                                                out.machines[machine_index] = MachineNameEntry {
+                                                                    machine: mid.value,
+                                                                    name: name_span,
+                                                                    has_span: tag.value == 1,
+                                                                    span: location
+                                                                };
+                                                                out.machine_count = machine_index + 1u64;
+                                                                read_machines(reader, bytes, out, machine_count, machine_index + 1u64, mid.value)
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, reader.position)
                                                 }
                                             },
-                                            false -> |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, reader.position)
+                                            false -> |rlim|::status_err(|rlim|::REC_ERR_TRUNCATED, reader.position)
                                         }
-                                    },
-                                    false -> |rlim|::status_err(|rlim|::REC_ERR_TRUNCATED, reader.position)
                                 }
+                            }
                         }
-                    }
                 }
             },
             false -> |rlim|::status_ok(reader.position)
@@ -1663,7 +1668,8 @@ public machine prov_read(
         bytes: @[u8],
         out: @mutable TerminalMachineProvenance,
         caller_count: u64,
-        caller_index: u64
+        caller_index: u64,
+        previous_callee: u64
     ) -> |rlim|::RecordStatus
         requires caller_index <= caller_count && caller_count <= PROV_MAX_CALLERS
         terminates by caller_count - caller_index
@@ -1677,16 +1683,148 @@ public machine prov_read(
                         let cid: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(reader, bytes);
                         match cid.status.code != |rlim|::REC_OK {
                             true -> cid.status,
-                            false -> {
-                                out.callers[caller_index] = CallerEdge { machine: mid.value, caller: cid.value };
-                                out.caller_count = caller_index + 1u64;
-                                read_callers(reader, bytes, out, caller_count, caller_index + 1u64)
-                            }
+                            false ->
+                                match {
+                                    caller_index > 0u64 && mid.value <= previous_callee -> |rlim|::status_err(|rlim|::REC_ERR_SHARED_ORDER, reader.position),
+                                    mid.value == cid.value -> |rlim|::status_err(|rlim|::REC_ERR_SHARED_DUPLICATE, reader.position),
+                                    _ -> {
+                                        out.callers[caller_index] = CallerEdge { machine: mid.value, caller: cid.value };
+                                        out.caller_count = caller_index + 1u64;
+                                        read_callers(reader, bytes, out, caller_count, caller_index + 1u64, mid.value)
+                                    }
+                                }
                         }
                     }
                 }
             },
             false -> |rlim|::status_ok(reader.position)
+        };
+        outcome
+    }
+}
+
+// Verify every named machine and both endpoints `(machine, caller)` of every
+// caller edge appear in sorted `known_machines` or sorted `retained_machines`
+// (retained unoptimized behavior used by `prov_for_root`).
+public machine prov_references_known_machines(
+    provenance: @TerminalMachineProvenance,
+    known_machines: @[u64],
+    retained_machines: @[u64]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match provenance.machine_count <= PROV_MAX_MACHINES && provenance.caller_count <= PROV_MAX_CALLERS {
+        false -> false,
+        true ->
+            named_machines_known(provenance, known_machines, retained_machines, 0u64, provenance.machine_count) && caller_edges_known(
+                provenance,
+                known_machines,
+                retained_machines,
+                0u64,
+                provenance.caller_count
+            )
+    };
+    outcome
+
+    machine sorted_u64_contains(
+        sorted: @[u64],
+        target: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> bool8
+        reaches none
+        requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
+        terminates by remaining_span
+    {
+        let outcome: bool8 = match remaining_span > 0u64 {
+            false -> false,
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= sorted.length - low_index && tail_span >= 1u64 {
+                    false -> false,
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let current_value: u64 = sorted[middle_index];
+                        match current_value == target {
+                            true -> true,
+                            false ->
+                                match current_value < target {
+                                    true -> {
+                                        let next_low: u64 = middle_index + 1u64;
+                                        let next_span: u64 = tail_span - 1u64;
+                                        match next_low <= sorted.length && next_span <= sorted.length - next_low {
+                                            true -> sorted_u64_contains(sorted, target, next_low, next_span),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> sorted_u64_contains(sorted, target, low_index, half_span)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine machine_is_known(
+        machine_id: u64,
+        known_machines: @[u64],
+        retained_machines: @[u64]
+    ) -> bool8
+        reaches none
+    {
+        sorted_u64_contains(known_machines, machine_id, 0u64, known_machines.length) || sorted_u64_contains(
+            retained_machines,
+            machine_id,
+            0u64,
+            retained_machines.length
+        )
+    }
+
+    machine named_machines_known(
+        provenance: @TerminalMachineProvenance,
+        known_machines: @[u64],
+        retained_machines: @[u64],
+        entry_index: u64,
+        entry_count: u64
+    ) -> bool8
+        reaches none
+        requires entry_index <= entry_count && entry_count <= PROV_MAX_MACHINES
+        terminates by entry_count - entry_index
+    {
+        let outcome: bool8 = match entry_index < entry_count {
+            false -> true,
+            true ->
+                match machine_is_known(provenance.machines[entry_index].machine, known_machines, retained_machines) {
+                    true -> named_machines_known(provenance, known_machines, retained_machines, entry_index + 1u64, entry_count),
+                    false -> false
+                }
+        };
+        outcome
+    }
+
+    machine caller_edges_known(
+        provenance: @TerminalMachineProvenance,
+        known_machines: @[u64],
+        retained_machines: @[u64],
+        edge_index: u64,
+        edge_count: u64
+    ) -> bool8
+        reaches none
+        requires edge_index <= edge_count && edge_count <= PROV_MAX_CALLERS
+        terminates by edge_count - edge_index
+    {
+        let outcome: bool8 = match edge_index < edge_count {
+            false -> true,
+            true -> {
+                let edge: CallerEdge = provenance.callers[edge_index];
+                match machine_is_known(edge.machine, known_machines, retained_machines) && machine_is_known(edge.caller, known_machines, retained_machines) {
+                    true -> caller_edges_known(provenance, known_machines, retained_machines, edge_index + 1u64, edge_count),
+                    false -> false
+                }
+            }
         };
         outcome
     }

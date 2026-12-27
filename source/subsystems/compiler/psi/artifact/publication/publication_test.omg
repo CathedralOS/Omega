@@ -123,7 +123,7 @@ machine check_replay(
     require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], count).code == |rlim|::REC_OK);
     require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], count, 1, false));
     require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], count).code == |rlim|::REC_OK);
-    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], count, 1, true));
+    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], count, 2, true));
     let length: u64 = bufs.writer.pos;
     require_true(|rr|::rr_init(@mutable bufs.reader, length, limits).code == |rlim|::REC_OK);
     require_true(|mp|::prov_read(@mutable bufs.reader, @bufs.wire_a[..], @mutable bufs.prov_a).code == expected_read);
@@ -1378,4 +1378,147 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
             }
         };
     }
+}
+
+// Mirrors Rust `publication_checks_names_and_both_ends_of_retained_caller_edges` (#29364)
+// plus `prov_read` strict-ordering and non-self-referential caller checks.
+public machine test_publication_provenance_known_machines_and_retained_edges(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    let entry_id: u64 = 1u64;
+    let helper_id: u64 = 17u64;
+    let unknown_id: u64 = 0xffffffff00000001u64;
+    let empty_u32: [u32; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let retained: [u64; 2] = [entry_id, helper_id];
+    let entry_only: [u64; 1] = [entry_id];
+    let helper_only: [u64; 1] = [helper_id];
+
+    let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
+    |pe|::pub_init(@mutable bufs.pub_a, false);
+    require_true(|mp|::prov_name(@mutable bufs.pub_a.provenance, entry_id, "entry", false, zero_span));
+    bufs.pub_a.provenance.callers[0u64] = |mp|::CallerEdge { machine: helper_id, caller: entry_id };
+    bufs.pub_a.provenance.caller_count = 1u64;
+
+    // Positive twins: retained-only, known-only, and split known+retained catalogs all accept.
+    require_true(|mp|::prov_references_known_machines(@bufs.pub_a.provenance, @empty_u64[..], @retained[..]));
+    require_true(|pe|::pub_validate_declarations_with_retained(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @empty_u64[..], @retained[..]));
+    require_true(|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @retained[..]));
+    require_true(|pe|::pub_validate_declarations_with_retained(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @entry_only[..], @helper_only[..]));
+
+    // Negative twin 1: `pub_validate_declarations` without retained machines rejects inlined helper edge.
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @entry_only[..]));
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @empty_u64[..]));
+
+    // Negative twin 2: unknown caller endpoint `(helper_id, unknown_id)` fails closed.
+    bufs.pub_a.provenance.callers[0u64] = |mp|::CallerEdge { machine: helper_id, caller: unknown_id };
+    require_true(!|mp|::prov_references_known_machines(@bufs.pub_a.provenance, @empty_u64[..], @retained[..]));
+    require_true(!|pe|::pub_validate_declarations_with_retained(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @empty_u64[..], @retained[..]));
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @retained[..]));
+
+    // Negative twin 3: unknown callee endpoint `(unknown_id, entry_id)` fails closed.
+    bufs.pub_a.provenance.callers[0u64] = |mp|::CallerEdge { machine: unknown_id, caller: entry_id };
+    require_true(!|mp|::prov_references_known_machines(@bufs.pub_a.provenance, @empty_u64[..], @retained[..]));
+    require_true(!|pe|::pub_validate_declarations_with_retained(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @empty_u64[..], @retained[..]));
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @retained[..]));
+
+    // Negative twin 4: unknown named machine fails closed.
+    bufs.pub_a.provenance.callers[0u64] = |mp|::CallerEdge { machine: helper_id, caller: entry_id };
+    require_true(|mp|::prov_name(@mutable bufs.pub_a.provenance, unknown_id, "missing", false, zero_span));
+    require_true(!|mp|::prov_references_known_machines(@bufs.pub_a.provenance, @empty_u64[..], @retained[..]));
+    require_true(!|pe|::pub_validate_declarations_with_retained(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @empty_u64[..], @retained[..]));
+
+    // `prov_read` ordering & self-referential caller parity with Rust `TerminalMachineProvenance::read`.
+    let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
+
+    // Valid strictly ascending provenance round-trips cleanly.
+    |mp|::prov_init(@mutable bufs.prov_a);
+    require_true(|mp|::prov_name(@mutable bufs.prov_a, 1u64, "a", false, zero_span));
+    require_true(|mp|::prov_name(@mutable bufs.prov_a, 2u64, "b", false, zero_span));
+    bufs.prov_a.callers[0u64] = |mp|::CallerEdge { machine: 2u64, caller: 1u64 };
+    bufs.prov_a.callers[1u64] = |mp|::CallerEdge { machine: 3u64, caller: 1u64 };
+    bufs.prov_a.caller_count = 2u64;
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|mp|::prov_write(@bufs.prov_a, @mutable bufs.writer, @mutable bufs.wire_a[..]).code == |rlim|::REC_OK);
+    let ok_len: u64 = bufs.writer.pos;
+    require_true(ok_len <= 16384u64);
+    match ok_len <= 16384u64 {
+        true -> {
+            require_true(|rr|::rr_init(@mutable bufs.reader, ok_len, limit).code == |rlim|::REC_OK);
+            require_true(|mp|::prov_read(@mutable bufs.reader, @bufs.wire_a[0u64..ok_len], @mutable bufs.prov_b).code == |rlim|::REC_OK);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Unsorted machines row rejected with REC_ERR_SHARED_ORDER.
+    let saved_m0: u64 = bufs.prov_a.machines[0u64].
+
+    machine;
+
+    let saved_m1: u64 = bufs.prov_a.machines[1u64].
+
+    machine;
+
+    bufs.prov_a.machines[0u64].
+
+    machine = 2u64;
+
+    bufs.prov_a.machines[1u64].
+
+    machine = 1u64;
+
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|mp|::prov_write(@bufs.prov_a, @mutable bufs.writer, @mutable bufs.wire_a[..]).code == |rlim|::REC_OK);
+    let bad_m_len: u64 = bufs.writer.pos;
+    match bad_m_len <= 16384u64 {
+        true -> {
+            require_true(|rr|::rr_init(@mutable bufs.reader, bad_m_len, limit).code == |rlim|::REC_OK);
+            require_true(|mp|::prov_read(@mutable bufs.reader, @bufs.wire_a[0u64..bad_m_len], @mutable bufs.prov_b).code == |rlim|::REC_ERR_SHARED_ORDER);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    bufs.prov_a.machines[0u64].
+
+    machine = saved_m0;
+
+    bufs.prov_a.machines[1u64].
+
+    machine = saved_m1;
+
+    // Duplicate/unsorted caller callee row rejected with REC_ERR_SHARED_ORDER.
+    bufs.prov_a.callers[1u64] = |mp|::CallerEdge { machine: 2u64, caller: 1u64 };
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|mp|::prov_write(@bufs.prov_a, @mutable bufs.writer, @mutable bufs.wire_a[..]).code == |rlim|::REC_OK);
+    let bad_c_len: u64 = bufs.writer.pos;
+    match bad_c_len <= 16384u64 {
+        true -> {
+            require_true(|rr|::rr_init(@mutable bufs.reader, bad_c_len, limit).code == |rlim|::REC_OK);
+            require_true(|mp|::prov_read(@mutable bufs.reader, @bufs.wire_a[0u64..bad_c_len], @mutable bufs.prov_b).code == |rlim|::REC_ERR_SHARED_ORDER);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Self-referential caller row rejected with REC_ERR_SHARED_DUPLICATE.
+    bufs.prov_a.callers[1u64] = |mp|::CallerEdge { machine: 3u64, caller: 3u64 };
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|mp|::prov_write(@bufs.prov_a, @mutable bufs.writer, @mutable bufs.wire_a[..]).code == |rlim|::REC_OK);
+    let self_len: u64 = bufs.writer.pos;
+    match self_len <= 16384u64 {
+        true -> {
+            require_true(|rr|::rr_init(@mutable bufs.reader, self_len, limit).code == |rlim|::REC_OK);
+            require_true(|mp|::prov_read(@mutable bufs.reader, @bufs.wire_a[0u64..self_len], @mutable bufs.prov_b).code == |rlim|::REC_ERR_SHARED_DUPLICATE);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
 }
