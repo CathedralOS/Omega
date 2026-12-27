@@ -53,10 +53,12 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 unsafe extern "C" {
     fn omega_set_mimalloc_defaults();
+    #[cfg(target_os = "linux")]
+    fn omega_set_mimalloc_check_defaults();
 }
 
 fn main() -> ExitCode {
-    // SAFETY: Configure process-wide options once, before starting any workers.
+    // SAFETY: Set the initial process defaults before checking for a worker launch.
     unsafe { omega_set_mimalloc_defaults() };
     build_program_launch::run_worker_if_requested();
     terminal_runtime::run_native_provider_worker_if_requested();
@@ -67,6 +69,8 @@ fn main() -> ExitCode {
             return ExitCode::from(error.exit);
         }
     };
+    #[cfg(target_os = "linux")]
+    apply_check_allocator_defaults(&invocation);
     match invocation {
         Invocation::Help(usage) => println!("{usage}"),
         Invocation::RewriteHelp => println!("{}", arguments::source::RewriteUsage),
@@ -100,6 +104,14 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(target_os = "linux")]
+fn apply_check_allocator_defaults(invocation: &Invocation) {
+    if matches!(invocation, Invocation::Compile(arguments) if arguments.check_only) {
+        // SAFETY: The CLI has parsed the command and has not started the worker pool.
+        unsafe { omega_set_mimalloc_check_defaults() };
+    }
 }
 
 fn run_on_execution_budget(
@@ -165,15 +177,19 @@ fn mimalloc_defaults_respect_environment() {
     // mimalloc's verbose startup dump precedes main. Print the effective
     // options after applying our defaults in a fresh process instead.
     const PROBE: &str = "OMEGA_TEST_MIMALLOC_DEFAULTS";
-    if std::env::var_os(PROBE).is_some() {
+    if let Ok(mode) = std::env::var(PROBE) {
         unsafe extern "C" {
             fn mi_options_print();
         }
         // SAFETY: Only this test runs in the child, before any compiler workers.
-        unsafe {
-            omega_set_mimalloc_defaults();
-            mi_options_print();
-        }
+        unsafe { omega_set_mimalloc_defaults() };
+        let (invocation, _) = arguments::parse([mode.into(), "build.omg".into()].into_iter())
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        #[cfg(target_os = "linux")]
+        apply_check_allocator_defaults(&invocation);
+        assert!(matches!(invocation, Invocation::Compile(_)));
+        // SAFETY: The probe has no concurrent users of the allocator settings.
+        unsafe { mi_options_print() };
         return;
     }
 
@@ -185,7 +201,7 @@ fn mimalloc_defaults_respect_environment() {
             "--test-threads=1",
         ])
         .env_clear()
-        .env(PROBE, "1");
+        .env(PROBE, "build");
     let check = |command: &mut Command, delay: i32, decommits: bool, large_pages: bool| {
         let output = command.output().unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -208,4 +224,16 @@ fn mimalloc_defaults_respect_environment() {
         .env("MIMALLOC_PURGE_DECOMMITS", "1")
         .env("MIMALLOC_ALLOW_LARGE_OS_PAGES", "0");
     check(&mut child, 37, true, false);
+
+    child.env_clear().env(PROBE, "--check");
+    if cfg!(target_os = "linux") {
+        check(&mut child, 10, true, false);
+    } else {
+        check(&mut child, -1, false, false);
+    }
+    child
+        .env("MIMALLOC_PURGE_DELAY", "42")
+        .env("MIMALLOC_PURGE_DECOMMITS", "0")
+        .env("MIMALLOC_ALLOW_LARGE_OS_PAGES", "0");
+    check(&mut child, 42, false, false);
 }

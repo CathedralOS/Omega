@@ -10,3 +10,13 @@ void omega_set_mimalloc_defaults(void) {
     mi_option_set_default(mi_option_allow_large_os_pages, 1);
 #endif
 }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+void omega_set_mimalloc_check_defaults(void) {
+    // A check can finish several independent target groups in one process.
+    // Let mimalloc decommit unused pages between phases after a short reuse window.
+    mi_option_set_default(mi_option_allow_large_os_pages, 0);
+    mi_option_set_default(mi_option_purge_decommits, 1);
+    mi_option_set_default(mi_option_purge_delay, 10);
+}
+#endif
