@@ -45,9 +45,12 @@ public machine scalar_slice(
         true -> |types|::type_data_a(pool, raw_element),
         false -> raw_element
     };
+    // Explicit bool8 has an interned type ID. Its wire scalar is the same
+    // one used by a bool8 array. Keep wider Boolean storage distinct.
+    let scalar_element: bool8 = |storage|::fixed_storage_scalar(element) != |types|::TYPE_NONE || |types|::boolean_width(pool, element) == 8u64;
     let supported_access: bool8 = |storage|::borrow_access(access) != 0;
     |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && supported_access && |types|::type_data_c(pool, ty) == 0 && |types|::type_kind(pool, slice) == |types|::TY_KIND_SLICE
-        && (raw_element != |types|::TYPE_U8 || access != |types|::REF_ACCESS_SHARED) && |storage|::fixed_storage_scalar(element) != |types|::TYPE_NONE
+        && (raw_element != |types|::TYPE_U8 || access != |types|::REF_ACCESS_SHARED) && scalar_element
 }
 
 // The helper can precede its caller. Intern the primitive row in
@@ -395,7 +398,8 @@ machine release_arguments(
     input: @mutable |codec|::CanonicalPublishInput,
     producer: u64
 ) -> u64
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 -> producer,
         start >= program.args.length -> 0,
@@ -431,7 +435,8 @@ public machine finish_block(
     producer: u64,
     pending: u64
 ) -> u64
-    terminates by end {
+    terminates by end
+{
     transition {
         pending == 0 -> producer,
         end <= first || end > places.length -> 0,
