@@ -1470,12 +1470,17 @@ machine emit_hosted_image_impl(
                         };
                         let run_x86_peephole: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && spill_slot_count == 0u64 && ilen >= 2u64
                             && |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_POST_ALLOC_PEEPHOLE);
+                        let live_gpr_at_end: u16 = match run_x86_peephole {
+                            true -> x86_64_block_live_gpr_at_end(profile, @bf_terminators[bslot], callee_saved_mask),
+                            false -> 0xffffu16
+                        };
                         let after_insts: |text|::EncodeCursor = encode_block_with_post_alloc_opt(
                             storage,
                             text_store,
                             @flag_events[..events_len],
                             scratch_regs,
                             dead,
+                            live_gpr_at_end,
                             run_x86_peephole,
                             call_patches_before,
                             prog,
@@ -1657,6 +1662,7 @@ machine emit_hosted_image_impl(
         ws: @|pipeline|::EmitScratch,
         run_x86_peephole: bool8,
         dead: bool8,
+        live_gpr_at_end: u16,
         inst_ends: @[u64]
     ) -> |text|::EncodeCursor
         requires !run_x86_peephole || ilen <= 64u64
@@ -1668,7 +1674,7 @@ machine emit_hosted_image_impl(
         let opt_text_len: u64 = match {
             same_patches && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 -> optimize_a64_block_text(text_store, start_len, raw_after.text_len),
             same_patches && run_x86_peephole && inst_ends.length == ilen ->
-                optimize_x86_64_block_text(text_store, start_len, raw_after.text_len, @bf_instructions[istart..istart + ilen], inst_ends, dead),
+                optimize_x86_64_block_text(text_store, start_len, raw_after.text_len, @bf_instructions[istart..istart + ilen], inst_ends, dead, live_gpr_at_end),
             _ -> raw_after.text_len
         };
         |text|::EncodeCursor {
@@ -1685,6 +1691,7 @@ machine emit_hosted_image_impl(
         events: @[u8],
         scratch: |bound_ir|::SpillRegisters,
         flags_dead_at_end: bool8,
+        live_gpr_at_end: u16,
         run_x86_peephole: bool8,
         call_patches_before: u64,
         prog: @|bound_ir|::BoundFramedMachineProgram,
@@ -1758,6 +1765,7 @@ machine emit_hosted_image_impl(
                     ws,
                     true,
                     flags_dead_at_end,
+                    live_gpr_at_end,
                     @ends_small[..ilen]
                 )
             },
@@ -1810,6 +1818,7 @@ machine emit_hosted_image_impl(
                                     @bf_instructions[istart..istart + ilen],
                                     |dyn|::as_slice::<u64>(@storage.ends),
                                     flags_dead_at_end,
+                                    live_gpr_at_end,
                                     |dyn|::as_mut_slice::<|x86_codec|::PeepholeSpanRow>(@mutable storage.rows),
                                     |dyn|::as_mut_slice::<u8>(@mutable storage.events),
                                     |dyn|::as_mut_slice::<|x86_carry|::CarryRowLiveness>(@mutable storage.carry),
@@ -1866,6 +1875,7 @@ machine emit_hosted_image_impl(
                     ws,
                     false,
                     flags_dead_at_end,
+                    live_gpr_at_end,
                     @empty_ends[..]
                 )
             }
@@ -3657,6 +3667,315 @@ machine is_x86_shift_imm_row(
     outcome
 }
 
+machine is_x86_add_sub_lea_row(
+    is_sub: bool8,
+    dst: u8,
+    lhs: u8,
+    imm_val: u64,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let signed_offset: u64 = match is_sub {
+        true -> 0u64 -% imm_val,
+        false -> imm_val
+    };
+    let neg_signed_offset: u64 = 0u64 -% signed_offset;
+    let lea_pos: bool8 = signed_offset <= 2147483647u64;
+    let lea_neg: bool8 = !lea_pos && neg_signed_offset <= 2147483647u64;
+    let outcome: bool8 = match dst >= 16u8 || lhs >= 16u8 || dst == lhs || !(lea_pos || lea_neg) {
+        true -> false,
+        false -> {
+            let is_neg: bool8 = !lea_pos;
+            let imm_mag: u64 = match is_neg {
+                true -> neg_signed_offset,
+                false -> signed_offset
+            };
+            let fits_disp8: bool8 = match is_neg {
+                true -> imm_mag <= 128u64,
+                false -> imm_mag <= 127u64
+            };
+            let needs_sib: bool8 = (lhs & 7u8) == 4u8;
+            let rex: u8 = x86_rex_r_b(true, dst, lhs);
+            let dst_low: u8 = dst & 7u8;
+            let lhs_low: u8 = lhs & 7u8;
+            let d0: u8 = (signed_offset & 255u64) as u8;
+            let d1: u8 = ((signed_offset >> 8u64) & 255u64) as u8;
+            let d2: u8 = ((signed_offset >> 16u64) & 255u64) as u8;
+            let d3: u8 = ((signed_offset >> 24u64) & 255u64) as u8;
+            match fits_disp8 {
+                true -> {
+                    let modrm: u8 = 0x40u8 | (dst_low <<% 3u8) | lhs_low;
+                    match needs_sib {
+                        true ->
+                            row_len == 5u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x8du8 && byte_at_u8(
+                                source,
+                                start,
+                                2u64
+                            ) == modrm && byte_at_u8(source, start, 3u64) == 0x24u8 && byte_at_u8(source, start, 4u64) == d0,
+                        false ->
+                            row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x8du8 && byte_at_u8(
+                                source,
+                                start,
+                                2u64
+                            ) == modrm && byte_at_u8(source, start, 3u64) == d0
+                    }
+                },
+                false -> {
+                    let modrm: u8 = 0x80u8 | (dst_low <<% 3u8) | lhs_low;
+                    match needs_sib {
+                        true ->
+                            row_len == 8u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x8du8 && byte_at_u8(
+                                source,
+                                start,
+                                2u64
+                            ) == modrm && byte_at_u8(source, start, 3u64) == 0x24u8 && byte_at_u8(source, start, 4u64) == d0 && byte_at_u8(source, start, 5u64) == d1
+                                && byte_at_u8(source, start, 6u64) == d2 && byte_at_u8(source, start, 7u64) == d3,
+                        false ->
+                            row_len == 7u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x8du8 && byte_at_u8(
+                                source,
+                                start,
+                                2u64
+                            ) == modrm && byte_at_u8(source, start, 3u64) == d0 && byte_at_u8(source, start, 4u64) == d1 && byte_at_u8(source, start, 5u64) == d2
+                                && byte_at_u8(source, start, 6u64) == d3
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine is_x86_and_mask32_row(
+    dst: u8,
+    imm_val: u64,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let b0: u8 = (imm_val & 255u64) as u8;
+    let b1: u8 = ((imm_val >> 8u64) & 255u64) as u8;
+    let b2: u8 = ((imm_val >> 16u64) & 255u64) as u8;
+    let b3: u8 = ((imm_val >> 24u64) & 255u64) as u8;
+    let outcome: bool8 = match {
+        dst >= 16u8 || imm_val <= 127u64 || imm_val > 4294967295u64 -> false,
+        dst == 0u8 ->
+            row_len == 5u64 && byte_at_u8(source, start, 0u64) == 0x25u8 && byte_at_u8(source, start, 1u64) == b0 && byte_at_u8(source, start, 2u64) == b1
+                && byte_at_u8(source, start, 3u64) == b2 && byte_at_u8(source, start, 4u64) == b3,
+        dst < 8u8 ->
+            row_len == 6u64 && byte_at_u8(source, start, 0u64) == 0x81u8 && byte_at_u8(source, start, 1u64) == (0xe0u8 | dst) && byte_at_u8(source, start, 2u64) == b0
+                && byte_at_u8(source, start, 3u64) == b1 && byte_at_u8(source, start, 4u64) == b2 && byte_at_u8(source, start, 5u64) == b3,
+        _ ->
+            row_len == 7u64 && byte_at_u8(source, start, 0u64) == 0x41u8 && byte_at_u8(source, start, 1u64) == 0x81u8 && byte_at_u8(source, start, 2u64) == (0xe0u8 | (dst & 7u8))
+                && byte_at_u8(source, start, 3u64) == b0 && byte_at_u8(source, start, 4u64) == b1 && byte_at_u8(source, start, 5u64) == b2 && byte_at_u8(
+                source,
+                start,
+                6u64
+            ) == b3
+    };
+    outcome
+}
+
+machine is_x86_bswap_row(
+    width: u8,
+    dst: u8,
+    lhs: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let op2: u8 = 0xc8u8 | (dst & 7u8);
+    let outcome: bool8 = match {
+        dst >= 16u8 || lhs >= 16u8 || dst != lhs -> false,
+        width == 64u8 ->
+            row_len == 3u64 && byte_at_u8(source, start, 0u64) == x86_rex_r_b(true, 0u8, dst) && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(
+                source,
+                start,
+                2u64
+            ) == op2,
+        width == 32u8 && dst >= 8u8 ->
+            row_len == 3u64 && byte_at_u8(source, start, 0u64) == 0x41u8 && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(source, start, 2u64) == op2,
+        width == 32u8 -> row_len == 2u64 && byte_at_u8(source, start, 0u64) == 0x0fu8 && byte_at_u8(source, start, 1u64) == op2,
+        _ -> false
+    };
+    outcome
+}
+
+machine is_x86_bswap64_copy_row(
+    dst: u8,
+    lhs: u8,
+    source: @[u8],
+    start: u64
+) -> bool8
+    requires start <= source.length && 6u64 <= source.length - start
+{
+    dst < 16u8 && lhs < 16u8 && dst != lhs && is_x86_copy_i64_row(dst, lhs, source, start, 3u64) && byte_at_u8(source, start, 3u64) == x86_rex_r_b(
+        true,
+        0u8,
+        dst
+    ) && byte_at_u8(source, start, 4u64) == 0x0fu8 && byte_at_u8(source, start, 5u64) == (0xc8u8 | (dst & 7u8))
+}
+
+machine is_x86_popcnt_row(
+    width: u8,
+    dst: u8,
+    lhs: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let modrm: u8 = 0xc0u8 | ((dst & 7u8) <<% 3u8) | (lhs & 7u8);
+    let outcome: bool8 = match {
+        dst >= 16u8 || lhs >= 16u8 -> false,
+        width == 64u8 ->
+            row_len == 5u64 && byte_at_u8(source, start, 0u64) == 0xf3u8 && byte_at_u8(source, start, 1u64) == x86_rex_r_b(true, dst, lhs) && byte_at_u8(
+                source,
+                start,
+                2u64
+            ) == 0x0fu8 && byte_at_u8(source, start, 3u64) == 0xb8u8 && byte_at_u8(source, start, 4u64) == modrm,
+        width == 32u8 && dst < 8u8 && lhs < 8u8 ->
+            row_len == 4u64 && byte_at_u8(source, start, 0u64) == 0xf3u8 && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(source, start, 2u64) == 0xb8u8
+                && byte_at_u8(source, start, 3u64) == modrm,
+        width == 32u8 ->
+            row_len == 5u64 && byte_at_u8(source, start, 0u64) == 0xf3u8 && byte_at_u8(source, start, 1u64) == x86_rex_r_b(false, dst, lhs) && byte_at_u8(
+                source,
+                start,
+                2u64
+            ) == 0x0fu8 && byte_at_u8(source, start, 3u64) == 0xb8u8 && byte_at_u8(source, start, 4u64) == modrm,
+        _ -> false
+    };
+    outcome
+}
+
+machine is_x86_bitscan_suffix_ok(
+    is_leading: bool8,
+    is_64: bool8,
+    dst: u8,
+    source: @[u8],
+    start: u64,
+    after_scan: u64
+) -> bool8
+    requires start <= source.length && after_scan <= 4u64
+{
+    let low_dst: u8 = dst & 7u8;
+    let hi_dst: bool8 = dst >= 8u8;
+    let mov_len: u8 = match hi_dst {
+        true -> 6u8,
+        false -> 5u8
+    };
+    let sentinel: u8 = match is_leading {
+        true ->
+            match is_64 {
+                true -> 127u8,
+                false -> 63u8
+            },
+        false ->
+            match is_64 {
+                true -> 64u8,
+                false -> 32u8
+            }
+    };
+    let jnz_ok: bool8 = byte_at_u8(source, start, after_scan) == 0x75u8 && byte_at_u8(source, start, after_scan + 1u64) == mov_len;
+    let mov_off: u64 = after_scan + 2u64;
+    let mov_imm_off: u64 = match hi_dst {
+        true -> mov_off + 2u64,
+        false -> mov_off + 1u64
+    };
+    let mov_op_ok: bool8 = match hi_dst {
+        true -> byte_at_u8(source, start, mov_off) == 0x41u8 && byte_at_u8(source, start, mov_off + 1u64) == (0xb8u8 | low_dst),
+        false -> byte_at_u8(source, start, mov_off) == (0xb8u8 | low_dst)
+    };
+    let mov_imm_ok: bool8 = byte_at_u8(source, start, mov_imm_off) == sentinel && byte_at_u8(source, start, mov_imm_off + 1u64) == 0u8 && byte_at_u8(
+        source,
+        start,
+        mov_imm_off + 2u64
+    ) == 0u8 && byte_at_u8(source, start, mov_imm_off + 3u64) == 0u8;
+    let xor_ok: bool8 = match is_leading {
+        false -> true,
+        true -> {
+            let xor_off: u64 = mov_imm_off + 4u64;
+            let xmask: u8 = match is_64 {
+                true -> 63u8,
+                false -> 31u8
+            };
+            match hi_dst {
+                true ->
+                    byte_at_u8(source, start, xor_off) == 0x41u8 && byte_at_u8(source, start, xor_off + 1u64) == 0x83u8 && byte_at_u8(
+                        source,
+                        start,
+                        xor_off + 2u64
+                    ) == (0xf0u8 | low_dst) && byte_at_u8(source, start, xor_off + 3u64) == xmask,
+                false ->
+                    byte_at_u8(source, start, xor_off) == 0x83u8 && byte_at_u8(source, start, xor_off + 1u64) == (0xf0u8 | low_dst) && byte_at_u8(
+                        source,
+                        start,
+                        xor_off + 2u64
+                    ) == xmask
+            }
+        }
+    };
+    jnz_ok && mov_op_ok && mov_imm_ok && xor_ok
+}
+
+machine is_x86_bitscan_row(
+    is_leading: bool8,
+    width: u8,
+    dst: u8,
+    lhs: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let outcome: bool8 = match dst >= 16u8 || lhs >= 16u8 || (width != 32u8 && width != 64u8) {
+        true -> false,
+        false -> {
+            let is_64: bool8 = width == 64u8;
+            let rex: u8 = x86_rex_r_b(is_64, dst, lhs);
+            let need_rex: bool8 = is_64 || rex != 0x40u8;
+            let scan_op: u8 = match is_leading {
+                true -> 0xbdu8,
+                false -> 0xbcu8
+            };
+            let modrm: u8 = 0xc0u8 | ((dst & 7u8) <<% 3u8) | (lhs & 7u8);
+            let prefix_len: u64 = match need_rex {
+                true -> 4u64,
+                false -> 3u64
+            };
+            let mov_len: u64 = match dst >= 8u8 {
+                true -> 6u64,
+                false -> 5u64
+            };
+            let xor_len: u64 = match is_leading {
+                false -> 0u64,
+                true ->
+                    match dst >= 8u8 {
+                        true -> 4u64,
+                        false -> 3u64
+                    }
+            };
+            let want_len: u64 = prefix_len + 2u64 + mov_len + xor_len;
+            let prefix_ok: bool8 = match need_rex {
+                true ->
+                    byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(source, start, 2u64) == scan_op
+                        && byte_at_u8(source, start, 3u64) == modrm,
+                false -> byte_at_u8(source, start, 0u64) == 0x0fu8 && byte_at_u8(source, start, 1u64) == scan_op && byte_at_u8(source, start, 2u64) == modrm
+            };
+            row_len == want_len && prefix_ok && is_x86_bitscan_suffix_ok(is_leading, is_64, dst, source, start, prefix_len)
+        }
+    };
+    outcome
+}
+
 machine push_x86_inst_rows(
     inst: @|bound_ir|::BoundInstructionEntry,
     source: @[u8],
@@ -3682,6 +4001,10 @@ machine push_x86_inst_rows(
     let rhs_bit: u16 = x86_carry_bit(rhs);
     let is_logic_rr: bool8 = operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR || operation == |machine_forms|::OP_XOR_RR;
     let is_add_sub_rr: bool8 = (operation == |machine_forms|::OP_ADD_RR || operation == |machine_forms|::OP_SUB_RR) && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING;
+    let is_add_sub_zero: bool8 = (operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI) && !inst.writes_flags && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING
+        && inst.immediate_value == 0u64 && dst == lhs && row_len == 0u64;
+    let is_add_sub_lea: bool8 = (operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI) && !inst.writes_flags && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING
+        && is_x86_add_sub_lea_row(operation == |machine_forms|::OP_SUB_RI, dst, lhs, inst.immediate_value, source, start, row_len);
     let is_add_sub_ri: bool8 = (operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI) && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING
         && dst == lhs && is_x86_add_sub_imm_row(operation == |machine_forms|::OP_SUB_RI, dst, source, start, row_len);
     // `INC`/`DEC` (`REX.W 0xff /0` and `/1`) preserve CF while updating OF/SF/ZF/AF/PF;
@@ -3700,6 +4023,13 @@ machine push_x86_inst_rows(
         0xffu8,
         0xc8u8,
         dst,
+        source,
+        start,
+        row_len
+    );
+    let is_and_mask32: bool8 = operation == |machine_forms|::OP_AND_MASK && !inst.writes_flags && dst == lhs && is_x86_and_mask32_row(
+        dst,
+        inst.immediate_value,
         source,
         start,
         row_len
@@ -3738,6 +4068,25 @@ machine push_x86_inst_rows(
         start,
         row_len
     );
+    let is_bit_op_base: bool8 = operation == |machine_forms|::OP_BIT_OP && rhs == |bound_ir|::PHYS_REG_NONE;
+    let is_bswap: bool8 = is_bit_op_base && inst.auxiliary_kind == |machine_forms|::BIT_OP_SWAP_BYTES && is_x86_bswap_row(
+        inst.shift_amount,
+        dst,
+        lhs,
+        source,
+        start,
+        row_len
+    );
+    let is_popcnt: bool8 = is_bit_op_base && inst.auxiliary_kind == |machine_forms|::BIT_OP_COUNT_ONES && is_x86_popcnt_row(
+        inst.shift_amount,
+        dst,
+        lhs,
+        source,
+        start,
+        row_len
+    );
+    let is_bitscan: bool8 = is_bit_op_base && (inst.auxiliary_kind == |machine_forms|::BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |machine_forms|::BIT_OP_TRAILING_ZEROS)
+        && is_x86_bitscan_row(inst.auxiliary_kind == |machine_forms|::BIT_OP_LEADING_ZEROS, inst.shift_amount, dst, lhs, source, start, row_len);
     let is_ext: bool8 = |machine_forms|::is_extension(operation) && is_x86_ext_row(
         operation,
         inst.word_extension.bits,
@@ -3807,6 +4156,19 @@ machine push_x86_inst_rows(
         },
         operation == |machine_forms|::OP_MAT_BOOL -> push_x86_mat_bool_rows(dst, source, start, row_len, rows, row_events, carry_live, row_count),
         is_logic_rr || is_add_sub_rr -> push_x86_alu_rr_rows(inst, is_logic_rr, source, start, row_len, rows, row_events, carry_live, row_count),
+        is_add_sub_zero -> row_count,
+        is_add_sub_lea && (row_len == 4u64 || row_len == 5u64 || row_len == 7u64 || row_len == 8u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_NONE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+            ),
         is_add_sub_ri && (row_len == 4u64 || row_len == 6u64 || row_len == 7u64) ->
             push_x86_row(
                 rows,
@@ -3830,6 +4192,73 @@ machine push_x86_inst_rows(
                 3u64,
                 |flags|::FLAG_EVENT_READ_OR_BARRIER,
                 make_carry_liveness(false, lhs_bit, dst_bit, true, true)
+            ),
+        is_and_mask32 && (row_len == 5u64 || row_len == 6u64 || row_len == 7u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_WRITE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, true)
+            ),
+        is_bswap && (row_len == 2u64 || row_len == 3u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_NONE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+            ),
+        is_bit_op_base && inst.auxiliary_kind == |machine_forms|::BIT_OP_SWAP_BYTES && inst.shift_amount == 64u8 && dst != lhs && row_len == 6u64 ->
+            match is_x86_bswap64_copy_row(dst, lhs, source, start) {
+                true ->
+                    push_two_x86_rows(
+                        rows,
+                        row_events,
+                        carry_live,
+                        row_count,
+                        source,
+                        start,
+                        3u64,
+                        |flags|::FLAG_EVENT_NONE,
+                        make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                        3u64,
+                        |flags|::FLAG_EVENT_NONE,
+                        make_carry_liveness(false, dst_bit, dst_bit, false, false)
+                    ),
+                false -> INVALID_X86_ROW_COUNT
+            },
+        is_popcnt && (row_len == 4u64 || row_len == 5u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_WRITE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, true)
+            ),
+        is_bitscan && row_len >= 10u64 && row_len <= 16u64 ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_WRITE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, true)
             ),
         is_logic_ri && (row_len == 4u64 || row_len == 6u64 || row_len == 7u64) ->
             push_x86_row(
@@ -4228,19 +4657,66 @@ machine mark_carry_flag_readers(
     };
 }
 
+// Exact x86-64 block-exit GPR liveness mask for terminal return/crash blocks.
+// Keeps `rsp`, all ABI callee-saved registers (plus `rsi`/`rdi` on Win64), any
+// bits in `callee_saved_mask`, and low/high return registers read by the terminator.
+// Fails strictly closed (`0xffffu16`) on unknown profiles, spills, non-terminal
+// branch/jump terminators, or invalid register indices.
+machine x86_64_block_live_gpr_at_end(
+    profile: u8,
+    term: @|bound_ir|::BoundTerminatorEntry,
+    callee_saved_mask: u32
+) -> u16 {
+    let is_win64: bool8 = profile == |target_profile_mod|::PROFILE_WINDOWS_X64;
+    let known_profile: bool8 = is_win64 || profile == |target_profile_mod|::PROFILE_LINUX_X64 || profile == |target_profile_mod|::PROFILE_MACOS_X64;
+    let win_extra: u16 = match is_win64 {
+        true -> 0x00c0u16, // rsi (6) | rdi (7)
+        false -> 0u16
+    };
+    let saved_base: u16 = 0xf038u16 | win_extra | ((callee_saved_mask & 0xffffu32) as u16); // rbx|rsp|rbp|r12..r15
+    let kind: u8 = term.terminator_kind;
+    let outcome: u16 = match {
+        !known_profile -> 0xffffu16,
+        kind == |machine_forms|::TERM_CRASH -> saved_base,
+        kind == |machine_forms|::TERM_RETURN_UNIT ->
+            match term.high_result.present {
+                true -> 0xffffu16,
+                false -> saved_base
+            },
+        kind == |machine_forms|::TERM_RETURN_VALUE ->
+            match term.condition_spill_slot != |bound_ir|::SPILL_SLOT_NONE || term.condition_preg >= 16u8 {
+                true -> 0xffffu16,
+                false -> {
+                    let low_bit: u16 = 1u16 <<% (term.condition_preg as u16);
+                    match term.high_result.present {
+                        false -> saved_base | low_bit,
+                        true ->
+                            match term.high_result.spill_slot == |bound_ir|::SPILL_SLOT_NONE && term.high_result.preg < 16u8 {
+                                true -> saved_base | low_bit | (1u16 <<% (term.high_result.preg as u16)),
+                                false -> 0xffffu16
+                            }
+                    }
+                }
+            },
+        _ -> 0xffffu16
+    };
+    outcome
+}
+
 machine run_x86_peephole_passes(
     rows: @mutable [|x86_codec|::PeepholeSpanRow],
     row_events: @mutable [u8],
     carry_live: @mutable [|x86_carry|::CarryRowLiveness],
     live_gpr: @mutable [u16],
     row_count: u64,
-    flags_dead_at_end: bool8
+    flags_dead_at_end: bool8,
+    live_gpr_at_end: u16
 ) -> bool8
     requires row_count <= rows.length && row_events.length == rows.length && carry_live.length == rows.length && live_gpr.length == rows.length
 {
     // Run carry fusion while rows and carry_live are still 1:1 with the
     // original instructions (before Rule C / stack folding can move rows).
-    let carry_changed: bool8 = |x86_carry|::fuse_carry_window(@mutable rows[..row_count], @carry_live[..row_count], flags_dead_at_end, 0xffffu16);
+    let carry_changed: bool8 = |x86_carry|::fuse_carry_window(@mutable rows[..row_count], @carry_live[..row_count], flags_dead_at_end, live_gpr_at_end);
     match carry_changed {
         true -> {
             mark_carry_flag_readers(@rows[..], row_events, row_count, 0u64);
@@ -4248,7 +4724,7 @@ machine run_x86_peephole_passes(
         },
         false -> {}
     };
-    compute_x86_live_gpr_after(@carry_live[..], live_gpr, row_count, 0xffffu16);
+    compute_x86_live_gpr_after(@carry_live[..], live_gpr, row_count, live_gpr_at_end);
     let core_changed: bool8 = |flags|::optimize_x86_64_region_core(
         @mutable rows[..row_count],
         @row_events[..row_count],
@@ -4265,6 +4741,7 @@ machine optimize_x86_64_block_with_buffers(
     insts: @[|bound_ir|::BoundInstructionEntry],
     inst_ends: @[u64],
     flags_dead_at_end: bool8,
+    live_gpr_at_end: u16,
     rows: @mutable [|x86_codec|::PeepholeSpanRow],
     row_events: @mutable [u8],
     carry_live: @mutable [|x86_carry|::CarryRowLiveness],
@@ -4281,7 +4758,7 @@ machine optimize_x86_64_block_with_buffers(
     let outcome: u64 = match row_count < 2u64 || row_count > rows.length || row_count == INVALID_X86_ROW_COUNT {
         true -> end_len,
         false -> {
-            let any_changed: bool8 = run_x86_peephole_passes(rows, row_events, carry_live, live_gpr, row_count, flags_dead_at_end);
+            let any_changed: bool8 = run_x86_peephole_passes(rows, row_events, carry_live, live_gpr, row_count, flags_dead_at_end, live_gpr_at_end);
             match !any_changed {
                 true -> end_len,
                 false -> {
@@ -4310,7 +4787,8 @@ machine optimize_x86_64_block_text(
     end_len: u64,
     insts: @[|bound_ir|::BoundInstructionEntry],
     inst_ends: @[u64],
-    flags_dead_at_end: bool8
+    flags_dead_at_end: bool8,
+    live_gpr_at_end: u16
 ) -> u64
     requires insts.length <= 64u64
 {
@@ -4328,6 +4806,7 @@ machine optimize_x86_64_block_text(
                 insts,
                 inst_ends,
                 flags_dead_at_end,
+                live_gpr_at_end,
                 @mutable rows[..],
                 @mutable row_events[..],
                 @mutable carry_live[..],
