@@ -23,11 +23,11 @@ public const MAX_SYMBOLS: u64 = |rside|::MAX_SYMBOLS;
 
 public const MAX_TYPE_SYMS: u64 = |rside|::MAX_TYPE_SYMS;
 
-public const MAX_EXPR_SYMS: u64 = |rside|::MAX_EXPR_SYMS;
+public const MAX_EXPR_SYMS: u64 = |rside|::EXPRESSION_SLOT_LIMIT;
 
 // One walk can cross the syntax pages. The stack separately
 // limits the number of pending siblings.
-public const WORKLIST_FUEL: u64 = MAX_TYPE_SYMS + MAX_EXPR_SYMS + |exprs|::STATIC_ARGUMENT_CAPACITY + |flow|::STATEMENT_CAPACITY;
+public const WORKLIST_FUEL: u64 = MAX_TYPE_SYMS + MAX_EXPR_SYMS + |exprs|::EXPRESSION_SLOT_LIMIT + |flow|::STATEMENT_CAPACITY;
 
 public const SYMBOL_NONE: u32 = |rside|::SYMBOL_NONE;
 
@@ -151,7 +151,8 @@ public data WorkStackCreateOutcome {
 
 public machine work_stack_create(
 ) -> WorkStackCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate_zeroed::<WorkItem>(256u64) {
         |dyn|::CreateOutcome::Failed -> WorkStackCreateOutcome::Failed { table: |rside|::CapacityTable::WorkItems, requested: 256 },
         |dyn|::CreateOutcome::Ok { buffer } -> {
@@ -184,7 +185,8 @@ public machine work_stack_create(
 public machine work_stack_release(
     stack: WorkStack
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         in_contract as _,
         postcondition_owner as _,
@@ -202,7 +204,8 @@ public machine work_stack_release(
 public machine work_stack_clear(
     stack: @mutable WorkStack
 )
-    reaches none {
+    reaches none
+{
     stack.in_contract = false;
     stack.postcondition_owner = 0u32;
     stack.deferred_guarantee = false;
@@ -229,7 +232,8 @@ public data MachineWorkStackCreateOutcome {
 
 public machine machine_work_stack_create(
 ) -> MachineWorkStackCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate_zeroed::<MachineWorkItem>(64u64) {
         |dyn|::CreateOutcome::Failed -> MachineWorkStackCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer } -> MachineWorkStackCreateOutcome::Ok { stack: MachineWorkStack { items: move buffer, len: 0u64 } }
@@ -239,7 +243,8 @@ public machine machine_work_stack_create(
 public machine machine_work_stack_release(
     stack: MachineWorkStack
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { items, len as _ } = move stack;
     |dyn|::release::<MachineWorkItem>(move items);
 }
@@ -268,7 +273,8 @@ public machine push_work(
     scope_symbol: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     push_work_with_span(stack, kind, handle, scope_symbol, 0u32, 0u32, resolved)
 }
 
@@ -281,7 +287,8 @@ public machine push_work_with_span(
     remaining: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition handle.arena_index == 0u32 || !is_ok(resolved) {
         true -> {},
         false -> {
@@ -338,7 +345,8 @@ public machine push_work_machine_item(
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition is_ok(resolved) {
         false -> {},
         true -> {
@@ -407,7 +415,8 @@ public machine push_machine_work(
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition is_ok(resolved) {
         false -> {},
         true -> {
@@ -617,7 +626,8 @@ machine redeclare_core_type(
     candidate: u64
 ) -> u32
     requires candidate <= REDECLARABLE_CORE_TYPES
-    terminates by REDECLARABLE_CORE_TYPES - candidate {
+    terminates by REDECLARABLE_CORE_TYPES - candidate
+{
     transition candidate < REDECLARABLE_CORE_TYPES {
         false -> {
             record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, span_start, span_end, existing, SYMBOL_NONE);
@@ -761,7 +771,8 @@ public machine init_side_table(
         index: u64
     )
         requires index <= |functions|::BUILTIN_FUNCTION_COUNT
-        terminates by |functions|::BUILTIN_FUNCTION_COUNT - index {
+        terminates by |functions|::BUILTIN_FUNCTION_COUNT - index
+    {
         transition index < |functions|::BUILTIN_FUNCTION_COUNT && is_ok(resolved) {
             true -> {
                 let name: u32 = |rside|::intern_name(@mutable resolved.names, |functions|::builtin_fn_name(index));
@@ -809,7 +820,8 @@ public machine init_side_table(
         index: u64
     )
         requires index <= |builtin|::CORE_DECL_COUNT
-        terminates by |builtin|::CORE_DECL_COUNT - index {
+        terminates by |builtin|::CORE_DECL_COUNT - index
+    {
         transition index < |builtin|::CORE_DECL_COUNT && is_ok(resolved) {
             true -> {
                 let decl: u8 = |builtin|::core_decl_from_ordinal(index);
@@ -882,7 +894,8 @@ public machine request_operator(
         symbol: u32,
         fuel: u64
     )
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             symbol == SYMBOL_NONE -> {},
             fuel == 0 || symbol as u64 > resolved.operator_next.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, symbol, 0),
@@ -935,7 +948,8 @@ public machine request_body(
         slot: u64,
         demand: BodyDemand
     )
-        requires slot < MAX_SYMBOLS {
+        requires slot < MAX_SYMBOLS
+    {
         // References and implicit selection helpers have no ordinary
         // call site. Keep them even if another use was a direct call.
         match demand in BodyDemand::Reference {
@@ -962,7 +976,8 @@ public machine request_body(
         demand: BodyDemand,
         slot: u64
     )
-        requires slot <= MAX_SYMBOLS {
+        requires slot <= MAX_SYMBOLS
+    {
         let owner_u64: u64 = owner as u64;
         transition slot == 0 && owner_u64 > 0 && owner_u64 <= MAX_SYMBOLS && |rside|::child_list_ready(resolved) && |rside|::symbol_name_get(
                 resolved,
@@ -986,7 +1001,8 @@ public machine request_body(
         symbol: u32,
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition symbol == SYMBOL_NONE || remaining == 0 {
             true -> {},
             false -> {
@@ -1020,7 +1036,8 @@ public machine request_body(
         slot: u64
     )
         requires slot <= MAX_SYMBOLS
-        terminates by MAX_SYMBOLS - slot {
+        terminates by MAX_SYMBOLS - slot
+    {
         transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
             false -> {},
             true -> {
@@ -1073,7 +1090,8 @@ public machine request_implementation(
         child: u32,
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition child == SYMBOL_NONE || remaining == 0u64 {
             true -> {},
             false -> {
@@ -1094,7 +1112,8 @@ public machine request_implementation(
         slot: u64
     )
         requires slot <= MAX_SYMBOLS
-        terminates by MAX_SYMBOLS - slot {
+        terminates by MAX_SYMBOLS - slot
+    {
         transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
             false -> {},
             true -> {

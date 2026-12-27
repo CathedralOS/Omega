@@ -47,7 +47,8 @@ public machine enqueue_application(
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable,
         remaining: u32
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 && |primitives|::is_ok(resolved) {
             false -> {},
             true -> {
@@ -147,7 +148,8 @@ public machine enqueue_statements(
     stack: @mutable |primitives|::WorkStack,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 )
-    terminates by count {
+    terminates by count
+{
     let index: u64 = first as u64;
     let slot: u64 = stack.len;
     transition {
@@ -218,7 +220,8 @@ public machine enqueue_handle_slice(
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     )
         requires start_slot <= handles.length && remaining <= handles.length - start_slot
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
                 let item_index: u64 = start_slot + (remaining - 1u64);
@@ -264,7 +267,8 @@ public machine enqueue_struct_fields(
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     )
         requires start_slot <= tables.expressions.fields.length && remaining <= tables.expressions.fields.length - start_slot
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
                 let field_init: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, start_slot + (remaining - 1u64));
@@ -307,7 +311,8 @@ machine bind_pattern_fields(
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.expressions.match_fields.length && count <= tables.expressions.match_fields.length - start_slot
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 let field_pat: |exprs|::TableMatchField = |exprs|::expr_match_fields_get(@tables.expressions, start_slot + offset);
@@ -428,7 +433,8 @@ public machine enqueue_rows(
         scope: u32,
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0u32 || !|primitives|::is_ok(resolved) -> {},
             remaining - 1u32 > 4294967295u32 - start.arena_index -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -474,7 +480,8 @@ public machine enqueue_match_subjects_and_arms(
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     )
         requires start_slot <= tables.expressions.subjects.length && remaining <= tables.expressions.subjects.length - start_slot
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
                 let capture: |exprs|::MatchSubjectCapture = |exprs|::expr_subjects_get(@tables.expressions, start_slot + (remaining - 1u64));
@@ -548,7 +555,8 @@ public machine process_match_arm(
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.expressions.patterns.length && count <= tables.expressions.patterns.length - start_slot
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 enqueue_match_pattern(source, tables, |exprs|::expr_patterns_get(@tables.expressions, start_slot + offset), arm_scope, stack, resolved);
@@ -683,7 +691,8 @@ public machine process_dispatch_arm(
         requires offset <= count
             && start_slot <= tables.statements.dispatches.patterns.length
             && count <= tables.statements.dispatches.patterns.length - start_slot
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 let entry: |flow|::DispatchPattern = |flow|::disp_patterns_get(@tables.statements.dispatches, start_slot + offset);
@@ -761,7 +770,8 @@ public machine enqueue_domain_constraints(
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - start_slot
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 let constraint: |types|::DomainConstraint = |types|::tref_constraints_get(@tables.type_references, start_slot + offset);
@@ -846,7 +856,8 @@ public machine build_record_owner(
         symbol: u32,
         fuel: u64
     ) -> bool8
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             symbol == 0 || (symbol as u64) > |primitives|::MAX_SYMBOLS || fuel == 0 -> false,
             |rside|::symbol_kind_get(resolved, (symbol - 1) as u64) == |primitives|::KIND_TYPE_ALIAS -> {
@@ -872,7 +883,8 @@ machine enqueue_trait_arguments(
     stack: @mutable |primitives|::WorkStack,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining > 0 && |primitives|::is_ok(resolved) {
         false -> {},
         true -> {
@@ -1021,7 +1033,7 @@ public machine resolve_access_policy(
     let id: u64 = policy.arena_index as u64;
     transition {
         id == 0 || !|primitives|::is_ok(resolved) -> {},
-        id >(expressions.static_count as u64) || id > |exprs|::STATIC_ARGUMENT_CAPACITY ->
+        id >(expressions.static_count as u64) || id > expressions.static_arguments.length ->
             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
         _ ->
             match |exprs|::expr_static_arguments_get(expressions, id - 1) {
@@ -1103,7 +1115,8 @@ public machine resolve_access_policy(
     ) -> u64
         requires position <= limit && limit <= source.length
         ensures result <= limit
-        terminates by limit - position {
+        terminates by limit - position
+    {
         transition limit >= 3 && position < limit - 2 {
             true -> {
                 transition source[position] == 124u8 && source[position + 1] == 58u8 && source[position + 2] == 58u8 {
@@ -1154,7 +1167,8 @@ public machine enqueue_const_annotations(
     stack: @mutable |primitives|::WorkStack,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || !|primitives|::is_ok(resolved) -> {},
         first == 0 -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, |primitives|::SYMBOL_NONE, |primitives|::SYMBOL_NONE),
@@ -1220,7 +1234,8 @@ machine bind_service_reaches(
     stack: @mutable |primitives|::WorkStack,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 )
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 || !|primitives|::is_ok(resolved) -> {},
         first == 0 || first > tables.type_references.arguments.length || first > tables.type_references.argument_count ->
@@ -1270,7 +1285,8 @@ machine bind_invocations(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 )
     requires offset <= members.count
-    terminates by members.count - offset {
+    terminates by members.count - offset
+{
     let first: u64 = members.start.arena_index as u64;
     let used: u64 = tables.type_references.argument_count;
     let index: u64 = (first -| 1) + (offset as u64);
@@ -1430,7 +1446,8 @@ public machine enqueue_parameters(
             && start_slot <= parameters.items.length
             && count <= parameters.items.length - start_slot
             && remaining <= parameters.items.length - start_slot
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && remaining > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
                 let param: |machines|::StateParameterNode = |machines|::param_items_get(parameters, start_slot + offset);

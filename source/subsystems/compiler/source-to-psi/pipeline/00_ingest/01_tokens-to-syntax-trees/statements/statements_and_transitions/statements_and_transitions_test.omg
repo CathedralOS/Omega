@@ -29,7 +29,8 @@ public trait Stage01StatementsAndTransitionsTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -40,7 +41,8 @@ machine assert_true(
 
 public machine test_record_let_projects_from_the_shared_subject()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -97,7 +99,8 @@ public machine test_record_let_projects_from_the_shared_subject()
 
 public machine test_statement_word_dispatch()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let end: @[u8] = "";
     assert_true(|statements|::classify_statement_word("transition", end) == |statements|::STATEMENT_WORD_TRANSITION);
     assert_true(|statements|::classify_statement_word("asm", end) == |statements|::STATEMENT_WORD_ASM);
@@ -112,7 +115,8 @@ public machine test_statement_word_dispatch()
 
 public machine test_statement_words_depend_on_the_next_nontrivia_token()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let block: [u8; 3] = [
         |tokens|::KIND_WHITESPACE,
         |tokens|::KIND_COMMENT_LINE,
@@ -139,7 +143,8 @@ public machine test_statement_words_depend_on_the_next_nontrivia_token()
 
 public machine test_statement_tail_and_block_value_admission()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL, false) in |statements|::StatementTail::Assign);
     assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS_EQUAL, false) in |statements|::StatementTail::Compound);
     assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS_EQUAL, false) in |statements|::StatementTail::Compound);
@@ -168,7 +173,8 @@ public machine test_statement_tail_and_block_value_admission()
 
 public machine test_finish_block_value()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pending: [|relocation|::PageHandle; 3] = [
         |relocation|::PageHandle { arena_index: 7u32, generation: 3u32 },
         |relocation|::PageHandle { arena_index: 9u32, generation: 3u32 },
@@ -216,7 +222,8 @@ public machine test_finish_block_value()
 
 public machine test_transition_arm_targets()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: [u8; 4] = [
         |tokens|::KIND_WHITESPACE,
         |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE,
@@ -241,7 +248,8 @@ public machine test_transition_arm_targets()
 
 public machine test_standalone_proof_outputs_rewind_before_retry()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "(result;)=produce();";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -300,7 +308,8 @@ machine header(
     kinds: @[u8]
 ) -> |subjects|::SubjectStep
     requires kinds.length <= |tokens|::COMPACT_MAX_TOKENS
-    crashes? Trap {
+    crashes? Trap
+{
     |tokens|::stream_init(stream, kinds.length as u32);
     push(stream, kinds, 0u64);
     |tokens|::stream_finish(stream);
@@ -313,7 +322,8 @@ machine header(
     )
         requires index <= kinds.length && kinds.length <= |tokens|::COMPACT_MAX_TOKENS
         terminates by kinds.length - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < kinds.length {
             true -> {
                 assert_true(|tokens|::stream_push_raw(stream, kinds[index], index as u32));
@@ -330,7 +340,8 @@ machine expression_frame(
     end: u64,
     list: bool8
 ) -> |subjects|::SubjectFrame
-    crashes? Trap {
+    crashes? Trap
+{
     match step {
         |subjects|::SubjectStep::Expression { frame, context } -> {
             assert_true(context == |context|::CTX_NO_STRUCT_LITERAL);
@@ -349,7 +360,8 @@ machine expect_captures(
     start: u32,
     count: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(
         match step {
             |subjects|::SubjectStep::Ready { captures, block_pos } ->
@@ -361,7 +373,8 @@ machine expect_captures(
 
 public machine test_grouped_call_is_one_transition_subject()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // (f(a,b)) {
     let id: u8 = |tokens|::KIND_IDENTIFIER;
     let left: u8 = |input|::PUNCT_LEFT_PAREN;
@@ -415,7 +428,8 @@ public machine test_grouped_call_is_one_transition_subject()
 
 public machine test_transition_list_publishes_after_nested_subjects()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // (a, f(b,c),) {
     let id: u8 = |tokens|::KIND_IDENTIFIER;
     let left: u8 = |input|::PUNCT_LEFT_PAREN;
@@ -490,7 +504,8 @@ public machine test_transition_list_publishes_after_nested_subjects()
 
 public machine test_transition_header_supplies_the_arm_arity()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // (a,b){
     let id: u8 = |tokens|::KIND_IDENTIFIER;
     let kinds: [u8; 6] = [
@@ -551,7 +566,8 @@ public machine test_transition_header_supplies_the_arm_arity()
 
 public machine test_bad_transition_subjects_publish_nothing()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // (a,b)c{
     let id: u8 = |tokens|::KIND_IDENTIFIER;
     let kinds: [u8; 7] = [
@@ -663,7 +679,8 @@ machine expect_arm(
     slots: u32,
     guard_index: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match result {
         |transitions|::TransitionArmResult::Ready { arm } -> {
             assert_true(arm.target.arena_index == 11u32 && arm.target.generation == 7u32);
@@ -690,7 +707,8 @@ machine expect_arm(
 
 public machine test_transition_destructure_owns_the_guard()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pending: [|control_flow|::DispatchPattern; 1] = [destructure()];
     expect_arm(finish_arm(1u64, @mutable pending[..], handle(9u32)), 1u32, 0u32);
     assert_true(pending[0].capture.arena_index == 3u32 && pending[0].capture.generation == 7u32);
@@ -706,7 +724,8 @@ public machine test_transition_destructure_owns_the_guard()
 
 public machine test_tuple_transition_keeps_its_guard_on_the_row()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pending: [|control_flow|::DispatchPattern; 2] = [destructure(), |rows|::value_pattern(handle(0u32))];
     expect_arm(finish_arm(2u64, @mutable pending[..], handle(9u32)), 2u32, 9u32);
     let short: |transitions|::TransitionArmResult = finish_arm(2u64, @mutable pending[..1u64], handle(9u32));
@@ -727,7 +746,8 @@ public machine test_tuple_transition_keeps_its_guard_on_the_row()
 
 public machine test_transition_values_and_fallbacks()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pending: [|control_flow|::DispatchPattern; 2] = [
         |rows|::value_pattern(handle(6u32)),
         |rows|::value_pattern(handle(0u32))
@@ -740,7 +760,8 @@ public machine test_transition_values_and_fallbacks()
 
 public machine test_indexed_target_reuses_scratch_without_a_stale_collection()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |values|::expression_table_create() {
         |values|::ExpressionTableCreateOutcome::Failed -> {
             crash Trap;
@@ -776,7 +797,8 @@ public machine test_indexed_target_reuses_scratch_without_a_stale_collection()
 
 public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |values|::expression_table_create() {
         |values|::ExpressionTableCreateOutcome::Failed -> {
             crash Trap;
@@ -805,9 +827,13 @@ public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
             let slot_stale: u32 = |values|::store_member(@mutable table, |values|::TableMemberExpression { receiver: stale,.. });
             |values|::expr_nodes_set(@mutable table, 1u64, |values|::ExpressionNode::Member { slot: slot_stale });
             assert_true(|compound|::copy_target_with_scratch(@mutable table, second, @mutable stack[..]) in |compound|::CopyResult::NotPlace);
-            table.count = table.nodes.length;
+            let initial: u64 = table.nodes.length;
+            table.count = initial;
+            assert_true(|compound|::copy_target_with_scratch(@mutable table, first, @mutable stack[..]) in |compound|::CopyResult::Copied);
+            assert_true(table.count == initial +| 1 && table.nodes.length >= table.count && |values|::expr_kind(@table, initial) == |values|::EXPR_NAME);
+            table.count = |values|::EXPRESSION_SLOT_LIMIT;
             assert_true(|compound|::copy_target_with_scratch(@mutable table, first, @mutable stack[..]) in |compound|::CopyResult::Full);
-            assert_true(table.count == table.nodes.length);
+            assert_true(table.count == |values|::EXPRESSION_SLOT_LIMIT);
             |values|::expression_table_release(move table);
         }
     };
@@ -816,7 +842,8 @@ public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
 // The dispatch consumes its own braces but leaves the machine delimiter.
 public machine test_dispatch_preserves_the_enclosing_delimiter()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "transition{_->{} }}";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -885,7 +912,8 @@ public machine test_dispatch_preserves_the_enclosing_delimiter()
 
 public machine test_statements_and_transitions_entrypoints_wiring()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: [u8; 3] = [108u8, 101u8, 116u8];
     let kinds: [u8; 1] = [0u8];
     let st_kind: u8 = |entry|::classify_statement_word(@word[..], @kinds[..]);
@@ -1054,7 +1082,8 @@ machine fill_135_member_chain(
     index: u64
 )
     requires index <= 135u64
-    terminates by 135u64 - index {
+    terminates by 135u64 - index
+{
     transition index < 135u64 {
         true -> {
             let member_slot: u32 = |values|::store_member(
@@ -1073,7 +1102,8 @@ machine fill_135_member_chain(
 
 public machine test_copy_target_with_scratch_above_128_depth()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |values|::expression_table_create() {
         |values|::ExpressionTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1100,12 +1130,13 @@ public machine test_copy_target_with_scratch_above_128_depth()
     };
 }
 
-machine run_member_table_full_rolls_back(
+machine run_member_growth_and_rollback(
     exprs: @mutable |values|::ExpressionTable,
     member_capacity: u64
 )
     requires member_capacity >= 4u64 && member_capacity <= 4294967295u64
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 };
     let first_member: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 };
     let second_member: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 };
@@ -1117,21 +1148,23 @@ machine run_member_table_full_rolls_back(
     exprs.count = 3u64;
     mutable stack: [|compound|::Frame; 4];
 
-    // Negative twin: with only one member slot free, copying a 2-member chain
-    // fails with CopyResult::Full and rolls back both count and member_count.
-    let one_free: u32 = (member_capacity - 1u64) as u32;
-    exprs.member_count = one_free;
+    // The copied root must be rolled back when its first member cannot get a handle.
+    exprs.member_count = 4294967294u32;
     assert_true(|compound|::copy_target_with_scratch(exprs, second_member, @mutable stack[..]) in |compound|::CopyResult::Full);
-    assert_true(exprs.count == 3u64 && exprs.member_count == one_free);
+    assert_true(exprs.count == 3u64 && exprs.member_count == 4294967294u32);
 
-    // Positive twin: copying the 1-member chain fits in the single free slot.
-    assert_true(|compound|::copy_target_with_scratch(exprs, first_member, @mutable stack[..]) in |compound|::CopyResult::Copied);
-    assert_true(exprs.count == 5u64 && exprs.member_count == member_capacity as u32);
+    // Copy both members across the initial allocation boundary.
+    exprs.member_count = (member_capacity - 1u64) as u32;
+    assert_true(|compound|::copy_target_with_scratch(exprs, second_member, @mutable stack[..]) in |compound|::CopyResult::Copied);
+    assert_true(exprs.count == 6u64 && (exprs.member_count as u64) == member_capacity + 1u64);
+    assert_true(|values|::expr_payload(exprs, 5) == (member_capacity as u32));
+    assert_true(|values|::member_at(exprs, member_capacity as u32).receiver.arena_index == 5);
 }
 
-public machine test_copy_target_member_table_full_rolls_back()
+public machine test_copy_target_member_growth_and_rollback()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |values|::expression_table_create() {
         |values|::ExpressionTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1141,7 +1174,7 @@ public machine test_copy_target_member_table_full_rolls_back()
             let member_capacity: u64 = exprs.member_expressions.length;
             match member_capacity >= 4u64 && member_capacity <= 4294967295u64 {
                 true -> {
-                    run_member_table_full_rolls_back(@mutable exprs, member_capacity);
+                    run_member_growth_and_rollback(@mutable exprs, member_capacity);
                     |values|::expression_table_release(move exprs);
                 },
                 false -> {

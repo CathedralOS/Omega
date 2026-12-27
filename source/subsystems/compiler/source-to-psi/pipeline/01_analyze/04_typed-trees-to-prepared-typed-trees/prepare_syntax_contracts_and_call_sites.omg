@@ -136,7 +136,7 @@ machine bind_contract(
     end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires site < |pside|::MAX_PREPARED_EXPRS
+    requires site < |tside|::PAGE_ROW_LIMIT
 {
     let first: u64 = prepared.open_argument_count as u64;
     let explicit_count: u64 = arguments.count as u64;
@@ -239,7 +239,7 @@ machine bind_contract(
         open: bool8,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires site < |pside|::MAX_PREPARED_EXPRS && first <= |ps_root|::MAX_U32_U64 && count <= |ps_root|::MAX_U32_U64 - first
+        requires site < |tside|::PAGE_ROW_LIMIT && first <= |ps_root|::MAX_U32_U64 && count <= |ps_root|::MAX_U32_U64 - first
     {
         match {
             !|pside|::is_ok(prepared) -> {},
@@ -429,7 +429,7 @@ machine bind_contract(
         inferred_has_consts: @mutable [bool8],
         inferred_consts: @mutable [u64]
     )
-        requires site < |pside|::MAX_PREPARED_EXPRS && first <= 4294967295u64 && expected_count <= 4294967295u64 - first && explicit_count < expected_count
+        requires site < |tside|::PAGE_ROW_LIMIT && first <= 4294967295u64 && expected_count <= 4294967295u64 - first && explicit_count < expected_count
     {
         match expected_count <= inferred_types.length && expected_count <= inferred_structs.length && expected_count <= inferred_has_consts.length
                 && expected_count <= inferred_consts.length {
@@ -701,12 +701,12 @@ public machine prepare_call_expression(
     span_end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < |pside|::MAX_PREPARED_EXPRS
+    requires expr_slot < |tside|::PAGE_ROW_LIMIT
 {
     let raw_callee_sym: u32 = match call_value.callee.arena_index != 0u32 {
         true -> {
             let callee_slot: u64 = (call_value.callee.arena_index - 1u32) as u64;
-            match callee_slot < |rside|::MAX_EXPR_SYMS {
+            match callee_slot < |rside|::EXPRESSION_SLOT_LIMIT {
                 true -> |rside|::expr_syms_get(resolved, callee_slot),
                 false -> |rside|::SYMBOL_NONE
             }
@@ -1148,7 +1148,7 @@ machine bind_build_prelude_call(
     span_end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < |pside|::MAX_PREPARED_EXPRS
+    requires expr_slot < |tside|::PAGE_ROW_LIMIT
 {
     let expected_prelude_arity: u32 = |tside|::type_data_b(@typed.pool, body_sym_ty);
     match arity != expected_prelude_arity {
@@ -1176,7 +1176,7 @@ machine bind_open_machine_call(
     span_end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < |pside|::MAX_PREPARED_EXPRS
+    requires expr_slot < |tside|::PAGE_ROW_LIMIT
 {
     match |pside|::append_open_call(
             prepared,
@@ -1211,7 +1211,7 @@ machine prepare_generic_call_site(
     span_end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < |pside|::MAX_PREPARED_EXPRS
+    requires expr_slot < |tside|::PAGE_ROW_LIMIT
 {
     let can_infer_trailing: bool8 = inferred == 0 && supplied_static_count < expected_generic_count && call_value.arity > 0u32;
     match (!can_infer_trailing && supplied_static_count != expected_generic_count) || (inferred != 0 && (|tside|::type_kind(@typed.pool, inferred) != |tside|::TY_KIND_GENERIC_INSTANCE
@@ -1345,7 +1345,7 @@ machine prepare_generic_call_site(
         const_vals: @mutable [u64],
         pending: @mutable [|ps_cc|::PendingApplication]
     )
-        requires expr_slot < |pside|::MAX_PREPARED_EXPRS && column_count <= |ps_root|::MAX_U32_U64
+        requires expr_slot < |tside|::PAGE_ROW_LIMIT && column_count <= |ps_root|::MAX_U32_U64
     {
         match column_count <= static_type_args.length && column_count <= structures.length && column_count <= has_consts.length && column_count <= const_vals.length
                 && column_count <= pending.length {

@@ -46,7 +46,8 @@ public data SymbolTableTestFn = machine(bufs: @mutable SymbolTableBufs) reaches 
 
 public machine with_symbol_table_bufs<const Test: SymbolTableTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: SymbolTableBufs;
     Test(@mutable bufs);
 }
@@ -54,7 +55,8 @@ public machine with_symbol_table_bufs<const Test: SymbolTableTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -64,7 +66,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -74,7 +77,8 @@ public machine test_owner_sorted_rows_push_and_queries(
 )
     satisfies SymbolTableSliceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Mixed out-of-order and monotonic tail pushes: (3,0), (1,1), (3,2), (2,3), (1,4), (5,5).
     let first_param: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
         @mutable bufs.osr_rows[..],
@@ -163,7 +167,8 @@ public machine test_semantic_domains_and_service_reach_rows(
 )
     satisfies SymbolTableSliceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let init_dom: |st|::SdtSliceInitResult = |st|::sdt_slice_init_default(@mutable bufs.dom_spans[..], @mutable bufs.dom_bytes[..]);
     require_true(init_dom.ok && init_dom.domain_count == 3u64);
     // "Wrapping" -> 1, "Pos" -> interned at 4 and deduplicated on repeat.
@@ -263,7 +268,8 @@ public machine test_service_reach_table_slots_and_cow_guards(
 )
     satisfies SymbolTableSliceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let zero_slot: |st|::ServiceSlotIndex = |st|::service_id_decode_slot(0u32);
     let base_slot: |st|::ServiceSlotIndex = |st|::service_id_decode_slot(5u32);
     let derived_slot: |st|::ServiceSlotIndex = |st|::service_id_decode_slot(|st|::SERVICE_DERIVED_BIT | 3u32);
@@ -292,7 +298,8 @@ public machine test_name_slots_and_bytes_grow_independently(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::name_pool_create() {
         |side|::NamePoolCreateOutcome::Failed -> {
             crash Trap;
@@ -355,7 +362,8 @@ public machine test_symbol_index_epochs_wrap_to_empty_columns(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -406,7 +414,8 @@ public machine test_sync_symbol_index_preserves_and_reindexes_file_aliases(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -449,7 +458,8 @@ public machine test_resolved_reset_clears_the_active_page(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -523,9 +533,20 @@ public machine test_resolved_reset_clears_the_active_page(
             |side|::clear_expressions(@mutable symbols);
             require_true(|side|::result_owner_get(@symbols, 13) == 0);
 
+            // A grown page retains dense routes and symbols beyond the initial allocation.
+            let grown: u64 = |side|::MAX_EXPR_SYMS;
+            |side|::begin_page(@mutable symbols, grown + 1, |side|::SyntaxExtent::Rows { rows: rows });
+            |side|::expr_syms_set(@mutable symbols, grown, 7);
+            |side|::call_routes_set(@mutable symbols, grown, |side|::CallRoute { kind: |side|::CALL_PUBLIC_ONLY,.. });
+            require_true(|side|::expr_syms_get(@symbols, grown) == 7);
+            require_true(|side|::call_routes_get(@symbols, grown).kind == |side|::CALL_PUBLIC_ONLY);
+            |side|::clear_expressions(@mutable symbols);
+            require_true(|side|::expr_syms_get(@symbols, grown) == 0);
+            require_true(|side|::call_routes_get(@symbols, grown).kind == |side|::CALL_ORDINARY);
+
             // An oversized expression extent must still clear every row.
             require_true(|side|::ensure_expr_len(@mutable symbols, last + 1u64));
-            |side|::begin_page(@mutable symbols, |side|::MAX_EXPR_SYMS + 1, |side|::SyntaxExtent::Rows { rows: rows });
+            |side|::begin_page(@mutable symbols, |side|::EXPRESSION_SLOT_LIMIT + 1, |side|::SyntaxExtent::Rows { rows: rows });
             |side|::expr_syms_set(@mutable symbols, last, 7);
             |side|::init_side_table(@mutable symbols);
             require_true(|side|::expr_syms_get(@symbols, last) == 0);
@@ -541,7 +562,8 @@ public machine test_builtin_type_sequence(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -591,7 +613,8 @@ public machine test_builtin_type_sequence(
         text: @[u8]
     )
         requires ordinal < 28
-        crashes? Trap {
+        crashes? Trap
+    {
         let slot: u64 = ordinal + 1;
         let name: u32 = |side|::lookup_name_id(@table.names, text);
         require_true(name != 0 && |side|::symbol_name_get(table, slot) == name);
@@ -606,7 +629,8 @@ public machine test_indexed_symbol_chains_and_rebuild_parity(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -772,7 +796,8 @@ public machine test_reused_symbol_does_not_inherit_data_lifetimes(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -818,7 +843,8 @@ public machine test_wired_all_symbol_table_entrypoints(
 )
     satisfies SymbolTableSliceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. indices.omg
     mutable empty_pairs: [|idx|::ModuleMemberPair; 0] = [];
     mutable empty_mods: [|idx|::ModuleRun; 0] = [];
@@ -889,7 +915,8 @@ machine push_80_owner_rows(
     index: u64
 ) -> u64
     requires rows.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index {
+    terminates by 80u64 - index
+{
     transition index < 80u64 {
         false -> byte_length,
         true -> {
@@ -919,7 +946,8 @@ machine intern_37_domains(
     index: u64
 ) -> |st|::SdtSliceInternResult
     requires index <= 37u64
-    terminates by 37u64 - index {
+    terminates by 37u64 - index
+{
     transition index < 37u64 {
         false -> |st|::SdtSliceInternResult {
                 ok: true,
@@ -951,7 +979,8 @@ machine intern_40_abstract_chain(
     index: u64
 ) -> |st|::SrrSliceInternResult
     requires index <= 40u64
-    terminates by 40u64 - index {
+    terminates by 40u64 - index
+{
     transition index < 40u64 {
         false -> |st|::SrrSliceInternResult {
                 ok: true,
@@ -974,7 +1003,8 @@ machine dirty_bools(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     transition index < buffer.length {
         false -> {},
         true -> {
@@ -989,7 +1019,8 @@ public machine test_unbounded_owner_rows_domains_and_service_reach_csr(
 )
     satisfies SymbolTableSliceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unbounded owner_rows: 80 out-of-order entries (> 64 cap) stay sorted & preserve insertion order per owner.
     mutable osr_rows: [|osr|::OwnedEntry; 80];
     let osr_len: u64 = push_80_owner_rows(@mutable osr_rows[..], 0u64, 0u64);
@@ -1114,7 +1145,8 @@ public machine test_call_route_data_layout_query_twins(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let size_route: |side|::CallRoute = |side|::CallRoute {
         kind: |side|::CALL_DATA_LAYOUT,
         operation: |side|::DATA_LAYOUT_SIZE_OF
@@ -1141,7 +1173,8 @@ public machine test_installed_contract_keeps_each_declaring_revision(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1194,7 +1227,8 @@ machine insert_600_symbol_rows(
     index: u64
 ) -> |stor|::SymRowsInsertResult
     requires index <= 600u64
-    terminates by 600u64 - index {
+    terminates by 600u64 - index
+{
     transition index < 600u64 {
         false -> |stor|::SymRowsInsertResult { ok: true, handle: prev, meta: meta },
         true -> {
@@ -1218,7 +1252,8 @@ public machine test_unbounded_symbol_rows_storage_slices(
 )
     satisfies SymbolTableSliceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 600 symbol rows exceed legacy SYM_MAX_ROWS (512) and span 38 pages (37 full + 8 pending).
     mutable rows: [|stor|::SymbolNode; 600];
     let init_meta: |stor|::SymRowsMeta = |ste|::symt_sym_rows_meta_init();
@@ -1280,7 +1315,8 @@ public machine test_bodyless_primitive_service_symbols(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bindings: |primitives|::Bindings;
     _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_ALPHA_PRIMITIVES, "AlphaConsoleReadBytePrimitive", 1);
     _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_PROCESS_AUTHORITY, "StandardOutput", 2);
@@ -1303,7 +1339,8 @@ public machine test_sealed_resident_bindings_and_refusals(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bindings: |primitives|::Bindings;
     // Negative twin: wrong bundled file or unknown name records nothing.
     |primitives|::index_resident(@mutable bindings, |files|::BF_CORE_ALPHA_PRIMITIVES, "adopt_zeroed", 99);
@@ -1343,7 +1380,8 @@ machine require_primitive_match(
     expected_kind: u8,
     expected_op: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let found: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@bindings.sealed_primitives, symbol);
     require_true(found.found && found.kind == expected_kind && found.op == expected_op);
 }
@@ -1352,7 +1390,8 @@ machine require_no_primitive_match(
     bindings: @|primitives|::Bindings,
     symbol: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let found: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@bindings.sealed_primitives, symbol);
     require_true(!found.found && found.kind == |primitives|::PRIMITIVE_KIND_NONE && found.op == 0u8);
 }
@@ -1362,7 +1401,8 @@ public machine test_sealed_core_resident_primitives_and_intrinsic_decl(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bindings: |primitives|::Bindings;
 
     // Negative twins: wrong bundled file, unknown name, or zero symbol never record entries.
@@ -1454,7 +1494,8 @@ public machine test_sealed_core_each_primitives_and_intrinsic_decls(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bindings: |primitives|::Bindings;
 
     // Negative twins: wrong bundled file, unknown name, or zero symbol never record entries.
@@ -1566,7 +1607,8 @@ public machine test_growing_indexes_preserve_aliases_domains_and_declarations(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1607,7 +1649,8 @@ public machine test_growing_indexes_preserve_aliases_domains_and_declarations(
         requires index <= 5000
         reaches |vm|::OsPageMemory
         terminates by 5000 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < 5000 {
             false -> {},
             true -> {
@@ -1626,7 +1669,8 @@ public machine test_selection_rows_grow_past_4096_files(
 )
     satisfies SymbolTableTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |ssel|::create_selection() {
         |ssel|::SelectionCreateOutcome::Failed -> {
             crash Trap;
@@ -1645,7 +1689,8 @@ public machine test_selection_rows_grow_past_4096_files(
     machine verify_rows(
         rows: @|ssel|::SelectionRows
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let view: |ssel|::RootView = |ssel|::selected_roots(rows, |ssel|::DeferredBodies::Installed, 0, 0);
         require_true(view.namespace_count == 8193 && view.namespaces.length > 8192 && view.namespaces[8192].source_id == 8192);
         require_true(view.implementations.length > 8192 && view.implementations[0] && !view.implementations[4096] && view.implementations[8192]);
@@ -1658,7 +1703,8 @@ public machine test_selection_rows_grow_past_4096_files(
         rows: @mutable |ssel|::SelectionRows,
         index: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let flags: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable rows.flags);
         let implementations: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable rows.implementations);
         let namespaces: @mutable [|ssel|::SourceNamespace] = |dyn|::as_mut_slice::<|ssel|::SourceNamespace>(@mutable rows.namespaces);

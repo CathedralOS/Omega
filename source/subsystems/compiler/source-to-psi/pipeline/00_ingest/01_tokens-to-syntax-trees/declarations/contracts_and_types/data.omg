@@ -68,7 +68,8 @@ public machine parse_data_definition(
     stack: @mutable |refs|::Stack
 ) -> DataResult
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition parse_header(source, stream, cursor, generation, is_public, boundary, storage, stack) {
         Header::Incomplete -> DataResult::Incomplete,
         Header::Refused { error } -> DataResult::Refused { error: error },
@@ -140,7 +141,8 @@ machine parse_header(
     storage: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Header
-    crashes? Trap {
+    crashes? Trap
+{
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Header::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -182,7 +184,8 @@ machine parse_properties(
     storage: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Header
-    crashes? Trap {
+    crashes? Trap
+{
     transition |props|::parse_property_brackets(source, stream, cursor) {
         |props|::PropertyResult::Expected { site, code } -> Header::Refused { error: |expected|::token(stream, site, code) },
         |props|::PropertyResult::Refused { site, issue } ->
@@ -240,7 +243,8 @@ machine parse_default_domain(
     remaining: u64
 ) -> DataResult
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
         |facts|::starts_requirement(source, stream, cursor) -> {
@@ -324,7 +328,8 @@ machine has_some(
     parameters: |spans|::PageHandleSpan,
     at: u32
 ) -> bool8
-    terminates by 4294967295u32 - at {
+    terminates by 4294967295u32 - at
+{
     let start: u64 = parameters.start.arena_index as u64;
     transition at >= parameters.count || start == 0 {
         true -> false,
@@ -348,7 +353,8 @@ machine finish_carrier(
     stack: @mutable |refs|::Stack
 ) -> DataResult
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition target {
         |aliases|::Result::Incomplete -> DataResult::Incomplete,
         |aliases|::Result::Refused { error } -> DataResult::Refused { error: error },
@@ -509,7 +515,8 @@ machine parse_data_members(
     remaining: u64
 ) -> DataResult
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let stream_len: u64 = stream.token_len;
     let clamped_len: u64 = match stream_len <= |tokens|::COMPACT_MAX_TOKENS {
         true -> stream_len,
@@ -540,7 +547,8 @@ machine parse_data_members_fast(
 ) -> DataResult
     requires limit <= |tokens|::COMPACT_MAX_TOKENS
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let kinds: @[u8] = |tokens|::stream_kinds(stream);
     let starts: @[u32] = |tokens|::stream_starts(stream);
     let slot: u64 = storage.data_member_count;
@@ -699,7 +707,8 @@ machine write_fast_data_field(
     t_start: u32,
     t_end: u32
 ) -> bool8
-    requires name_slot < 4294967295u64 && node_slot < 4294967295u64 {
+    requires name_slot < 4294967295u64 && node_slot < 4294967295u64
+{
     let tref_names: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable storage.type_references.names);
     let tref_nodes: @mutable [|type_ir|::TypeReferenceNode] = |dyn|::as_mut_slice::<|type_ir|::TypeReferenceNode>(@mutable storage.type_references.nodes);
     let dm_rows: @mutable [|decl|::DataMember] = |dyn|::as_mut_slice::<|decl|::DataMember>(@mutable storage.data_members);
@@ -761,7 +770,8 @@ machine parse_data_members_slow(
     remaining: u64
 ) -> DataResult
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = storage.data_member_count;
     let retired: u64 = storage.retired_members.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -850,7 +860,8 @@ machine parse_member(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> MemberResult
-    crashes? Trap {
+    crashes? Trap
+{
     let span: |spans|::SyntaxSpan = member.source_span.span;
     let word: @[u8] = match span.start < span.end && span.end <= source.length {
         true -> @source[(span.start as u64)..(span.end as u64)],
@@ -910,7 +921,8 @@ machine parse_case(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> MemberResult
-    crashes? Trap {
+    crashes? Trap
+{
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -956,7 +968,8 @@ machine payload_fields(
     remaining: u64
 ) -> MemberResult
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = table.payload_field_count;
     let end: u64 = table.retired_payload_fields.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -1054,7 +1067,8 @@ machine check_retired_payload(
     end: u64
 ) -> |members|::Scope
     requires slot <= end
-    terminates by (end - slot) {
+    terminates by (end - slot)
+{
     transition slot < end && slot < table.retired_payload_fields.values.length {
         false -> scope,
         true -> {
@@ -1112,7 +1126,8 @@ machine parse_field(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> FieldResult
-    crashes? Trap {
+    crashes? Trap
+{
     transition |callable|::parse_relevance(source, stream, cursor) {
         |callable|::Relevance::Refused { error, site } ->
             FieldResult::Refused {
@@ -1169,7 +1184,8 @@ machine parse_inline_data_field(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> FieldResult
-    crashes? Trap {
+    crashes? Trap
+{
     let name_cursor: |input|::ParserCursor = |input|::cursor_advance(stream, data_cursor);
     transition parse_header(source, stream, name_cursor, generation, false, false, table, stack) {
         Header::Incomplete -> FieldResult::Incomplete,
@@ -1205,45 +1221,22 @@ machine parse_inline_data_field(
                         stack,
                         |tokens|::COMPACT_MAX_TOKENS
                     );
-                    let new_members: u64 = table.data_member_count;
+                    let member_end: u64 = table.data_member_count;
+                    // The inline body borrowed the outer member slots as scratch.
+                    table.data_member_count = saved_members;
+                    table.retired_members.count = saved_retired;
                     transition parsed {
-                        DataResult::Incomplete -> {
-                            table.data_member_count = saved_members;
-                            table.retired_members.count = saved_retired;
-                            FieldResult::Incomplete
-                        },
-                        DataResult::Refused { error } -> {
-                            table.data_member_count = saved_members;
-                            table.retired_members.count = saved_retired;
-                            FieldResult::Refused { error: error }
-                        },
+                        DataResult::Incomplete -> FieldResult::Incomplete,
+                        DataResult::Refused { error } -> FieldResult::Refused { error: error },
                         DataResult::Parsed { item, rest as after_body } -> {
-                            let member_count: u64 = match new_members >= saved_members {
-                                true -> new_members - saved_members,
-                                false -> 0u64
+                            let definition: |decl|::DataDefinition = match item {
+                                DataItem::Definition { definition as parsed_definition } -> parsed_definition,
+                                DataItem::Alias { .. } -> owner
                             };
-                            let inline_idx: u64 = table.inline_data_count;
-                            let inline_m_start: u64 = table.inline_data_member_count;
-                            transition inline_idx < table.inline_data_defs.length && saved_members <= table.data_members.length && member_count <= table.data_members.length - saved_members
-                                    && inline_m_start <= table.inline_data_members.length && member_count <= table.inline_data_members.length - inline_m_start {
+                            let inline_data: u32 = store_inline_definition(table, definition, saved_members, member_end, generation);
+                            transition inline_data == 0u32 {
+                                true -> FieldResult::Incomplete,
                                 false -> {
-                                    table.data_member_count = saved_members;
-                                    table.retired_members.count = saved_retired;
-                                    FieldResult::Incomplete
-                                },
-                                true -> {
-                                    copy_inline_members(table, saved_members, inline_m_start, 0u64, member_count);
-                                    table.inline_data_member_count = inline_m_start + member_count;
-                                    table.data_member_count = saved_members;
-                                    table.retired_members.count = saved_retired;
-                                    let base_def: |decl|::DataDefinition = match item {
-                                        DataItem::Definition { definition } -> definition,
-                                        DataItem::Alias { .. } -> owner
-                                    };
-                                    mutable stored_def: |decl|::DataDefinition = base_def;
-                                    stored_def.members = |facts|::row_span(inline_m_start as u32, (inline_m_start + member_count) as u32, generation);
-                                    |trees|::tables_inline_data_defs_set(table, inline_idx, stored_def);
-                                    table.inline_data_count = inline_idx + 1u64;
                                     let single_name_cursor: |input|::ParserCursor = |input|::ParserCursor {
                                         pos: name_cursor.pos,
                                         end: match name_cursor.pos < name_cursor.end {
@@ -1272,7 +1265,7 @@ machine parse_inline_data_field(
                                                     type_reference: handle,
                                                     is_erased: erased,
                                                     identity: identity,
-                                                    inline_data: (inline_idx + 1u64) as u32
+                                                    inline_data: inline_data
                                                 },
                                                 rest: after_body
                                             }
@@ -1293,6 +1286,38 @@ data InlineDomainResult [copy] {
     case Incomplete;
 }
 
+// Return the one-based definition handle, or zero if either range is invalid.
+machine store_inline_definition(
+    table: @mutable |trees|::SyntaxTreeTables,
+    definition: |decl|::DataDefinition,
+    member_start: u64,
+    member_end: u64,
+    generation: u32
+) -> u32 {
+    let index: u64 = table.inline_data_count;
+    let inline_start: u64 = table.inline_data_member_count;
+    transition {
+        member_start > member_end || member_end > table.data_members.length -> 0u32,
+        index >= table.inline_data_defs.length || inline_start > table.inline_data_members.length -> 0u32,
+        _ -> {
+            let member_count: u64 = member_end - member_start;
+            let inline_end: u64 = inline_start + member_count;
+            transition inline_end <= table.inline_data_members.length {
+                false -> 0u32,
+                true -> {
+                    mutable stored: |decl|::DataDefinition = definition;
+                    stored.members = |facts|::row_span(inline_start as u32, inline_end as u32, generation);
+                    copy_inline_members(table, member_start, inline_start, 0u64, member_count);
+                    |trees|::tables_inline_data_defs_set(table, index, stored);
+                    table.inline_data_member_count = inline_end;
+                    table.inline_data_count = index + 1u64;
+                    (index + 1u64) as u32
+                }
+            }
+        }
+    }
+}
+
 machine copy_inline_members(
     table: @mutable |trees|::SyntaxTreeTables,
     source_start: u64,
@@ -1305,7 +1330,8 @@ machine copy_inline_members(
         && count <= table.data_members.length - source_start
         && dest_start <= table.inline_data_members.length
         && count <= table.inline_data_members.length - dest_start
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition offset < count {
         true -> {
             let member: |decl|::DataMember = |trees|::tables_data_members_get(table, source_start + offset);
@@ -1331,7 +1357,8 @@ machine parse_inline_default_domain(
     remaining: u64
 ) -> InlineDomainResult
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE -> InlineDomainResult::Ready { brace: cursor },
@@ -1363,7 +1390,8 @@ machine parse_inline_data_members(
     remaining: u64
 ) -> DataResult
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = storage.data_member_count;
     let retired: u64 = storage.retired_members.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -1450,7 +1478,8 @@ machine parse_inline_member(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> MemberResult
-    crashes? Trap {
+    crashes? Trap
+{
     let span: |spans|::SyntaxSpan = member.source_span.span;
     let word: @[u8] = match span.start < span.end && span.end <= source.length {
         true -> @source[(span.start as u64)..(span.end as u64)],

@@ -1073,7 +1073,7 @@ machine drain_expr_worklist(
                                                                         true -> {
                                                                             let at: u64 = value.target.arena_index as u64;
                                                                             match at > 0 && at <= resolved.expr_syms.length && at <= tables.expressions.nodes.length
-                                                                                    && |exprs|::expr_nodes_get(@tables.expressions, at - 1) in |exprs|::ExpressionNode::Name {
+                                                                                    && |exprs|::expr_kind(@tables.expressions, at - 1) == |exprs|::EXPR_NAME {
                                                                                 true ->
                                                                                     record_assign_local_lifetimes(
                                                                                         source,

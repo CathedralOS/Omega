@@ -52,7 +52,7 @@ machine select_direct_call(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
             |rside|::SYMBOL_NONE
         },
-        slot >= |rside|::MAX_EXPR_SYMS || callee == 0 || callee > |tside|::PAGE_ROW_LIMIT || (count > 0 && first == 0) || base > tables.expressions.expression_handles.length || count > tables.expressions.expression_handles.length - base -> {
+        slot >= |rside|::EXPRESSION_SLOT_LIMIT || callee == 0 || callee > |tside|::PAGE_ROW_LIMIT || (count > 0 && first == 0) || base > tables.expressions.expression_handles.length || count > tables.expressions.expression_handles.length - base -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
             |rside|::SYMBOL_NONE
         },
@@ -126,7 +126,7 @@ machine select_direct_call(
     ) -> u32
         requires symbols <= |rside|::MAX_SYMBOLS
             && typed.pool.args_count as u64 <= typed.pool.args.length
-            && slot < |rside|::MAX_EXPR_SYMS
+            && slot < |rside|::EXPRESSION_SLOT_LIMIT
             && callee > 0
             && callee <= |tside|::PAGE_ROW_LIMIT
             && base <= tables.expressions.expression_handles.length
@@ -202,7 +202,7 @@ machine select_direct_call(
         actuals: @mutable [|call_select|::CallArgumentRow]
     ) -> u32
         requires typed.pool.args_count as u64 <= typed.pool.args.length
-            && slot < |rside|::MAX_EXPR_SYMS
+            && slot < |rside|::EXPRESSION_SLOT_LIMIT
             && callee > 0
             && callee <= |tside|::PAGE_ROW_LIMIT
             && count <= actuals.length

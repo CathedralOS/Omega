@@ -26,7 +26,8 @@ public machine next_work(
     top: u64,
     out_work: @mutable |pside|::PreparedWorkItem
 )
-    requires top < prepared.prep_work_items.length {
+    requires top < prepared.prep_work_items.length
+{
     let cursor_kind: u8 = |pside|::prep_work_items_get(prepared, top).kind;
     let cursor_arena: u32 = |pside|::prep_work_items_get(prepared, top).arena_index;
     let cursor_gen: u32 = |pside|::prep_work_items_get(prepared, top).generation;
@@ -140,7 +141,8 @@ public machine push_cast_indices(
     remaining: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    terminates by remaining {
+    terminates by remaining
+{
     let owner: u64 = domain as u64;
     transition {
         !|pside|::is_ok(prepared) || owner == 0 || owner > typed.domain_predicates.length -> {},
@@ -249,7 +251,8 @@ public machine push_domain_indices(
     remaining: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || !|pside|::is_ok(prepared) -> {},
         first == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -375,7 +378,8 @@ machine checked_shift(
         span_end: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> |pside|::ConstValue
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> integer_result(false, accumulator, limits, |numeric|::ARITH_EXACT, span_start, span_end, prepared),
             false -> {
@@ -938,7 +942,8 @@ machine applied_operand(
         position: u64
     ) -> bool8
         requires position <= output.length && output.length == structures.length
-        terminates by output.length - position {
+        terminates by output.length - position
+    {
         transition {
             position == output.length -> true,
             slot >= expressions.static_arguments.length || slot >= (expressions.static_count as u64) || slot >= resolved.static_syms.length || slot >= typed.static_types.length ->
@@ -997,7 +1002,8 @@ machine applied_operand(
         constants: @mutable [bool8],
         values: @mutable [u64]
     ) -> u32
-        requires first > 0 && owner > 0 && owner <= resolved.symbol_kind.length && count <= 4294967295u64 {
+        requires first > 0 && owner > 0 && owner <= resolved.symbol_kind.length && count <= 4294967295u64
+    {
         let outcome: u32 = match count <= arguments.length && count <= structures.length && count <= constants.length && count <= values.length {
             false -> {
                 |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
@@ -1068,7 +1074,8 @@ machine store_names(
     position: u64
 )
     requires position <= output.length && output.length == structures.length && output.length == symbols.length
-    terminates by output.length - position {
+    terminates by output.length - position
+{
     transition position < output.length {
         false -> {},
         true -> {
@@ -1090,7 +1097,8 @@ public machine callback_instance(
     constants: @[bool8],
     values: @[u64]
 ) -> u32
-    requires symbols.length <= 4294967295u64 && symbols.length == structures.length && symbols.length == constants.length && symbols.length == values.length {
+    requires symbols.length <= 4294967295u64 && symbols.length == structures.length && symbols.length == constants.length && symbols.length == values.length
+{
     let key: u64 = |ps_tpl|::application_hash_with_consts(template, symbols, structures, constants, values);
     |pside|::callback_argument(|pside|::register_application_with_consts(prepared, template, declaration, false, key, symbols, structures, constants, values))
 }
@@ -1100,7 +1108,8 @@ public machine resolve_callable_machine_type(
     type_id: u32,
     fuel: u64
 ) -> u32
-    terminates by fuel {
+    terminates by fuel
+{
     transition fuel == 0u64 || type_id == |tside|::TYPE_NONE {
         true -> |tside|::TYPE_NONE,
         false -> {
@@ -1137,7 +1146,8 @@ public machine value_arguments(
     end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires site < |pside|::MAX_PREPARED_EXPRS {
+    requires site < |tside|::PAGE_ROW_LIMIT
+{
     let count: u64 = supplied.count as u64;
     let base: u64 = (supplied.start.arena_index as u64) -| 1;
     let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, target);
@@ -1186,7 +1196,8 @@ public machine value_arguments(
         index: u64
     ) -> bool8
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         let slot: u64 = base +| index;
         transition {
             index == count -> true,
@@ -1275,7 +1286,8 @@ public machine extract_call_static_type_args(
     pending: @mutable [PendingApplication],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
-    ensures result <= type_args_out.length {
+    ensures result <= type_args_out.length
+{
     transition static_span.count == 0u32 {
         true -> 0u64,
         false -> {
@@ -1322,7 +1334,8 @@ public machine extract_call_static_type_args(
         handle: |rel|::PageHandle,
         remaining: u64
     ) -> |rel|::PageHandle
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (handle.arena_index as u64) -| 1u64;
         transition remaining == 0u64 || handle.arena_index == 0u32 || slot >= tables.type_references.nodes.length {
             true -> handle,
@@ -1359,7 +1372,8 @@ public machine extract_call_static_type_args(
             && base_slot <= tables.expressions.static_arguments.length
             && argument_count <= tables.expressions.static_arguments.length - base_slot
         ensures result <= type_args_out.length
-        terminates by argument_count - offset {
+        terminates by argument_count - offset
+    {
         transition offset < argument_count && |pside|::is_ok(prepared) {
             false -> offset,
             true -> {
@@ -1569,8 +1583,8 @@ public machine forwarded_callback(
             handle.generation != tables.text.sources[0].generation || slot == 0 || slot > tables.expressions.count || slot > tables.expressions.nodes.length ->
                 0,
             _ ->
-                match |exprs|::expr_nodes_get(@tables.expressions, slot - 1) {
-                    |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                match |exprs|::call_slot(@tables.expressions, slot - 1) {
+                    |exprs|::CallLookup::Found { slot as call_slot } -> {
                         let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
                         let binder: u32 = name(tables, resolved, value.callee);
                         match |static_args|::caller_binder(resolved, owner, binder) && value.receiver.arena_index == 0 && value.evidence_arguments.count == 0
@@ -1579,7 +1593,7 @@ public machine forwarded_callback(
                             false -> 0
                         }
                     },
-                    _ -> 0
+                    |exprs|::CallLookup::Missing -> 0
                 }
         }
     }
@@ -1592,7 +1606,7 @@ public machine forwarded_callback(
         let slot: u64 = handle.arena_index as u64;
         transition {
             handle.generation == tables.text.sources[0].generation && slot > 0 && slot <= tables.expressions.count && slot <= tables.expressions.nodes.length && slot <= resolved.expr_syms.length ->
-                match |exprs|::expr_nodes_get(@tables.expressions, slot - 1) in |exprs|::ExpressionNode::Name {
+                match |exprs|::expr_kind(@tables.expressions, slot - 1) == |exprs|::EXPR_NAME {
                     true -> |rside|::expr_syms_get(resolved, slot - 1),
                     false -> 0
                 },
@@ -1607,7 +1621,8 @@ public machine forwarded_callback(
         span: |rel|::PageHandleSpan,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let at: u64 = ((span.start.arena_index as u64) + (remaining as u64)) -| 2;
         transition {
             remaining == 0 -> true,
@@ -1763,7 +1778,8 @@ public machine prepare_value_call(
     end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires site < |pside|::MAX_PREPARED_EXPRS {
+    requires site < |tside|::PAGE_ROW_LIMIT
+{
     let head: u64 = call.callee.arena_index as u64;
     let id: u64 = symbol as u64;
     transition {
@@ -1803,12 +1819,13 @@ public machine prepare_runtime_invoke_call(
     end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires site < |pside|::MAX_PREPARED_EXPRS {
+    requires site < |tside|::PAGE_ROW_LIMIT
+{
     let head: u64 = call.callee.arena_index as u64;
     transition head == 0u64 || head > tables.expressions.count || head > tables.expressions.nodes.length || head > typed.expr_types.length || site >= typed.expr_types.length {
         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, start, end, raw_callee_sym),
         false -> {
-            let callee_is_name: bool8 = |exprs|::expr_nodes_get(@tables.expressions, head - 1u64) in |exprs|::ExpressionNode::Name;
+            let callee_is_name: bool8 = |exprs|::expr_kind(@tables.expressions, head - 1u64) == |exprs|::EXPR_NAME;
             let callee_kind: u8 = match callee_is_name && raw_callee_sym != |rside|::SYMBOL_NONE && ((raw_callee_sym - 1u32) as u64) < (resolved.symbol_count as u64)
                     && ((raw_callee_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS {
                 true -> |rside|::symbol_kind_get(resolved, (raw_callee_sym - 1u32) as u64),
@@ -1869,7 +1886,7 @@ public machine layout_operand(
     let operand: u64 = call.machine_arguments.start.arena_index as u64;
     transition {
         head == 0 || head > tables.expressions.count || head > tables.expressions.nodes.length || call.receiver.arena_index != 0 -> false,
-        !(|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name) || call.machine_arguments.start.generation != tables.text.sources[0].generation ->
+        !(|exprs|::expr_kind(@tables.expressions, head - 1) == |exprs|::EXPR_NAME) || call.machine_arguments.start.generation != tables.text.sources[0].generation ->
             false,
         operand == 0 || operand >(tables.expressions.static_count as u64) || operand > typed.static_types.length || operand > tables.expressions.static_arguments.length || operand > resolved.static_syms.length ->
             false,

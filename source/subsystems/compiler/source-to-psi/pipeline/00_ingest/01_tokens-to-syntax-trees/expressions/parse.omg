@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/page_growth.omg;
 // Expression parser entry points (`parse_expr_fast`, `run_until_handoff`, `advance`, `resume_match`).
 use operators/operators.omg;
 use operators/membership.omg;
@@ -105,7 +106,8 @@ machine fast_dispatch_step(
     remaining: u64
 ) -> u8
     requires limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0u64 {
         true -> |st|::FAST_INCOMPLETE,
         false -> {
@@ -301,7 +303,8 @@ machine fast_operand(
     remaining: u64
 ) -> u8
     requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0u64 {
         true -> |st|::FAST_INCOMPLETE,
         false -> {
@@ -333,78 +336,78 @@ machine fast_operand(
                         true -> {
                             let path_slot: u32 = table.path_count;
                             let expr_slot: u64 = table.count;
-                            transition path_slot < 4294967295u32 && (path_slot as u64) < table.path_members.length && expr_slot < table.nodes.length
-                                    && expr_slot < table.spans.length {
+                            transition path_slot < 4294967295u32 && |values|::ensure_path_slot(table, path_slot) && expr_slot < |values|::EXPRESSION_SLOT_LIMIT
+                                    && |values|::ensure_expression_slot(table, expr_slot) {
                                 false -> |st|::FAST_INCOMPLETE,
                                 true -> {
                                     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                         source_id: source_id as u32,
                                         span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
                                     };
-                                    let pm_view: @mutable [|identifiers|::Identifier] = |dyn|::as_mut_slice::<|identifiers|::Identifier>(@mutable table.path_members);
-                                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
-                                    let sp_view: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
-                                    transition (path_slot as u64) < pm_view.length && expr_slot < nd_view.length && expr_slot < sp_view.length {
-                                        false -> |st|::FAST_INCOMPLETE,
+                                    |values|::expr_path_members_set(
+                                        table,
+                                        path_slot as u64,
+                                        |identifiers|::Identifier {
+                                            kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
+                                            source_gen: generation,
+                                            source_span: location,
+                                            ..
+                                        }
+                                    );
+                                    table.path_count = path_slot + 1u32;
+                                    |values|::expr_nodes_set(
+                                        table,
+                                        expr_slot,
+                                        |values|::ExpressionNode::Name {
+                                            members: |rel|::PageHandleSpan {
+                                                start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                                                count: 1u32
+                                            },
+                                            extra: 0u32
+                                        }
+                                    );
+                                    |values|::expr_spans_set(table, expr_slot, location);
+                                    table.count = expr_slot + 1u64;
+                                    let emitted_handle: |rel|::PageHandle = |rel|::PageHandle {
+                                        arena_index: (expr_slot + 1u64) as u32,
+                                        generation: generation
+                                    };
+                                    transition depth == stack.base && remaining > 1u64 && stack.matches.bound == 0u64 && |operators|::DELIMITER_BY_CODE[id_next_code as u64] != 0u8 {
                                         true -> {
-                                            pm_view[path_slot as u64] = |identifiers|::Identifier {
-                                                kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
-                                                source_gen: generation,
-                                                source_span: location,
-                                                ..
-                                            };
-                                            table.path_count = path_slot + 1u32;
-                                            nd_view[expr_slot] = |values|::ExpressionNode::Name {
-                                                members: |rel|::PageHandleSpan {
-                                                    start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
-                                                    count: 1u32
-                                                },
-                                                extra: 0u32
-                                            };
-                                            sp_view[expr_slot] = location;
-                                            table.count = expr_slot + 1u64;
-                                            let emitted_handle: |rel|::PageHandle = |rel|::PageHandle {
-                                                arena_index: (expr_slot + 1u64) as u32,
-                                                generation: generation
-                                            };
-                                            transition depth == stack.base && remaining > 1u64 && stack.matches.bound == 0u64 && |operators|::DELIMITER_BY_CODE[id_next_code as u64] != 0u8 {
+                                            stack.fast_handle = emitted_handle;
+                                            stack.fast_pos = id_next_pos;
+                                            |st|::FAST_PARSED
+                                        },
+                                        false -> {
+                                            match |st|::ensure_start_slot(stack, depth) {
                                                 true -> {
-                                                    stack.fast_handle = emitted_handle;
-                                                    stack.fast_pos = id_next_pos;
-                                                    |st|::FAST_PARSED
-                                                },
-                                                false -> {
-                                                    match |st|::ensure_start_slot(stack, depth) {
+                                                    let stack_starts: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable stack.starts);
+                                                    match depth < stack_starts.length {
                                                         true -> {
-                                                            let stack_starts: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable stack.starts);
-                                                            match depth < stack_starts.length {
-                                                                true -> {
-                                                                    stack_starts[depth] = tok_start_u32;
-                                                                },
-                                                                false -> {}
-                                                            };
+                                                            stack_starts[depth] = tok_start_u32;
                                                         },
                                                         false -> {}
                                                     };
-                                                    fast_value(
-                                                        source,
-                                                        stream,
-                                                        kinds,
-                                                        starts,
-                                                        limit,
-                                                        source_id,
-                                                        constant_position,
-                                                        generation,
-                                                        table,
-                                                        types,
-                                                        stack,
-                                                        emitted_handle,
-                                                        id_next_pos,
-                                                        depth,
-                                                        remaining - 1u64
-                                                    )
-                                                }
-                                            }
+                                                },
+                                                false -> {}
+                                            };
+                                            fast_value(
+                                                source,
+                                                stream,
+                                                kinds,
+                                                starts,
+                                                limit,
+                                                source_id,
+                                                constant_position,
+                                                generation,
+                                                table,
+                                                types,
+                                                stack,
+                                                emitted_handle,
+                                                id_next_pos,
+                                                depth,
+                                                remaining - 1u64
+                                            )
                                         }
                                     }
                                 }
@@ -546,68 +549,69 @@ machine fast_operand(
                                     let qual_slot: u64 = table.qualifier_count;
                                     let path_slot: u32 = table.path_count;
                                     let expr_slot: u64 = table.count;
-                                    transition qual_slot < table.qualifiers.length && path_slot < 4294967295u32 && (path_slot as u64) < table.path_members.length
-                                            && expr_slot < table.nodes.length && expr_slot < table.spans.length {
+                                    transition |values|::ensure_qualifier_slot(table, qual_slot) && path_slot < 4294967295u32 && |values|::ensure_path_slot(
+                                            table,
+                                            path_slot
+                                        ) && expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             let alias_start: u32 = starts[position + 1u64];
                                             let alias_end: u32 = starts[position + 2u64];
                                             let item_end: u32 = starts[position + 5u64];
                                             let ql_view: @mutable [|values|::ExpressionQualifier] = |dyn|::as_mut_slice::<|values|::ExpressionQualifier>(@mutable table.qualifiers);
-                                            let pm_view: @mutable [|identifiers|::Identifier] = |dyn|::as_mut_slice::<|identifiers|::Identifier>(@mutable table.path_members);
-                                            let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
-                                            let sp_view: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
-                                            transition qual_slot < ql_view.length && (path_slot as u64) < pm_view.length && expr_slot < nd_view.length
-                                                    && expr_slot < sp_view.length {
-                                                false -> |st|::FAST_INCOMPLETE,
-                                                true -> {
-                                                    ql_view[qual_slot] = |values|::ExpressionQualifier {
-                                                        offset: tok_start_u32 as u64,
-                                                        alias: |rel|::SyntaxSpan { start: alias_start, end: alias_end }
-                                                    };
-                                                    table.qualifier_count = qual_slot + 1u64;
-                                                    let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                                        source_id: source_id as u32,
-                                                        span: |rel|::SyntaxSpan { start: tok_start_u32, end: item_end }
-                                                    };
-                                                    pm_view[path_slot as u64] = |identifiers|::Identifier {
-                                                        kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
-                                                        source_gen: generation,
-                                                        source_span: full_loc,
-                                                        ..
-                                                    };
-                                                    table.path_count = path_slot + 1u32;
-                                                    nd_view[expr_slot] = |values|::ExpressionNode::Name {
-                                                        members: |rel|::PageHandleSpan {
-                                                            start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
-                                                            count: 1u32
-                                                        },
-                                                        extra: 0u32
-                                                    };
-                                                    sp_view[expr_slot] = full_loc;
-                                                    table.count = expr_slot + 1u64;
-                                                    fast_value(
-                                                        source,
-                                                        stream,
-                                                        kinds,
-                                                        starts,
-                                                        limit,
-                                                        source_id,
-                                                        constant_position,
-                                                        generation,
-                                                        table,
-                                                        types,
-                                                        stack,
-                                                        |rel|::PageHandle {
-                                                            arena_index: (expr_slot + 1u64) as u32,
-                                                            generation: generation
-                                                        },
-                                                        after_item,
-                                                        depth,
-                                                        remaining - 1u64
-                                                    )
+                                            ql_view[qual_slot] = |values|::ExpressionQualifier {
+                                                offset: tok_start_u32 as u64,
+                                                alias: |rel|::SyntaxSpan { start: alias_start, end: alias_end }
+                                            };
+                                            table.qualifier_count = qual_slot + 1u64;
+                                            let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                                source_id: source_id as u32,
+                                                span: |rel|::SyntaxSpan { start: tok_start_u32, end: item_end }
+                                            };
+                                            |values|::expr_path_members_set(
+                                                table,
+                                                path_slot as u64,
+                                                |identifiers|::Identifier {
+                                                    kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
+                                                    source_gen: generation,
+                                                    source_span: full_loc,
+                                                    ..
                                                 }
-                                            }
+                                            );
+                                            table.path_count = path_slot + 1u32;
+                                            |values|::expr_nodes_set(
+                                                table,
+                                                expr_slot,
+                                                |values|::ExpressionNode::Name {
+                                                    members: |rel|::PageHandleSpan {
+                                                        start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                                                        count: 1u32
+                                                    },
+                                                    extra: 0u32
+                                                }
+                                            );
+                                            |values|::expr_spans_set(table, expr_slot, full_loc);
+                                            table.count = expr_slot + 1u64;
+                                            fast_value(
+                                                source,
+                                                stream,
+                                                kinds,
+                                                starts,
+                                                limit,
+                                                source_id,
+                                                constant_position,
+                                                generation,
+                                                table,
+                                                types,
+                                                stack,
+                                                |rel|::PageHandle {
+                                                    arena_index: (expr_slot + 1u64) as u32,
+                                                    generation: generation
+                                                },
+                                                after_item,
+                                                depth,
+                                                remaining - 1u64
+                                            )
                                         }
                                     }
                                 },
@@ -728,45 +732,44 @@ machine fast_operand(
                         // Fast path 4: boolean literal (`true` / `false`).
                         code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE -> {
                             let expr_slot: u64 = table.count;
-                            transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
+                            transition expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
                                 false -> |st|::FAST_INCOMPLETE,
                                 true -> {
-                                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
-                                    let sp_view: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
-                                    transition expr_slot < nd_view.length && expr_slot < sp_view.length {
-                                        false -> |st|::FAST_INCOMPLETE,
-                                        true -> {
-                                            nd_view[expr_slot] = |values|::ExpressionNode::Boolean {
-                                                value: code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
-                                            };
-                                            sp_view[expr_slot] = |rel|::SyntaxSourceSpan {
-                                                source_id: source_id as u32,
-                                                span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: tok_end_u32 as u32 }
-                                            };
-                                            table.count = expr_slot + 1u64;
-                                            let handle: |rel|::PageHandle = |rel|::PageHandle {
-                                                arena_index: (expr_slot + 1u64) as u32,
-                                                generation: generation
-                                            };
-                                            fast_value(
-                                                source,
-                                                stream,
-                                                kinds,
-                                                starts,
-                                                limit,
-                                                source_id,
-                                                constant_position,
-                                                generation,
-                                                table,
-                                                types,
-                                                stack,
-                                                handle,
-                                                |st|::fast_next_pos_slice(kinds, position, limit),
-                                                depth,
-                                                remaining - 1u64
-                                            )
+                                    |values|::expr_nodes_set(
+                                        table,
+                                        expr_slot,
+                                        |values|::ExpressionNode::Boolean { value: code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE }
+                                    );
+                                    |values|::expr_spans_set(
+                                        table,
+                                        expr_slot,
+                                        |rel|::SyntaxSourceSpan {
+                                            source_id: source_id as u32,
+                                            span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: tok_end_u32 as u32 }
                                         }
-                                    }
+                                    );
+                                    table.count = expr_slot + 1u64;
+                                    let handle: |rel|::PageHandle = |rel|::PageHandle {
+                                        arena_index: (expr_slot + 1u64) as u32,
+                                        generation: generation
+                                    };
+                                    fast_value(
+                                        source,
+                                        stream,
+                                        kinds,
+                                        starts,
+                                        limit,
+                                        source_id,
+                                        constant_position,
+                                        generation,
+                                        table,
+                                        types,
+                                        stack,
+                                        handle,
+                                        |st|::fast_next_pos_slice(kinds, position, limit),
+                                        depth,
+                                        remaining - 1u64
+                                    )
                                 }
                             }
                         },
@@ -896,16 +899,22 @@ machine fast_operand(
                                 |input|::StringResult::Refused { .. } -> |st|::FAST_INCOMPLETE,
                                 |input|::StringResult::Taken { byte_start, byte_end, rest } -> {
                                     let expr_slot: u64 = table.count;
-                                    transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
+                                    transition expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
-                                            let wv_1: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
-                                            wv_1[expr_slot] = |values|::ExpressionNode::String { byte_start: byte_start, byte_end: byte_end };
-                                            let wv_2: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
-                                            wv_2[expr_slot] = |rel|::SyntaxSourceSpan {
-                                                source_id: source_id as u32,
-                                                span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: tok_end_u32 as u32 }
-                                            };
+                                            |values|::expr_nodes_set(
+                                                table,
+                                                expr_slot,
+                                                |values|::ExpressionNode::String { byte_start: byte_start, byte_end: byte_end }
+                                            );
+                                            |values|::expr_spans_set(
+                                                table,
+                                                expr_slot,
+                                                |rel|::SyntaxSourceSpan {
+                                                    source_id: source_id as u32,
+                                                    span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: tok_end_u32 as u32 }
+                                                }
+                                            );
                                             table.count = expr_slot + 1u64;
                                             let handle: |rel|::PageHandle = |rel|::PageHandle {
                                                 arena_index: (expr_slot + 1u64) as u32,
@@ -1052,7 +1061,8 @@ machine fast_has_generic_arguments(
     position: u64,
     limit: u64
 ) -> bool8
-    requires position < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length {
+    requires position < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length
+{
     let after_cc: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
     after_cc < limit && kinds[after_cc] == |st|::FAST_LESS
 }
@@ -1075,7 +1085,8 @@ machine fast_value(
     remaining: u64
 ) -> u8
     requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0u64 {
         true -> |st|::FAST_INCOMPLETE,
         false -> {
@@ -1109,8 +1120,11 @@ machine fast_value(
                                 true -> {
                                     let expr_slot: u64 = table.count;
                                     let member_slot: u32 = table.member_count;
-                                    transition expr_slot < table.nodes.length && expr_slot < table.spans.length && (member_slot as u64) < table.member_expressions.length
-                                            && member_slot < 4294967295u32 && expr_slot < 4294967295u64 {
+                                    transition expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot)
+                                            && table.member_expressions.length <= 4294967294u64 && |page_growth|::ensure_slot::<|values|::TableMemberExpression>(
+                                            @mutable table.member_expressions,
+                                            member_slot
+                                        ) && member_slot < 4294967295u32 && expr_slot < 4294967295u64 {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             let dot_start: u32 = starts[position];
@@ -1121,9 +1135,7 @@ machine fast_value(
                                                 span: |rel|::SyntaxSpan { start: m_start, end: m_end }
                                             };
                                             let mem_view: @mutable [|values|::TableMemberExpression] = |dyn|::as_mut_slice::<|values|::TableMemberExpression>(@mutable table.member_expressions);
-                                            let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
-                                            let sp_view: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
-                                            transition (member_slot as u64) < mem_view.length && expr_slot < nd_view.length && expr_slot < sp_view.length {
+                                            transition (member_slot as u64) < mem_view.length && expr_slot < |values|::EXPRESSION_SLOT_LIMIT {
                                                 false -> |st|::FAST_INCOMPLETE,
                                                 true -> {
                                                     mem_view[member_slot as u64] = |values|::TableMemberExpression {
@@ -1141,8 +1153,8 @@ machine fast_value(
                                                         ..
                                                     };
                                                     table.member_count = member_slot + 1u32;
-                                                    nd_view[expr_slot] = |values|::ExpressionNode::Member { slot: member_slot };
-                                                    sp_view[expr_slot] = member_loc;
+                                                    |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::Member { slot: member_slot });
+                                                    |values|::expr_spans_set(table, expr_slot, member_loc);
                                                     table.count = expr_slot + 1u64;
                                                     let member_handle: |rel|::PageHandle = |rel|::PageHandle {
                                                         arena_index: (expr_slot + 1u64) as u32,
@@ -1879,7 +1891,8 @@ public machine run_until_handoff(
     step: |st|::Step,
     remaining: u64
 ) -> |st|::Step
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0u64 {
         true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         false -> {
@@ -2258,7 +2271,10 @@ public machine resume_match_fast(
                                 after_code == |input|::PUNCT_RIGHT_BRACE && after_pos < limit && m_frame.arm_base != table.pending_arms -> {
                                     let rows: |rel|::PageHandleSpan = |arms|::publish(table, m_frame.arm_base, generation);
                                     let expr_slot: u64 = table.count;
-                                    transition rows.count > 0u32 && expr_slot < table.nodes.length && expr_slot < table.spans.length {
+                                    transition rows.count > 0u32 && expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(
+                                            table,
+                                            expr_slot
+                                        ) {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             let open_start: u64 = match m_frame.match_start_token < limit {
@@ -2266,15 +2282,21 @@ public machine resume_match_fast(
                                                 false -> 0u64
                                             };
                                             let close_end: u64 = starts[after_pos + 1u64] as u64;
-                                            let wv_3: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
-                                            wv_3[expr_slot] = |values|::ExpressionNode::Match {
-                                                value: |values|::TableMatchExpression { subjects: m_frame.subjects, arms: rows }
-                                            };
-                                            let wv_4: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
-                                            wv_4[expr_slot] = |rel|::SyntaxSourceSpan {
-                                                source_id: rest.source_id as u32,
-                                                span: |rel|::SyntaxSpan { start: open_start as u32, end: close_end as u32 }
-                                            };
+                                            |values|::expr_nodes_set(
+                                                table,
+                                                expr_slot,
+                                                |values|::ExpressionNode::Match {
+                                                    value: |values|::TableMatchExpression { subjects: m_frame.subjects, arms: rows }
+                                                }
+                                            );
+                                            |values|::expr_spans_set(
+                                                table,
+                                                expr_slot,
+                                                |rel|::SyntaxSourceSpan {
+                                                    source_id: rest.source_id as u32,
+                                                    span: |rel|::SyntaxSpan { start: open_start as u32, end: close_end as u32 }
+                                                }
+                                            );
                                             table.count = expr_slot + 1u64;
                                             let match_handle: |rel|::PageHandle = |rel|::PageHandle {
                                                 arena_index: (expr_slot + 1u64) as u32,

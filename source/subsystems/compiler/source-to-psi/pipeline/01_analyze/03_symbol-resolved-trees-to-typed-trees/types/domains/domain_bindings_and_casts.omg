@@ -35,14 +35,15 @@ machine supplied_domain(
         typed: @|tside|::TypedSyntaxSideTable,
         remaining: u64
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = handle.arena_index as u64;
         transition {
             remaining == 0 || index == 0 || index > expressions.count || index > expressions.nodes.length || index > resolved.expr_syms.length || index > typed.membership_domains.length ->
                 0,
             _ -> {
                 let slot: u64 = index - 1;
-                let is_cast: bool8 = |exprs|::expr_nodes_get(expressions, slot) in |exprs|::ExpressionNode::Cast;
+                let is_cast: bool8 = |exprs|::expr_kind(expressions, slot) == |exprs|::EXPR_CAST;
                 let policy: u32 = match is_cast {
                     true -> 0u32,
                     false -> policy_integer_domain(typed, slot)
@@ -387,7 +388,7 @@ machine named_source_binding(
                 |exprs|::ExpressionNode::Borrow { expression } -> {
                     let target_id: u64 = expression.target.arena_index as u64;
                     match target_id > 0u64 && target_id <= expressions.count && target_id <= expressions.nodes.length && target_id <= resolved.expr_syms.length
-                            && |exprs|::expr_nodes_get(expressions, target_id - 1u64) in |exprs|::ExpressionNode::Name {
+                            && |exprs|::expr_kind(expressions, target_id - 1u64) == |exprs|::EXPR_NAME {
                         true -> |rside|::expr_syms_get(resolved, target_id - 1u64),
                         false -> 0u32
                     }
@@ -404,7 +405,8 @@ machine binding_arguments(
     reference: u64,
     remaining: u64
 ) -> |rel|::PageHandleSpan
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || reference == 0 || reference > page.count || reference > page.nodes.length -> |rel|::PageHandleSpan { .. },
         _ ->
@@ -488,7 +490,8 @@ machine check_generic_instance_binding_domains(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |tside|::is_ok(typed) {
             false -> {},
             true -> {
@@ -535,7 +538,8 @@ machine domain_source_deferred(
     handle: |rel|::PageHandle,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = handle.arena_index as u64;
     transition {
         remaining == 0u64 || index == 0u64 || index > expressions.count || index > expressions.nodes.length -> false,
@@ -710,7 +714,8 @@ machine resolve_cast_domain_symbol(
         remaining: u64,
         found: u32
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         let domains: @[|rside|::MembershipDomain] = |rside|::domains_slice(resolved);
         transition {
             remaining == 0 -> found,
@@ -796,7 +801,8 @@ machine policy_operand(
         work: @mutable [|rel|::PageHandle],
         fuel: u64
     ) -> u32
-        requires work.length > 0 {
+        requires work.length > 0
+    {
         work[0] = operand;
         match untyped_tree_fits(tables, integer, typed, work, 1u64, fuel) {
             true -> {
@@ -833,7 +839,8 @@ machine policy_operand(
         fuel: u64
     ) -> bool8
         requires top <= work.length
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             top == 0u64 -> true,
             fuel == 0u64 -> false,
@@ -881,7 +888,8 @@ machine policy_operand(
         fuel: u64
     )
         requires top <= work.length
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             top == 0u64 || fuel == 0u64 -> {},
             _ -> {

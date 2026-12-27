@@ -47,7 +47,8 @@ public data PendingCreateOutcome {
 
 public machine pending_create(
 ) -> PendingCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<|bindings|::BoundFieldDescriptor>(0u64) {
         |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as bindings } -> PendingCreateOutcome::Ok { pending: Pending { bindings: move bindings, bound: 0u64 } }
@@ -57,7 +58,8 @@ public machine pending_create(
 public machine pending_release(
     pending: Pending
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { bindings, bound as _ } = move pending;
     |dyn|::release::<|bindings|::BoundFieldDescriptor>(move bindings);
 }
@@ -65,7 +67,8 @@ public machine pending_release(
 public machine pending_clear(
     pending: @mutable Pending
 )
-    reaches none {
+    reaches none
+{
     pending.bound = 0u64;
 }
 
@@ -76,7 +79,8 @@ public machine bind_subject(
     pending: @mutable Pending,
     capture: |rel|::PageHandle
 ) -> |rel|::PageHandle
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let pair: |bindings|::SubjectBinding = |bindings|::capture_subject(stream, cursor, table, capture);
     transition pair.name.arena_index != 0 && pair.saved.arena_index != 0 && introduce(
             pending,
@@ -103,7 +107,8 @@ public machine introduce(
     subject: |rel|::PageHandle,
     member_id: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = pending.bound;
     transition count == 18446744073709551615u64 || !|dyn|::ensure_len_zeroed_in_place::<|bindings|::BoundFieldDescriptor>(
             @mutable pending.bindings,
@@ -135,7 +140,8 @@ public machine shadow_local(
     pending: @mutable Pending,
     span: |rel|::SyntaxSpan
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         pending.bound == 0 || span.start >= span.end -> true,
         _ -> introduce(pending, token_span(span), |rel|::PageHandle { .. }, 0)
@@ -153,7 +159,8 @@ machine resolve_innermost_name_rewrite(
     remaining: u64
 ) -> |bindings|::FieldRewriteResult
     requires remaining <= entries.length
-    terminates by remaining {
+    terminates by remaining
+{
     transition has_application || path_length != 1u64 || remaining == 0u64 {
         true -> |bindings|::FieldRewriteResult { .. },
         false -> {
@@ -181,7 +188,7 @@ public machine rewrite_name(
     transition index > 0 && index <= table.nodes.length && count > 0 {
         false -> {},
         true -> {
-            transition |dyn|::as_slice::<|values|::ExpressionNode>(@table.nodes)[index - 1] {
+            transition |values|::expr_nodes_get(table, index - 1) {
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let entries: @[|bindings|::BoundFieldDescriptor] = |dyn|::as_slice::<|bindings|::BoundFieldDescriptor>(@pending.bindings);
                     transition count <= entries.length {
@@ -201,12 +208,11 @@ public machine rewrite_name(
                             let field: u64 = read.member_id as u64;
                             transition (read.kind == |bindings|::REWRITE_SAVED_SUBJECT && saved > 0 && saved <= table.nodes.length) {
                                 true -> {
-                                    let value: |values|::ExpressionNode = |dyn|::as_slice::<|values|::ExpressionNode>(@table.nodes)[saved - 1];
+                                    let value: |values|::ExpressionNode = |values|::expr_nodes_get(table, saved - 1);
                                     |values|::note_mark_call_node(table, index - 1, value);
-                                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
-                                    match index - 1 < nd_view.length {
+                                    match index - 1 < table.nodes.length {
                                         true -> {
-                                            nd_view[index - 1] = value;
+                                            |values|::expr_nodes_set(table, index - 1, value);
                                         },
                                         false -> {}
                                     };
@@ -224,10 +230,9 @@ public machine rewrite_name(
                                             let member_slot: u32 = |values|::store_member(table, projection);
                                             match member_slot != 4294967295u32 {
                                                 true -> {
-                                                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
-                                                    match index - 1 < nd_view.length {
+                                                    match index - 1 < table.nodes.length {
                                                         true -> {
-                                                            nd_view[index - 1] = |values|::ExpressionNode::Member { slot: member_slot };
+                                                            |values|::expr_nodes_set(table, index - 1, |values|::ExpressionNode::Member { slot: member_slot });
                                                         },
                                                         false -> {}
                                                     };
@@ -398,7 +403,8 @@ machine arm_end_slices(
     starts: @[u32],
     end: u64
 ) -> u64
-    terminates by end {
+    terminates by end
+{
     transition {
         end == 0 || end > kinds.length || end >= starts.length -> 0,
         |tokens|::compact_is_trivia(kinds[end - 1]) -> arm_end_slices(kinds, starts, end - 1),
@@ -432,7 +438,8 @@ machine publish_rows(
     offset: u64
 ) -> bool8
     requires offset <= rows.length
-    terminates by rows.length - offset {
+    terminates by rows.length - offset
+{
     transition |row_publication|::placement(rows.length, published, pending, base, offset) {
         |row_publication|::Placement::Invalid -> false,
         |row_publication|::Placement::Done -> true,

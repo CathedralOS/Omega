@@ -251,7 +251,7 @@ machine check_widths(
                                     false -> expression.right.arena_index as u64
                                 };
                                 match (greater || less) && subject > 0 && subject <= resolved.expr_syms.length && |rside|::expr_syms_get(resolved, subject - 1) == binder
-                                        && subject <= tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, subject - 1) in |exprs|::ExpressionNode::Name
+                                        && subject <= tables.expressions.nodes.length && |exprs|::expr_kind(@tables.expressions, subject - 1) == |exprs|::EXPR_NAME
                                         && bound > 0 && bound <= tables.expressions.nodes.length {
                                     true -> {
                                         match |exprs|::expr_nodes_get(@tables.expressions, bound - 1) {

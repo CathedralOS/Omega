@@ -58,7 +58,8 @@ machine push_match_children(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires base <= tables.expressions.subjects.length && remaining <= tables.expressions.subjects.length - base
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u64 && |pside|::is_ok(prepared) {
             true -> {
                 let index: u64 = base + (remaining - 1u64);
@@ -80,7 +81,8 @@ machine push_match_children(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires base <= tables.expressions.arms.length && remaining <= tables.expressions.arms.length - base
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u64 && |pside|::is_ok(prepared) {
             true -> {
                 let index: u64 = base + (remaining - 1u64);
@@ -111,13 +113,14 @@ public machine push_patterns(
     remaining: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining > 0 && |pside|::is_ok(prepared) {
         false -> {},
         true -> {
             let at: u64 = match patterns.start.arena_index > 0 {
                 true -> ((patterns.start.arena_index - 1) as u64) + ((remaining - 1) as u64),
-                false -> |exprs|::EXPRESSION_CAPACITY
+                false -> |exprs|::EXPRESSION_SLOT_LIMIT
             };
             let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, at);
             transition entry.found {
@@ -191,7 +194,8 @@ public machine prepare_measure(
         symbol: u32,
         index: u64
     ) -> bool8
-        requires index <= |rside|::MAX_SYMBOLS {
+        requires index <= |rside|::MAX_SYMBOLS
+    {
         transition (typed.symbol_dirty & |tside|::COLD_RANKING_EXPRESSION_CUSTODY) == 0u32 {
             true -> false,
             false -> {
@@ -229,7 +233,8 @@ public machine prepare_measure(
         limit: u64
     ) -> bool8
         requires index <= limit && limit <= custodies.length && limit <= views.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> false,
             false -> {
@@ -264,7 +269,8 @@ public machine prepare_measure(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires offset <= body.count
-        terminates by body.count - offset {
+        terminates by body.count - offset
+    {
         let position: u64 = ((body.start.arena_index as u64) -| 1) + (offset as u64);
         transition {
             offset == body.count || !|pside|::is_ok(prepared) -> {},
@@ -277,7 +283,7 @@ public machine prepare_measure(
                     term.generation != body.start.generation || term.arena_index == 0 || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length ->
                         |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
                     lexicographic -> {
-                        transition |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name {
+                        transition |exprs|::expr_kind(@tables.expressions, slot) == |exprs|::EXPR_NAME {
                             false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE, 0, 0, symbol),
                             true -> prepare_terms(tables, resolved, typed, symbol, result_type, lexicographic, body, offset + 1, prepared)
                         }
@@ -400,7 +406,8 @@ public machine push_static_const_expressions(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires base_slot <= tables.expressions.static_arguments.length && remaining <= tables.expressions.static_arguments.length - base_slot
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || !|pside|::is_ok(prepared) {
             true -> {},
             false -> {
@@ -461,7 +468,8 @@ public machine expand_selection(
     call: @|exprs|::TableCallExpression,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < typed.selection_ids.length && expr_slot < tables.expressions.nodes.length {
+    requires expr_slot < typed.selection_ids.length && expr_slot < tables.expressions.nodes.length
+{
     let request: u64 = |tside|::selection_ids_get(typed, expr_slot) as u64;
     let selected: u64 = match request > 0 {
         true -> request - 1,
@@ -583,7 +591,8 @@ machine insert_finish_fast_at(
         stop: u64
     )
         requires position < items.length && stop <= position
-        terminates by position - stop {
+        terminates by position - stop
+    {
         transition position > stop {
             false -> {},
             true -> {
@@ -604,7 +613,8 @@ machine drain_with_initializers(
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     fuel: u64
 )
-    terminates by fuel {
+    terminates by fuel
+{
     transition fuel == 0u64 || prepared.prep_work_length == 0u64 || !|pside|::is_ok(prepared) {
         true -> {
             match fuel == 0u64 && prepared.prep_work_length > 0u64 && |pside|::is_ok(prepared) {
@@ -671,7 +681,7 @@ machine drain_with_initializers(
                                 ) {
                                 true -> {
                                     let slot: u64 = (work.arena_index as u64) -| 1u64;
-                                    match work.arena_index > 0u32 && slot < |pside|::MAX_PREPARED_EXPRS {
+                                    match work.arena_index > 0u32 && slot < |tside|::PAGE_ROW_LIMIT {
                                         true -> {
                                             |pside|::expr_const_set(prepared, slot, |pside|::const_aggregate(work.arena_index, resolved.active_module));
                                         },
@@ -703,7 +713,7 @@ machine drain_with_initializers(
                                 ) {
                                 true -> {
                                     let slot: u64 = (work.arena_index as u64) -| 1u64;
-                                    match work.arena_index > 0u32 && slot < |pside|::MAX_PREPARED_EXPRS {
+                                    match work.arena_index > 0u32 && slot < |tside|::PAGE_ROW_LIMIT {
                                         true -> {
                                             |pside|::expr_const_set(prepared, slot, |pside|::const_aggregate(work.arena_index, resolved.active_module));
                                         },
@@ -750,7 +760,7 @@ machine expand_expr_work_item(
         true -> {
             let expr_slot: u64 = (work.arena_index - 1u32) as u64;
             match {
-                expr_slot >= tables.expressions.count || expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.selection_ids.length || expr_slot >= |pside|::MAX_PREPARED_EXPRS ->
+                !|ps_root|::ensure_page(@tables.expressions, prepared) || expr_slot >= tables.expressions.count || expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.selection_ids.length || expr_slot >= |tside|::PAGE_ROW_LIMIT ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 // A later sibling can suspend this initializer on a different page.
                 // Reuse completed children when retrying. The root still has to
@@ -773,7 +783,8 @@ machine expand_expr_node_work(
     expr_slot: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < tables.expressions.nodes.length && expr_slot < typed.selection_ids.length && expr_slot < |pside|::MAX_PREPARED_EXPRS {
+    requires expr_slot < tables.expressions.nodes.length && expr_slot < typed.selection_ids.length && expr_slot < |tside|::PAGE_ROW_LIMIT
+{
     let fast_body: bool8 = !work.require_const && work.destination_symbol == 0u32;
     match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
         |exprs|::ExpressionNode::Name { .. } ->
@@ -944,7 +955,7 @@ machine expand_expr_node_work(
             let anon_arith: bool8 = integer_landing(typed, expr_slot, expression) && operand != 0 && operand <= typed.expr_types.length && |tside|::expr_types_get(
                 typed,
                 operand - 1
-            ) == |tside|::TYPE_UNTYPED_INT && operand <= tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, operand - 1) in |exprs|::ExpressionNode::Binary;
+            ) == |tside|::TYPE_UNTYPED_INT && operand <= tables.expressions.nodes.length && |exprs|::expr_kind(@tables.expressions, operand - 1) == |exprs|::EXPR_BINARY;
             match fast_body && !adding_entry && !anon_arith {
                 true -> {
                     let before_len: u64 = prepared.prep_work_length;
@@ -1103,7 +1114,8 @@ public machine find_constant(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= declarations.length
-    terminates by hi - lo {
+    terminates by hi - lo
+{
     transition lo < hi {
         false -> declarations.length,
         true -> {
@@ -1167,7 +1179,8 @@ public machine prepare_constants_pass(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires index <= declarations.length
-        terminates by declarations.length - index {
+        terminates by declarations.length - index
+    {
         transition index < declarations.length && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
@@ -1191,7 +1204,8 @@ public machine prepare_constants_pass(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires index < declarations.length
-        terminates by index {
+        terminates by index
+    {
         transition {
             index > 0 && declarations[index - 1].const_symbol > record.const_symbol -> {
                 declarations[index] = declarations[index - 1];
@@ -1227,7 +1241,8 @@ public machine prepare_constants_pass(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires index <= declarations.length
-        terminates by declarations.length - index {
+        terminates by declarations.length - index
+    {
         transition index < declarations.length {
             false -> {},
             true -> {
@@ -1253,7 +1268,8 @@ public machine prepare_constants_pass(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> |ps_root|::ConstPassOutcome
         requires index <= declarations.length
-        terminates by declarations.length - index {
+        terminates by declarations.length - index
+    {
         transition index < declarations.length && |pside|::is_ok(prepared) {
             false -> |ps_root|::ConstPassOutcome { advanced: advanced, waiting: waiting },
             true -> {
@@ -1301,7 +1317,8 @@ public machine prepare_const_projection_substitution(
     array_elements: @[u64],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |const_sub|::ValueSubstitutionSummary
-    requires expression_start <= expression_count && expression_count <= expressions.length && operand_count <= operands.length {
+    requires expression_start <= expression_count && expression_count <= expressions.length && operand_count <= operands.length
+{
     let summary: |const_sub|::ValueSubstitutionSummary = |const_sub|::substitute_values_and_fold_projections(
         expressions,
         expression_start,
@@ -1334,11 +1351,12 @@ public machine prepare_const_projection_substitution(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires expr_index <= expr_end && expr_end <= expressions.length
-        terminates by expr_end - expr_index {
+        terminates by expr_end - expr_index
+    {
         transition expr_index < expr_end {
             false -> {},
             true -> {
-                match expr_index < |pside|::MAX_PREPARED_EXPRS {
+                match expr_index < |tside|::PAGE_ROW_LIMIT {
                     true -> {
                         let row: |const_sub|::ExprNodeRow = expressions[expr_index];
                         match (row.kind == |const_sub|::EXPR_KIND_INTEGER) {

@@ -62,7 +62,8 @@ public machine prepare_machine_body(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires offset <= span.count
-        terminates by span.count - offset {
+        terminates by span.count - offset
+    {
         transition offset < span.count && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
@@ -129,7 +130,8 @@ public machine prepare_machine_body(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires offset <= span.count
-        terminates by span.count - offset {
+        terminates by span.count - offset
+    {
         let at: u64 = (span.start.arena_index as u64) + (offset as u64);
         transition {
             offset >= span.count || !|pside|::is_ok(prepared) -> {},
@@ -156,7 +158,8 @@ public machine prepare_machine_body(
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         fuel: u64
     )
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel == 0u64 || prepared.machine_work_length == 0u64 || !|pside|::is_ok(prepared) {
             true -> {
                 match fuel == 0u64 && prepared.machine_work_length > 0u64 && |pside|::is_ok(prepared) {
@@ -219,12 +222,13 @@ public machine defer_open_call(
     pending: @[|ps_cc|::PendingApplication],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool8
-    requires site < |pside|::MAX_PREPARED_EXPRS
+    requires site < |tside|::PAGE_ROW_LIMIT
         && symbols.length == pending.length
         && symbols.length <= 4294967295u64
         && symbols.length == structures.length
         && symbols.length == has_consts.length
-        && symbols.length == values.length {
+        && symbols.length == values.length
+{
     transition {
         |static_args|::enclosing_generic_owner(resolved, caller) == |rside|::SYMBOL_NONE -> false,
         _ -> {
@@ -301,7 +305,8 @@ public machine defer_open_call(
             && symbols.length == structures.length
             && symbols.length == has_consts.length
             && symbols.length == values.length
-        terminates by symbols.length - index {
+        terminates by symbols.length - index
+    {
         transition index < symbols.length {
             false -> open,
             true -> {
@@ -344,7 +349,8 @@ public machine defer_open_call(
         index: u64
     )
         requires operands.length == output.length && index <= operands.length
-        terminates by operands.length - index {
+        terminates by operands.length - index
+    {
         transition index < operands.length {
             false -> {},
             true -> {
@@ -371,12 +377,13 @@ public machine defer_open_call(
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         operands: @mutable [|pside|::OpenArgument]
     ) -> bool8
-        requires site < |pside|::MAX_PREPARED_EXPRS
+        requires site < |tside|::PAGE_ROW_LIMIT
             && symbols.length == pending.length
             && symbols.length <= 4294967295u64
             && symbols.length == structures.length
             && symbols.length == has_consts.length
-            && symbols.length == values.length {
+            && symbols.length == values.length
+    {
         let outcome: bool8 = match symbols.length <= operands.length {
             false -> {
                 |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target);
@@ -450,7 +457,8 @@ public machine close_applications(
         cursor: u64
     )
         requires cursor <= |pside|::MAX_SPECS
-        terminates by |pside|::MAX_SPECS - cursor {
+        terminates by |pside|::MAX_SPECS - cursor
+    {
         transition {
             !|pside|::is_ok(prepared) || cursor >= (prepared.specs.count as u64) -> {},
             cursor >= prepared.specs.arg_count.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -471,7 +479,8 @@ public machine close_applications(
         index: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires cursor < |pside|::MAX_SPECS && index <= |pside|::MAX_SPEC_ARGS {
+        requires cursor < |pside|::MAX_SPECS && index <= |pside|::MAX_SPEC_ARGS
+    {
         let caller: u32 = |pside|::spec_template_sym_get(@prepared.specs, cursor);
         match index == 0 && caller > 0u32 && (caller as u64) <= |pside|::MAX_PREPARED_SYMS && |pside|::open_call_index_ready(prepared) {
             true -> sites_chain(resolved, typed, cursor, |pside|::first_open_call_for_caller(prepared, caller), prepared.open_count as u64, prepared),
@@ -488,7 +497,8 @@ public machine close_applications(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires cursor < |pside|::MAX_SPECS
-        terminates by remaining {
+        terminates by remaining
+    {
         transition !|pside|::is_ok(prepared) || entry_id == 0u32 || remaining == 0u64 {
             true -> {},
             false -> {
@@ -517,7 +527,8 @@ public machine close_applications(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires cursor < |pside|::MAX_SPECS && index <= |pside|::MAX_SPEC_ARGS
-        terminates by |pside|::MAX_SPEC_ARGS - index {
+        terminates by |pside|::MAX_SPEC_ARGS - index
+    {
         transition {
             !|pside|::is_ok(prepared) || index >= (prepared.open_count as u64) -> {},
             index >= prepared.open_calls.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -540,7 +551,8 @@ machine close_one(
     row: |pside|::OpenCall,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires cursor < |pside|::MAX_SPECS {
+    requires cursor < |pside|::MAX_SPECS
+{
     let target: |pside|::CallTarget = match row.target {
         |pside|::OpenTarget::Machine { symbol, provider, first, count } ->
             close_machine(resolved, typed, cursor, row.caller, symbol, provider, first, count as u64, prepared),
@@ -580,7 +592,8 @@ machine close_boundary(
     cursor: u64,
     id: u64
 ) -> |pside|::CallTarget
-    requires cursor < |pside|::MAX_SPECS {
+    requires cursor < |pside|::MAX_SPECS
+{
     transition {
         id == 0 || id > typed.boundary_count || id > typed.boundary_applications.length -> |pside|::CallTarget::Missing,
         _ -> {
@@ -624,7 +637,8 @@ machine caller_type(
     signature: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    requires cursor < |pside|::MAX_SPECS {
+    requires cursor < |pside|::MAX_SPECS
+{
     let first: u32 = typed.pool.args_count;
     let before: u32 = typed.pool.count;
     let count: u32 = |pside|::spec_arg_count_get(specs, cursor);
@@ -655,7 +669,8 @@ machine caller_type(
         signature: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             index >= specs.type_args.length || index >= (specs.type_args_count as u64) -> false,
@@ -703,7 +718,8 @@ machine select_method(
     requirement: u32,
     receiver: u32
 ) -> u32
-    requires cursor < |pside|::MAX_SPECS {
+    requires cursor < |pside|::MAX_SPECS
+{
     let target: u64 = requirement as u64;
     let actual: ClosedArgument = close_type(resolved, specs, cursor, caller, receiver);
     let provider: u64 = actual.symbol as u64;
@@ -737,7 +753,8 @@ machine close_machine(
     count: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::CallTarget
-    requires cursor < |pside|::MAX_SPECS && count <= 4294967295u64 {
+    requires cursor < |pside|::MAX_SPECS && count <= 4294967295u64
+{
     let target: u64 = symbol as u64;
     transition {
         target == 0 || target > |rside|::MAX_SYMBOLS || target >(resolved.symbol_count as u64) -> {
@@ -881,7 +898,8 @@ machine close_machine(
         binder: u32,
         applied: u32
     ) -> u32
-        requires cursor < |pside|::MAX_SPECS {
+        requires cursor < |pside|::MAX_SPECS
+    {
         let slot: u64 = (applied as u64) -| 1;
         transition slot < specs.template_sym.length && applied != 0 {
             false -> 0,
@@ -929,7 +947,8 @@ machine close_machine(
             && index <= closed.length
             && start <= specs.type_args.length
             && closed.length <= specs.type_args.length - start
-        terminates by closed.length - index {
+        terminates by closed.length - index
+    {
         transition index < closed.length {
             false -> {},
             true -> {
@@ -961,7 +980,8 @@ machine close_machine(
             && cursor < |pside|::MAX_SPECS
             && index <= closed.length
             && closed.length <= 4294967295u64
-        terminates by closed.length - index {
+        terminates by closed.length - index
+    {
         let at: u64 = (first as u64) + index;
         transition {
             index == closed.length -> true,
@@ -1019,7 +1039,8 @@ machine close_machine(
         requires target > 0
             && target <= |rside|::MAX_SYMBOLS
             && parent_start <= prepared.specs.type_args.length
-            && parent_count <= prepared.specs.type_args.length - parent_start {
+            && parent_count <= prepared.specs.type_args.length - parent_start
+    {
         let outcome: |pside|::CallTarget = match parent_count <= closed.length && parent_count <= structures.length && parent_count <= has_consts.length
                 && parent_count <= const_vals.length {
             false -> {
@@ -1082,7 +1103,8 @@ machine close_machine(
         has_consts: @mutable [bool8],
         const_vals: @mutable [u64]
     ) -> |pside|::CallTarget
-        requires target > 0 && target <= |rside|::MAX_SYMBOLS && cursor < |pside|::MAX_SPECS && count <= 4294967295u64 {
+        requires target > 0 && target <= |rside|::MAX_SYMBOLS && cursor < |pside|::MAX_SPECS && count <= 4294967295u64
+    {
         let outcome: |pside|::CallTarget = match count <= closed.length && count <= structures.length && count <= has_consts.length && count <= const_vals.length {
             false -> {
                 |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
@@ -1149,7 +1171,8 @@ machine close_callback(
     base: u64,
     count: u64
 ) -> u32
-    requires cursor < |pside|::MAX_SPECS && count <= 4294967295u64 {
+    requires cursor < |pside|::MAX_SPECS && count <= 4294967295u64
+{
     let owner: u64 = template as u64;
     transition {
         owner == 0 || owner > resolved.symbol_decl_index.length || count == 0 || base +| count >(prepared.open_argument_count as u64) -> 0,
@@ -1222,7 +1245,8 @@ machine close_callback(
             && symbols.length == structures.length
             && symbols.length == constants.length
             && symbols.length == values.length
-        terminates by symbols.length - index {
+        terminates by symbols.length - index
+    {
         let slot: u64 = base +| index;
         transition {
             index == symbols.length -> true,
@@ -1261,7 +1285,8 @@ machine close_callback(
         constants: @mutable [bool8],
         values: @mutable [u64]
     ) -> u32
-        requires owner > 0 && owner <= resolved.symbol_decl_index.length && cursor < |pside|::MAX_SPECS && count <= 4294967295u64 {
+        requires owner > 0 && owner <= resolved.symbol_decl_index.length && cursor < |pside|::MAX_SPECS && count <= 4294967295u64
+    {
         let outcome: u32 = match count <= symbols.length && count <= structures.length && count <= constants.length && count <= values.length {
             false -> {
                 |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
@@ -1313,7 +1338,8 @@ public machine close_type(
     caller: u32,
     symbol: u32
 ) -> ClosedArgument
-    requires cursor < |pside|::MAX_SPECS {
+    requires cursor < |pside|::MAX_SPECS
+{
     let missing: ClosedArgument = ClosedArgument { symbol: 0, structure: 0, has_const: false, const_value: 0u64 };
     let owner: u64 = caller as u64;
     let id: u64 = symbol as u64;
@@ -1348,7 +1374,8 @@ machine close_binder_argument(
     binder_owner: u64,
     decl_index: u64
 ) -> ClosedArgument
-    requires cursor < |pside|::MAX_SPECS {
+    requires cursor < |pside|::MAX_SPECS
+{
     let missing: ClosedArgument = ClosedArgument { symbol: 0, structure: 0, has_const: false, const_value: 0u64 };
     transition {
         binder_owner == 0u64 || binder_owner > |rside|::MAX_SYMBOLS -> missing,
@@ -1391,7 +1418,8 @@ public machine eval_unary_const(
     require_const: bool8,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::ConstValue
-    requires expr_slot < typed.expr_types.length && expr_slot < tables.expressions.spans.length {
+    requires expr_slot < typed.expr_types.length && expr_slot < tables.expressions.spans.length
+{
     transition !require_const && |pside|::get_expr_const_kind(prepared, operand_arena_index) == |pside|::CONST_NONE {
         true -> |pside|::const_none(),
         false -> {
@@ -1418,7 +1446,8 @@ machine eval_unary_operator(
     require_const: bool8,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::ConstValue
-    requires expr_slot < typed.expr_types.length && expr_slot < tables.expressions.spans.length {
+    requires expr_slot < typed.expr_types.length && expr_slot < tables.expressions.spans.length
+{
     match operator {
         |exprs|::UnaryOperator::LogicalNot ->
             match operand.kind == |pside|::CONST_BOOL {
@@ -1441,7 +1470,8 @@ machine eval_bitwise_not(
     expr_slot: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::ConstValue
-    requires expr_slot < typed.expr_types.length && expr_slot < tables.expressions.spans.length {
+    requires expr_slot < typed.expr_types.length && expr_slot < tables.expressions.spans.length
+{
     let limits: |ps_cc|::IntegerRange = |ps_cc|::integer_range(typed, |tside|::expr_types_get(typed, expr_slot));
     let literal: |numbers|::IntegerLiteral = |ps_cc|::as_literal(operand);
     match {
@@ -1476,7 +1506,8 @@ public machine refuse_non_const(
     require_const: bool8,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::ConstValue
-    requires expr_slot < tables.expressions.spans.length {
+    requires expr_slot < tables.expressions.spans.length
+{
     match require_const {
         true ->
             |pside|::record_refusal(
@@ -1500,7 +1531,8 @@ public machine expand_name_expr(
     fast_body: bool8,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < resolved.expr_syms.length && expr_slot < |pside|::MAX_PREPARED_EXPRS && expr_slot < tables.expressions.spans.length {
+    requires expr_slot < resolved.expr_syms.length && expr_slot < |tside|::PAGE_ROW_LIMIT && expr_slot < tables.expressions.spans.length
+{
     match fast_body {
         true -> {
             match (prepared.sym_dirty & (|pside|::SYM_DIRTY_CONST | |pside|::SYM_DIRTY_CONST_EVAL_STATE)) != 0u32 {
@@ -1563,7 +1595,8 @@ public machine expand_call_expr(
     value: @|exprs|::TableCallExpression,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < resolved.call_routes.length && expr_slot < typed.selection_ids.length && expr_slot < tables.expressions.nodes.length {
+    requires expr_slot < resolved.call_routes.length && expr_slot < typed.selection_ids.length && expr_slot < tables.expressions.nodes.length
+{
     |ps_wc|::push_finish(work, prepared);
     match |rside|::is_selection(|rside|::call_routes_get(resolved, expr_slot)) {
         true -> {
@@ -1635,7 +1668,8 @@ machine close_specialized_types(
         specs: @|pside|::SpecializationTable,
         spec_limit: u64
     )
-        requires spec_limit <= |pside|::MAX_SPECS {
+        requires spec_limit <= |pside|::MAX_SPECS
+    {
         transition |dyn|::allocate::<DependencyWord>(0u64) {
             |dyn|::CreateOutcome::Failed -> refuse_scratch(typed),
             |dyn|::CreateOutcome::Ok { buffer } -> {
@@ -1664,7 +1698,8 @@ machine close_specialized_types(
         bits: @[u64],
         slot: u64
     ) -> bool8
-        requires slot < |tside|::MAX_TYPES {
+        requires slot < |tside|::MAX_TYPES
+    {
         slot / 64u64 < bits.length && (bits[slot / 64u64] & (1u64 << (slot % 64u64))) != 0u64
     }
 
@@ -1672,7 +1707,8 @@ machine close_specialized_types(
         bits: @mutable [u64],
         slot: u64
     )
-        requires slot / 64u64 < bits.length {
+        requires slot / 64u64 < bits.length
+    {
         bits[slot / 64u64] = bits[slot / 64u64] | (1u64 << (slot % 64u64));
     }
 
@@ -1682,7 +1718,8 @@ machine close_specialized_types(
         slot: u64,
         owner: u32
     ) -> bool8
-        requires slot < |tside|::MAX_TYPES {
+        requires slot < |tside|::MAX_TYPES
+    {
         match |tside|::array_length(pool, (slot + 1u64) as u32) {
             |tside|::FixedArrayLength::ConstParameter { symbol } ->
                 symbol > 0u32 && (symbol as u64) <= resolved.symbol_parent.length && |rside|::symbol_parent_get(resolved, (symbol - 1u32) as u64) == owner,
@@ -1698,7 +1735,8 @@ machine close_specialized_types(
         remaining: u64
     ) -> bool8
         requires parent_slot < |tside|::MAX_TYPES
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0u64 -> false,
             base >= pool.args.length || base >= (pool.args_count as u64) -> false,
@@ -1718,7 +1756,8 @@ machine close_specialized_types(
         epoch: u32,
         slot: u64
     ) -> bool8
-        requires slot < |tside|::MAX_TYPES {
+        requires slot < |tside|::MAX_TYPES
+    {
         let word_index: u64 = slot / 64u64;
         word_index < bits.length && bits[word_index].epoch == epoch && (bits[word_index].mask & (1u64 << (slot % 64u64))) != 0u64
     }
@@ -1728,7 +1767,8 @@ machine close_specialized_types(
         epoch: u32,
         slot: u64
     )
-        requires slot / 64u64 < bits.length {
+        requires slot / 64u64 < bits.length
+    {
         let word_index: u64 = slot / 64u64;
         let mask: u64 = 1u64 << (slot % 64u64);
         match bits[word_index].epoch == epoch {
@@ -1747,7 +1787,8 @@ machine close_specialized_types(
         word_index: u64
     )
         requires word_index <= bits.length
-        terminates by bits.length - word_index {
+        terminates by bits.length - word_index
+    {
         transition word_index == bits.length {
             true -> {},
             false -> {
@@ -1767,7 +1808,8 @@ machine close_specialized_types(
         remaining: u64
     ) -> bool8
         requires parent_slot < |tside|::MAX_TYPES && args_limit <= args.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0u64 || base >= args_limit -> false,
             _ -> {
@@ -1796,7 +1838,8 @@ machine close_specialized_types(
         initial_marked: bool8,
         initial_composite: bool8
     ) -> OwnerDepScan
-        requires start_slot <= limit && limit <= |tside|::MAX_TYPES {
+        requires start_slot <= limit && limit <= |tside|::MAX_TYPES
+    {
         let kinds: @[u8] = |tside|::pool_kind_slice(pool);
         let data_a: @[u32] = |tside|::pool_data_a_slice(pool);
         let data_b: @[u32] = |tside|::pool_data_b_slice(pool);
@@ -1872,7 +1915,8 @@ machine close_specialized_types(
             && limit <= data_b.length
             && limit <= data_c.length
             && args_limit <= args.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot >= limit {
             true -> OwnerDepScan { any_marked: any_marked, any_composite: any_composite },
             false -> {
@@ -1940,7 +1984,8 @@ machine close_specialized_types(
         limit: u64
     )
         requires word_base <= |tside|::MAX_TYPES && bit_index <= 64u64 && limit <= |tside|::MAX_TYPES
-        terminates by 64u64 - bit_index {
+        terminates by 64u64 - bit_index
+    {
         transition bit_index == 64u64 || word == 0u64 {
             true -> {},
             false -> {
@@ -1984,7 +2029,8 @@ machine close_specialized_types(
         epoch: u32
     )
         requires word_index <= word_limit && word_limit <= bits.length && slot_limit <= |tside|::MAX_TYPES
-        terminates by word_limit - word_index {
+        terminates by word_limit - word_index
+    {
         transition word_index == word_limit {
             true -> {},
             false -> {
@@ -2012,7 +2058,8 @@ machine close_specialized_types(
         prev_epoch: u32
     )
         requires cursor <= limit && limit <= |pside|::MAX_SPECS
-        terminates by limit - cursor {
+        terminates by limit - cursor
+    {
         transition cursor >= limit {
             true -> {},
             false -> {
@@ -2163,7 +2210,8 @@ machine close_specialized_types(
         cursor: u32,
         fuel: u64
     )
-        terminates by fuel {
+        terminates by fuel
+    {
         let id: u64 = cursor as u64;
         transition fuel == 0u64 || id == 0u64 || id > resolved.symbol_kind.length {
             true -> {},
@@ -2184,7 +2232,8 @@ machine close_specialized_types(
         cursor: u32,
         fuel: u64
     )
-        terminates by fuel {
+        terminates by fuel
+    {
         let id: u64 = cursor as u64;
         transition fuel == 0u64 || id == 0u64 || id > resolved.symbol_kind.length {
             true -> {},
@@ -2216,7 +2265,8 @@ machine close_specialized_types(
         limit: u64
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot >= limit {
             true -> {},
             false -> {
@@ -2244,7 +2294,8 @@ machine close_specialized_types(
         any_open: bool8
     )
         requires slot <= |tside|::MAX_TYPES
-        terminates by |tside|::MAX_TYPES - slot {
+        terminates by |tside|::MAX_TYPES - slot
+    {
         let limit: u64 = typed.pool.count as u64;
         transition {
             slot >= limit -> {},

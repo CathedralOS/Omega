@@ -44,7 +44,7 @@ public const MAX_SYMBOLS: u64 = |rside|::MAX_SYMBOLS;
 
 public const MAX_TYPE_SYMS: u64 = |rside|::MAX_TYPE_SYMS;
 
-public const MAX_EXPR_SYMS: u64 = |rside|::MAX_EXPR_SYMS;
+public const MAX_EXPR_SYMS: u64 = |rside|::EXPRESSION_SLOT_LIMIT;
 
 public const SYMBOL_NONE: u32 = |rside|::SYMBOL_NONE;
 
@@ -118,14 +118,16 @@ public data WorkStackCreateOutcome = |primitives|::WorkStackCreateOutcome;
 
 public machine work_stack_create(
 ) -> WorkStackCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |primitives|::work_stack_create()
 }
 
 public machine work_stack_release(
     stack: WorkStack
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |primitives|::work_stack_release(move stack);
 }
 
@@ -372,7 +374,8 @@ public machine resolve_measure(
     owner: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, owner, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
@@ -411,7 +414,8 @@ machine resolve_ranking_list(
     offset: u32
 )
     requires offset <= span.count
-    terminates by span.count - offset {
+    terminates by span.count - offset
+{
     transition offset < span.count && |primitives|::is_ok(resolved) {
         false -> {},
         true -> {
@@ -475,7 +479,8 @@ public machine resolve_mathematical_definition(
         entry_index: u32
     )
         requires entry_index <= definition.parameters.count
-        terminates by definition.parameters.count - entry_index {
+        terminates by definition.parameters.count - entry_index
+    {
         let span: |rel|::SyntaxSpan = definition.name.source_span.span;
         let index: u64 = (definition.parameters.start.arena_index as u64) + (entry_index as u64);
         let slot: u64 = match index == 0 {
@@ -542,7 +547,8 @@ machine resolve_namespace_call(
     slot: u64,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> bool8
-    requires slot < MAX_EXPR_SYMS {
+    requires slot < MAX_EXPR_SYMS
+{
     let receiver: u64 = call.receiver.arena_index as u64;
     let callee: u64 = call.callee.arena_index as u64;
     transition {
@@ -893,7 +899,8 @@ machine resolve_name_expression(
                 leaf_name: u32,
                 remaining: u64
             ) -> u32
-                terminates by remaining {
+                terminates by remaining
+            {
                 transition remaining == 0 || remaining > domains.length {
                     true -> SYMBOL_NONE,
                     false -> {
@@ -952,7 +959,8 @@ machine resolve_name_expression(
         resolved: @mutable ResolvedSyntaxSideTable
     ) -> u32
         requires offset <= count && start_slot <= tables.expressions.path_members.length && count <= tables.expressions.path_members.length - start_slot
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 let member_ident: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, start_slot + offset);
@@ -1054,7 +1062,8 @@ machine resolve_name_expression(
                 leaf_name: u32,
                 remaining: u64
             ) -> u32
-                terminates by remaining {
+                terminates by remaining
+            {
                 transition remaining == 0 || remaining > domains.length {
                     true -> SYMBOL_NONE,
                     false -> {
@@ -1090,7 +1099,8 @@ machine drain_worklist(
         fuel: u64,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel > 0u64 && stack.len > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
                 let top_index: u64 = stack.len - 1u64;
@@ -1524,9 +1534,10 @@ machine drain_worklist(
                         && slot < MAX_EXPR_SYMS {
                     false -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
                     true -> {
-                        let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
-                        transition node {
-                            |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                        let kind: u8 = |exprs|::expr_kind(@tables.expressions, slot);
+                        transition {
+                            kind == |exprs|::EXPR_INTEGER -> {
+                                let int_slot: u32 = |exprs|::expr_payload(@tables.expressions, slot);
                                 match (int_slot as u64) < tables.expressions.integer_expressions.length && |exprs|::expr_integer_expressions_get(
                                         @tables.expressions,
                                         int_slot as u64
@@ -1536,88 +1547,95 @@ machine drain_worklist(
                                         |spelled_integers|::ensure_integer_suffix(source, entry.value, entry.digits, entry.spelling_end, resolved)
                                     },
                                     false -> {}
-                                },
-                            |exprs|::ExpressionNode::Float { .. } -> {},
-                            |exprs|::ExpressionNode::String { .. } -> {},
-                            |exprs|::ExpressionNode::Boolean { .. } -> {},
-                            |exprs|::ExpressionNode::SavedSubject { .. } -> {},
-                            |exprs|::ExpressionNode::Name { members, extra } -> {
-                                let plain_name: bool8 = extra == 0u32;
-                                let no_app: bool8 = match plain_name {
-                                    true -> true,
-                                    false -> {
-                                        let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
-                                        !|exprs|::has_application(application) && application.member.arena_index == 0u32
-                                    }
-                                };
-                                let start_slot: u64 = (members.start.arena_index -| 1u32) as u64;
-                                match members.count == 1u32 && no_app && !stack.lexicographic && start_slot < tables.expressions.path_members.length
-                                        && (scope_symbol == 0u32 || (scope_symbol as u64) > MAX_SYMBOLS || |rside|::symbol_kind_get(
-                                        resolved,
-                                        (scope_symbol - 1u32) as u64
-                                    ) != |lookup|::KIND_DATA) {
-                                    false -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
-                                    true -> {
-                                        let head_ident: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, start_slot);
-                                        let fast_target: u32 = match head_ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
-                                            true ->
-                                                |rside|::resolve_source_value_fast(
-                                                    source,
-                                                    scope_symbol,
-                                                    head_ident.source_span.span.start as u64,
-                                                    head_ident.source_span.span.end as u64,
-                                                    resolved
-                                                ),
-                                            false -> SYMBOL_NONE
-                                        };
-                                        match fast_target != SYMBOL_NONE {
-                                            true -> {
-                                                |rside|::expr_syms_set(resolved, slot, fast_target);
-                                                match |rside|::uses_body_demand(resolved) || ((fast_target as u64) <= MAX_SYMBOLS && |rside|::symbol_kind_get(
-                                                        resolved,
-                                                        (fast_target - 1u32) as u64
-                                                    ) == |rside|::KIND_STATE) {
-                                                    true -> |primitives|::request_body(resolved, fast_target, false, |primitives|::BodyDemand::Reference),
-                                                    false -> {}
-                                                };
-                                            },
+                                }
+                            },
+                            kind == |exprs|::EXPR_FLOAT || kind == |exprs|::EXPR_STRING || kind == |exprs|::EXPR_TRUE || kind == |exprs|::EXPR_FALSE || kind == |exprs|::EXPR_SAVED_SUBJECT || kind == |exprs|::EXPR_UNDETERMINED_NAN -> {},
+                            kind == |exprs|::EXPR_NAME ->
+                                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                                    |exprs|::ExpressionNode::Name { members, extra } -> {
+                                        let plain_name: bool8 = extra == 0u32;
+                                        let no_app: bool8 = match plain_name {
+                                            true -> true,
                                             false -> {
-                                                let head_name: u32 = |primitives|::intern_identifier(
-                                                    source,
-                                                    @tables.expressions.path_text,
-                                                    head_ident,
-                                                    resolved
-                                                );
-                                                match head_name == 0u32 || !|primitives|::is_ok(resolved) {
-                                                    true -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
-                                                    false -> {
-                                                        let target: u32 = |calls|::candidate(
-                                                            resolved,
+                                                let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
+                                                !|exprs|::has_application(application) && application.member.arena_index == 0u32
+                                            }
+                                        };
+                                        let start_slot: u64 = (members.start.arena_index -| 1u32) as u64;
+                                        match members.count == 1u32 && no_app && !stack.lexicographic && start_slot < tables.expressions.path_members.length
+                                                && (scope_symbol == 0u32 || (scope_symbol as u64) > MAX_SYMBOLS || |rside|::symbol_kind_get(
+                                                resolved,
+                                                (scope_symbol - 1u32) as u64
+                                            ) != |lookup|::KIND_DATA) {
+                                            false -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
+                                            true -> {
+                                                let head_ident: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, start_slot);
+                                                let fast_target: u32 = match head_ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                                                    true ->
+                                                        |rside|::resolve_source_value_fast(
+                                                            source,
                                                             scope_symbol,
-                                                            head_ident.source_span.source_id as u64,
-                                                            head_name
-                                                        ).symbol;
-                                                        match target == SYMBOL_NONE || |rside|::overloaded(resolved, target) {
+                                                            head_ident.source_span.span.start as u64,
+                                                            head_ident.source_span.span.end as u64,
+                                                            resolved
+                                                        ),
+                                                    false -> SYMBOL_NONE
+                                                };
+                                                match fast_target != SYMBOL_NONE {
+                                                    true -> {
+                                                        |rside|::expr_syms_set(resolved, slot, fast_target);
+                                                        match |rside|::uses_body_demand(resolved) || ((fast_target as u64) <= MAX_SYMBOLS && |rside|::symbol_kind_get(
+                                                                resolved,
+                                                                (fast_target - 1u32) as u64
+                                                            ) == |rside|::KIND_STATE) {
+                                                            true ->
+                                                                |primitives|::request_body(resolved, fast_target, false, |primitives|::BodyDemand::Reference),
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false -> {
+                                                        let head_name: u32 = |primitives|::intern_identifier(
+                                                            source,
+                                                            @tables.expressions.path_text,
+                                                            head_ident,
+                                                            resolved
+                                                        );
+                                                        match head_name == 0u32 || !|primitives|::is_ok(resolved) {
                                                             true -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
                                                             false -> {
-                                                                |rside|::expr_syms_set(resolved, slot, target);
-                                                                match |rside|::uses_body_demand(resolved) || ((target as u64) <= MAX_SYMBOLS && |rside|::symbol_kind_get(
-                                                                        resolved,
-                                                                        (target -1u32) as u64
-                                                                    ) == |rside|::KIND_STATE) {
+                                                                let target: u32 = |calls|::candidate(
+                                                                    resolved,
+                                                                    scope_symbol,
+                                                                    head_ident.source_span.source_id as u64,
+                                                                    head_name
+                                                                ).symbol;
+                                                                match target == SYMBOL_NONE || |rside|::overloaded(resolved, target) {
                                                                     true ->
-                                                                        |primitives|::request_body(resolved, target, false, |primitives|::BodyDemand::Reference),
-                                                                    false -> {}
+                                                                        |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
+                                                                    false -> {
+                                                                        |rside|::expr_syms_set(resolved, slot, target);
+                                                                        match |rside|::uses_body_demand(resolved) || ((target as u64) <= MAX_SYMBOLS
+                                                                                && |rside|::symbol_kind_get(resolved, (target -1u32) as u64) == |rside|::KIND_STATE) {
+                                                                            true ->
+                                                                                |primitives|::request_body(
+                                                                                    resolved,
+                                                                                    target,
+                                                                                    false,
+                                                                                    |primitives|::BodyDemand::Reference
+                                                                                ),
+                                                                            false -> {}
+                                                                        };
+                                                                    }
                                                                 };
                                                             }
                                                         };
                                                     }
                                                 };
                                             }
-                                        };
-                                    }
-                                }
-                            },
+                                        }
+                                    },
+                                    _ -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                                },
                             _ -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved)
                         }
                     }
@@ -1668,7 +1686,8 @@ machine drain_worklist(
             stack: @mutable WorkStack,
             resolved: @mutable ResolvedSyntaxSideTable
         )
-            terminates by span.count -| offset {
+            terminates by span.count -| offset
+        {
             let start: u64 = (span.start.arena_index -| 1u32) as u64;
             let current: u64 = start +| (offset as u64);
             transition offset >= span.count || span.start.arena_index == 0u32 || current >= type_refs.arguments.length {
@@ -1694,7 +1713,7 @@ machine drain_worklist(
             true -> {},
             false -> {
                 let slot: u64 = (handle.arena_index - 1u32) as u64;
-                transition slot < tables.expressions.count && slot < MAX_EXPR_SYMS {
+                transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < MAX_EXPR_SYMS {
                     false -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                     true -> {
                         let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
@@ -2027,7 +2046,7 @@ machine drain_worklist(
                                 match |semantics|::cast_form_has_entry(expression.form) {
                                     true -> {
                                         let is_string_base: bool8 = base > 0 && base <= tables.expressions.count && base <= tables.expressions.nodes.length
-                                            && |exprs|::expr_nodes_get(@tables.expressions, base - 1) in |exprs|::ExpressionNode::String;
+                                            && |exprs|::expr_kind(@tables.expressions, base - 1) == |exprs|::EXPR_STRING;
                                         let found_domain: u32 = match is_string_base {
                                             true -> |declarations|::byte_cast_domain(source, tables, expression.semantic_domain.name, resolved),
                                             false -> |declarations|::imported_domain(source, tables, expression.semantic_domain.name, resolved)
@@ -2322,7 +2341,8 @@ machine ensure_tables_rows(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     match resolved.expr_syms.length >= tables.expressions.count || |rside|::ensure_expr_len(resolved, tables.expressions.count) {
         true -> {},
         false -> |rside|::record_capacity(resolved, |rside|::CapacityTable::Expressions, resolved.expr_syms.length, tables.expressions.count, 0, 0, 0, 0)
@@ -2352,7 +2372,8 @@ public machine resolve_type_reference(
     scope_symbol: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     ensure_tables_rows(tables, resolved);
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed { table, requested } -> {
@@ -2377,7 +2398,8 @@ public machine resolve_expression(
     scope_symbol: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     ensure_tables_rows(tables, resolved);
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed { table, requested } -> {
@@ -2413,7 +2435,8 @@ public machine resolve_data_types(
     data_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, data_sym, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
@@ -2509,7 +2532,8 @@ public machine resolve_data_types_with_stack(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 let member: |decl|::DataMember = |trees|::tables_data_members_get(tables, start_slot + offset);
@@ -2568,7 +2592,8 @@ public machine resolve_data_types_with_stack(
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        requires inline_data > 0u32 {
+        requires inline_data > 0u32
+    {
         let slot: u64 = (inline_data - 1u32) as u64;
         transition slot < tables.inline_data_count && slot < tables.inline_data_defs.length {
             false -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, parent_data_sym, inline_data),
@@ -2604,7 +2629,8 @@ public machine resolve_data_types_with_stack(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.inline_data_members.length && count <= tables.inline_data_members.length - start_slot
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 let member: |decl|::DataMember = |trees|::tables_inline_data_members_get(tables, start_slot + offset);
@@ -2663,7 +2689,8 @@ public machine resolve_data_types_with_stack(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.payload_fields.length && count <= tables.payload_fields.length - start_slot
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 let field_decl: |decl|::DataField = |trees|::tables_payload_fields_get(tables, start_slot + offset);
@@ -2685,7 +2712,8 @@ public machine resolve_type_alias_types(
     alias_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, alias_sym, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
@@ -2764,7 +2792,8 @@ public machine resolve_boundary_parents(
     owner: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let first: u64 = resolved.boundary_parent_count;
     let start: |rel|::PageHandle = declaration.parents.start;
     transition start.generation == tables.text.sources[0].generation {
@@ -2793,7 +2822,8 @@ public machine resolve_boundary_parents(
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         let span: |rel|::SyntaxSpan = declaration.span.span;
         transition {
             remaining == 0 || !|primitives|::is_ok(resolved) -> {},
@@ -2874,7 +2904,8 @@ public machine resolve_boundary_parents(
         end: u64,
         parent: u32
     ) -> bool8
-        terminates by end {
+        terminates by end
+    {
         transition {
             end == 0 || end > edges.length || index >= end -> false,
             edges[end - 1].parent == parent -> true,
@@ -2892,7 +2923,8 @@ public machine resolve_trait_parameters(
     owner: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, owner, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
@@ -2932,7 +2964,8 @@ public machine resolve_conformance_header(
     owner: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, owner, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
@@ -3027,7 +3060,8 @@ machine resolve_predicate_facts(
     resolved: @mutable ResolvedSyntaxSideTable
 )
     requires offset <= facts.count
-    terminates by facts.count - offset {
+    terminates by facts.count - offset
+{
     transition {
         offset == facts.count || !|primitives|::is_ok(resolved) -> {},
         facts.start.arena_index == 0 || facts.start.generation != tables.text.sources[0].generation || (clauses.fact_count as u64) > clauses.facts.length ->
@@ -3131,7 +3165,8 @@ public machine resolve_machine_header(
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, machine_sym, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
@@ -3282,7 +3317,8 @@ public machine resolve_machine_header_with_stack(
             resolved: @mutable ResolvedSyntaxSideTable
         )
             requires base <= tables.type_references.arguments.length && total <= tables.type_references.arguments.length - base && offset <= total
-            terminates by total - offset {
+            terminates by total - offset
+        {
             transition offset < total && |primitives|::is_ok(resolved) {
                 false -> {},
                 true -> {
@@ -3319,7 +3355,8 @@ public machine resolve_machine_header_with_stack(
             resolved: @mutable ResolvedSyntaxSideTable,
             fuel: u64
         )
-            terminates by fuel {
+            terminates by fuel
+        {
             transition fuel > 0u64 && stack.len > 0u64 && |primitives|::is_ok(resolved) {
                 false -> {
                     match fuel == 0u64 && stack.len > 0u64 && |primitives|::is_ok(resolved) {
@@ -3419,7 +3456,8 @@ public machine resolve_machine_header_with_stack(
             resolved: @mutable ResolvedSyntaxSideTable
         )
             requires base <= parameters.items.length && total <= parameters.items.length - base && offset <= total
-            terminates by total - offset {
+            terminates by total - offset
+        {
             transition offset < total && |primitives|::is_ok(resolved) {
                 false -> {},
                 true -> {
@@ -3489,7 +3527,8 @@ machine resolve_preconditions(
     resolved: @mutable ResolvedSyntaxSideTable
 )
     requires offset <= span.count
-    terminates by span.count - offset {
+    terminates by span.count - offset
+{
     transition offset < span.count && |primitives|::is_ok(resolved) {
         false -> {},
         true -> {
@@ -3542,7 +3581,8 @@ public machine resolve_machine_body(
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, machine_sym, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
@@ -3582,7 +3622,8 @@ public machine resolve_body_after_header(
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, machine_sym, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
@@ -3645,7 +3686,8 @@ machine resolve_body_after_header_with_stack(
             resolved: @mutable ResolvedSyntaxSideTable
         )
             requires start_slot <= 4294967294u64 && remaining <= 4294967294u64 - start_slot
-            terminates by remaining {
+            terminates by remaining
+        {
             transition remaining > 0u64 && |primitives|::is_ok(resolved) {
                 true -> {
                     let slot: u64 = start_slot + (remaining - 1u64);
@@ -3668,7 +3710,8 @@ machine resolve_body_after_header_with_stack(
         fuel: u64,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel > 0u64 && stack.machine_len > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
                 let top_index: u64 = stack.machine_len - 1u64;

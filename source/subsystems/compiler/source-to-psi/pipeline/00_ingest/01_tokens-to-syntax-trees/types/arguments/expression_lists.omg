@@ -35,7 +35,8 @@ public machine parse_expression_list(
     kind: ListKind,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> Result::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack } -> {
@@ -56,7 +57,8 @@ public machine parse_expression_list_with_stack(
     table: @mutable |trees|::SyntaxTreeTables,
     parser: @mutable |refs|::Stack
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let parenthesized: bool8 = (kind in ListKind::Tuple) || (kind in ListKind::TypeApplication);
     let opening: u8 = match parenthesized {
         true -> |input|::PUNCT_LEFT_PAREN,
@@ -95,7 +97,7 @@ machine operands(
                 ListKind::Subject -> |expr_state|::Goal::NoStructLiteralOrMembership,
                 _ -> |expr_state|::Goal::Expression
             };
-            collect(source, stream, cursor, generation, kind, table, parser, |values|::EXPRESSION_HANDLE_CAPACITY)
+            collect(source, stream, cursor, generation, kind, table, parser, cursor.end as u64)
         }
     }
 }
@@ -112,7 +114,8 @@ machine collect(
     parser: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    terminates by remaining {
+    terminates by remaining
+{
     let operand: |expr_state|::Step = |expr_state|::Step::Operand { cursor: cursor, depth: 0 };
     let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
     let parsed: |expr_state|::ExpressionResult = match |refs|::statement_operand(source, stream, generation, table, parser, operand) {
@@ -157,8 +160,9 @@ machine collect(
                     Result::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: stop },
                 _ -> {
                     let count: u64 = parser.expressions.lists.pending_count;
+                    let reserved: bool8 = |values|::reserve_handles(@mutable table.expressions, count);
                     let used: u64 = table.expressions.handle_count as u64;
-                    transition count <= |dyn|::len::<|spans|::PageHandle>(@parser.expressions.pending) && used <= table.expressions.expression_handles.length
+                    transition count <= |dyn|::len::<|spans|::PageHandle>(@parser.expressions.pending) && reserved && used <= table.expressions.expression_handles.length
                             && count <= table.expressions.expression_handles.length - used && count <= 4294967295u64 - used {
                         false -> Result::Incomplete,
                         true -> {

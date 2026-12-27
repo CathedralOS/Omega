@@ -201,7 +201,8 @@ public machine check(
         remaining: u32,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = (arguments.start.arena_index as u64) + (remaining as u64);
         transition {
             remaining == 0 || !|types|::is_ok(typed) -> {},
@@ -407,7 +408,8 @@ machine compare_elements(
     typed: @|types|::TypedSyntaxSideTable,
     remaining: u32
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let left: u64 = (expected.start.arena_index as u64) + (remaining as u64);
     let right: u64 = (supplied.start.arena_index as u64) + (remaining as u64);
     transition {
@@ -449,7 +451,8 @@ machine compare_fields(
     typed: @|types|::TypedSyntaxSideTable,
     remaining: u32
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let left: u64 = (expected.start.arena_index as u64) + (remaining as u64);
     let right: u64 = (supplied.start.arena_index as u64) + (remaining as u64);
     transition {
@@ -504,10 +507,6 @@ machine scalar(
 
     // Start over with a larger table. The last one has a row for every
     // expression on the page.
-    //
-    // That table takes 852 KB of this machine's frame, which is probed on
-    // every activation. A machine that repeats itself is never inlined, so
-    // ordinary arguments do not carry the frame.
     machine compare_widening(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -519,7 +518,8 @@ machine scalar(
         attempt: u64
     ) -> bool8
         requires attempt < WIDER_TABLES
-        terminates by WIDER_TABLES - attempt {
+        terminates by WIDER_TABLES - attempt
+    {
         transition attempt == 0 {
             true -> {
                 mutable stack: [Pair; WIDE_SCALAR_PAIRS];
@@ -531,12 +531,16 @@ machine scalar(
                 }
             },
             false -> {
-                transition |dyn|::allocate_zeroed::<Pair>(|exprs|::EXPRESSION_CAPACITY) {
+                let rows: u64 = tables.expressions.count;
+                transition |dyn|::allocate_zeroed::<Pair>(rows) {
                     |dyn|::CreateOutcome::Failed -> false,
                     |dyn|::CreateOutcome::Ok { buffer as stack_init } -> {
                         mutable stack: |dyn|::DynamicBuffer<Pair> = move stack_init;
                         let view: @mutable [Pair] = |dyn|::as_mut_slice::<Pair>(@mutable stack);
-                        let res: bool8 = compare_with_stack(tables, resolved, view, expected, supplied, carrier, typed, fuel);
+                        let res: bool8 = match view.length > 0 && view.length <= |exprs|::EXPRESSION_SLOT_LIMIT {
+                            true -> compare_with_stack(tables, resolved, view, expected, supplied, carrier, typed, fuel),
+                            false -> false
+                        };
                         |dyn|::release::<Pair>(move stack);
                         res
                     }
@@ -555,7 +559,8 @@ machine scalar(
         typed: @|types|::TypedSyntaxSideTable,
         fuel: u64
     ) -> bool8
-        requires stack.length > 0 && stack.length <= |exprs|::EXPRESSION_CAPACITY {
+        requires stack.length > 0 && stack.length <= |exprs|::EXPRESSION_SLOT_LIMIT
+    {
         stack[0] = Pair { expected: expected, supplied: supplied };
         compare(tables, resolved, stack, 1, carrier, typed, fuel) in ScalarMatch::Equal
     }
@@ -568,7 +573,8 @@ machine scalar(
         stack: @mutable [Pair],
         count: u64
     ) -> u64
-        requires count > 0 && count <= stack.length && stack.length <= |exprs|::EXPRESSION_CAPACITY {
+        requires count > 0 && count <= stack.length && stack.length <= |exprs|::EXPRESSION_SLOT_LIMIT
+    {
         stack[count - 1] = Pair { expected: expected.left, supplied: supplied.left };
         match count < stack.length {
             true -> {
@@ -588,8 +594,9 @@ machine scalar(
         typed: @|types|::TypedSyntaxSideTable,
         fuel: u64
     ) -> ScalarMatch
-        requires stack.length <= |exprs|::EXPRESSION_CAPACITY
-        terminates by fuel {
+        requires stack.length <= |exprs|::EXPRESSION_SLOT_LIMIT
+        terminates by fuel
+    {
         transition {
             count == 0 -> ScalarMatch::Equal,
             count > stack.length || fuel == 0 -> ScalarMatch::Different,

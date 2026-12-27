@@ -41,7 +41,8 @@ machine plain_integer_at_depth(
     index_depth: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = operand.arena_index as u64;
     transition remaining > 0 && index_depth < 16 && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length
             && index <= resolved.expr_syms.length {
@@ -49,7 +50,10 @@ machine plain_integer_at_depth(
         true ->
             match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                 |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                    index_depth == 0 && (int_slot as u64) < tables.expressions.integer_expressions.length && |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.has_landing,
+                    index_depth == 0 && (int_slot as u64) < tables.expressions.integer_expressions.length && |exprs|::expr_integer_expressions_get(
+                        @tables.expressions,
+                        int_slot as u64
+                    ).value.has_landing,
                 |exprs|::ExpressionNode::Name { .. } ->
                     (index_depth == 0 && index <= resolved.result_owner.length && |rside|::result_owner_get(resolved, index - 1) != 0) || plain_binding_at_depth(
                         tables,
@@ -67,17 +71,28 @@ machine plain_integer_at_depth(
                         && index <= typed.call_targets.length && |tside|::call_targets_get(typed, index - 1) == 0)),
                 |exprs|::ExpressionNode::Member { .. } ->
                     (index_depth == 0 && index <= typed.member_fields.length && index <= typed.expr_types.length && |tside|::member_fields_get(typed, index - 1) == 0
-                        && |tside|::expr_types_get(typed, index - 1) == |tside|::TYPE_U64) || plain_field_at_depth(tables, resolved, operand, typed, index_depth),
+                        && |tside|::expr_types_get(typed, index - 1) == |tside|::TYPE_U64) || plain_field_at_depth(
+                        tables,
+                        resolved,
+                        operand,
+                        typed,
+                        index_depth
+                    ),
                 |exprs|::ExpressionNode::Indexed { expression } ->
                     plain_integer_at_depth(tables, resolved, parameters, expression.collection, typed, address_operation, index_depth + 1, remaining - 1),
                 |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
-                    index_depth == 0 && (cast_slot as u64) < tables.expressions.cast_expressions.length && ((!|semantics|::cast_form_has_entry(|exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64).form)
-                        && plain_type_at_depth(tables, resolved, |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64).target_type, 0u64, 16u64))
-                        || (|exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64).form.entry.kind == |semantics|::CAST_ENTRY_REMOVE && index <= typed.expr_types.length
-                        && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, index - 1)) == |tside|::TY_KIND_INT && |tside|::type_data_b(
-                        @typed.pool,
-                        |tside|::expr_types_get(typed, index - 1)
-                    ) != 0)),
+                    index_depth == 0 && (cast_slot as u64) < tables.expressions.cast_expressions.length && ((!|semantics|::cast_form_has_entry(|exprs|::expr_cast_expressions_get(
+                        @tables.expressions,
+                        cast_slot as u64
+                    ).form) && plain_type_at_depth(
+                        tables,
+                        resolved,
+                        |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64).target_type,
+                        0u64,
+                        16u64
+                    )) || (|exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64).form.entry.kind == |semantics|::CAST_ENTRY_REMOVE
+                        && index <= typed.expr_types.length && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, index - 1)) == |tside|::TY_KIND_INT
+                        && |tside|::type_data_b(@typed.pool, |tside|::expr_types_get(typed, index - 1)) != 0)),
                 |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                     let direct_sym: u32 = match index <= typed.call_targets.length && |tside|::call_targets_get(typed, index - 1) != |rside|::SYMBOL_NONE {
                         true -> |tside|::call_targets_get(typed, index - 1),
@@ -172,7 +187,7 @@ machine plain_field_at_depth(
     transition id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
         false -> false,
         true ->
-            |exprs|::expr_nodes_get(@tables.expressions, id - 1) in |exprs|::ExpressionNode::Member && plain_field_declaration_at_depth(
+            |exprs|::expr_kind(@tables.expressions, id - 1) == |exprs|::EXPR_MEMBER && plain_field_declaration_at_depth(
                 tables,
                 resolved,
                 |tside|::member_fields_get(typed, id - 1),
@@ -246,7 +261,8 @@ machine plain_type_at_depth(
     index_depth: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = reference.arena_index as u64;
     transition remaining > 0 && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length {
         false -> false,
@@ -335,8 +351,13 @@ public machine address(
             _ ->
                 match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
                     |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                        (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.has_landing
-                            && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.is_large,
+                        (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(
+                            @tables.expressions,
+                            int_slot as u64
+                        ).value.has_landing && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative && !|exprs|::expr_integer_expressions_get(
+                            @tables.expressions,
+                            int_slot as u64
+                        ).value.is_large,
                     _ -> false
                 }
         }
@@ -351,10 +372,14 @@ public machine address(
         let id: u64 = operand.arena_index as u64;
         match ty == |tside|::TYPE_UNTYPED_INT && id > 0 && id <= typed.expr_types.length {
             true -> {
-                |tside|::expr_types_set(typed, id - 1, match selected == |primitive|::PRIM_ADDR {
-                    true -> |tside|::TYPE_ADDRESS,
-                    false -> |tside|::TYPE_U64
-                });
+                |tside|::expr_types_set(
+                    typed,
+                    id - 1,
+                    match selected == |primitive|::PRIM_ADDR {
+                        true -> |tside|::TYPE_ADDRESS,
+                        false -> |tside|::TYPE_U64
+                    }
+                );
             },
             false -> {}
         };
@@ -397,7 +422,7 @@ public machine integer_literal(
     handle: |rel|::PageHandle
 ) -> bool8 {
     let id: u64 = handle.arena_index as u64;
-    id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, id - 1) in |exprs|::ExpressionNode::Integer)
+    id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && (|exprs|::expr_kind(@tables.expressions, id - 1) == |exprs|::EXPR_INTEGER)
 }
 
 public machine comparison(

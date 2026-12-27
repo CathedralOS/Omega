@@ -8,6 +8,7 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/page_growth.omg;
 use primary/paths.omg;
 use operators/operators.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -110,7 +111,8 @@ machine after_static_path(
         single_member: bool8,
         remaining: u64
     ) -> PathEnd
-        terminates by remaining {
+        terminates by remaining
+    {
         let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
         transition {
             !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) -> PathEnd::Invalid,
@@ -142,7 +144,8 @@ machine called_member(
     receiver_end: u64,
     remaining: u64
 ) -> RequirementHead
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining > 0 && |input|::at_path_member(stream, separator) {
         false -> RequirementHead::Uninvoked { rest: separator },
         true -> {
@@ -184,13 +187,14 @@ public machine try_parse_static_machine_arguments(
     table: @mutable |values|::ExpressionTable,
     callee: |rel|::PageHandle
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = callee.arena_index as u64;
     // A rewind shortens the published prefix without clearing its tail.
     // The default handle requests only the argument list of an invoked call.
     transition {
         index > table.count || index > table.nodes.length || (index != 0 && callee.generation != generation) -> Result::Invalid,
-        index > 0 && |values|::expr_nodes_get(table, index - 1) in |values|::ExpressionNode::Name ->
+        index > 0 && |values|::expr_kind(table, index - 1) == |values|::EXPR_NAME ->
             parse_application(source, stream, separator, generation, pending, table, SelectionPosition::Expression),
         _ -> parse_static_argument_list(source, stream, separator, generation, pending, table, SelectionPosition::Expression, false)
     }
@@ -215,7 +219,8 @@ public machine parse_application(
     table: @mutable |values|::ExpressionTable,
     position: SelectionPosition
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let declaration: bool8 = position in SelectionPosition::Declaration;
     transition declaration && |input|::cursor_code(stream, separator) != LESS {
         true -> Result::Uninvoked {
@@ -225,7 +230,7 @@ public machine parse_application(
             },
         false -> {
             let head: Result = parse_static_argument_list(source, stream, separator, generation, pending, table, position, true);
-            let limit: u64 = table.static_arguments.length;
+            let limit: u64 = |values|::EXPRESSION_SLOT_LIMIT;
             transition declaration {
                 true -> head,
                 false -> finish_selection(source, stream, generation, pending, table, Selection { .. }, head, position, limit)
@@ -244,7 +249,8 @@ machine parse_static_argument_list(
     position: SelectionPosition,
     allows_selection: bool8
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let less: |input|::ParserCursor = match position {
         SelectionPosition::Expression -> |input|::cursor_advance(stream, separator),
         _ -> separator
@@ -297,7 +303,8 @@ machine finish_selection(
     remaining: u64
 ) -> Result
     reaches |vm|::OsPageMemory
-    terminates by remaining {
+    terminates by remaining
+{
     transition result {
         Result::Invalid -> {
             transition selection.path.count != 0 && position in SelectionPosition::Expression {
@@ -477,7 +484,8 @@ machine selection_tail_route(
     generation: u32,
     remaining: u64
 ) -> Route
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0 {
         true -> Route::Inline,
         false -> {
@@ -549,12 +557,13 @@ public machine finish_operand(
     generation: u32,
     rest: |input|::ParserCursor
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let value: Taken = Taken::Value { item: argument, rest: rest };
     let step: ArgumentStep = store_argument(stream, generation, table, pending, value, operand.list);
     let result: Result = run_arguments(source, stream, generation, table, pending, step, 3 * |tokens|::COMPACT_MAX_TOKENS);
     let completed: Result = finish_pending(pending, operand.list, result);
-    let limit: u64 = table.static_arguments.length;
+    let limit: u64 = |values|::EXPRESSION_SLOT_LIMIT;
     transition operand.list.site {
         ListSite::Type -> finish_selection(source, stream, generation, pending, table, operand.selection, completed, SelectionPosition::Type, limit),
         ListSite::Expression -> finish_selection(source, stream, generation, pending, table, operand.selection, completed, SelectionPosition::Expression, limit),
@@ -619,7 +628,8 @@ public data PendingCreateOutcome {
 
 public machine pending_create(
 ) -> PendingCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<|values|::StaticMachineArgument>(0u64) {
         |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as items } -> {
@@ -655,7 +665,8 @@ public machine pending_create(
 public machine pending_release(
     pending: Pending
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { items, ends, count as _, parents, depth as _ } = move pending;
     |dyn|::release::<ArgumentList>(move parents);
     |dyn|::release::<u32>(move ends);
@@ -665,7 +676,8 @@ public machine pending_release(
 public machine pending_clear(
     pending: @mutable Pending
 )
-    reaches none {
+    reaches none
+{
     pending.count = 0u64;
     pending.depth = 0u64;
 }
@@ -674,7 +686,8 @@ machine ensure_pending_item_slot(
     pending: @mutable Pending,
     slot: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition slot == 18446744073709551615u64 {
         true -> false,
         false -> {
@@ -692,7 +705,8 @@ machine ensure_pending_parent_slot(
     depth: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    ensures !result || pending.parents.length > depth {
+    ensures !result || pending.parents.length > depth
+{
     transition depth == 18446744073709551615u64 {
         true -> false,
         false -> |dyn|::ensure_len_zeroed_in_place::<ArgumentList>(@mutable pending.parents, depth + 1u64)
@@ -715,7 +729,8 @@ machine copy_arguments_from_buffers(
     index: u64
 )
     requires index <= destination.length
-    terminates by destination.length - index {
+    terminates by destination.length - index
+{
     let items_view: @[|values|::StaticMachineArgument] = |dyn|::as_slice::<|values|::StaticMachineArgument>(items_buffer);
     let ends_view: @[u32] = |dyn|::as_slice::<u32>(ends_buffer);
     transition first <= end && index < destination.length && index < out_ends.length && end <= items_view.length && end <= ends_view.length && index < end - first {
@@ -761,7 +776,8 @@ machine run_arguments(
     remaining: u64
 ) -> Result
     reaches |vm|::OsPageMemory
-    terminates by remaining {
+    terminates by remaining
+{
     transition step {
         ArgumentStep::Stop { result } -> result,
         _ -> {
@@ -789,7 +805,8 @@ machine read_argument(
     pending: @mutable Pending,
     list: ArgumentList
 ) -> ArgumentStep
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let head: u8 = |input|::cursor_code(stream, cursor);
     // A selected path member must stay a name. Its own argument list
     // starts a new scope and can suspend for a type or value as usual.
@@ -866,11 +883,14 @@ machine read_lifetime(
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
     list: ArgumentList
-) -> ArgumentStep {
+) -> ArgumentStep
+    reaches |vm|::OsPageMemory
+{
     let slot: u32 = table.lifetime_count;
     transition {
         pending.count != list.first -> ArgumentStep::Stop { result: Result::Invalid },
-        slot >= 4294967295u32 || (slot as u64) >= table.lifetimes.length -> ArgumentStep::Stop { result: Result::Incomplete },
+        slot >= 4294967295u32 || !|page_growth|::ensure_slot::<|ids|::Identifier>(@mutable table.lifetimes, slot) ->
+            ArgumentStep::Stop { result: Result::Incomplete },
         _ -> {
             transition |input|::take_identifier(stream, |input|::cursor_advance(stream, cursor), generation) {
                 |input|::IdentifierResult::Refused { .. } -> ArgumentStep::Stop { result: Result::Invalid },
@@ -904,7 +924,8 @@ machine store_argument(
     taken: Taken,
     list: ArgumentList
 ) -> ArgumentStep
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = pending.count;
     transition taken {
         Taken::Invalid -> ArgumentStep::Stop { result: Result::Invalid },
@@ -950,7 +971,8 @@ machine link_members(
     owner_count: u64,
     count: u64
 ) -> bool8
-    terminates by count {
+    terminates by count
+{
     let items: @mutable [|values|::StaticMachineArgument] = |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable pending.items);
     transition {
         owner_count == 0 || count == owner_count -> true,
@@ -983,7 +1005,8 @@ machine extend_argument(
     list: ArgumentList,
     lifetime_base: u32
 ) -> ArgumentStep
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = pending.count;
     let depth: u64 = pending.depth;
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
@@ -1050,7 +1073,8 @@ machine argument_suffix(
     pending: @mutable Pending,
     list: ArgumentList
 ) -> ArgumentStep
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = pending.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
@@ -1095,6 +1119,19 @@ machine argument_suffix(
     }
 }
 
+// Publish a static argument only after both its value and delimiter fit.
+public machine ensure_static_slot(
+    table: @mutable |values|::ExpressionTable,
+    slot: u32
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    |page_growth|::ensure_slot::<|values|::StaticMachineArgument>(@mutable table.static_arguments, slot) && |page_growth|::ensure_slot::<u32>(
+        @mutable table.static_argument_ends,
+        slot
+    )
+}
+
 // Reserve the prefix and the final argument together. A full page must
 // never expose a partial sibling span to the enclosing application.
 machine close_arguments(
@@ -1105,7 +1142,9 @@ machine close_arguments(
     pending: @mutable Pending,
     list: ArgumentList,
     last: |values|::StaticMachineArgument
-) -> ArgumentStep {
+) -> ArgumentStep
+    reaches |vm|::OsPageMemory
+{
     let first: u64 = list.first;
     let end: u64 = pending.count;
     let base: u64 = table.static_count as u64;
@@ -1113,32 +1152,34 @@ machine close_arguments(
         false -> ArgumentStep::Stop { result: Result::Incomplete },
         true -> {
             let count: u64 = end - first;
-            transition base < table.static_arguments.length {
+            transition base < |values|::EXPRESSION_SLOT_LIMIT {
                 false -> ArgumentStep::Stop { result: Result::Incomplete },
                 true -> {
-                    transition count <= 18446744073709551615u64 - base && count < table.static_arguments.length && count < table.static_arguments.length - base {
+                    transition count <= 18446744073709551615u64 - base && count < |values|::EXPRESSION_SLOT_LIMIT - base {
                         false -> ArgumentStep::Stop { result: Result::Incomplete },
                         true -> {
                             let last_slot: u64 = base + count;
-                            transition base <= last_slot && last_slot < table.static_arguments.length && last_slot < table.static_argument_ends.length
-                                    && last_slot < 4294967295u64 {
+                            let reserved: bool8 = last_slot < 4294967294u64 && ensure_static_slot(table, last_slot as u32);
+                            let arguments_view: @mutable [|values|::StaticMachineArgument] = |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable table.static_arguments);
+                            let ends_view: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.static_argument_ends);
+                            transition reserved && base <= last_slot && last_slot < arguments_view.length && last_slot < ends_view.length && last_slot < 4294967295u64 {
                                 false -> ArgumentStep::Stop { result: Result::Incomplete },
                                 true -> {
                                     match first < end {
                                         true ->
                                             copy_arguments_from_buffers(
                                                 @pending.items,
-                                                @mutable |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable table.static_arguments)[base..last_slot],
+                                                @mutable arguments_view[base..last_slot],
                                                 @pending.ends,
-                                                @mutable |dyn|::as_mut_slice::<u32>(@mutable table.static_argument_ends)[base..last_slot],
+                                                @mutable ends_view[base..last_slot],
                                                 first,
                                                 end,
                                                 0
                                             ),
                                         false -> {}
                                     };
-                                    |values|::expr_static_arguments_set(table, last_slot, last);
-                                    |values|::expr_static_argument_ends_set(table, last_slot, |tokens|::stream_span(stream, (closing.pos as u64)).start);
+                                    arguments_view[last_slot] = last;
+                                    ends_view[last_slot] = |tokens|::stream_span(stream, (closing.pos as u64)).start;
                                     pending.count = first;
                                     table.static_count = (last_slot + 1) as u32;
                                     let arguments: |rel|::PageHandleSpan = span(base as u32, table.static_count, generation);

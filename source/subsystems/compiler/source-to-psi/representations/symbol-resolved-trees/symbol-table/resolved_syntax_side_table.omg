@@ -33,7 +33,10 @@ public const MAX_NAMES: u64 = 4294967295u64;
 public const MAX_NAME_BYTES: u64 = 4294967295u64;
 public const MAX_TYPE_SYMS: u64 = |types|::TYPE_NODE_CAPACITY;
 public const MAX_LOCAL_SYMS: u64 = |flow|::STATEMENT_CAPACITY;
+// Initial bulk page size used by packed-page clients. Live resolution
+// follows the handle domain, including pages that grew during parsing.
 public const MAX_EXPR_SYMS: u64 = |values|::EXPRESSION_CAPACITY;
+public const EXPRESSION_SLOT_LIMIT: u64 = |values|::EXPRESSION_SLOT_LIMIT;
 public const RETAINED_EXPRESSIONS: u64 = 4194304u64;
 
 public const SYMBOL_NONE: u32 = 0u32;
@@ -10385,7 +10388,7 @@ public machine begin_page(
 )
     reaches |vm|::OsPageMemory
 {
-    resolved.expression_extent = match expressions <= MAX_EXPR_SYMS {
+    resolved.expression_extent = match expressions <= EXPRESSION_SLOT_LIMIT {
         true -> {
             ensure_expression_rows(resolved, expressions);
             ExpressionExtent::Rows { count: expressions }
@@ -10408,7 +10411,7 @@ public machine syntax_extent(
     statements: u64,
     facts: u64
 ) -> SyntaxExtent {
-    transition static_arguments <= |values|::STATIC_ARGUMENT_CAPACITY && type_references <= MAX_TYPE_SYMS && statements <= MAX_LOCAL_SYMS && facts <= |machines|::CONTRACT_ROW_CAPACITY {
+    transition static_arguments <= EXPRESSION_SLOT_LIMIT && type_references <= MAX_TYPE_SYMS && statements <= MAX_LOCAL_SYMS && facts <= |machines|::CONTRACT_ROW_CAPACITY {
         false -> SyntaxExtent::Unknown,
         true ->
             SyntaxExtent::Rows {
@@ -10634,7 +10637,7 @@ public machine cover_expressions(
         ExpressionExtent::Unknown -> ExpressionExtent::Unknown,
         ExpressionExtent::Rows { count } ->
             match {
-                expressions > MAX_EXPR_SYMS -> ExpressionExtent::Unknown,
+                expressions > EXPRESSION_SLOT_LIMIT -> ExpressionExtent::Unknown,
                 expressions > count -> ExpressionExtent::Rows { count: expressions },
                 _ -> ExpressionExtent::Rows { count: count }
             }
@@ -10650,12 +10653,12 @@ public machine clear_expressions(
     let empty: bool8 = match resolved.expression_extent {
         ExpressionExtent::Unknown -> true,
         ExpressionExtent::Rows { count } ->
-            count > MAX_EXPR_SYMS || (resolved.dirty_result_owner_end <= count && resolved.dirty_expr_syms_end <= count && resolved.dirty_call_routes_end <= count)
+            count > EXPRESSION_SLOT_LIMIT || (resolved.dirty_result_owner_end <= count && resolved.dirty_expr_syms_end <= count && resolved.dirty_call_routes_end <= count)
     };
     match resolved.expression_extent {
         ExpressionExtent::Unknown -> clear_columns(resolved),
         ExpressionExtent::Rows { count } ->
-            match count <= MAX_EXPR_SYMS {
+            match count <= EXPRESSION_SLOT_LIMIT {
                 true -> {
                     let owners: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable resolved.result_owner);
                     let symbols: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable resolved.expr_syms);

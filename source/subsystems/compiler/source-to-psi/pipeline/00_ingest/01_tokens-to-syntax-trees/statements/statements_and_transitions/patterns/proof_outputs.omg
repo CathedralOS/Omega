@@ -62,7 +62,8 @@ machine proofs(
     index: u32
 ) -> Result
     requires base <= index
-    terminates by 4294967295u32 - index {
+    terminates by 4294967295u32 - index
+{
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_PAREN {
         true -> {
             let equal: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
@@ -143,10 +144,8 @@ machine parse_call(
         |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
         |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             let id: u64 = handle.arena_index as u64;
-            transition id > 0 && id <= table.expressions.nodes.length && (|values|::expr_nodes_get(@table.expressions, id - 1) in |values|::ExpressionNode::Call) && |input|::cursor_code(
-                    stream,
-                    rest
-                ) == |input|::PUNCT_SEMICOLON {
+            transition id > 0 && id <= table.expressions.nodes.length && (|values|::expr_kind(@table.expressions, id - 1) == |values|::EXPR_CALL)
+                    && |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
                 false -> Result::NoMatch,
                 true -> Result::Parsed {
                         value: |flow|::TableProofOutputBindingStatement { bindings: bindings, call: handle },

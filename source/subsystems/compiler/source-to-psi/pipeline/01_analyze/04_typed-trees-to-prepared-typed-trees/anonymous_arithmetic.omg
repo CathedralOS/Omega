@@ -25,7 +25,8 @@ public machine prepare(
     explicit_cast: bool8,
     prepared: @mutable |prep|::PreparedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<Frame>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             let at: u64 = root.arena_index as u64;
@@ -49,7 +50,7 @@ public machine prepare(
                 @mutable depth,
                 @mutable current,
                 @mutable value,
-                |exprs|::EXPRESSION_CAPACITY * 2
+                |exprs|::EXPRESSION_SLOT_LIMIT * 2
             );
             |dyn|::release::<Frame>(move frames);
             publish_result(page, root, error, current, value, prepared);
@@ -65,7 +66,8 @@ machine publish_result(
     value: |bn|::BigRational,
     prepared: @mutable |prep|::PreparedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = root.arena_index as u64;
     let result: u8 = match {
         error != |prep|::PREP_REFUSAL_NONE -> error,
@@ -117,7 +119,8 @@ machine evaluate_dynamic(
     fuel: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         value.valid != 0 && $depth == 0 -> |prep|::PREP_REFUSAL_NONE,
         fuel == 0 -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
@@ -143,7 +146,8 @@ machine enter_dynamic(
     current_ref: @mutable |rel|::PageHandle,
     value_ref: @mutable |bn|::BigRational
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let current: |rel|::PageHandle = $current_ref;
     let index: u64 = current.arena_index as u64;
     let depth: u64 = $depth_ref;
