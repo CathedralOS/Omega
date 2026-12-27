@@ -438,6 +438,14 @@ fn verify_inter_function_padding(
     }
 }
 
+fn x86_register_abi(abi: WitnessAbi, machine: &PsiMachineSummary) -> WitnessAbi {
+    if abi == WitnessAbi::MicrosoftX64 && machine.direct_only {
+        WitnessAbi::SystemVAmd64
+    } else {
+        abi
+    }
+}
+
 fn x86_abi_callee_saved_gpr_mask(abi: WitnessAbi) -> u16 {
     let common = gpr_bit(X86_REG_RBX)
         | gpr_bit(X86_REG_RBP)
@@ -717,8 +725,11 @@ fn verify_x86_64_function(
     // 3. Prologue & Epilogue ABI/frame verification + body stack/callee-saved/branch checks.
     let expected_callee_gpr = function.callee_saved_gpr_mask as u16;
     let expected_callee_vec = function.callee_saved_vec_mask;
-    let abi_callee_gpr = x86_abi_callee_saved_gpr_mask(abi);
-    let abi_callee_vec = x86_abi_callee_saved_vec_mask(abi);
+    // Private Win64 functions use the System V register bank. Stack
+    // probing, unwind rules and red-zone availability remain OS properties.
+    let register_abi = x86_register_abi(abi, psi_summary);
+    let abi_callee_gpr = x86_abi_callee_saved_gpr_mask(register_abi);
+    let abi_callee_vec = x86_abi_callee_saved_vec_mask(register_abi);
     let is_framed =
         function.committed_frame_bytes > 0 || expected_callee_gpr != 0 || expected_callee_vec != 0;
 
@@ -1082,6 +1093,11 @@ fn verify_x86_64_function(
     if !is_checked_assembly {
         let span_reg_effects = |span_index: usize| -> (u16, u16, u32, u32) {
             let target_span = op_spans[span_index];
+            let direct_abi = psi_summary
+                .operation(target_span.psi_op_id)
+                .and_then(|operation| operation.direct_callee)
+                .and_then(|callee| psi_index.machine(callee))
+                .map_or(abi, |machine| x86_register_abi(abi, machine));
             let Ok(first_record) =
                 decoded_insns.binary_search_by_key(&target_span.code_offset, |entry| entry.offset)
             else {
@@ -1101,22 +1117,32 @@ fn verify_x86_64_function(
                 written_vec |= record.insn.vec_writes;
                 match record.insn.kind {
                     X86InsnKind::CallRel | X86InsnKind::CallIndirect => {
-                        let clob_gpr = x86_abi_call_clobbered_gpr_mask(abi);
-                        let clob_vec = x86_abi_call_clobbered_vec_mask(abi);
+                        let call_abi = if record.insn.kind == X86InsnKind::CallRel {
+                            direct_abi
+                        } else {
+                            abi
+                        };
+                        let clob_gpr = x86_abi_call_clobbered_gpr_mask(call_abi);
+                        let clob_vec = x86_abi_call_clobbered_vec_mask(call_abi);
                         read_gpr |= clob_gpr;
                         written_gpr |= clob_gpr;
                         read_vec |= clob_vec;
                         written_vec |= clob_vec;
                     }
                     X86InsnKind::Return => {
-                        read_gpr |= x86_abi_return_gpr_mask(abi);
-                        read_vec |= x86_abi_return_vec_mask(abi);
+                        read_gpr |= x86_abi_return_gpr_mask(register_abi);
+                        read_vec |= x86_abi_return_vec_mask(register_abi);
                     }
                     X86InsnKind::JumpRel | X86InsnKind::JumpIndirect
                         if (target_span.flags & OP_SPAN_FLAG_TAIL_CALL) != 0 =>
                     {
-                        read_gpr |= x86_abi_call_clobbered_gpr_mask(abi);
-                        read_vec |= x86_abi_call_clobbered_vec_mask(abi);
+                        let tail_abi = if record.insn.kind == X86InsnKind::JumpRel {
+                            direct_abi
+                        } else {
+                            abi
+                        };
+                        read_gpr |= x86_abi_call_clobbered_gpr_mask(tail_abi);
+                        read_vec |= x86_abi_call_clobbered_vec_mask(tail_abi);
                     }
                     X86InsnKind::Nop
                     | X86InsnKind::Push { .. }

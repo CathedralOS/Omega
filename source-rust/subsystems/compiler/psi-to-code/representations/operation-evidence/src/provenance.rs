@@ -30,8 +30,20 @@ pub struct EffectLink {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ValueDefinitionSite {
     FunctionParameter(u32),
-    BlockParameter { block: BlockId, position: u32 },
-    Node { block: BlockId, node: u32 },
+    BlockParameter {
+        block: BlockId,
+        position: u32,
+    },
+    /// A block argument introduced by native lowering. Its value ID only
+    /// identifies transport between selected blocks, never a Psi scalar.
+    TransportParameter {
+        block: BlockId,
+        position: u32,
+    },
+    Node {
+        block: BlockId,
+        node: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

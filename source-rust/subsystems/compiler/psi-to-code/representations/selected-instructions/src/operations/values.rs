@@ -16,11 +16,23 @@ pub struct VirtualRegister {
 }
 
 impl VirtualRegister {
+    pub const fn has_psi_definition(&self) -> bool {
+        match self.definition_site {
+            Some(
+                ValueDefinitionSite::FunctionParameter(_)
+                | ValueDefinitionSite::BlockParameter { .. }
+                | ValueDefinitionSite::Node { .. },
+            ) => true,
+            Some(ValueDefinitionSite::TransportParameter { .. }) | None => false,
+        }
+    }
+
     /// Returns the source `BlockId` owning this virtual register when it was
     /// defined as a block parameter or operation node.
     pub const fn definition_block(&self) -> Option<semantic_vocabulary::BlockId> {
         match self.definition_site {
             Some(ValueDefinitionSite::BlockParameter { block, .. })
+            | Some(ValueDefinitionSite::TransportParameter { block, .. })
             | Some(ValueDefinitionSite::Node { block, .. }) => Some(block),
             Some(ValueDefinitionSite::FunctionParameter(_)) | None => None,
         }

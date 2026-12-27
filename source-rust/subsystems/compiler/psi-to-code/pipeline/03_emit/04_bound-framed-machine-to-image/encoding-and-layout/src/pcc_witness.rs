@@ -523,7 +523,7 @@ pub(crate) fn capture_function_witness(
         .map_or(0, |max_id| max_id + 1);
     let mut eligible: Vec<Option<HomeOrigin>> = vec![None; vreg_count];
     for vreg in &selected.virtual_registers {
-        if vreg.definition_site.is_none() {
+        if !vreg.has_psi_definition() {
             continue;
         }
         if let Some(def_block) = vreg.definition_block()
