@@ -49,7 +49,8 @@ fn run(
         .iter()
         .enumerate()
         .map(|(index, choices)| AllocationDomain {
-            leader_member: &leaders[index],
+            leader: leaders[index].virtual_register,
+            class: leaders[index].class,
             extra_members: vec![],
             first_point: LiveRangePoint(0),
             candidates_mask: choices

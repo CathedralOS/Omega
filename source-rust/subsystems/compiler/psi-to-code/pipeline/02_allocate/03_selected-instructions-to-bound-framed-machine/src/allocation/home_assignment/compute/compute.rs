@@ -5,9 +5,9 @@
 // ranges, and the target register environment agree, it either runs
 // bottom-up interprocedural register allocation (`ipra::CallGraphOrder`) —
 // recording each acyclic callee's exact clobbered units and refining its
-// callers' legality spans — or colors functions in index order. Per-function
+// callers' legality spans — or colors independent functions into indexed slots. Per-function
 // coloring delegates to `placement` (or `research` under
-// `feature = "allocation-research"`), reusing a single growable
+// `feature = "allocation-research"`), reusing worker-owned
 // `PlacementScratch` across functions.
 //
 // During spill/split recovery, `FunctionHomeReuse` caches both successful
@@ -438,7 +438,7 @@ impl FunctionHomeReuse {
         let mut local_pressure = Vec::new();
         let effective_legality = refined_legality.unwrap_or(legality.as_ref());
         let stored_refined = refined_legality.map(|refined| Arc::new(refined.clone()));
-        let homes = match place_function(
+        let result = place_function(
             PlacementInputs {
                 function: index,
                 legality: effective_legality,
@@ -450,7 +450,27 @@ impl FunctionHomeReuse {
             },
             Some(&mut local_pressure),
             &mut self.scratch,
-        ) {
+        );
+        self.finish_placement(
+            index,
+            legality,
+            ranges,
+            stored_refined,
+            result,
+            local_pressure,
+        )
+    }
+
+    fn finish_placement(
+        &mut self,
+        index: usize,
+        legality: &Arc<FunctionAllocationLegality>,
+        ranges: &Arc<FunctionLiveRanges>,
+        stored_refined: Option<Arc<FunctionAllocationLegality>>,
+        result: Result<FunctionRegisterHomes, RegisterHomeError>,
+        local_pressure: Vec<RegisterHomeError>,
+    ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+        let homes = match result {
             Ok(homes) => homes,
             Err(error) => {
                 if error.admits_runtime_recovery() {
@@ -614,10 +634,11 @@ fn compute_terminal_register_homes_mode(
             )
         })
         .flatten();
-    let mut local_scratch = PlacementScratch::default();
     let functions = if let Some(ipra_context) = ipra_ctx {
+        // IPRA is enabled only by a reuse session. Callees must publish
+        // their exact clobbers before a caller can be colored.
+        let reuse = reuse.expect("IPRA requires a reuse session");
         let order = ipra::CallGraphOrder::compute(selected_plan);
-        let mut local_ipra = ipra::IpraClobberTable::default();
         let mut allocated: Vec<Option<FunctionRegisterHomes>> = vec![None; count];
 
         for entry in order.entries {
@@ -631,82 +652,41 @@ fn compute_terminal_register_homes_mode(
             let fn_legality = &legality.plan().functions[index];
             let fn_ranges = &ranges.plan().functions[index];
             let selected = selected_plan.functions.get(index);
-            let homes = match reuse.as_deref_mut() {
-                Some(reuse) => {
-                    let refined = selected.and_then(|sel| {
-                        match ipra::refine_caller_legality(
-                            sel,
-                            fn_legality,
-                            fn_ranges,
-                            environment.physical(),
-                            &ipra_context,
-                            reuse.ipra(),
-                        ) {
-                            std::borrow::Cow::Owned(refined) => Some(refined),
-                            std::borrow::Cow::Borrowed(_) => None,
-                        }
-                    });
-                    let homes = reuse.compute(
-                        FunctionReuseInputs {
-                            register_environment,
-                            index,
-                            legality: fn_legality,
-                            ranges: fn_ranges,
-                            selected,
-                            physical: environment.physical(),
-                        },
-                        refined.as_ref(),
-                        avoid_mask,
-                        avoid_views,
-                    )?;
-                    if ipra_eligible && let Some(sel) = selected {
-                        reuse.ipra_mut().record_function(
-                            sel,
-                            &homes,
-                            environment.physical(),
-                            &ipra_context,
-                            selected_plan.uses_private_windows_x64(sel.machine),
-                        );
-                    }
-                    homes
+            let refined = selected.and_then(|sel| {
+                match ipra::refine_caller_legality(
+                    sel,
+                    fn_legality,
+                    fn_ranges,
+                    environment.physical(),
+                    &ipra_context,
+                    reuse.ipra(),
+                ) {
+                    std::borrow::Cow::Owned(refined) => Some(refined),
+                    std::borrow::Cow::Borrowed(_) => None,
                 }
-                None => {
-                    let refined = selected.map(|sel| {
-                        ipra::refine_caller_legality(
-                            sel,
-                            fn_legality,
-                            fn_ranges,
-                            environment.physical(),
-                            &ipra_context,
-                            &local_ipra,
-                        )
-                    });
-                    let effective = refined.as_deref().unwrap_or(fn_legality.as_ref());
-                    let homes = place_function(
-                        PlacementInputs {
-                            function: index,
-                            legality: effective,
-                            ranges: fn_ranges,
-                            selected,
-                            physical: environment.physical(),
-                            avoid_mask,
-                            avoid_views,
-                        },
-                        None,
-                        &mut local_scratch,
-                    )?;
-                    if ipra_eligible && let Some(sel) = selected {
-                        local_ipra.record_function(
-                            sel,
-                            &homes,
-                            environment.physical(),
-                            &ipra_context,
-                            selected_plan.uses_private_windows_x64(sel.machine),
-                        );
-                    }
-                    homes
-                }
-            };
+            });
+            let homes = reuse.compute(
+                FunctionReuseInputs {
+                    register_environment,
+                    index,
+                    legality: fn_legality,
+                    ranges: fn_ranges,
+                    selected,
+                    physical: environment.physical(),
+                },
+                refined.as_ref(),
+                avoid_mask,
+                avoid_views,
+            )?;
+            if ipra_eligible && let Some(sel) = selected {
+                reuse.ipra_mut().record_function(
+                    sel,
+                    &homes,
+                    environment.physical(),
+                    &ipra_context,
+                    selected_plan.uses_private_windows_x64(sel.machine),
+                );
+            }
             allocated[index] = Some(homes);
         }
 
@@ -714,7 +694,65 @@ fn compute_terminal_register_homes_mode(
             .into_iter()
             .map(|homes| homes.expect("every function in CallGraphOrder allocated"))
             .collect()
+    } else if count > 1
+        && worker_budget::current_workers() > 1
+        && reuse
+            .as_ref()
+            .is_none_or(|session| session.register_environment.is_none())
+    {
+        use worker_budget::prelude::*;
+        // Only fresh, independent placements can run ahead. Publish results
+        // in source order so a failure leaves exactly the serial cache prefix.
+        let capture_pressure = reuse.is_some();
+        let coalesce = reuse
+            .as_ref()
+            .is_some_and(|session| session.scratch.post_coloring_coalescing);
+        let results = (0..count)
+            .into_par_iter()
+            .map_init(
+                || {
+                    let mut scratch = PlacementScratch::default();
+                    scratch.post_coloring_coalescing = coalesce;
+                    scratch
+                },
+                |scratch, index| {
+                    let mut pressure = Vec::new();
+                    let result = place_function(
+                        PlacementInputs {
+                            function: index,
+                            legality: &legality.plan().functions[index],
+                            ranges: &ranges.plan().functions[index],
+                            selected: selected_plan.functions.get(index),
+                            physical: environment.physical(),
+                            avoid_mask: RegisterMask::EMPTY,
+                            avoid_views: &[],
+                        },
+                        capture_pressure.then_some(&mut pressure),
+                        scratch,
+                    );
+                    (result, pressure)
+                },
+            )
+            .collect_vec();
+        let mut functions = Vec::with_capacity(count);
+        for (index, (result, pressure)) in results.into_iter().enumerate() {
+            functions.push(if let Some(session) = reuse.as_deref_mut() {
+                session.register_environment = Some(register_environment);
+                session.finish_placement(
+                    index,
+                    &legality.plan().functions[index],
+                    &ranges.plan().functions[index],
+                    None,
+                    result,
+                    pressure,
+                )?
+            } else {
+                result?
+            });
+        }
+        functions
     } else {
+        let mut local_scratch = PlacementScratch::default();
         let mut functions = Vec::with_capacity(count);
         for index in 0..count {
             let fn_legality = &legality.plan().functions[index];

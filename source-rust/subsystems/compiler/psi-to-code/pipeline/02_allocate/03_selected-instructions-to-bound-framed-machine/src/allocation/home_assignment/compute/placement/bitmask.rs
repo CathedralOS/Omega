@@ -48,7 +48,7 @@ pub(super) fn selection_key(
     domain_index: usize,
     viable: &ViableViewPool,
     metrics: &[DomainPlacementMetrics],
-    domains: &[AllocationDomain<'_>],
+    domains: &[AllocationDomain],
 ) -> SelectionKey {
     let domain = &domains[domain_index];
     SelectionKey {
@@ -376,9 +376,9 @@ pub(super) fn place_packed_with_scratch<K: PackedSelectionKey>(
         };
         colorable_remaining -= 1;
         used_preserved_mask |= context.preference.aliases_of(view);
-        state.homes[domains[domain_index].leader_member.virtual_register.0 as usize] = Some(view);
+        state.homes[domains[domain_index].leader().0 as usize] = Some(view);
         for &member in &domains[domain_index].extra_members {
-            state.homes[member.virtual_register.0 as usize] = Some(view);
+            state.homes[member.0 as usize] = Some(view);
         }
         if !state.assigned_partner_mask.is_empty() {
             let bit = RegisterMask::bit(usize::from(view.0));

@@ -117,7 +117,7 @@ impl PreparedConsecutiveTuples {
         mask: RegisterMask,
         viable_masks: &[RegisterMask],
         homes: &[Option<RegisterViewId>],
-        domains: &[AllocationDomain<'_>],
+        domains: &[AllocationDomain],
         physical: &ValidatedPhysicalRegisterModel,
         choice: ViewChoice<'_>,
     ) -> RegisterViewId {
@@ -128,7 +128,7 @@ impl PreparedConsecutiveTuples {
         }
         let Some(class_views) = physical
             .model()
-            .class(domains[domain_index].leader_member.class)
+            .class(domains[domain_index].class)
             .map(|c| c.views.as_slice())
         else {
             return default_view;
@@ -191,7 +191,7 @@ impl PreparedConsecutiveTuples {
         view: RegisterViewId,
         viable: &ViableViewPool,
         homes: &[Option<RegisterViewId>],
-        domains: &[AllocationDomain<'_>],
+        domains: &[AllocationDomain],
         physical: &ValidatedPhysicalRegisterModel,
     ) -> (usize, usize) {
         let refs = self.get(domain_index);
@@ -200,7 +200,7 @@ impl PreparedConsecutiveTuples {
         }
         let Some(class_views) = physical
             .model()
-            .class(domains[domain_index].leader_member.class)
+            .class(domains[domain_index].class)
             .map(|c| c.views.as_slice())
         else {
             return (0, 0);

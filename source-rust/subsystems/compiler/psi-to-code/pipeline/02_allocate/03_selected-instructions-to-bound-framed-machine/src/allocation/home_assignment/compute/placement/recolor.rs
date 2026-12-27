@@ -21,7 +21,7 @@ impl<'errors> Unplaced<'errors> {
     pub(super) fn record(
         &mut self,
         function: usize,
-        domains: &[AllocationDomain<'_>],
+        domains: &[AllocationDomain],
         domain: usize,
     ) -> Result<(), RegisterHomeError> {
         let failure = |index: usize| RegisterHomeError::NoCompatibleHome {
@@ -46,7 +46,7 @@ impl<'errors> Unplaced<'errors> {
     pub(super) fn resolve(
         self,
         function: usize,
-        domains: &[AllocationDomain<'_>],
+        domains: &[AllocationDomain],
         conflicts: &PreparedConflicts,
         homes: &mut [Option<RegisterViewId>],
     ) -> Result<(), RegisterHomeError> {
@@ -72,7 +72,7 @@ impl<'errors> Unplaced<'errors> {
 }
 
 fn candidates<'domain>(
-    domain: &'domain AllocationDomain<'_>,
+    domain: &'domain AllocationDomain,
 ) -> impl Iterator<Item = RegisterViewId> + 'domain {
     domain
         .candidates_mask
@@ -81,27 +81,23 @@ fn candidates<'domain>(
         .chain(domain.candidates.iter().copied())
 }
 
-fn assign(
-    domain: &AllocationDomain<'_>,
-    view: RegisterViewId,
-    homes: &mut [Option<RegisterViewId>],
-) {
+fn assign(domain: &AllocationDomain, view: RegisterViewId, homes: &mut [Option<RegisterViewId>]) {
     homes[domain.leader().0 as usize] = Some(view);
     for member in &domain.extra_members {
-        homes[member.virtual_register.0 as usize] = Some(view);
+        homes[member.0 as usize] = Some(view);
     }
 }
 
 // Both pressure repair and coalescing can move one neighbor. Never mutate a
 // partial solution until both directed conflict rows have passed.
-struct Exchange<'data, 'rows> {
-    domains: &'data [AllocationDomain<'rows>],
+struct Exchange<'data> {
+    domains: &'data [AllocationDomain],
     conflicts: &'data PreparedConflicts,
     homes: &'data mut [Option<RegisterViewId>],
     remaining: usize,
 }
 
-impl Exchange<'_, '_> {
+impl Exchange<'_> {
     fn collides(
         &mut self,
         pair: DomainPair,
@@ -167,7 +163,7 @@ impl Exchange<'_, '_> {
 #[cold]
 fn repair(
     missing: usize,
-    domains: &[AllocationDomain<'_>],
+    domains: &[AllocationDomain],
     conflicts: &PreparedConflicts,
     homes: &mut [Option<RegisterViewId>],
 ) -> bool {
@@ -192,7 +188,7 @@ fn repair(
 /// same view. Revisit small fan-outs once all partners have a home. Debit
 /// every vote the displaced neighbor could lose, even if it gets a new one.
 pub(super) fn coalesce(
-    domains: &[AllocationDomain<'_>],
+    domains: &[AllocationDomain],
     conflicts: &PreparedConflicts,
     homes: &mut [Option<RegisterViewId>],
     affinities: &super::PreparedAffinities,
@@ -497,7 +493,8 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, register)| AllocationDomain {
-                leader_member: register,
+                leader: register.virtual_register,
+                class: register.class,
                 extra_members: Vec::new(),
                 first_point: LiveRangePoint(index as u32),
                 candidates_mask: if index == 1 {
