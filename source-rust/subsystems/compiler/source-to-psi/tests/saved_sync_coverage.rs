@@ -39,6 +39,7 @@ fn operation_family(name: &str, op: &OperationKind) -> &'static str {
         | OperationKind::MoveStructuralValue { .. }
         | OperationKind::PrimitiveScalarRead { .. }
         | OperationKind::StoreStructuralField { .. }
+        | OperationKind::StructuralCaseMembership { .. }
         | OperationKind::StructuralLeafCopy { .. }
         | OperationKind::StructuralScalarFieldStore { .. } => "storage",
         other => panic!("{name} has an unclassified operation {other:?}"),

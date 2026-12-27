@@ -100,7 +100,7 @@ fn published_target_entry_emits_linux_image() {
     let artifact = CanonicalTerminalArtifact::from_bytes(SAVED).unwrap();
     assert_eq!(
         artifact.manifest().identity().to_string(),
-        "3dee9e1b85c69e4d37186281d52cf110452571ed843961106e6d56bcc26b154c"
+        "5aa2d9e18b99b020f8f90ce78c3a6ef495ce409d40bc7d7aef000120d61dbe6a"
     );
     let entry = artifact
         .semantic_module()
@@ -168,7 +168,19 @@ fn saved_publication_rejects_evidence_from_another_module_or_obligation() {
             Some(Arc::new(evidence)),
         )
     };
-    assert_eq!(publish(evidence.clone()).unwrap().to_bytes(), SAVED);
+    let published = publish(evidence.clone()).unwrap();
+    let published_with_ledger = match artifact.proof_ledger() {
+        Some(ledger) => {
+            published
+                .clone()
+                .with_proof_ledger(terminal_codec::proof_ledger::ProofLedger::new(
+                    ledger.index.clone(),
+                    ledger.evidence.clone(),
+                ))
+        }
+        None => published.clone(),
+    };
+    assert_eq!(published_with_ledger.to_bytes(), SAVED);
 
     let mut foreign = evidence.clone();
     foreign.module.program_fingerprint = terminal_psi::SemanticFingerprint::from_bytes([9; 32]);
@@ -206,7 +218,7 @@ fn saved_publication_rejects_evidence_from_another_module_or_obligation() {
         ))
     ));
 
-    let mut damaged = SAVED.to_vec();
+    let mut damaged = published.to_bytes();
     let encoded_evidence = terminal_codec::encode_operation_evidence(evidence).unwrap();
     assert!(damaged.ends_with(&encoded_evidence));
     *damaged.last_mut().unwrap() ^= 1;
