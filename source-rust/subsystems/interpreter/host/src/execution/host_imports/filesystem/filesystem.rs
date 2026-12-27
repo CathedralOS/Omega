@@ -319,6 +319,17 @@ impl FilesystemContext {
         self.mapped
     }
 
+    /// Read up to `max_bytes` from a regular file beneath the mapped Linux
+    /// directory grants, returning `None` if unmapped, absent, or refused.
+    pub(super) fn read_mapped_linux_file(&self, path: &str, max_bytes: usize) -> Option<Vec<u8>> {
+        if !self.mapped {
+            return None;
+        }
+        self.linux
+            .borrow()
+            .read_mapped_readonly_file(path.as_bytes(), max_bytes)
+    }
+
     #[cfg(target_os = "macos")]
     pub(super) fn darwin_mapped(
         &self,

@@ -9221,10 +9221,71 @@ fn avx512_vnni_tensor_dot_matches_psi_and_emits_evex_instructions() {
     );
 }
 
-// The register checks need separate helper bodies. Default inlining can
-// merge all three operations into the caller that also checks the results.
+// The register checks need separate helper bodies. Default inlining (and
+// `SimdLeavesOnly` under `SelectedPackedVectorPromotion` after #29116 prunes
+// unreachable callees) can inline loop-free SIMD leaves into `main`, so wrap
+// each inspected operation in a 1-step tail-recursive helper for the
+// disassembly sub-build while keeping `main.omg` and full-inlining comparisons
+// untouched.
 fn standalone_dot_helpers(source: &str) -> TemporaryDirectory {
-    let scratch = project_source(source);
+    let wrapped = source
+        .replacen(
+            "|i32x8|::dot_add_i8x32(@acc, @a, @b)",
+            "standalone_dot_add_i8x32(@acc, @a, @b, 1u64)",
+            1,
+        )
+        .replacen(
+            "|i32x8|::dot_add_u8_i8_x32(@acc, @u, @b)",
+            "standalone_dot_add_u8_i8_x32(@acc, @u, @b, 1u64)",
+            1,
+        )
+        .replacen(
+            "|f32x8|::from_i32x8(@signed)",
+            "standalone_from_i32x8(@signed, 1u64)",
+            1,
+        );
+    assert_ne!(wrapped, source);
+    let wrapped = format!(
+        "{wrapped}\n\
+machine standalone_dot_add_i8x32(\n\
+    accumulator: @|simd|::Lanes<i32, 8>,\n\
+    left: @[i8; 32],\n\
+    right: @[i8; 32],\n\
+    steps: u64\n\
+) -> |simd|::Lanes<i32, 8>\n\
+    terminates by steps\n\
+{{\n\
+    transition steps > 1u64 {{\n\
+        true -> standalone_dot_add_i8x32(accumulator, left, right, steps - 1u64),\n\
+        false -> |i32x8|::dot_add_i8x32(accumulator, left, right)\n\
+    }}\n\
+}}\n\
+machine standalone_dot_add_u8_i8_x32(\n\
+    accumulator: @|simd|::Lanes<i32, 8>,\n\
+    left: @[u8; 32],\n\
+    right: @[i8; 32],\n\
+    steps: u64\n\
+) -> |simd|::Lanes<i32, 8>\n\
+    terminates by steps\n\
+{{\n\
+    transition steps > 1u64 {{\n\
+        true -> standalone_dot_add_u8_i8_x32(accumulator, left, right, steps - 1u64),\n\
+        false -> |i32x8|::dot_add_u8_i8_x32(accumulator, left, right)\n\
+    }}\n\
+}}\n\
+machine standalone_from_i32x8(\n\
+    values: @|simd|::Lanes<i32, 8>,\n\
+    steps: u64\n\
+) -> |simd|::Lanes<f32, 8>\n\
+    terminates by steps\n\
+{{\n\
+    transition steps > 1u64 {{\n\
+        true -> standalone_from_i32x8(values, steps - 1u64),\n\
+        false -> |f32x8|::from_i32x8(values)\n\
+    }}\n\
+}}\n"
+    );
+    let scratch = project_source(&wrapped);
     let path = scratch.path().join("build.omg");
     let build = fs::read_to_string(&path).unwrap().replacen(
         "    Build::bind(",

@@ -660,13 +660,24 @@ fn cpu_topology_pe_cores_and_qos_hint_build_across_hosted_targets_and_run_on_hos
             );
 
             // Verify Psi execution agrees with native on the current host.
+            let mut psi_args = vec!["run", "--target", target];
+            #[cfg(target_os = "linux")]
+            if target.starts_with("linux")
+                && std::path::Path::new("/sys/devices/system/cpu").is_dir()
+            {
+                psi_args.extend([
+                    "--run-directories-readonly",
+                    "/sys/devices/system/cpu::/sys/devices/system/cpu",
+                ]);
+            }
+            psi_args.push("build.omg");
             let psi = Command::new(env!("CARGO_BIN_EXE_omega"))
                 .current_dir(&app_dir)
                 .env("OMEGA_LIBRARY_ROOT", &library_root)
                 .env_remove("OMEGA_HOST_PACKAGE_LOCK")
                 .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
                 .stdin(Stdio::null())
-                .args(["run", "--target", target, "build.omg"])
+                .args(&psi_args)
                 .output()
                 .unwrap();
             assert!(
