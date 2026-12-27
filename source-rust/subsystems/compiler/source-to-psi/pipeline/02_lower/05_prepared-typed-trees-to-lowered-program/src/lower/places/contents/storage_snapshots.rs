@@ -2,10 +2,20 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(in crate::lower) struct SnapshotScratch {
+    root_kind: Vec<Option<StructuralPlaceKind>>,
+    entry_state: Vec<u8>,
+    overwrite_ranges: Vec<(u32, u32)>,
+    has_overwrite_above: Vec<bool>,
+    calls: Vec<OperationId>,
+}
+
 impl Lowering<'_> {
     pub(in crate::lower) fn name_storage_contents(
         &mut self,
         machine: &TerminalMachine,
+        scratch: &mut SnapshotScratch,
     ) -> Checked<()> {
         let has_contents = self.demanded_places.iter().any(|row| row.content.is_some());
         let has_cases = self.demanded_places.iter().any(|row| row.case.is_some());
@@ -52,14 +62,26 @@ impl Lowering<'_> {
                 overwrites
             }
         };
-        // Precompute top-down `(place_root, entry_state, overwrite_range, has_overwrite_above)`
+        // Precompute top-down `(root_kind, entry_state, overwrite_range, has_overwrite_above)`
         // in O(places + overwrites) so each demanded leaf resolves its entry status and
         // call overwrites in O(1) without per-leaf parent walks or binary searches.
         let place_count = self.tables.places.len();
-        let mut overwrite_ranges: Vec<(u32, u32)> = if overwrites.is_empty() {
-            Vec::new()
-        } else {
-            let mut ranges = vec![(0u32, 0u32); place_count];
+        let SnapshotScratch {
+            root_kind: root_kind_fast,
+            entry_state: entry_state_fast,
+            overwrite_ranges,
+            has_overwrite_above,
+            calls: calls_scratch,
+        } = scratch;
+        root_kind_fast.clear();
+        root_kind_fast.reserve(place_count);
+        entry_state_fast.clear();
+        entry_state_fast.reserve(place_count);
+        overwrite_ranges.clear();
+        has_overwrite_above.clear();
+        if !overwrites.is_empty() {
+            has_overwrite_above.reserve(place_count);
+            overwrite_ranges.resize(place_count, (0, 0));
             let mut cursor = 0usize;
             while cursor < overwrites.len() {
                 let place_id = overwrites[cursor].0;
@@ -69,20 +91,11 @@ impl Lowering<'_> {
                 }
                 let slot = (place_id.get() - 1) as usize;
                 if slot < place_count {
-                    ranges[slot] = (start as u32, cursor as u32);
+                    overwrite_ranges[slot] = (start as u32, cursor as u32);
                 }
             }
-            ranges
-        };
-        let mut place_roots_fast: Vec<Option<PlaceId>> = Vec::with_capacity(place_count);
-        let mut root_kind_fast: Vec<Option<StructuralPlaceKind>> = Vec::with_capacity(place_count);
-        // 0 = invalid for entry snapshot, 1 = valid (no dynamic segment crossed), 2 = valid (dynamic crossed).
-        let mut entry_state_fast: Vec<u8> = Vec::with_capacity(place_count);
-        let mut has_overwrite_above: Vec<bool> = if overwrites.is_empty() {
-            Vec::new()
-        } else {
-            Vec::with_capacity(place_count)
-        };
+        }
+        // 0 = invalid entry, 1 = valid static path, 2 = valid dynamic path.
         let mut topological = true;
         for slot in 0..place_count {
             let exact = ExactPlaceId::new(slot as u64 + 1)
@@ -121,7 +134,6 @@ impl Lowering<'_> {
                         )
                         | None => false,
                     };
-                    place_roots_fast.push(Some(root));
                     root_kind_fast.push(kind);
                     entry_state_fast.push(u8::from(root_valid));
                     if let Some(&(start, end)) = overwrite_ranges.get(slot) {
@@ -134,7 +146,6 @@ impl Lowering<'_> {
                         topological = false;
                         break;
                     }
-                    let root = place_roots_fast[parent_slot];
                     let kind = root_kind_fast[parent_slot];
                     let parent_state = entry_state_fast[parent_slot];
                     let next_state = if parent_state == 0 {
@@ -157,7 +168,6 @@ impl Lowering<'_> {
                     } else {
                         0
                     };
-                    place_roots_fast.push(root);
                     root_kind_fast.push(kind);
                     entry_state_fast.push(next_state);
                     if let Some(&(start, end)) = overwrite_ranges.get(slot) {
@@ -166,7 +176,6 @@ impl Lowering<'_> {
                 }
             }
         }
-        let mut calls_scratch: Vec<OperationId> = Vec::new();
         let collect_calls_fast = |places: &terminal_check_tables::PlaceRows,
                                   overwrite_ranges: &[(u32, u32)],
                                   has_overwrite_above: &[bool],
@@ -196,7 +205,6 @@ impl Lowering<'_> {
             }
             retain_unique_snapshot_calls(out);
         };
-        let _ = &mut overwrite_ranges;
         if has_contents {
             for slot in 0..self.demanded_places.len() {
                 let Some(scalar_type) = self.demanded_places[slot].content else {
@@ -207,11 +215,11 @@ impl Lowering<'_> {
                 let named_entry = if topological && slot < place_count {
                     collect_calls_fast(
                         &self.tables.places,
-                        &overwrite_ranges,
-                        &has_overwrite_above,
+                        overwrite_ranges,
+                        has_overwrite_above,
                         &overwrites,
                         leaf,
-                        &mut calls_scratch,
+                        calls_scratch,
                     );
                     entry_state_fast[slot] != 0
                 } else {
@@ -224,7 +232,7 @@ impl Lowering<'_> {
                         &overwrites,
                         |detail| self.internal(detail),
                     )?;
-                    calls_scratch = calls;
+                    *calls_scratch = calls;
                     entry
                 };
                 if named_entry {
@@ -236,7 +244,7 @@ impl Lowering<'_> {
                         },
                     );
                 }
-                for &call in &calls_scratch {
+                for &call in calls_scratch.iter() {
                     self.value(
                         scalar_type,
                         ValueOrigin::StorageContent {
@@ -259,11 +267,11 @@ impl Lowering<'_> {
                 let named_entry = if topological && slot < place_count {
                     collect_calls_fast(
                         &self.tables.places,
-                        &overwrite_ranges,
-                        &has_overwrite_above,
+                        overwrite_ranges,
+                        has_overwrite_above,
                         &overwrites,
                         sum,
-                        &mut calls_scratch,
+                        calls_scratch,
                     );
                     entry_state_fast[slot] != 0
                 } else {
@@ -276,7 +284,7 @@ impl Lowering<'_> {
                         &overwrites,
                         |detail| self.internal(detail),
                     )?;
-                    calls_scratch = calls;
+                    *calls_scratch = calls;
                     entry
                 };
                 let mut cases: Vec<_> = self
@@ -314,7 +322,7 @@ impl Lowering<'_> {
                         );
                     }
                 }
-                for &call in &calls_scratch {
+                for &call in calls_scratch.iter() {
                     for &case in &cases {
                         self.value(
                             ScalarType::Boolean,

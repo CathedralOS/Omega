@@ -202,7 +202,7 @@ pub(crate) fn expand_unmatched_sums(
             let mut missing = Vec::new();
             for (&slot, plan) in pending.iter().zip(plans) {
                 match plan {
-                    DisposalPlan::Complete(plan) => ledger.deposit(slot, *plan),
+                    DisposalPlan::Complete(plan) => ledger.deposit(slot, plan),
                     DisposalPlan::MissingCase(case) => missing.push((slot, case)),
                     // Roster planning reports these failures with source locations.
                     DisposalPlan::Refused => continue,

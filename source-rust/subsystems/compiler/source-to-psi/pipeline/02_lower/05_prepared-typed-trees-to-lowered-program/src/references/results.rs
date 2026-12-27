@@ -14,6 +14,37 @@ use terminal_semantics::descriptor_results::{
 use terminal_semantics::{DescriptorRows, ModuleAnalyses};
 use worker_budget::prelude::*;
 
+/// A descriptor handle owns the flows and snapshots it has inspected.
+/// Keep summaries on the shared graph, but retire private state at the same
+/// cadence as reference-end planning. Worker scratch survives the rotation.
+fn map_with_analysis<'a, Input: Send, Output: Send, Scratch>(
+    parallel: bool,
+    inputs: Vec<Input>,
+    analysis: impl Fn() -> DescriptorAnalysis<'a> + Sync,
+    scratch: impl Fn() -> Scratch + Sync,
+    solve: impl Fn(&mut DescriptorAnalysis<'a>, &mut Scratch, Input) -> Output + Sync,
+) -> Vec<Output> {
+    const MACHINES_PER_ANALYSIS: usize = 128;
+    let init = || (analysis(), scratch(), 0usize);
+    let run = |(handle, local, count): &mut (DescriptorAnalysis<'a>, Scratch, usize), input| {
+        if *count == MACHINES_PER_ANALYSIS {
+            *handle = analysis();
+            *count = 0;
+        }
+        *count += 1;
+        solve(handle, local, input)
+    };
+    if parallel {
+        inputs.into_par_iter().map_init(init, run).collect()
+    } else {
+        let mut state = init();
+        inputs
+            .into_iter()
+            .map(|input| run(&mut state, input))
+            .collect()
+    }
+}
+
 /// Shared rows already use the bundle's matching family. Only owned rows
 /// need a separate table for the nominal and scoped call bindings.
 fn shared_analysis<'a>(
@@ -119,7 +150,7 @@ pub(crate) fn publish(
         if !seeded_semantics.is_empty() {
             analyses.seed_borrowed_storage_semantics(seeded_semantics);
         }
-        let (mut upgraded_views, mut precomputed_retained_calls) = publish_retained_call_loans(
+        let (mut upgraded_views, precomputed_retained_calls) = publish_retained_call_loans(
             &analyses,
             &mut elaboration.tables,
             &mut elaboration.sources,
@@ -150,7 +181,7 @@ pub(crate) fn publish(
             &elaboration.names,
             &successor_loans,
             &upgraded_views,
-            &mut precomputed_retained_calls,
+            precomputed_retained_calls,
             &elaboration.static_schemas,
             finished_slots,
             parallel,
@@ -300,29 +331,21 @@ fn publish_retained_call_loans(
     let caller_flags = map_ordered(parallel, 0..module.machines.len(), |slot| {
         scan_caller((slot, &module.machines[slot]))
     });
-    let mut callers = arena::IdSet::<MachineId>::default();
-    for (machine, is_caller) in module.machines.iter().zip(caller_flags) {
-        if is_caller {
-            callers.insert(machine.id);
-        }
-    }
+    let caller_slots: Vec<usize> = caller_flags
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, &is_caller)| is_caller.then_some(slot))
+        .collect();
     let mut precomputed_calls: Vec<PrecomputedRetainedCalls> =
         (0..module.machines.len()).map(|_| Vec::new()).collect();
-    if callers.is_empty() {
+    if caller_slots.is_empty() {
         return Ok((Vec::new(), precomputed_calls));
     }
-    // A caller's retained regions come only from callees reachable from
-    // `callers`. Walk static invocations from `callers` so unreachable bodies
-    // are excluded from the closure; fall back to every returning or storing
+    // Walk static invocations from the caller slots so unreachable bodies
+    // are excluded from the closure. Include every returning or storing
     // body if any visited body performs a dynamic callable invocation.
-    let mut visited = vec![false; module.machines.len()];
-    let mut worklist = Vec::with_capacity(callers.len());
-    for (slot, machine) in module.machines.iter().enumerate() {
-        if !machine.blocks.is_empty() && callers.contains(machine.id) {
-            visited[slot] = true;
-            worklist.push(slot);
-        }
-    }
+    let mut visited = caller_flags.clone();
+    let mut worklist = caller_slots.clone();
     let mut has_dynamic_call = false;
     while let Some(slot) = worklist.pop() {
         let body = &module.machines[slot];
@@ -349,7 +372,7 @@ fn publish_retained_call_loans(
         }
         let machine = &module.machines[slot];
         (!machine.blocks.is_empty()
-            && (callers.contains(machine.id)
+            && (caller_flags[slot]
                 || machine
                     .result
                     .structural()
@@ -357,8 +380,10 @@ fn publish_retained_call_loans(
                 || may_store(slot)))
         .then_some(machine.id)
     };
-    let slots = 0..module.machines.len();
-    let bodies = map_ordered(parallel, slots, select_body);
+    let bodies = map_ordered(parallel, 0..module.machines.len(), select_body);
+    drop(worklist);
+    drop(visited);
+    drop(caller_flags);
     let graph = analyses
         .descriptor_closure(
             DescriptorSlotKind::BorrowedStorage,
@@ -375,11 +400,12 @@ fn publish_retained_call_loans(
     }
     let tables_ref = &tables.machines;
     let sources_ref = &*sources;
-    let solve_caller = |(analysis, callee_active_effects): &mut (
-        DescriptorAnalysis<'_>,
+    let solve_caller = |analysis: &mut DescriptorAnalysis<'_>,
+                        (callee_active_effects, active_ops): &mut (
         Vec<u8>,
+        Vec<(usize, u32, ProgramPoint)>,
     ),
-                        machine: &terminal_psi::TerminalMachine|
+                        slot: usize|
      -> Checked<(
         MachineId,
         Vec<RetainedLoanInsert>,
@@ -388,13 +414,9 @@ fn publish_retained_call_loans(
         let mut loan_index: Option<MachineLoanIndex> = None;
         let mut inserts = Vec::new();
         let mut computed_calls: PrecomputedRetainedCalls = Vec::new();
-        let mut active_ops: Vec<(
-            semantic_vocabulary::BlockId,
-            u32,
-            ProgramPoint,
-            &terminal_psi::Operation,
-        )> = Vec::new();
-        for block in &machine.blocks {
+        let machine = &module.machines[slot];
+        active_ops.clear();
+        for (block_slot, block) in machine.blocks.iter().enumerate() {
             let mut before = ProgramPoint::BlockEntry(block.id);
             for (position, operation) in block.operations.iter().enumerate() {
                 let point = before;
@@ -463,7 +485,7 @@ fn publish_retained_call_loans(
                 }
                 let pos_u32 = u32::try_from(position)
                     .map_err(|_| identity(machine.id, "retained call loan position overflows"))?;
-                active_ops.push((block.id, pos_u32, point, operation));
+                active_ops.push((block_slot, pos_u32, point));
             }
         }
         if active_ops.is_empty() {
@@ -486,7 +508,9 @@ fn publish_retained_call_loans(
         let sources = sources_ref.get(machine.id).ok_or_else(|| {
             identity(machine.id, "retained call loan lost its source coordinates")
         })?;
-        for (block_id, pos_u32, point, operation) in active_ops {
+        for (block_slot, pos_u32, point) in active_ops.drain(..) {
+            let block = &machine.blocks[block_slot];
+            let operation = &block.operations[pos_u32 as usize];
             let retained = terminal_semantics::reference_call_lifetimes_indexed(
                 module,
                 machine,
@@ -495,7 +519,7 @@ fn publish_retained_call_loans(
                 terminal_semantics::CallLifetimeIndex {
                     predecessors: &predecessors,
                     cutoff: Some(&cutoff),
-                    at: (block_id, pos_u32),
+                    at: (block.id, pos_u32),
                     include_surviving: true,
                 },
             )
@@ -573,29 +597,14 @@ fn publish_retained_call_loans(
         }
         Ok((machine.id, inserts, computed_calls))
     };
-    let caller_machines: Vec<_> = module
-        .machines
-        .iter()
-        .filter(|machine| callers.contains(machine.id))
-        .collect();
-    let init = || {
-        (
-            analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-            vec![0; module.machines.len() + 1],
-        )
-    };
-    let per_caller: Vec<_> = if parallel {
-        caller_machines
-            .into_par_iter()
-            .map_init(init, solve_caller)
-            .collect()
-    } else {
-        let mut scratch = init();
-        caller_machines
-            .into_iter()
-            .map(|machine| solve_caller(&mut scratch, machine))
-            .collect()
-    };
+    let per_caller = map_with_analysis(
+        parallel,
+        caller_slots,
+        || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+        || (vec![0; module.machines.len() + 1], Vec::new()),
+        solve_caller,
+    );
+    drop(graph);
     let mut upgraded_views = Vec::new();
     for result in per_caller {
         let (machine_id, inserts, mut computed) = result?;
@@ -1142,16 +1151,13 @@ fn publish_results(
         }
         Ok(Some((id, mappings)))
     };
-    let init = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-    let results: Vec<_> = if parallel {
-        selected.into_par_iter().map_init(init, solve).collect()
-    } else {
-        let mut analysis = init();
-        selected
-            .into_iter()
-            .map(|id| solve(&mut analysis, id))
-            .collect()
-    };
+    let results = map_with_analysis(
+        parallel,
+        selected,
+        || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+        || (),
+        |analysis, (), id| solve(analysis, id),
+    );
     let published = results
         .into_iter()
         .filter_map(Result::transpose)
@@ -1246,7 +1252,7 @@ fn publish_parents(
     names_ref: &arena::IdTable<MachineId, crate::MachineNames>,
     successor_loans: &[SuccessorLoan],
     upgraded_views: &[UpgradedViewLoan],
-    precomputed_retained_calls: &mut [PrecomputedRetainedCalls],
+    mut precomputed_retained_calls: Vec<PrecomputedRetainedCalls>,
     schemas: &[terminal_check_tables::contracts::StaticSchemaQuestion],
     finished_slots: &[bool],
     parallel: bool,
@@ -1685,9 +1691,8 @@ fn publish_parents(
                 }
                 let retained = if !call_may_retain(operation) {
                     Vec::new()
-                } else if reuse_precomputed_calls
-                    && let Ok(index) =
-                        precomputed.binary_search_by_key(&operation.id, |(id, _)| *id)
+                } else if let Ok(index) =
+                    precomputed.binary_search_by_key(&operation.id, |(id, _)| *id)
                 {
                     std::mem::take(&mut precomputed[index].1)
                 } else {
@@ -1884,21 +1889,25 @@ fn publish_parents(
     // lifetimes movable even when the module is in sparse machine order.
     let jobs: Vec<_> = queries
         .into_iter()
-        .map(|(slot, query)| (query, std::mem::take(&mut precomputed_retained_calls[slot])))
+        .map(|(slot, query)| {
+            let calls = if reuse_precomputed_calls {
+                std::mem::take(&mut precomputed_retained_calls[slot])
+            } else {
+                Vec::new()
+            };
+            (query, calls)
+        })
         .collect();
-    let init = || shared_analysis(analyses, &graph, summaries.as_ref(), nominal_calls);
-    let per_machine: Vec<Checked<Vec<_>>> = if parallel {
-        jobs.into_par_iter()
-            .map_init(init, |analysis, (query, mut calls)| {
-                solve_machine(analysis, &mut calls, query)
-            })
-            .collect()
-    } else {
-        let mut analysis = init();
-        jobs.into_iter()
-            .map(|(query, mut calls)| solve_machine(&mut analysis, &mut calls, query))
-            .collect()
-    };
+    // Nonparticipants cannot supply a parent. Release their retained paths
+    // and lifetimes before building flows for the machines with queries.
+    drop(precomputed_retained_calls);
+    let per_machine = map_with_analysis(
+        parallel,
+        jobs,
+        || shared_analysis(analyses, &graph, summaries.as_ref(), nominal_calls),
+        || (),
+        |analysis, (), (query, mut calls)| solve_machine(analysis, &mut calls, query),
+    );
     let updates = per_machine.into_iter().collect::<Checked<Vec<_>>>()?;
     for (machine, child, lender) in updates.into_iter().flatten() {
         let row = check_tables

@@ -216,7 +216,10 @@ pub(crate) struct MachineOrderPass<'a> {
 /// whose read set actually mutated with `ApplyOutcome::AffectsCallers`.
 pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     pass: MachineOrderPass<'_>,
-    mut settled: impl FnMut(MachineId) -> Option<Plan>,
+    mut settled: impl FnMut(
+        &TerminalMachine,
+        &[terminal_psi::StructuralTypeDeclaration],
+    ) -> Option<Plan>,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<ApplyOutcome, Error>,
@@ -238,7 +241,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
         let mut advance: Vec<Option<Plan>> = module
             .machines
             .iter()
-            .map(|machine| settled(machine.id))
+            .map(|machine| settled(machine, &module.types.structural_types))
             .collect();
         if advance.iter().any(Option::is_none) {
             let next_carried = {
@@ -272,7 +275,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
             module
                 .machines
                 .iter()
-                .map(|machine| settled(machine.id))
+                .map(|machine| settled(machine, &module.types.structural_types))
                 .collect(),
             local_only_dirty,
             summary_changed_dirty,
@@ -714,7 +717,7 @@ mod outcome_tests {
                     local_only_dirty: &[],
                     summary_changed_dirty: &[],
                 },
-                |owner| (owner == caller).then(|| vec![callee]),
+                |machine, _| (machine.id == caller).then(|| vec![callee]),
                 |_, machine| {
                     if machine.id == caller {
                         replans.fetch_add(1, Ordering::Relaxed);
@@ -758,7 +761,7 @@ mod outcome_tests {
                     local_only_dirty: &[],
                     summary_changed_dirty: &[],
                 },
-                |_| None,
+                |_, _| None,
                 |_walks, machine| {
                     if machine.id == caller_id {
                         caller_plans.fetch_add(1, Ordering::Relaxed);
@@ -808,7 +811,7 @@ mod outcome_tests {
                     local_only_dirty: &[],
                     summary_changed_dirty: &[],
                 },
-                |_| None,
+                |_, _| None,
                 |_walks, machine| {
                     if machine.id == caller_id {
                         caller_plans.fetch_add(1, Ordering::Relaxed);

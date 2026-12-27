@@ -169,6 +169,7 @@ struct Head {
 }
 
 pub(crate) fn machine_with_read_only_qualifications(
+    scratch: &mut places::contents::MachineScratch,
     id: MachineId,
     contract: ContractId,
     bodies: &IdTable<MachineId, Body>,
@@ -219,6 +220,7 @@ pub(crate) fn machine_with_read_only_qualifications(
         structural_types,
         structural_type_index,
         Some(default_observations),
+        std::mem::take(&mut scratch.demands),
     )?;
     lowering.tables.realized_guarantees = realized_guarantees.to_vec();
     lowering.frame_types = Some(frame_types);
@@ -250,9 +252,11 @@ pub(crate) fn machine_with_read_only_qualifications(
         structural_type_index,
         type_tree_has_requires,
         default_observations,
+        scratch,
     )?;
     // Trim while these rows are still unique, before loop entries can share them.
     lowered.tables.compact_storage();
+    lowered.sources.compact();
     Ok(lowered)
 }
 
@@ -321,6 +325,7 @@ fn callable_header(
         &[],
         None,
         None,
+        Vec::new(),
     )?;
     let routes = match &signature.crashes {
         crate::body::CrashCeiling::DeclaredNone => Vec::new(),
@@ -366,6 +371,7 @@ fn begin<'a>(
         &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
     >,
     default_observations: Option<&'a crate::lower::places::contents::DefaultObservationTable>,
+    demands: Vec<DemandedPlace>,
 ) -> Checked<(Lowering<'a>, BlockId, Formals, TerminalMachineResult)> {
     let mut lowering = Lowering::new(
         id,
@@ -378,6 +384,7 @@ fn begin<'a>(
         slots,
         qualifications,
     );
+    lowering.demanded_places = demands;
     lowering.structural_types = structural_types;
     lowering.structural_type_index = structural_type_index;
     lowering.default_observations = default_observations;
@@ -1765,6 +1772,7 @@ impl<'a> Lowering<'a> {
         >,
         type_tree_has_requires: &[bool],
         default_observations: &crate::lower::places::contents::DefaultObservationTable,
+        scratch: &mut places::contents::MachineScratch,
     ) -> Checked<Lowered> {
         self.forwarded_result_inputs()?;
         self.arrivals()?;
@@ -1788,6 +1796,7 @@ impl<'a> Lowering<'a> {
             block.operations = operations.into();
             blocks.push(block);
         }
+        drop(drafts);
         let ensures = self
             .signature
             .ensures
@@ -1854,8 +1863,11 @@ impl<'a> Lowering<'a> {
             structural_type_index,
             type_tree_has_requires,
             default_observations,
+            &mut scratch.defaults,
         )?;
-        self.name_storage_contents(&machine)?;
+        self.name_storage_contents(&machine, &mut scratch.snapshots)?;
+        self.demanded_places.clear();
+        scratch.demands = self.demanded_places;
         // Purely scalar machines leave place tables and write logs empty.
         Ok(Lowered {
             machine,

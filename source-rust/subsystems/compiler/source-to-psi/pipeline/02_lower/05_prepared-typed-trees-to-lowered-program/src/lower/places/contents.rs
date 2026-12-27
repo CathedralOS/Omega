@@ -312,18 +312,20 @@ impl ClauseIndex {
         } else {
             self.slots.len() * 2
         };
-        let mut next = vec![EMPTY_SLOT; target];
+        // Rehash only the active machine's keys. A large predecessor can
+        // leave spare capacity without making every new machine clear it.
+        self.slots.clear();
+        self.slots.resize(target, EMPTY_SLOT);
         let mask = target - 1;
         for (index, key) in self.keys.iter().enumerate() {
             let entry_slot = u32::try_from(index).expect("clause index exceeded u32 limit");
             assert!(entry_slot != EMPTY_SLOT, "clause index exceeded u32 limit");
             let mut slot = Self::hash_key(key) & mask;
-            while next[slot] != EMPTY_SLOT {
+            while self.slots[slot] != EMPTY_SLOT {
                 slot = (slot + 1) & mask;
             }
-            next[slot] = entry_slot;
+            self.slots[slot] = entry_slot;
         }
-        self.slots = next;
     }
 
     fn intern(
@@ -459,6 +461,14 @@ impl Observation {
 mod carrier_paths;
 mod clause_observations;
 mod default_contents;
+
+/// One workspace per lowering worker. Only spare capacity crosses machines.
+#[derive(Default)]
+pub(crate) struct MachineScratch {
+    pub(in crate::lower) demands: Vec<crate::lower::DemandedPlace>,
+    pub(in crate::lower) defaults: default_contents::DefaultScratch,
+    pub(in crate::lower) snapshots: storage_snapshots::SnapshotScratch,
+}
 mod storage_snapshots;
 
 use carrier_paths::{

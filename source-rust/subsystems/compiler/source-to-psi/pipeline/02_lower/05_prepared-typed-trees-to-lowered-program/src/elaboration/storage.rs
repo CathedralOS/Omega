@@ -293,20 +293,17 @@ fn finish_storage_inner(
     };
     let mut saved_claims: Vec<Option<terminal_semantics::plain_affine::ClaimsPlan>> =
         (0..module.machines.len()).map(|_| None).collect();
-    let slot_by_machine: IdTable<MachineId, Option<usize>> = {
-        let mut table = IdTable::default();
-        for (slot, machine) in module.machines.iter().enumerate() {
-            let pushed = table.push(Some(slot));
-            if pushed != machine.id {
-                return Err(Refusal::at(
-                    RefusalReason::ForeignIdentity,
-                    terminal_check_tables::RefusalSite::Machine(machine.id, Construct::Machine),
-                    "storage machines are not dense",
-                ));
-            }
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if machine.id.get() != slot as u64 + 1 {
+            return Err(Refusal::at(
+                RefusalReason::ForeignIdentity,
+                terminal_check_tables::RefusalSite::Machine(machine.id, Construct::Machine),
+                "storage machines are not dense",
+            ));
         }
-        table
-    };
+    }
+    // Storage planning changes operations and rosters, never the machine catalogue.
+    let slot_of = |machine: MachineId| (machine.get() - 1) as usize;
     let mut dirty_local_is_cleanup_only = false;
     // Continue only when ends::install added a release at a newly exposed
     // last use. A release kills that live descriptor and creates no new one.
@@ -314,23 +311,9 @@ fn finish_storage_inner(
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
         let mut unchanged = sources.map(|_, _| None);
         let has_saved_claims: Vec<bool> = saved_claims.iter().map(Option::is_some).collect();
-        // Every held plan was computed against this exact module. A store it
-        // cannot validate goes back to `storage_plan`, which reports it.
-        let mut ready_plans: IdTable<MachineId, Option<terminal_semantics::plain_affine::Plan>> =
-            IdTable::default();
-        for (slot, machine) in module.machines.iter().enumerate() {
-            let wants_claims =
-                claim_needs_walk.get(slot).copied().unwrap_or(false) && !has_saved_claims[slot];
-            let ready = ledger.take(slot, wants_claims).filter(|plan| {
-                terminal_semantics::validate_structural_store_values(
-                    machine,
-                    &module.types.structural_types,
-                    &plan.stores,
-                )
-                .is_ok()
-            });
-            ready_plans.push(ready);
-        }
+        let wants_claims = |slot: usize| {
+            claim_needs_walk.get(slot).copied().unwrap_or(false) && !has_saved_claims[slot]
+        };
         let (next_carried, next_dirty) = {
             let sources = &*sources;
             lower::machine_order::plan_then_apply_speculative_outcomes(
@@ -342,27 +325,36 @@ fn finish_storage_inner(
                     local_only_dirty: &dirty.local_only,
                     summary_changed_dirty: &dirty.summary_changed,
                 },
-                |machine| {
-                    if let Some(graphed_machines) = settled.get_mut(machine).and_then(Option::take)
+                |machine, types| {
+                    // Move held plans straight into the ordered pass. A store
+                    // that fails validation still goes to storage_plan to report.
+                    let slot = slot_of(machine.id);
+                    let plan = ledger.take(slot, wants_claims(slot));
+                    if let Some(graphed_machines) =
+                        settled.get_mut(machine.id).and_then(Option::take)
                     {
                         return Some(Ok(Ok(terminal_semantics::plain_affine::Plan {
                             graphed_machines,
                             ..Default::default()
                         })));
                     }
-                    let plan = ready_plans.get_mut(machine).and_then(Option::take)?;
-                    Some(Ok(Ok(plan)))
+                    let plan = plan?;
+                    terminal_semantics::validate_structural_store_values(
+                        machine,
+                        types,
+                        &plan.stores,
+                    )
+                    .ok()?;
+                    Some(Ok(Ok(*plan)))
                 },
                 |walks, machine| {
-                    let want_claims = slot_by_machine
-                        .get(machine.id)
-                        .copied()
-                        .flatten()
-                        .is_some_and(|slot| {
-                            claim_needs_walk.get(slot).copied().unwrap_or(false)
-                                && !has_saved_claims[slot]
-                        });
-                    storage_plan(walks, machine, names, sources, want_claims)
+                    storage_plan(
+                        walks,
+                        machine,
+                        names,
+                        sources,
+                        wants_claims(slot_of(machine.id)),
+                    )
                 },
                 |plan| match plan {
                     Ok(Ok(plan)) => Some(plan.graphed_machines.as_slice()),
@@ -402,12 +394,11 @@ fn finish_storage_inner(
                                     &type_id_has_borrowed,
                                     &pure_literal_or_input_machines,
                                 )?;
-                            if let Some(slot) = slot_by_machine.get(machine.id).copied().flatten() {
-                                if claim_roster_changed {
-                                    saved_claims[slot] = None;
-                                } else if let Some(claims) = planned_claims {
-                                    saved_claims[slot] = Some(claims);
-                                }
+                            let slot = slot_of(machine.id);
+                            if claim_roster_changed {
+                                saved_claims[slot] = None;
+                            } else if let Some(claims) = planned_claims {
+                                saved_claims[slot] = Some(claims);
                             }
                             let has_borrowed =
                                 machine_has_borrowed_storage.get(machine.id) != Some(&false);
@@ -571,6 +562,8 @@ fn finish_storage_inner(
             summary_changed: next_dirty.into(),
         };
     }
+    drop(ledger);
+    drop(settled);
     let (carried, dirty) = publication::claims::publish(
         diagnostic,
         publication::claims::ClaimPublishInputs {
@@ -1414,7 +1407,7 @@ fn expand_displaced_stores(
         tables,
         sources,
     } = state;
-    use semantic_vocabulary::{OperationId, PlaceId, StructuralFieldId, StructuralPlaceKind};
+    use semantic_vocabulary::{OperationId, PlaceId, StructuralPlaceKind};
     use terminal_check_tables::ProgramPoint;
     use terminal_check_tables::bindings::{PlaceOrigin, PlaceRow};
     use terminal_psi::{
@@ -1455,9 +1448,6 @@ fn expand_displaced_stores(
 
     type Displacement = (
         OperationId,
-        PlaceId,
-        Vec<StructuralPathSegment>,
-        Option<StructuralFieldId>,
         semantic_vocabulary::StructuralTypeId,
         StructuralMultiplicity,
         bool,
@@ -1518,7 +1508,6 @@ fn expand_displaced_stores(
             let OperationKind::StoreStructuralField {
                 destination,
                 path,
-                field,
                 value,
                 ..
             } = &operation.kind
@@ -1558,15 +1547,7 @@ fn expand_displaced_stores(
             {
                 continue;
             }
-            candidates.push((
-                operation.id,
-                *destination,
-                path.clone(),
-                *field,
-                structural_type,
-                multiplicity,
-                borrowed_window,
-            ));
+            candidates.push((operation.id, structural_type, multiplicity, borrowed_window));
         }
         if !candidates.is_empty() {
             candidate_machines.push((machine_index, candidates));
@@ -1608,37 +1589,43 @@ fn expand_displaced_stores(
         let planned = lower::machine_order::map_ordered(
             *parallel,
             jobs,
-            |(slot, stores, wants_claims, held)| {
+            |(slot, mut stores, wants_claims, held)| {
                 let plan = held.map_or_else(
                     || {
-                        walks.affine(module.machines[slot].id).and_then(|walk| {
-                            if wants_claims {
-                                walk.plan_with_claims()
-                            } else {
-                                walk.plan()
-                            }
-                        })
+                        walks
+                            .affine(module.machines[slot].id)
+                            .and_then(|walk| {
+                                if wants_claims {
+                                    walk.plan_with_claims()
+                                } else {
+                                    walk.plan()
+                                }
+                            })
+                            .map(Box::new)
                     },
                     Ok,
                 );
-                (slot, stores, plan)
+                // Roster planning reports the refused walk with source locations.
+                let Ok(plan) = plan else { return None };
+                stores.retain(|(operation, ..)| {
+                    plan.stores
+                        .binary_search_by_key(operation, |(id, _)| *id)
+                        .is_ok_and(|position| {
+                            plan.stores[position].1
+                                == StructuralStoreDisposition::ReplaceDiscardable
+                        })
+                });
+                // A displaced store invalidates this plan. Free it on the
+                // worker before other machines finish their ownership walks.
+                Some((slot, stores.is_empty().then_some(plan), stores))
             },
         );
         let mut per_machine = Vec::new();
-        for (machine_index, mut displacements, planned) in planned {
-            // Roster planning reports the refused walk with source locations.
-            let Ok(plan) = planned else { continue };
-            displacements.retain(|(op_id, ..)| {
-                plan.stores
-                    .binary_search_by_key(op_id, |(id, _)| *id)
-                    .is_ok_and(|position| {
-                        plan.stores[position].1 == StructuralStoreDisposition::ReplaceDiscardable
-                    })
-            });
-            if displacements.is_empty() {
-                ledger.deposit(machine_index, plan);
+        for (slot, retained, stores) in planned.into_iter().flatten() {
+            if let Some(plan) = retained {
+                ledger.deposit(slot, plan);
             } else {
-                per_machine.push((machine_index, displacements));
+                per_machine.push((slot, stores));
             }
         }
         (per_machine, walks.into_reusable())
@@ -1678,15 +1665,23 @@ fn expand_displaced_stores(
                 if let Ok(position) =
                     displacements.binary_search_by_key(&operation.id, |(op_id, ..)| *op_id)
                 {
-                    let (
-                        _,
+                    let (_, structural_type, multiplicity, borrowed_window) =
+                        displacements[position];
+                    // The original store remains available here. Only copy
+                    // its path when emitting the additional move.
+                    let OperationKind::StoreStructuralField {
                         destination,
-                        ref path,
+                        path,
                         field,
-                        structural_type,
-                        multiplicity,
-                        borrowed_window,
-                    ) = displacements[position];
+                        ..
+                    } = &operation.kind
+                    else {
+                        return Err(crate::publication::identity(
+                            owner,
+                            "displaced operation is not a structural store",
+                        ));
+                    };
+                    let (destination, field) = (*destination, *field);
                     let origin = machine_sources
                         .operations
                         .get(operation.id)

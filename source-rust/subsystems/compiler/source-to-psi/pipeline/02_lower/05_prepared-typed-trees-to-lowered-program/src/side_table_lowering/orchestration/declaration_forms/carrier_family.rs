@@ -326,7 +326,7 @@ pub(super) fn lower_open_carrier_family_forms(
             check_bodies.push(body);
             let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
                 &check_bodies,
-                &signatures,
+                &mut signatures,
                 crate::elaboration::SideTableProgramOptions {
                     entry: Some(entry_id),
                     records: Some(&context.records),

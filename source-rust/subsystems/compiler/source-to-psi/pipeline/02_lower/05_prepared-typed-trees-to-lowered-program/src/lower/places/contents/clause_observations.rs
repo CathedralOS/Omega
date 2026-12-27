@@ -598,10 +598,9 @@ impl Lowering<'_> {
         subject: PlaceId,
         exact: ExactPlaceId,
         observations: &[Observation],
-        prev_segments: &mut Vec<CanonicalStructuralPathSegment>,
         prev_leaves: &mut Vec<ExactPlaceId>,
     ) -> Checked<()> {
-        prev_segments.clear();
+        let mut prev_segments: &[CanonicalStructuralPathSegment] = &[];
         prev_leaves.clear();
         for observation in observations {
             if observation.root != subject {
@@ -617,12 +616,11 @@ impl Lowering<'_> {
                 .zip(observation.path.iter())
                 .take_while(|(left, right)| left == right)
                 .count();
-            prev_segments.truncate(shared);
+            prev_segments = &observation.path;
             prev_leaves.truncate(shared);
             let mut leaf = prev_leaves.last().copied().unwrap_or(exact);
             for &segment in &observation.path[shared..] {
                 leaf = self.project(leaf, projection(segment))?;
-                prev_segments.push(segment);
                 prev_leaves.push(leaf);
             }
             if observation.extent {

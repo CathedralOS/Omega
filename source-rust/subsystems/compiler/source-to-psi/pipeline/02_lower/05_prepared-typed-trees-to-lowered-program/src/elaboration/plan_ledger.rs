@@ -10,32 +10,33 @@ use terminal_psi::TerminalModule;
 use terminal_semantics::plain_affine::Plan;
 
 pub(crate) struct PlanLedger {
-    plans: arena::FlatFnvMap<usize, Option<Plan>>, // Keyed by machine slot; `Some` only for a walk that succeeded.
-    edited: EpochMarks,                            // Scratch set of machine slots for `withdraw`.
+    // Sum disposal already returns boxed plans. Move each box between
+    // passes without reserving an inline Plan for every vacant slot.
+    plans: Vec<Option<Box<Plan>>>,
+    edited: EpochMarks,
 }
 
 impl PlanLedger {
     pub(crate) fn new(machine_count: usize) -> Self {
         Self {
-            plans: arena::FlatFnvMap::new(),
+            plans: (0..machine_count).map(|_| None).collect(),
             edited: EpochMarks::new(machine_count),
         }
     }
 
-    pub(crate) fn deposit(&mut self, slot: usize, plan: Plan) {
-        self.plans.insert(slot, Some(plan));
+    pub(crate) fn deposit(&mut self, slot: usize, plan: Box<Plan>) {
+        self.plans[slot] = Some(plan);
     }
 
     pub(crate) fn holds(&self, slot: usize) -> bool {
-        self.plans.get(slot).is_some_and(Option::is_some)
+        self.plans[slot].is_some()
     }
 
     /// The plan of `slot`. A plan without claim rows cannot serve a caller
     /// that needs them, so it is dropped and the caller walks the machine.
-    pub(crate) fn take(&mut self, slot: usize, with_claims: bool) -> Option<Plan> {
-        self.plans
-            .get_mut(slot)
-            .and_then(Option::take)
+    pub(crate) fn take(&mut self, slot: usize, with_claims: bool) -> Option<Box<Plan>> {
+        self.plans[slot]
+            .take()
             .filter(|plan| !with_claims || plan.claims.is_some())
     }
 
@@ -50,8 +51,7 @@ impl PlanLedger {
         for &slot in edited_slots {
             self.edited.mark(slot as u32);
         }
-        let mut stale_slots = Vec::new();
-        for &(slot, ref held) in self.plans.iter() {
+        for (slot, held) in self.plans.iter_mut().enumerate() {
             let Some(plan) = held.as_ref() else {
                 continue;
             };
@@ -62,11 +62,6 @@ impl PlanLedger {
                         .is_none_or(|read_slot| self.edited.is_marked(read_slot as u32))
                 });
             if stale {
-                stale_slots.push(slot);
-            }
-        }
-        for slot in stale_slots {
-            if let Some(held) = self.plans.get_mut(slot) {
                 *held = None;
             }
         }
@@ -88,14 +83,14 @@ mod tests {
         module
     }
 
-    fn reading(machines: &[u64]) -> Plan {
-        Plan {
+    fn reading(machines: &[u64]) -> Box<Plan> {
+        Box::new(Plan {
             graphed_machines: machines
                 .iter()
                 .map(|&raw| MachineId::new(raw).unwrap())
                 .collect(),
             ..Plan::default()
-        }
+        })
     }
 
     #[test]
