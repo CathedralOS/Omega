@@ -8948,3 +8948,126 @@ public machine test_live_emit_x86_stack_update_folds_with_live_gpr_twins(
     let opt_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
     require_ok(opt_live.admitted && opt_live.text_byte_length == base_live.text_byte_length);
 }
+
+// End-to-end live test proving `run_x86_peephole_passes` refreshes `carry_live`
+// and recomputes backward GPR liveness after carry fusion (so Rule C folds when
+// dead afterward and stays intact when live), plus spill-slot fail-closed guard.
+public machine test_live_emit_x86_gpr_liveness_after_carry_fusion_twins(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    let peep_tag: [u8; 1] = [|catalog|::OPT_POST_ALLOC_PEEPHOLE];
+    let peep_sel: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@peep_tag[..]).selections;
+    let empty_sel: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+
+    seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_X86_64);
+    bufs.bf_functions[0].frame_size_bytes = 16u64;
+    bufs.bf_functions[0].spill_slot_count = 0u64;
+    bufs.bound.instruction_count = 8u64;
+    bufs.bf_blocks[0].instructions_len = 8u64;
+    bufs.bf_terminators[0] = return_register(2u8);
+
+    // 1. Positive twin: `cmp rax, rbx; setb cl; movzbl ecx, cl; sub rdx, rcx; mov rcx, 7; test rcx, rcx; mov rax, [rsp+8]; test rax, rax; mov rax, 9`
+    //    `mov rcx, 7; test rcx, rcx` kills `rcx` and flags before the `OP_LOAD_MEM` barrier, so carry fusion saves 5 bytes (`sbb $0, rdx`).
+    //    Post-carry `refresh_carry_liveness` + `compute_x86_live_gpr_after` then proves `rax` dead -> Rule C saves 2 more (7 bytes total).
+    bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_RR,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        source_left_preg: 0u8,
+        source_right_preg: 3u8,
+        auxiliary_kind: |machine_forms|::CMP_RR_PLAIN,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[1] = materialize_boolean(1u8, 2u8);
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SUB_RR,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 2u8,
+        source_left_preg: 2u8,
+        source_right_preg: 1u8,
+        auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
+        ..
+    };
+    bufs.bf_instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 1u8,
+        immediate_value: 7u64,
+        ..
+    };
+    bufs.bf_instructions[4] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_ZERO,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        source_left_preg: 1u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[5] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_LOAD_MEM,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 4u8,
+        memory_width_bytes: 8u8,
+        memory_offset: 8u32,
+        ..
+    };
+    bufs.bf_instructions[6] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_ZERO,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        source_left_preg: 0u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[7] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        immediate_value: 9u64,
+        ..
+    };
+    let pos_base: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let pos_opt: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(pos_base.admitted && pos_opt.admitted && pos_base.text_byte_length >= 7u64 && pos_opt.text_byte_length == pos_base.text_byte_length - 7u64);
+
+    // 2. Negative twin: `mov rbx, rax` keeps `rax` live after `test rax, rax` -> carry fusion still saves 5B, Rule C does NOT fire (not 7B).
+    bufs.bf_instructions[7] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_COPY_I64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 3u8,
+        source_left_preg: 0u8,
+        ..
+    };
+    let neg_base: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let neg_opt: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(neg_base.admitted && neg_opt.admitted && neg_base.text_byte_length >= 5u64 && neg_opt.text_byte_length == neg_base.text_byte_length - 5u64);
+
+    // 3. Defense-in-depth negative twin: spilled operand slot in `optimize_x86_64_block_text` fails closed.
+    mutable spilled_insts: [|bound_ir|::BoundInstructionEntry; 2] = [
+        |bound_ir|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_COPY_I64,
+            register_class: |machine_forms|::REG_CLASS_GPR64,
+            destination_preg: 0u8,
+            source_left_preg: 1u8,
+            source_left_spill_slot: 1u16,
+            ..
+        },
+        |bound_ir|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_COPY_I64,
+            register_class: |machine_forms|::REG_CLASS_GPR64,
+            destination_preg: 1u8,
+            source_left_preg: 0u8,
+            ..
+        }
+    ];
+    let spilled_ends: [u64; 2] = [3u64, 6u64];
+    bufs.workspace.text_bytes[0u64] = 0x48u8;
+    bufs.workspace.text_bytes[1u64] = 0x89u8;
+    bufs.workspace.text_bytes[2u64] = 0xc8u8;
+    bufs.workspace.text_bytes[3u64] = 0x48u8;
+    bufs.workspace.text_bytes[4u64] = 0x89u8;
+    bufs.workspace.text_bytes[5u64] = 0xc1u8;
+    require_ok(|hosted|::optimize_x86_64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, 6u64, @spilled_insts[..], @spilled_ends[..], true) == 6u64);
+}

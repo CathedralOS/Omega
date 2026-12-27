@@ -3022,7 +3022,8 @@ machine push_x86_inst_rows(
     let is_cmp_test_imm: bool8 = operation == |machine_forms|::OP_CMP_RI || operation == |machine_forms|::OP_TEST_RI;
     let mem_barrier: |x86_carry|::CarryRowLiveness = make_carry_liveness(true, 0xffffu16, 0xffffu16, true, true);
     let outcome: u64 = match {
-        inst.high_result.present -> INVALID_X86_ROW_COUNT,
+        inst.high_result.present || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
+            INVALID_X86_ROW_COUNT,
         inst.reads_flags && operation != |machine_forms|::OP_MAT_BOOL -> INVALID_X86_ROW_COUNT,
         operation == |machine_forms|::OP_NOP && row_len == 0u64 -> row_count,
         operation == |machine_forms|::OP_NOP && row_len == 1u64 -> {
@@ -3171,19 +3172,20 @@ machine build_x86_peephole_rows(
     outcome
 }
 
-machine fill_all_live_gpr(
-    live: @mutable [u16],
+machine refresh_carry_liveness(
+    rows: @[|x86_codec|::PeepholeSpanRow],
+    carry_live: @mutable [|x86_carry|::CarryRowLiveness],
     count: u64,
     index: u64
 )
-    requires count <= live.length && index <= count
+    requires count <= rows.length && carry_live.length == rows.length && index <= count
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            live[index] = 0xffffu16;
-            fill_all_live_gpr(live, count, index + 1u64)
+            carry_live[index] = |x86_carry|::effective_carry_row_liveness(rows[index], carry_live[index]);
+            refresh_carry_liveness(rows, carry_live, count, index + 1u64)
         }
     };
 }
@@ -3296,13 +3298,20 @@ machine mark_carry_flag_readers(
     match index >= count {
         true -> {},
         false -> {
-            match row_is_x86_adc_or_sbb(rows[index]) {
+            let row: |x86_codec|::PeepholeSpanRow = rows[index];
+            match row.len == 0u8 {
                 true -> {
-                    row_events[index] = |flags|::FLAG_EVENT_READ_OR_BARRIER;
-                    mark_carry_flag_readers(rows, row_events, count, index + 1u64)
+                    row_events[index] = |flags|::FLAG_EVENT_NONE;
                 },
-                false -> mark_carry_flag_readers(rows, row_events, count, index + 1u64)
-            }
+                false ->
+                    match row_is_x86_adc_or_sbb(row) {
+                        true -> {
+                            row_events[index] = |flags|::FLAG_EVENT_READ_OR_BARRIER;
+                        },
+                        false -> {}
+                    }
+            };
+            mark_carry_flag_readers(rows, row_events, count, index + 1u64)
         }
     };
 }
@@ -3310,7 +3319,7 @@ machine mark_carry_flag_readers(
 machine run_x86_peephole_passes(
     rows: @mutable [|x86_codec|::PeepholeSpanRow],
     row_events: @mutable [u8],
-    carry_live: @[|x86_carry|::CarryRowLiveness],
+    carry_live: @mutable [|x86_carry|::CarryRowLiveness],
     live_gpr: @mutable [u16],
     row_count: u64,
     flags_dead_at_end: bool8
@@ -3323,12 +3332,11 @@ machine run_x86_peephole_passes(
     match carry_changed {
         true -> {
             mark_carry_flag_readers(@rows[..], row_events, row_count, 0u64);
-            fill_all_live_gpr(live_gpr, row_count, 0u64);
+            refresh_carry_liveness(@rows[..], carry_live, row_count, 0u64);
         },
-        false -> {
-            compute_x86_live_gpr_after(carry_live, live_gpr, row_count, 0xffffu16);
-        }
+        false -> {}
     };
+    compute_x86_live_gpr_after(@carry_live[..], live_gpr, row_count, 0xffffu16);
     let core_changed: bool8 = |flags|::optimize_x86_64_region_core(
         @mutable rows[..row_count],
         @row_events[..row_count],
@@ -3361,7 +3369,7 @@ machine optimize_x86_64_block_with_buffers(
     let outcome: u64 = match row_count < 2u64 || row_count > rows.length || row_count == INVALID_X86_ROW_COUNT {
         true -> end_len,
         false -> {
-            let any_changed: bool8 = run_x86_peephole_passes(rows, row_events, @carry_live[..], live_gpr, row_count, flags_dead_at_end);
+            let any_changed: bool8 = run_x86_peephole_passes(rows, row_events, carry_live, live_gpr, row_count, flags_dead_at_end);
             match !any_changed {
                 true -> end_len,
                 false -> {
@@ -3381,9 +3389,9 @@ machine optimize_x86_64_block_with_buffers(
 // Run `post_alloc_opt/x86_peephole/carry.omg::fuse_carry_window` and
 // `post_alloc_opt/x86_peephole::optimize_x86_64_region_core` over one
 // emitted x86-64 basic block when `OPT_POST_ALLOC_PEEPHOLE` is enabled,
-// computing backward GPR liveness when carry fusion did not rewrite rows
-// (and keeping all GPRs conservatively live otherwise), failing closed on any
-// spill, call, multi-instruction op not explicitly split, or length mismatch.
+// refreshing row liveness after carry fusion before computing backward GPR
+// liveness, and failing closed on any spill, call, multi-instruction op not
+// explicitly split, or length mismatch.
 machine optimize_x86_64_block_text(
     text_store: @mutable [u8],
     start_len: u64,

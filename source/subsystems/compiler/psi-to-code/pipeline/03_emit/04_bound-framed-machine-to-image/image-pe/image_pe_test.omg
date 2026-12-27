@@ -1471,6 +1471,12 @@ public machine test_pe_data_export_patches_and_import_thunks()
     x64_text[4u64] = 144u8;
     require_true(|pe_ep|::pe_validate_import_thunk_footprints(|hdr|::PE_ISA_X86_64, @x64_text[..], @thunks[..], 999u64, @ok_regions[..]) == |thk|::THUNK_ERR_NOT_CANONICAL);
     require_true(|pe_ep|::pe_patch_import_thunks(99u8, text_addr, rdata_rva, @thunks[..], @iat_offs[..], @mutable x64_text[..]) == |thk|::THUNK_ERR_UNSUPPORTED_ARCH);
+
+    // 3. Empty call_sites twins for pe_patch_iat_calls: valid ISAs succeed, unsupported ISA fails closed.
+    mutable empty_calls: [|thk|::SlotCallSite; 0];
+    require_true(|pe_ep|::pe_patch_iat_calls(|hdr|::PE_ISA_X86_64, text_addr, rdata_rva, @empty_calls[..], @iat_offs[..], @mutable x64_text[..]) == |thk|::THUNK_OK);
+    require_true(|pe_ep|::pe_patch_iat_calls(|hdr|::PE_ISA_AARCH64, text_addr, rdata_rva, @empty_calls[..], @iat_offs[..], @mutable x64_text[..]) == |thk|::THUNK_OK);
+    require_true(|pe_ep|::pe_patch_iat_calls(99u8, text_addr, rdata_rva, @empty_calls[..], @iat_offs[..], @mutable x64_text[..]) == |thk|::THUNK_ERR_UNSUPPORTED_ARCH);
 }
 
 machine fill_reverse_component_exports(
