@@ -341,7 +341,10 @@ impl<'a> Printer<'a> {
         }
         if current_token.kind == TokenKind::Punctuation(PunctuationKind::LeftBracket) {
             let attaches_without_space = match previous_token.kind {
-                TokenKind::Identifier => {
+                TokenKind::Identifier
+                | TokenKind::Keyword(
+                    KeywordKind::Data | KeywordKind::State | KeywordKind::Struct,
+                ) => {
                     // `data Foo [copy]`, `@'backing [Element]`, and keyword-like
                     // prefixes (`mutable [T]`) keep a space before `[`; `arr[i]` does not.
                     let previous_is_lifetime = previous_token_index > 0

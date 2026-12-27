@@ -616,11 +616,25 @@ impl<'a> Printer<'a> {
         if declaration_keyword_index >= item_limit_index {
             return false;
         }
-        let is_declaration_keyword = matches!(
-            self.tokens[declaration_keyword_index].kind,
+        // A later match brace does not turn an operand such as
+        // state.length into a declaration. Check the head first.
+        let kind = self.tokens[declaration_keyword_index].kind;
+        let named_block = matches!(
+            kind,
             TokenKind::Keyword(KeywordKind::Data | KeywordKind::State | KeywordKind::Struct)
-        ) || self
-            .is_identifier_named(declaration_keyword_index, "trait")
+        );
+        let next_kind = self.tokens[..item_limit_index]
+            .get(declaration_keyword_index + 1)
+            .map(|token| token.kind);
+        let has_name = matches!(
+            next_kind,
+            Some(TokenKind::Identifier | TokenKind::Keyword(_))
+        );
+        let generic_data = kind == TokenKind::Keyword(KeywordKind::Data)
+            && next_kind == Some(TokenKind::Punctuation(PunctuationKind::Less));
+        let is_declaration_keyword = (named_block && has_name)
+            || generic_data
+            || self.is_identifier_named(declaration_keyword_index, "trait")
             || self.is_identifier_named(declaration_keyword_index, "namespace")
             || self.is_identifier_named(declaration_keyword_index, "proof")
             || self.is_identifier_named(declaration_keyword_index, "lemma");

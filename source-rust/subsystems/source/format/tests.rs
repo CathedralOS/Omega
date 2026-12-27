@@ -15,6 +15,28 @@ fn temp_dir_path(label: &str) -> PathBuf {
 }
 
 #[test]
+fn keeps_contextual_names_inside_match_expressions() {
+    let input = "capability Device { state sample() { requires true; } }\nmachine lookup(state: @[u64], index: u64) -> u64 { let value: u64 = match index < state.length { true -> state[index], false -> 0 }; value }\n";
+    let expected = "\
+capability Device { state sample() { requires true; } }
+
+machine lookup(
+    state: @[u64],
+    index: u64
+) -> u64 {
+    let value: u64 = match index < state.length {
+        true -> state[index],
+        false -> 0
+    };
+    value
+}
+";
+    let formatted = format_text(input).expect("format lookup");
+    assert_eq!(formatted, expected);
+    assert_eq!(format_text(&formatted).unwrap(), expected);
+}
+
+#[test]
 fn aligns_bodies_with_their_declarations_after_clauses() {
     let input = "\
 data Limit requires true { value: u32; }
