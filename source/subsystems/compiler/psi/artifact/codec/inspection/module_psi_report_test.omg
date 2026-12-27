@@ -969,8 +969,8 @@ machine verify_populated_report_with_header(
 {
     mutable position: u64 = 0u64;
     match artifact {
-        true -> expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n"),
-        false -> expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n")
+        true -> expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=machine:1\n"),
+        false -> expect_segment(actual, @mutable position, "psi selected_machine=None entry=machine:1\n")
     };
     expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
@@ -1348,7 +1348,7 @@ public machine test_module_report_populated_and_fail_closed(
     let count: u64 = inspected.written;
     require_ok(inspected.ok && count > 0 && count <= bufs.report.length);
     mutable offset: u64 = 0;
-    expect_segment(@bufs.report[0..count], @mutable offset, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(@bufs.report[0..count], @mutable offset, "psi selected_machine=artifact entry=machine:1\n");
     let short: |report|::ReportWriteResult = |report|::inspect_non_scalar(
         @bufs.artifact[0..art_len],
         |cm|::default_load_limits(),
@@ -1929,7 +1929,7 @@ machine verify_boundary_and_contract_report(
     crashes? Trap
 {
     mutable position: u64 = 0u64;
-    expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable position, "psi selected_machine=None entry=machine:1\n");
     expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
         actual,
@@ -2172,7 +2172,7 @@ machine verify_content_projection_and_sync_report(
     crashes? Trap
 {
     mutable position: u64 = 0u64;
-    expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=machine:1\n");
     expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
         actual,
@@ -2704,7 +2704,7 @@ machine verify_machine_bodies_report(
     crashes? Trap
 {
     mutable position: u64 = 0u64;
-    expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable position, "psi selected_machine=None entry=machine:1\n");
     expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
         actual,
@@ -3281,7 +3281,7 @@ public machine test_module_report_sync_retry_skips_control_cycle_and_fails_close
                             // Positive twin: tag-4 SynchronizationRetry skips cleanly and emits no control_cycle line.
                             let actual: @[u8] = @bufs.report[0u64..written];
                             mutable position: u64 = 0u64;
-                            expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+                            expect_segment(actual, @mutable position, "psi selected_machine=None entry=machine:1\n");
                             expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
                             expect_segment(
                                 actual,
