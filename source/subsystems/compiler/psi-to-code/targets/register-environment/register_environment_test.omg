@@ -148,6 +148,10 @@ public machine test_frame_abi_preservation_and_displacement_immediates(
     let f_wa: |re|::OptU8 = |re|::frame_abi_preservation_convention(win_arm64);
     let f_w32: |re|::OptU8 = |re|::frame_abi_preservation_convention(wasm32);
     let f_bad: |re|::OptU8 = |re|::frame_abi_preservation_convention(bad_mix);
+    let f_rv_elf: |re|::OptU8 = |re|::frame_abi_preservation_convention(linux_riscv64);
+    let f_rv_macho: |re|::OptU8 = |re|::frame_abi_preservation_convention(make_target(|tp|::ARCH_RISCV64, |tp|::FMT_MACHO));
+    let f_rv_coff: |re|::OptU8 = |re|::frame_abi_preservation_convention(make_target(|tp|::ARCH_RISCV64, |tp|::FMT_COFF));
+    let f_unknown_arch: |re|::OptU8 = |re|::frame_abi_preservation_convention(make_target(|tp|::ARCH_RISCV64 + 1u8, |tp|::FMT_ELF));
 
     require_true(f_lx.some && f_lx.value == |re|::FRAME_ABI_SYSTEM_V_AMD64);
     require_true(f_mx.some && f_mx.value == |re|::FRAME_ABI_SYSTEM_V_AMD64);
@@ -155,7 +159,8 @@ public machine test_frame_abi_preservation_and_displacement_immediates(
     require_true(f_la.some && f_la.value == |re|::FRAME_ABI_AAPCS64);
     require_true(f_ma.some && f_ma.value == |re|::FRAME_ABI_DARWIN_AAPCS64);
     require_true(f_wa.some && f_wa.value == |re|::FRAME_ABI_DARWIN_AAPCS64);
-    require_true(!f_w32.some && !f_bad.some);
+    require_true(f_rv_elf.some && f_rv_elf.value == |re|::FRAME_ABI_RISCV_LP64D);
+    require_true(!f_w32.some && !f_bad.some && !f_rv_macho.some && !f_rv_coff.some && !f_unknown_arch.some);
 
     // Pointer displacements: x86-64 up to i32::MAX; AArch64 aligned scaled <= 4095.
     require_true(|re|::admits_pointer_displacement(linux_x64, 2147483647u32, 8u32));
@@ -683,6 +688,190 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     // Verify caller_saved and callee_saved pool contents match predicates.
     check_callee_pool(@model, 0u64);
     check_caller_pool(@model, 0u64);
+
+    // Validate the canonical RV64GC physical register model and assemble its environment.
+    mutable encoded: [u8; 32768];
+    mutable flags: [bool8; 64];
+    mutable names: [u8; 320];
+    copy_bytes_into(@model.name_pool[..], @mutable names[..], 0u64, 256u64);
+    let fixed_start: u64 = model.name_len;
+    let fixed_name: [u8; 13] = "riscv64.fixed";
+    let darwin_name: [u8; 23] = "darwin.aarch64.platform";
+    require_true(fixed_start <= 256u64);
+    copy_bytes_into(@fixed_name[..], @mutable names[..], fixed_start, 13u64);
+    let fixed_end: u64 = fixed_start + 13u64;
+    copy_bytes_into(@darwin_name[..], @mutable names[..], fixed_end, 23u64);
+    let darwin_end: u64 = fixed_end + 23u64;
+
+    mutable unit_pool: [u16; 153];
+    copy_u16_into(@model.view_unit_pool[..], @mutable unit_pool[..], 0u64, 148u64);
+    unit_pool[148u64] = 0u16;
+    unit_pool[149u64] = 2u16;
+    unit_pool[150u64] = 3u16;
+    unit_pool[151u64] = 4u16;
+    unit_pool[152u64] = 8u16;
+
+    let conventions: [|rm|::PreservationConvention; 1] = [model.convention];
+    let reservations: [|rm|::RegisterReservationOverlay; 1] = [|rm|::RegisterReservationOverlay { name: |rv|::SliceRange { start: fixed_start, end: fixed_end }, reason: |rp|::RES_REASON_ARCHITECTURAL, units: |rv|::SliceRange { start: 148u64, end: 153u64 } }];
+    let validated: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable _bufs.enc,
+        @mutable encoded[..],
+        @mutable flags[..],
+        |tp|::ARCH_RISCV64,
+        @model.units[..],
+        @model.views[..],
+        @model.classes[..],
+        @conventions[..],
+        @reservations[..],
+        @names[0u64..darwin_end],
+        @unit_pool[..],
+        @unit_pool[0u64..84u64]
+    );
+    require_true(validated.error == |rm|::REG_MODEL_OK);
+
+    // Unknown architecture tag (6) fails closed.
+    let bad_validated: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable _bufs.enc,
+        @mutable encoded[..],
+        @mutable flags[..],
+        |tp|::ARCH_RISCV64 + 1u8,
+        @model.units[..],
+        @model.views[..],
+        @model.classes[..],
+        @conventions[..],
+        @reservations[..],
+        @names[0u64..darwin_end],
+        @unit_pool[..],
+        @unit_pool[0u64..84u64]
+    );
+    require_true(bad_validated.error == |rm|::REG_MODEL_ERR_INVALID_TAG);
+
+    // Assembling linux_riscv64 with the fixed overlay succeeds; Darwin platform overlay fails closed.
+    let rv_target: |tp|::NativeTarget = |tp|::target_linux_riscv64();
+    let active_ok: [|rv|::SliceRange; 1] = [|rv|::SliceRange { start: fixed_start, end: fixed_end }];
+    let active_darwin: [|rv|::SliceRange; 1] = [|rv|::SliceRange { start: fixed_end, end: darwin_end }];
+    let selected_keys: [u32; 2] = [1u32, 2u32];
+    mutable reserved_out: [u16; 16];
+    let env_ok: |re|::EnvironmentAssemblyResult = |re|::assemble_target_register_environment(
+        @mutable _bufs.enc,
+        @mutable encoded[..],
+        @mutable reserved_out[..],
+        rv_target,
+        |tp|::ARCH_RISCV64,
+        @validated.identity,
+        |tp|::ARCH_RISCV64,
+        @validated.identity,
+        @validated.identity,
+        "riscv64.baseline",
+        @active_ok[..],
+        @names[0u64..darwin_end],
+        @reservations[..],
+        @names[0u64..darwin_end],
+        @unit_pool[..],
+        @selected_keys[..]
+    );
+    require_true(env_ok.error == |re|::ENV_OK && env_ok.reserved_unit_count == 5u64);
+    require_true(reserved_out[0u64] == 0u16 && reserved_out[1u64] == 2u16 && reserved_out[4u64] == 8u16);
+
+    let env_darwin: |re|::EnvironmentAssemblyResult = |re|::assemble_target_register_environment(
+        @mutable _bufs.enc,
+        @mutable encoded[..],
+        @mutable reserved_out[..],
+        rv_target,
+        |tp|::ARCH_RISCV64,
+        @validated.identity,
+        |tp|::ARCH_RISCV64,
+        @validated.identity,
+        @validated.identity,
+        "riscv64.baseline",
+        @active_darwin[..],
+        @names[0u64..darwin_end],
+        @reservations[..],
+        @names[0u64..darwin_end],
+        @unit_pool[..],
+        @selected_keys[..]
+    );
+    require_true(env_darwin.error == |re|::ENV_ERR_INAPPLICABLE_OVERLAY);
+
+    let env_macho: |re|::EnvironmentAssemblyResult = |re|::assemble_target_register_environment(
+        @mutable _bufs.enc,
+        @mutable encoded[..],
+        @mutable reserved_out[..],
+        make_target(|tp|::ARCH_RISCV64, |tp|::FMT_MACHO),
+        |tp|::ARCH_RISCV64,
+        @validated.identity,
+        |tp|::ARCH_RISCV64,
+        @validated.identity,
+        @validated.identity,
+        "riscv64.baseline",
+        @active_ok[..],
+        @names[0u64..darwin_end],
+        @reservations[..],
+        @names[0u64..darwin_end],
+        @unit_pool[..],
+        @selected_keys[..]
+    );
+    require_true(env_macho.error == |re|::ENV_ERR_UNSUPPORTED_ABI);
+
+    machine copy_bytes_into(
+        source: @[u8],
+        destination: @mutable [u8],
+        dest_offset: u64,
+        count: u64
+    )
+        requires count <= source.length && dest_offset <= destination.length && count <= destination.length - dest_offset
+    {
+        step(source, destination, dest_offset, count, 0u64);
+
+        machine step(
+            src: @[u8],
+            dst: @mutable [u8],
+            offset: u64,
+            total: u64,
+            index: u64
+        )
+            requires total <= src.length && offset <= dst.length && total <= dst.length - offset && index <= total
+            terminates by total - index
+        {
+            match index >= total {
+                true -> {},
+                false -> {
+                    dst[offset + index] = src[index];
+                    step(src, dst, offset, total, index + 1u64)
+                }
+            };
+        }
+    }
+
+    machine copy_u16_into(
+        source: @[u16],
+        destination: @mutable [u16],
+        dest_offset: u64,
+        count: u64
+    )
+        requires count <= source.length && dest_offset <= destination.length && count <= destination.length - dest_offset
+    {
+        step(source, destination, dest_offset, count, 0u64);
+
+        machine step(
+            src: @[u16],
+            dst: @mutable [u16],
+            offset: u64,
+            total: u64,
+            index: u64
+        )
+            requires total <= src.length && offset <= dst.length && total <= dst.length - offset && index <= total
+            terminates by total - index
+        {
+            match index >= total {
+                true -> {},
+                false -> {
+                    dst[offset + index] = src[index];
+                    step(src, dst, offset, total, index + 1u64)
+                }
+            };
+        }
+    }
 
     machine check_args(
         mask: @|rv64|::Riscv64PhysicalModel,

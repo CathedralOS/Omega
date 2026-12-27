@@ -570,6 +570,7 @@ public machine test_linux_riscv64_end_to_end_and_negative_twins(
     assert_true(rv_rep.architecture == |target_profile|::ARCH_RISCV64 && rv_rep.object_format == |target_profile|::FMT_ELF);
     assert_true(rv_rep.calling_policy == |calling_vocabulary|::POLICY_RISCV_LP64D);
     assert_true(rv_rep.frame_abi_tag == |reg_abi|::FRAME_ABI_RISCV_LP64D);
+    assert_true(rv_rep.frame_abi_tag == |register_environment|::FRAME_ABI_RISCV_LP64D);
     assert_true(rv_rep.pointer_size == 8u64 && rv_rep.fat_descriptor_size == 16u64);
     assert_true(rv_rep.boundary_record_size == 24u32 && rv_rep.boundary_record_alignment == 8u16);
     assert_true(rv_rep.owner_bytes == 8u32 && rv_rep.descriptor_abi == |descriptor_io|::DESC_ABI_LINUX_KERNEL);
