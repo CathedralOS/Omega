@@ -524,6 +524,11 @@ impl<K: Ord, V> FlatIdMap<K, V> {
     }
 
     #[inline]
+    pub(crate) fn compact(&mut self) {
+        self.0.shrink_to_fit();
+    }
+
+    #[inline]
     pub fn entry_or_insert_with(&mut self, key: K, make: impl FnOnce() -> V) -> &mut V {
         if let Some((last_key, _)) = self.0.last() {
             match last_key.cmp(&key) {
@@ -723,6 +728,11 @@ impl<T: Ord> FlatIdSet<T> {
         self.0.clear();
     }
 
+    #[inline]
+    pub(crate) fn compact(&mut self) {
+        self.0.shrink_to_fit();
+    }
+
     pub fn is_subset(&self, other: &Self) -> bool {
         if self.0.len() > other.0.len() {
             return false;
@@ -867,6 +877,12 @@ impl<K: Ord, V> FlatIdSlices<K, V> {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.values.clear();
+    }
+
+    #[inline]
+    pub(crate) fn compact(&mut self) {
+        self.entries.shrink_to_fit();
+        self.values.shrink_to_fit();
     }
 
     #[inline]
@@ -1366,6 +1382,46 @@ pub fn insert_invocation(
 }
 
 impl DescriptorMachine {
+    /// Release spare growth capacity across every adapted table once graph
+    /// adaptation completes and the machine becomes read-only.
+    pub(crate) fn compact(&mut self) {
+        if let Some(returns) = &mut self.returns {
+            returns.shrink_to_fit();
+        }
+        self.places.shrink_to_fit();
+        self.place_types.compact();
+        self.flow.compact();
+        self.case_constructors.compact();
+        self.zeroed_case_roots.compact();
+        self.case_successors.compact();
+        self.originations.compact();
+        self.projections.compact();
+        self.contents_queries.compact();
+        self.contents_transfers.compact();
+        self.payload_producers.compact();
+        if let Some((_, predicates)) = &mut self.payload_entry_predicates {
+            predicates.shrink_to_fit();
+        }
+        self.unsigned_index_literals.shrink_to_fit();
+        self.payload_scalar_definitions.compact();
+        self.payload_scalar_postconditions.compact();
+        self.payload_scalar_parameters.compact();
+        self.scalar_payload_reads.compact();
+        self.payload_edge_predicates.compact();
+        self.payload_scalar_bindings.compact();
+        self.scalar_payload_writes.compact();
+        self.payload_invalidations.compact();
+        self.private_storage.compact();
+        self.unresolved_contents_writes.compact();
+        self.indexed_call_storage.compact();
+        self.storage_derivations.compact();
+        for calls in self.calls.values_mut().flatten() {
+            calls.shrink_to_fit();
+        }
+        self.calls.compact();
+        self.normal_exits.shrink_to_fit();
+    }
+
     /// Both Psi and native operations can present blocks out of value order.
     /// A repeated definition cannot establish the ordinal of a captured index.
     pub fn finish_index_literals(mut self) -> Option<Self> {

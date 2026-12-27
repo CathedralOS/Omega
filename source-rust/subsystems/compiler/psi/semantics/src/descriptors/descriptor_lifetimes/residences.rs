@@ -125,6 +125,76 @@ impl SeenEscapePositions {
     }
 }
 
+#[derive(Default)]
+struct ResidenceArena {
+    occurrences: OccurrenceInterner,
+    pred_head: Vec<u32>,
+    pred_src: Vec<u32>,
+    pred_next: Vec<u32>,
+    visited: Vec<bool>,
+    pending: Vec<usize>,
+    observations: Vec<usize>,
+    escaped: Vec<DescriptorPosition>,
+    outputs: Vec<ResidenceName>,
+    destinations: Vec<ResidenceName>,
+    observed: Vec<bool>,
+    escaped_positions: SeenEscapePositions,
+}
+
+const RESIDENCE_ARENA_RETENTION_LIMIT: usize = 4_096;
+
+impl crate::machine_arena::ReusableArena for ResidenceArena {
+    fn reset(&mut self) {
+        self.occurrences.entries.clear_preserving_slots();
+        self.pred_head.clear();
+        self.pred_src.clear();
+        self.pred_next.clear();
+        self.visited.clear();
+        self.pending.clear();
+        self.observations.clear();
+        self.escaped.clear();
+        self.outputs.clear();
+        self.destinations.clear();
+        self.observed.clear();
+        self.escaped_positions.entries.clear_preserving_slots();
+    }
+
+    fn trim_oversized(&mut self) {
+        self.reset();
+        if self.pred_head.capacity() > RESIDENCE_ARENA_RETENTION_LIMIT {
+            self.occurrences = OccurrenceInterner::default();
+            self.pred_head = Vec::new();
+            self.visited = Vec::new();
+            self.observed = Vec::new();
+        }
+        if self.pred_src.capacity() > RESIDENCE_ARENA_RETENTION_LIMIT {
+            self.pred_src = Vec::new();
+            self.pred_next = Vec::new();
+        }
+        if self.pending.capacity() > RESIDENCE_ARENA_RETENTION_LIMIT {
+            self.pending = Vec::new();
+        }
+        if self.observations.capacity() > RESIDENCE_ARENA_RETENTION_LIMIT {
+            self.observations = Vec::new();
+        }
+        if self.escaped.capacity() > RESIDENCE_ARENA_RETENTION_LIMIT {
+            self.escaped = Vec::new();
+            self.escaped_positions = SeenEscapePositions::default();
+        }
+        if self.outputs.capacity() > RESIDENCE_ARENA_RETENTION_LIMIT {
+            self.outputs = Vec::new();
+        }
+        if self.destinations.capacity() > RESIDENCE_ARENA_RETENTION_LIMIT {
+            self.destinations = Vec::new();
+        }
+    }
+}
+
+thread_local! {
+    static RESIDENCE_POOL: std::cell::RefCell<Vec<ResidenceArena>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub(crate) fn descriptor_residence_live_positions(
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     rules: &DescriptorResidenceRules,
@@ -133,21 +203,30 @@ pub(crate) fn descriptor_residence_live_positions(
     at_entry: bool,
     observes: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
 ) -> Vec<DescriptorPosition> {
-    let mut occurrences = OccurrenceInterner::default();
+    let mut arena_lease = crate::machine_arena::MachineSemanticArena::acquire(&RESIDENCE_POOL);
     // Intrusive singly-linked predecessor lists (u32::MAX terminates each list)
     // avoid per-occurrence Vec allocations during forward discovery and drive
     // the backward reachability walk from observed occurrences.
-    let mut pred_head: Vec<u32> = Vec::new();
-    let mut pred_src: Vec<u32> = Vec::new();
-    let mut pred_next: Vec<u32> = Vec::new();
-    let mut visited: Vec<bool> = Vec::new();
-    let mut pending: Vec<usize> = Vec::new();
+    let ResidenceArena {
+        occurrences,
+        pred_head,
+        pred_src,
+        pred_next,
+        visited,
+        pending,
+        observations,
+        escaped,
+        outputs,
+        destinations,
+        observed,
+        escaped_positions,
+    } = &mut *arena_lease;
 
     if at_entry {
         let (id, _) = occurrences.intern(
             (birth, ResidenceName::Storage(residence.clone())),
-            &mut pred_head,
-            &mut visited,
+            pred_head,
+            visited,
         );
         pending.push(id);
     } else if let Some(step) = steps.get(&birth) {
@@ -157,8 +236,8 @@ pub(crate) fn descriptor_residence_live_positions(
         for edge in &step.successors {
             let (id, inserted) = occurrences.intern(
                 (edge.target, ResidenceName::Storage(residence.clone())),
-                &mut pred_head,
-                &mut visited,
+                pred_head,
+                visited,
             );
             if inserted {
                 pending.push(id);
@@ -168,10 +247,6 @@ pub(crate) fn descriptor_residence_live_positions(
         return Vec::new();
     }
 
-    let mut observations: Vec<usize> = Vec::new();
-    let mut escaped: Vec<DescriptorPosition> = Vec::new();
-    let mut outputs: Vec<ResidenceName> = Vec::new();
-    let mut destinations: Vec<ResidenceName> = Vec::new();
     while let Some(occ_id) = pending.pop() {
         if visited[occ_id] {
             continue;
@@ -229,7 +304,7 @@ pub(crate) fn descriptor_residence_live_positions(
             continue;
         }
         for edge in &step.successors {
-            for output in &outputs {
+            for output in outputs.iter() {
                 let location = output.location();
                 destinations.clear();
                 if !edge
@@ -266,11 +341,8 @@ pub(crate) fn descriptor_residence_live_positions(
                     }
                 }
                 for destination in destinations.drain(..) {
-                    let (next_id, _) = occurrences.intern(
-                        (edge.target, destination),
-                        &mut pred_head,
-                        &mut visited,
-                    );
+                    let (next_id, _) =
+                        occurrences.intern((edge.target, destination), pred_head, visited);
                     let edge_idx = pred_src.len() as u32;
                     pred_src.push(occ_id as u32);
                     pred_next.push(pred_head[next_id]);
@@ -285,7 +357,8 @@ pub(crate) fn descriptor_residence_live_positions(
     if observations.is_empty() {
         return Vec::new();
     }
-    let mut observed = vec![false; occurrences.entries.len()];
+    observed.clear();
+    observed.resize(occurrences.entries.len(), false);
     let mut live: Vec<DescriptorPosition> = Vec::new();
     while let Some(occ_id) = observations.pop() {
         if !observed[occ_id] {
@@ -302,7 +375,6 @@ pub(crate) fn descriptor_residence_live_positions(
         }
     }
     if !escaped.is_empty() {
-        let mut escaped_positions = SeenEscapePositions::default();
         while let Some(position) = escaped.pop() {
             if escaped_positions.insert(position) {
                 live.push(position);

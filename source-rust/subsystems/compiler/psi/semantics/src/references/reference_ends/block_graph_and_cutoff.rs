@@ -214,10 +214,8 @@ pub(super) fn candidates_with(
             callee_may_store,
             scratch,
         );
+        drop(flow);
         analysis.release_storage_snapshots();
-        if analysis.prepared_flow_count() >= 128 {
-            analysis.clear_prepared_flows();
-        }
         candidates
     };
     // Each worker reuses its own flow scratch. Indexed collection keeps

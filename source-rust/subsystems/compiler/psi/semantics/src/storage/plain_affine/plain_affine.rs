@@ -407,16 +407,6 @@ enum StoreTarget {
     Partial,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Region {
-    mode: Mode, // Value, Initializing (partial literal), or Components (decomposed wrapper).
-    partition_count: usize, // Count of Mode::Components nodes in this subtree (including self).
-    base: bool, // Default availability for any child segment not listed in `children`.
-    whole: bool, // Cached `mode == Mode::Value && base && unavailable_children == 0`.
-    unavailable_children: usize, // Count of direct entries in `children` whose `!child.whole`.
-    children: Vec<(AffineSegment, Region)>, // Sorted by `AffineSegment`; pruned when a child matches `base` in Mode::Value.
-}
-
 /// Tracks whether restrictions apply to the whole wrapper or specific nested fields.
 #[derive(Clone, Debug, Default)]
 enum Decomposition {
@@ -456,32 +446,11 @@ enum ReferenceExit {
     Ended,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct State {
-    regions: Vec<Option<Region>>, // Indexed by `PlaceId - 1`; `None` means the home is not currently live.
-    // A source owner can still supply a proof after its no-code home retired.
-    // Empty without proof observations; an occupied row tracks that place.
-    erased_sources: Vec<Option<bool>>,
-    // Allocation order of live owned homes; normal-edge disposal walks this frontier in reverse.
-    active: Vec<PlaceId>,
-    claims: claims::ClaimsState,
-    residents: resident::Contents, // Sparse vacancies and locally installed claims on remote resident extents.
-}
-
 #[derive(Clone, Copy)]
 enum FrontierPass<'a> {
     FindJoins,
-    CheckJoins(&'a [Option<State>]),
+    CheckJoins(&'a EnteringTable),
     CheckStraightLine,
-}
-
-struct Arrival {
-    edge: EdgeId,
-    /// `None` for edges leaving the machine.
-    target: Option<semantic_vocabulary::BlockId>,
-    outgoing: State,
-    actions: Vec<TerminalAffineCleanupAction>,
-    borrowed_header_ends: Vec<PlaceId>,
 }
 
 struct Residence {
@@ -523,6 +492,7 @@ struct Analysis<'a> {
     types: &'a [StructuralTypeDeclaration],
     type_index: &'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>,
     dispositions: permissions::DispositionTable,
+    regions: RegionPool,
     roots: Vec<Option<Root>>,
     borrowed_roots: Vec<usize>,
     lent_window_roots: Vec<usize>,
@@ -531,7 +501,7 @@ struct Analysis<'a> {
     verify_stores: bool,
     references: Option<crate::descriptor_results::DescriptorAnalysis<'a>>,
     body: Option<&'a TerminalMachine>,
-    /// Keeps captured homes allocated for live descriptors; `State::regions` tracks availability.
+    /// Keeps captured homes allocated for live descriptors; `WorkState::regions` tracks availability.
     /// Flat table of `(raw_place, Residence)` sorted by `raw_place`.
     residences: Vec<(usize, Residence)>,
     position: Option<crate::descriptor_lifetimes::DescriptorPosition>,
@@ -542,6 +512,8 @@ struct Analysis<'a> {
     assembly_disposed_parameters: IdSet<PlaceId>,
     must_effect_out: Vec<bool>,
     scratch_selectors: Vec<semantic_vocabulary::ValueId>,
+    edge_explicit_retirements: ::arena::EpochMarks,
+    assembly_disposed_scratch: Vec<PlaceId>,
 }
 
 #[path = "walk/access.rs"]
@@ -558,6 +530,7 @@ mod machine;
 mod permissions;
 #[path = "regions/placed.rs"]
 mod placed;
+mod region_arena;
 #[path = "regions/regions.rs"]
 mod regions;
 #[path = "regions/resident.rs"]
@@ -565,9 +538,11 @@ mod resident;
 #[path = "walk/walk.rs"]
 mod walk;
 
+#[cfg(test)]
+use liveness::live_entries;
 pub(crate) use liveness::runtime_array_region;
 pub use liveness::{BorrowedAddressLiveness, borrowed_address_liveness};
-use liveness::{index, live_entries, reference_backing_uses};
+use liveness::{LiveBits, index, populate_live_entries, populate_reference_backing_uses};
 pub use machine::MachineAffine;
 pub(crate) use machine::TypePermissions;
 use machine::verify_schedule;
@@ -577,6 +552,10 @@ use permissions::prepare_disposition;
 use permissions::{analyze, prepare_disposition_sparse, validate_type_permissions};
 pub(crate) use permissions::{
     required_parameter_multiplicity, required_result_multiplicity, validate_carried_permissions,
+};
+use region_arena::{
+    ArrivalHeader, ArrivalPool, EnteringTable, PLAIN_AFFINE_POOL, PlainAffineArena, RegionHandle,
+    RegionPool, WorkState,
 };
 use regions::{
     affine_path_tip, canonical_affine_inline_region, classify_store, owned_qualification_region,

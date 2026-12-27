@@ -2,9 +2,9 @@
 
 use super::super::*;
 use super::{
-    Analysis, CoreOperation, Occupancy, OriginArena, OriginHandle, State, TaskBoundary,
-    carries_token, kind, location, owner, root, start_outcome_task_path, task_boundary,
-    task_worker,
+    Analysis, CoreOperation, Occupancy, OriginArena, OriginHandle, SYNC_LINEAR_POOL, State,
+    SyncLinearArena, TaskBoundary, carries_token, kind, location, owner, root,
+    start_outcome_task_path, task_boundary, task_worker,
 };
 use semantic_vocabulary::{CrashCause, Termination};
 use terminal_psi::{
@@ -68,9 +68,26 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             });
             return summary;
         }
-        let mut pool = OriginArena::default();
-        let mut join_scratch = State::default();
-        let mut initial = State::default();
+        let mut arena = crate::machine_arena::MachineSemanticArena::acquire(&SYNC_LINEAR_POOL);
+        let SyncLinearArena {
+            pool,
+            join_scratch,
+            work_state,
+            outgoing_state,
+            entries,
+            entry_seen,
+            pending,
+            actual_keys,
+            ..
+        } = &mut *arena;
+        let block_count = machine.blocks.len();
+        if entries.len() < block_count {
+            entries.resize_with(block_count, State::default);
+        }
+        entry_seen.clear_and_resize(block_count);
+        let entry = machine.block_slot(machine.entry).expect("checked entry");
+        let initial = &mut entries[entry];
+        initial.clear();
         for (index, input) in machine.structural_parameters.iter().enumerate() {
             let input_root = OriginHandle::Root(index);
             initial.bind(input.place, input_root);
@@ -81,35 +98,37 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
         }
         if !initial.live.is_empty() {
             summary.sites.push(initial.snapshot(
-                &pool,
+                pool,
                 machine.id,
                 location(machine),
                 Action::Local,
             ));
         }
-        let mut entries = vec![None; machine.blocks.len()];
-        let entry = machine.block_slot(machine.entry).expect("checked entry");
-        entries[entry] = Some(initial);
+        entry_seen.mark(entry as u32);
         let dominators = (machine.termination == Termination::NoGuarantee
             && machine.ranked_scc.is_none())
         .then(|| crate::control_graph::dominators(machine));
-        let mut pending = vec![entry];
+        pending.push(entry);
         while let Some(slot) = pending.pop() {
             let block = &machine.blocks[slot];
-            let mut state = entries[slot].clone().expect("scheduled entry");
+            debug_assert!(entry_seen.is_marked(slot as u32));
+            work_state.copy_from(&entries[slot]);
+            let state = &mut *work_state;
             let mut at = location(machine);
             for operation in &block.operations {
                 at = operation.id;
                 let result = operation.result.as_structural();
                 let mut origin = None;
                 if let Some(call) = operation.declared_invocation() {
-                    let actuals = self.arguments_keys(
-                        &mut pool,
+                    self.arguments_keys_into(
+                        pool,
                         machine_slot,
                         machine,
-                        &state,
+                        state,
                         call.structural_arguments,
+                        actual_keys,
                     );
+                    let actuals = actual_keys.as_slice();
                     if let Target::Boundary(slot) = call.callee
                         && let Some(boundary) = self.module.boundary_machine(slot)
                         && let Some(result) = result
@@ -123,14 +142,8 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                         && let Ok(prepared) =
                             crate::calls::owned_activation::prepare_shape(self.module, boundary)
                     {
-                        let key = self.project(
-                            &mut pool,
-                            machine_slot,
-                            machine,
-                            &state,
-                            result.place,
-                            &[],
-                        );
+                        let key =
+                            self.project(pool, machine_slot, machine, state, result.place, &[]);
                         let mut key_path = pool.materialize(key);
                         key_path
                             .path
@@ -143,7 +156,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                                 prepared.owner,
                             ));
                         let key = pool.intern(key_path);
-                        state.bind_field(&mut pool, key, *arguments);
+                        state.bind_field(pool, key, *arguments);
                     }
                     let result_kinds =
                         result.map_or(&[][..], |output| self.token_kinds(output.structural_type));
@@ -182,36 +195,36 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                     if let Some(primitive) = callee_core {
                         match primitive {
                             CoreOperation::Channel => {
-                                state.set_occupancy(&pool, first_actual, Occupancy::KnownEmpty);
+                                state.set_occupancy(pool, first_actual, Occupancy::KnownEmpty);
                             }
                             CoreOperation::Send => {
                                 if payload_carries_token {
                                     summary.sites.push(state.snapshot(
-                                        &pool,
+                                        pool,
                                         machine.id,
                                         at,
                                         Action::Store,
                                     ));
                                 }
-                                match state.get_occupancy(&pool, first_actual) {
+                                match state.get_occupancy(pool, first_actual) {
                                     Occupancy::KnownEmpty => {
                                         // Known available capacity: no wait edge, but `blocks?`
                                         // still forbids calling while `InterruptMaskGuard` is held.
                                         summary.sites.push(state.snapshot(
-                                            &pool,
+                                            pool,
                                             machine.id,
                                             at,
                                             Action::Block,
                                         ));
                                         state.set_occupancy(
-                                            &pool,
+                                            pool,
                                             first_actual,
                                             Occupancy::KnownFull,
                                         );
                                     }
                                     Occupancy::KnownFull | Occupancy::Unknown => {
                                         let mut wait_site = state.snapshot(
-                                            &pool,
+                                            pool,
                                             machine.id,
                                             at,
                                             Action::Wait(WaitTarget::new(
@@ -221,28 +234,28 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                                         );
                                         wait_site.record_paired_channel_slots();
                                         summary.sites.push(wait_site);
-                                        state.degrade_occupancy_for(&pool, first_actual);
+                                        state.degrade_occupancy_for(pool, first_actual);
                                     }
                                 }
                             }
                             CoreOperation::Receive => {
-                                match state.get_occupancy(&pool, first_actual) {
+                                match state.get_occupancy(pool, first_actual) {
                                     Occupancy::KnownFull => {
                                         summary.sites.push(state.snapshot(
-                                            &pool,
+                                            pool,
                                             machine.id,
                                             at,
                                             Action::Block,
                                         ));
                                         state.set_occupancy(
-                                            &pool,
+                                            pool,
                                             first_actual,
                                             Occupancy::KnownEmpty,
                                         );
                                     }
                                     Occupancy::KnownEmpty | Occupancy::Unknown => {
                                         let mut wait_site = state.snapshot(
-                                            &pool,
+                                            pool,
                                             machine.id,
                                             at,
                                             Action::Wait(WaitTarget::new(
@@ -252,29 +265,29 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                                         );
                                         wait_site.record_paired_channel_slots();
                                         summary.sites.push(wait_site);
-                                        state.degrade_occupancy_for(&pool, first_actual);
+                                        state.degrade_occupancy_for(pool, first_actual);
                                     }
                                 }
                             }
                             CoreOperation::TrySend => {
                                 if payload_carries_token {
                                     summary.sites.push(state.snapshot(
-                                        &pool,
+                                        pool,
                                         machine.id,
                                         at,
                                         Action::Store,
                                     ));
                                 }
-                                state.degrade_occupancy_for(&pool, first_actual);
+                                state.degrade_occupancy_for(pool, first_actual);
                             }
                             CoreOperation::TryReceive
                             | CoreOperation::Close
                             | CoreOperation::CloseReceiver => {
-                                state.degrade_occupancy_for(&pool, first_actual);
+                                state.degrade_occupancy_for(pool, first_actual);
                             }
                             CoreOperation::Acquire => {
                                 summary.sites.push(state.snapshot(
-                                    &pool,
+                                    pool,
                                     machine.id,
                                     at,
                                     Action::Wait(WaitTarget::new(
@@ -285,7 +298,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                             }
                             CoreOperation::AcquirePermit => {
                                 summary.sites.push(state.snapshot(
-                                    &pool,
+                                    pool,
                                     machine.id,
                                     at,
                                     Action::Wait(WaitTarget::new(
@@ -296,7 +309,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                             }
                             CoreOperation::Wait => {
                                 summary.sites.push(state.snapshot(
-                                    &pool,
+                                    pool,
                                     machine.id,
                                     at,
                                     Action::Wait(WaitTarget::new(
@@ -308,7 +321,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                             CoreOperation::Fulfill => {
                                 if payload_carries_token {
                                     summary.sites.push(state.snapshot(
-                                        &pool,
+                                        pool,
                                         machine.id,
                                         at,
                                         Action::Store,
@@ -335,13 +348,13 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                                         actuals.first().copied().unwrap_or(OriginHandle::Unknown);
                                     let pool_root = pool.materialize(pool_root_key);
                                     let worker_actuals = self
-                                        .materialize_keys(&pool, actuals.get(1..).unwrap_or(&[]));
+                                        .materialize_keys(pool, actuals.get(1..).unwrap_or(&[]));
                                     let completion_key = pool.intern(completion_root.clone());
                                     let _caller_snap =
-                                        state.snapshot(&pool, machine.id, at, Action::Local);
+                                        state.snapshot(pool, machine.id, at, Action::Local);
                                     self.spawn_task(
-                                        &mut pool,
-                                        &state,
+                                        pool,
+                                        state,
                                         summary.inputs,
                                         &mut summary,
                                         _caller_snap,
@@ -361,10 +374,10 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                                             )
                                     {
                                         let base = self.project(
-                                            &mut pool,
+                                            pool,
                                             machine_slot,
                                             machine,
-                                            &state,
+                                            state,
                                             result.place,
                                             &[],
                                         );
@@ -380,27 +393,20 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                                             ),
                                         );
                                         let key = pool.intern(key_path);
-                                        state.bind_field(&mut pool, key, completion_key);
+                                        state.bind_field(pool, key, completion_key);
                                     }
                                 } else {
                                     summary.sites.push(state.snapshot(
-                                        &pool,
+                                        pool,
                                         machine.id,
                                         at,
                                         Action::Unknown,
                                     ));
                                 }
                                 {
-                                    let _cs = state.snapshot(&pool, machine.id, at, Action::Local);
-                                    let _ma = self.materialize_keys(&pool, &actuals);
-                                    self.call(
-                                        &mut pool,
-                                        &state,
-                                        &mut summary,
-                                        _cs,
-                                        call.callee,
-                                        &_ma,
-                                    );
+                                    let _cs = state.snapshot(pool, machine.id, at, Action::Local);
+                                    let _ma = self.materialize_keys(pool, actuals);
+                                    self.call(pool, state, &mut summary, _cs, call.callee, &_ma);
                                 }
                             }
                             TaskBoundary::Finish => {
@@ -419,7 +425,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                                         }
                                     });
                                 summary.sites.push(state.snapshot(
-                                    &pool,
+                                    pool,
                                     machine.id,
                                     at,
                                     Action::Wait(WaitTarget::new(
@@ -428,7 +434,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                                     )),
                                 ));
                                 summary.sites.push(state.snapshot(
-                                    &pool,
+                                    pool,
                                     machine.id,
                                     at,
                                     Action::Wait(WaitTarget::new(
@@ -437,26 +443,19 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                                     )),
                                 ));
                                 {
-                                    let _cs = state.snapshot(&pool, machine.id, at, Action::Local);
-                                    let _ma = self.materialize_keys(&pool, &actuals);
-                                    self.call(
-                                        &mut pool,
-                                        &state,
-                                        &mut summary,
-                                        _cs,
-                                        call.callee,
-                                        &_ma,
-                                    );
+                                    let _cs = state.snapshot(pool, machine.id, at, Action::Local);
+                                    let _ma = self.materialize_keys(pool, actuals);
+                                    self.call(pool, state, &mut summary, _cs, call.callee, &_ma);
                                 }
                             }
                             TaskBoundary::RequestCancel => {
-                                let _cs = state.snapshot(&pool, machine.id, at, Action::Local);
-                                let _ma = self.materialize_keys(&pool, &actuals);
-                                self.call(&mut pool, &state, &mut summary, _cs, call.callee, &_ma);
+                                let _cs = state.snapshot(pool, machine.id, at, Action::Local);
+                                let _ma = self.materialize_keys(pool, actuals);
+                                self.call(pool, state, &mut summary, _cs, call.callee, &_ma);
                             }
                         }
-                        for path in &actuals {
-                            state.degrade_occupancy_for(&pool, *path);
+                        for path in actuals {
+                            state.degrade_occupancy_for(pool, *path);
                         }
                     } else {
                         let first_owned = call
@@ -481,16 +480,13 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                             Some("toolchain::ChannelSender" | "toolchain::Obligation")
                         ) && payload_carries_token
                         {
-                            summary.sites.push(state.snapshot(
-                                &pool,
-                                machine.id,
-                                at,
-                                Action::Store,
-                            ));
+                            summary
+                                .sites
+                                .push(state.snapshot(pool, machine.id, at, Action::Store));
                         }
                         if let Some(role) = synthetic_wait_role {
                             let mut wait_site = state.snapshot(
-                                &pool,
+                                pool,
                                 machine.id,
                                 at,
                                 Action::Wait(WaitTarget::new(role, pool.materialize(first_actual))),
@@ -499,9 +495,9 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                             summary.sites.push(wait_site);
                         }
                         {
-                            let _cs = state.snapshot(&pool, machine.id, at, Action::Local);
-                            let _ma = self.materialize_keys(&pool, &actuals);
-                            self.call(&mut pool, &state, &mut summary, _cs, call.callee, &_ma);
+                            let _cs = state.snapshot(pool, machine.id, at, Action::Local);
+                            let _ma = self.materialize_keys(pool, actuals);
+                            self.call(pool, state, &mut summary, _cs, call.callee, &_ma);
                         }
                         if let Target::Machine(callee_id) = call.callee
                             && let Some(callee_summary) = self
@@ -510,10 +506,10 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                                 .and_then(|slot| self.machines[slot].summary.as_ref())
                             && let Some(returned) = &callee_summary.returned_origin
                         {
-                            let materialized_actuals = self.materialize_keys(&pool, &actuals);
+                            let materialized_actuals = self.materialize_keys(pool, actuals);
                             let mapped_origin = Self::substitute_path(
-                                &mut pool,
-                                &state,
+                                pool,
+                                state,
                                 callee_summary.inputs,
                                 &materialized_actuals,
                                 false,
@@ -522,8 +518,8 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                             let mapped_origin_key = pool.intern(mapped_origin);
                             if let Some(returned_pool) = &callee_summary.returned_task_pool {
                                 let mapped_pool = Self::substitute_path(
-                                    &mut pool,
-                                    &state,
+                                    pool,
+                                    state,
                                     callee_summary.inputs,
                                     &materialized_actuals,
                                     false,
@@ -537,8 +533,8 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                         // Passing either channel endpoint or its slot to any non-core
                         // callable (helper, callback, spawn, boundary) can mutate or
                         // share occupancy concurrently; degrade its local summary.
-                        for path in &actuals {
-                            state.degrade_occupancy_for(&pool, *path);
+                        for path in actuals {
+                            state.degrade_occupancy_for(pool, *path);
                         }
                     }
                     for argument in call.structural_arguments {
@@ -563,22 +559,24 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                         });
                     }
                 } else if let Some(call) = operation.kind.callable_invocation() {
-                    let actuals = self.arguments_keys(
-                        &mut pool,
+                    self.arguments_keys_into(
+                        pool,
                         machine_slot,
                         machine,
-                        &state,
+                        state,
                         call.structural_arguments,
+                        actual_keys,
                     );
+                    let actuals = actual_keys.as_slice();
                     if let Some(callbacks) = self.callbacks(machine, operation) {
                         for callback in callbacks {
                             let first = summary.sites.len();
                             {
-                                let _cs = state.snapshot(&pool, machine.id, at, Action::Local);
-                                let _ma = self.materialize_keys(&pool, &actuals);
+                                let _cs = state.snapshot(pool, machine.id, at, Action::Local);
+                                let _ma = self.materialize_keys(pool, actuals);
                                 self.call(
-                                    &mut pool,
-                                    &state,
+                                    pool,
+                                    state,
                                     &mut summary,
                                     _cs,
                                     Target::Machine(callback),
@@ -603,10 +601,10 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                     } else {
                         summary
                             .sites
-                            .push(state.snapshot(&pool, machine.id, at, Action::Unknown));
+                            .push(state.snapshot(pool, machine.id, at, Action::Unknown));
                     }
-                    for path in &actuals {
-                        state.degrade_occupancy_for(&pool, *path);
+                    for path in actuals {
+                        state.degrade_occupancy_for(pool, *path);
                     }
                     for argument in call.structural_arguments {
                         state.consume(self, machine, argument);
@@ -615,22 +613,20 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                 | OperationKind::MoveStructuralValue { source } = &operation.kind
                 {
                     origin = Some(self.project(
-                        &mut pool,
+                        pool,
                         machine_slot,
                         machine,
-                        &state,
+                        state,
                         source.place,
                         &source.path,
                     ));
                     state.consume(self, machine, source);
                 } else if let OperationKind::StructuralLeafCopy { source, path } = &operation.kind {
-                    origin =
-                        Some(self.project(&mut pool, machine_slot, machine, &state, *source, path));
+                    origin = Some(self.project(pool, machine_slot, machine, state, *source, path));
                 } else if let OperationKind::MoveStructuralField { source, path, .. } =
                     &operation.kind
                 {
-                    origin =
-                        Some(self.project(&mut pool, machine_slot, machine, &state, *source, path));
+                    origin = Some(self.project(pool, machine_slot, machine, state, *source, path));
                     if let Some(output) = result {
                         let moved_kinds = self.token_kinds(output.structural_type);
                         if !moved_kinds.is_empty() {
@@ -658,27 +654,27 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                             || path.contains(&StructuralPathSegment::Referent))
                     {
                         let escaped = self.project(
-                            &mut pool,
+                            pool,
                             machine_slot,
                             machine,
-                            &state,
+                            state,
                             value.place,
                             &value.path,
                         );
-                        state.degrade_occupancy_for(&pool, escaped);
+                        state.degrade_occupancy_for(pool, escaped);
                         summary
                             .sites
-                            .push(state.snapshot(&pool, machine.id, at, Action::Store));
+                            .push(state.snapshot(pool, machine.id, at, Action::Store));
                     } else if path.is_empty()
                         && field.is_none()
                         && value.access == StructuralAccess::Owned
                     {
                         // Initializing a local moves the debt from the temporary.
                         let resource = self.project(
-                            &mut pool,
+                            pool,
                             machine_slot,
                             machine,
-                            &state,
+                            state,
                             value.place,
                             &value.path,
                         );
@@ -693,53 +689,47 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                         }
                     } else {
                         let stored = self.project(
-                            &mut pool,
+                            pool,
                             machine_slot,
                             machine,
-                            &state,
+                            state,
                             value.place,
                             &value.path,
                         );
-                        state.degrade_occupancy_for(&pool, stored);
+                        state.degrade_occupancy_for(pool, stored);
                     }
                 } else if let OperationKind::EstablishRecord { fields } = &operation.kind
                     && let Some(record) = result
                 {
                     for field in fields {
                         if let Some(argument) = field.value.as_structural() {
-                            let key = self.project(
-                                &mut pool,
-                                machine_slot,
-                                machine,
-                                &state,
-                                record.place,
-                                &[],
-                            );
+                            let key =
+                                self.project(pool, machine_slot, machine, state, record.place, &[]);
                             let key = pool.push_segment(
                                 key,
                                 terminal_psi::ResolvedStructuralPathSegment::Field(field.field),
                             );
                             let value = self.project(
-                                &mut pool,
+                                pool,
                                 machine_slot,
                                 machine,
-                                &state,
+                                state,
                                 argument.place,
                                 &argument.path,
                             );
-                            state.degrade_occupancy_for(&pool, value);
-                            state.bind_field(&mut pool, key, value);
+                            state.degrade_occupancy_for(pool, value);
+                            state.bind_field(pool, key, value);
                         }
                     }
                 } else if matches!(operation.kind, OperationKind::TrappingInteger { .. }) {
                     summary
                         .sites
-                        .push(state.snapshot(&pool, machine.id, at, Action::Crash));
+                        .push(state.snapshot(pool, machine.id, at, Action::Crash));
                 }
                 if operation.suspension_crossing.is_some() {
                     summary
                         .sites
-                        .push(state.snapshot(&pool, machine.id, at, Action::Suspend));
+                        .push(state.snapshot(pool, machine.id, at, Action::Suspend));
                 }
                 if let Some(result) = result {
                     if !matches!(operation.kind, OperationKind::EstablishStructuralLocal {}) {
@@ -747,12 +737,9 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                         if !kinds.is_empty() {
                             let resource = origin.unwrap_or(OriginHandle::Unknown);
                             state.push_tokens(result.place, kinds, resource);
-                            summary.sites.push(state.snapshot(
-                                &pool,
-                                machine.id,
-                                at,
-                                Action::Local,
-                            ));
+                            summary
+                                .sites
+                                .push(state.snapshot(pool, machine.id, at, Action::Local));
                         }
                     }
                     if let Some(origin) = origin {
@@ -761,27 +748,28 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                 }
             }
             if let Some((_, call)) = block.terminator.declared_invocation() {
-                let _t_snap = state.snapshot(&pool, machine.id, at, Action::Local);
-                let _t_keys = self.arguments_keys(
-                    &mut pool,
+                let terminator_snap = state.snapshot(pool, machine.id, at, Action::Local);
+                self.arguments_keys_into(
+                    pool,
                     machine_slot,
                     machine,
-                    &state,
+                    state,
                     call.structural_arguments,
+                    actual_keys,
                 );
-                let _t_args = self.materialize_keys(&pool, &_t_keys);
+                let terminator_args = self.materialize_keys(pool, actual_keys);
                 self.call(
-                    &mut pool,
-                    &state,
+                    pool,
+                    state,
                     &mut summary,
-                    _t_snap,
+                    terminator_snap,
                     call.callee,
-                    &_t_args,
+                    &terminator_args,
                 );
             }
             if let Terminator::Crash { cause, .. } = block.terminator {
                 summary.sites.push(state.snapshot(
-                    &pool,
+                    pool,
                     machine.id,
                     at,
                     match cause {
@@ -792,34 +780,36 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             }
             let cleanup =
                 |pool: &mut OriginArena,
+                 actual_keys: &mut Vec<OriginHandle>,
                  summary: &mut TokenSummary,
                  actions: &[terminal_psi::TerminalAffineCleanupAction]| {
                     for action in actions {
                         if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
                             action
                         {
-                            let _cl_snap = state.snapshot(pool, machine.id, at, Action::Local);
-                            let _cl_keys = self.arguments_keys(
+                            let cleanup_snap = state.snapshot(pool, machine.id, at, Action::Local);
+                            self.arguments_keys_into(
                                 pool,
                                 machine_slot,
                                 machine,
-                                &state,
+                                state,
                                 std::slice::from_ref(&invocation.subject),
+                                actual_keys,
                             );
-                            let _cl_args = self.materialize_keys(pool, &_cl_keys);
+                            let cleanup_args = self.materialize_keys(pool, actual_keys);
                             self.call(
                                 pool,
-                                &state,
+                                state,
                                 summary,
-                                _cl_snap,
+                                cleanup_snap,
                                 Target::Machine(invocation.cleanup_machine),
-                                &_cl_args,
+                                &cleanup_args,
                             );
                         }
                     }
                 };
             if let Terminator::ReturnStructural { source, .. } = &block.terminator {
-                let returned = self.project(&mut pool, machine_slot, machine, &state, *source, &[]);
+                let returned = self.project(pool, machine_slot, machine, state, *source, &[]);
                 let returned_pool = state.lookup_task_pool(returned);
                 let returned_path = pool.materialize(returned);
                 if self.is_task_completion_root(&returned_path) || returned_pool.is_some() {
@@ -850,47 +840,51 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                 cleanup_actions, ..
             } = &block.terminator
             {
-                cleanup(&mut pool, &mut summary, cleanup_actions);
+                cleanup(pool, actual_keys, &mut summary, cleanup_actions);
             }
             for edge in crate::control_graph::forwarded_bindings(block) {
                 let target = edge.target;
                 let arguments = edge.structural_arguments;
-                cleanup(&mut pool, &mut summary, edge.cleanup_actions);
+                cleanup(pool, actual_keys, &mut summary, edge.cleanup_actions);
                 let next = machine.block_slot(target).expect("checked successor");
-                let mut outgoing = state.clone();
+                outgoing_state.copy_from(state);
                 for (argument, parameter) in arguments
                     .iter()
                     .zip(&machine.blocks[next].structural_parameters)
                 {
                     let resource = self.project(
-                        &mut pool,
+                        pool,
                         machine_slot,
                         machine,
-                        &state,
+                        state,
                         argument.place,
                         &argument.path,
                     );
-                    outgoing.consume(self, machine, argument);
-                    outgoing.bind(parameter.place, resource);
+                    outgoing_state.consume(self, machine, argument);
+                    outgoing_state.bind(parameter.place, resource);
                     let kinds = self.token_kinds(parameter.structural_type);
                     if !kinds.is_empty() {
-                        outgoing.push_tokens(parameter.place, kinds, resource);
+                        outgoing_state.push_tokens(parameter.place, kinds, resource);
                     }
                 }
                 if dominators
                     .as_ref()
                     .is_some_and(|tree| tree.dominates(target, block.id))
                 {
-                    summary
-                        .sites
-                        .push(outgoing.snapshot(&pool, machine.id, at, Action::BackEdge));
+                    summary.sites.push(outgoing_state.snapshot(
+                        pool,
+                        machine.id,
+                        at,
+                        Action::BackEdge,
+                    ));
                 }
-                if let Some(prior) = &mut entries[next] {
-                    if !prior.join(&pool, &mut join_scratch, &outgoing) {
+                if entry_seen.is_marked(next as u32) {
+                    if !entries[next].join(pool, join_scratch, outgoing_state) {
                         continue;
                     }
                 } else {
-                    entries[next] = Some(outgoing);
+                    entries[next].copy_from(outgoing_state);
+                    entry_seen.mark(next as u32);
                 }
                 pending.push(next);
             }

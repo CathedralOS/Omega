@@ -613,8 +613,12 @@ impl<'a> DescriptorDataflow<'a> {
         if let Some(summary) = self.adopted_summary(identity, depth) {
             return Some(summary);
         }
+        let had_snapshot = self.snapshots.contains_key(&identity);
         let (summary, computed_states) = self.compute_summary(identity, depth)?;
-        self.publish_summary(identity, &summary, computed_states, depth);
+        self.publish_summary(identity, &summary, computed_states);
+        if depth > 0 && computed_states && !had_snapshot {
+            self.snapshots.remove(&identity);
+        }
         Some(summary)
     }
 
@@ -749,7 +753,6 @@ impl<'a> DescriptorDataflow<'a> {
         identity: MachineId,
         summary: &Arc<Summary>,
         computed_states: bool,
-        depth: usize,
     ) {
         if self.call_inputs.is_some() {
             return;
@@ -757,7 +760,6 @@ impl<'a> DescriptorDataflow<'a> {
         let Some(shared) = self.summaries_for(identity) else {
             return;
         };
-        let mut ready_to_retain = None;
         let (callees, height) = if computed_states {
             let Some(prepared) = self
                 .snapshots
@@ -780,7 +782,6 @@ impl<'a> DescriptorDataflow<'a> {
                     height = height.max(below + 1);
                 }
             }
-            ready_to_retain = Some(prepared);
             (Arc::clone(&prepared.callees), Some(height))
         } else {
             (Arc::default(), None)
@@ -793,20 +794,6 @@ impl<'a> DescriptorDataflow<'a> {
                 height,
             },
         );
-        if let Some(prepared) = ready_to_retain
-            && depth == 0
-            && self.requested_frame_starts.is_empty()
-            && self.slot_kind == DescriptorSlotKind::BorrowedStorage
-            && self.call_inputs.is_none()
-            && self.precomputed.is_none()
-            && self.follows_current_returns == shared.follows_current_returns()
-            && prepared
-                .callees
-                .iter()
-                .all(|callee| matches!(self.summaries.get(callee), Some(Some(_))))
-        {
-            shared.publish_retained_states(identity, Arc::clone(prepared));
-        }
     }
 
     /// The summary and whether finding it computed this machine's states.
@@ -820,21 +807,6 @@ impl<'a> DescriptorDataflow<'a> {
             let summary = Arc::new(summary);
             self.summaries.insert(identity, Some(summary.clone()));
             return Some((summary, false));
-        }
-        if depth == 0
-            && self.requested_frame_starts.is_empty()
-            && self.slot_kind == DescriptorSlotKind::BorrowedStorage
-            && self.call_inputs.is_none()
-            && self.precomputed.is_none()
-            && !self.snapshots.contains_key(&identity)
-            && let Some(owner) = self
-                .shared
-                .filter(|owner| self.follows_current_returns == owner.follows_current_returns())
-            && let Some(known) = owner.retained_states(identity)
-            && self.adopt_state_dependencies(&known.callees).is_some()
-        {
-            self.snapshots
-                .insert(identity, PreparedStateCache::Ready(Arc::clone(known)));
         }
         self.summaries.insert(identity, None);
         let states = self.states(identity, depth)?;

@@ -121,13 +121,53 @@ impl ClaimsState {
                 .expect("place slots name live claims")
         })
     }
-    pub(in crate::storage::plain_affine) fn meet(&self, other: &Self) -> Result<Self, Error> {
+    pub(in crate::storage::plain_affine) fn clear(&mut self) {
+        if !self.claim_ids.is_empty() {
+            self.claim_ids = Arc::from([]);
+        }
+        if !self.place_ids.is_empty() {
+            self.place_ids = Arc::from([]);
+        }
+        self.claims.clear();
+        self.place_claims.clear();
+        self.windows.clear();
+    }
+
+    #[inline]
+    pub(in crate::storage::plain_affine) fn is_default_empty(&self) -> bool {
+        self.claim_ids.is_empty()
+            && self.place_ids.is_empty()
+            && self.claims.is_empty()
+            && self.place_claims.is_empty()
+            && self.windows.is_empty()
+    }
+
+    pub(in crate::storage::plain_affine) fn copy_from(&mut self, other: &Self) {
+        if other.is_default_empty() {
+            self.clear();
+            return;
+        }
+        if !Arc::ptr_eq(&self.claim_ids, &other.claim_ids) {
+            self.claim_ids = Arc::clone(&other.claim_ids);
+        }
+        if !Arc::ptr_eq(&self.place_ids, &other.place_ids) {
+            self.place_ids = Arc::clone(&other.place_ids);
+        }
+        self.claims.clone_from(&other.claims);
+        self.place_claims.clone_from(&other.place_claims);
+        self.windows.clone_from(&other.windows);
+    }
+
+    pub(in crate::storage::plain_affine) fn verify_agrees(
+        &self,
+        other: &Self,
+    ) -> Result<(), Error> {
         if self != other {
             return Err(Error::unsupported(
                 "arrivals disagree on their exact logical claim frontier",
             ));
         }
-        Ok(self.clone())
+        Ok(())
     }
     /// The entry claim must still occupy the subject when its wrapper opens.
     pub(in crate::storage::plain_affine) fn original_content_at(

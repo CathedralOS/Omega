@@ -56,17 +56,7 @@ impl<'a> DescriptorAnalysis<'a> {
         if let Some(existing) = self.flows.get(identity) {
             return Ok(std::sync::Arc::clone(existing));
         }
-        if let Some(shared) = self
-            .dataflow
-            .shared
-            .and_then(|shared| shared.prepared_flow(identity))
-        {
-            return Ok(shared);
-        }
         let prepared = std::sync::Arc::new(self.prepare_flow(identity, None)?);
-        if let Some(shared) = self.dataflow.shared {
-            shared.publish_prepared_flow(identity, std::sync::Arc::clone(&prepared));
-        }
         self.flows
             .install(identity, std::sync::Arc::clone(&prepared));
         Ok(prepared)
@@ -131,11 +121,9 @@ impl<'a> DescriptorAnalysis<'a> {
                 .into_iter()
                 .map(|(at, source, destination)| (at, at, source, destination)),
         );
-        // Reuse (or publish) the shared canonical `PreparedFlow` first. When no
-        // call in this machine has a `Parameter` stored effect, `prepare_flow`
-        // never records additional call captures and only differs by
-        // canonicalizing successor `edge.bindings` locations.
-        let base_flow = self.flow_arc(identity)?;
+        // Check for residence formations or parameter stored effects before
+        // building a full canonical flow clone so unaffected machines skip
+        // flow preparation altogether.
         let has_param_stored_effects = self.machine_has_parameter_stored_effects(identity)?;
         if formations.is_empty() && !has_param_stored_effects {
             return Ok(None);
@@ -143,6 +131,7 @@ impl<'a> DescriptorAnalysis<'a> {
         let mut flow = if has_param_stored_effects {
             self.prepare_flow(identity, Some(rules))?
         } else {
+            let base_flow = self.flow_arc(identity)?;
             let mut flow = (*base_flow).clone();
             let needs_binding_canon = flow.values().any(|step| {
                 step.successors.iter().any(|edge| {

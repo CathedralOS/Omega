@@ -136,10 +136,31 @@ pub(super) fn walk(
         Some(walks) => walks.type_permissions()?,
         None => validate_type_permissions(types)?,
     }
-    let mut contracts = vec![None; machine.structural_places.len()];
+    let mut arena_lease = crate::machine_arena::MachineSemanticArena::acquire(&PLAIN_AFFINE_POOL);
+    let arena: &mut PlainAffineArena = &mut arena_lease;
+    let place_count = machine.structural_places.len();
+    arena.contracts.clear();
+    arena.contracts.resize(place_count, None);
     // Read static whole-origin flags once with declarations; loan access stays separate.
-    let mut whole_restoration = vec![true; machine.structural_places.len()];
-    let mut qualified = vec![Decomposition::Plain; machine.structural_places.len()];
+    arena.whole_restoration.clear();
+    arena.whole_restoration.resize(place_count, true);
+    arena.qualified.clear();
+    arena.qualified.resize(place_count, Decomposition::Plain);
+    arena.carried.clear();
+    arena.descriptor_releases.clear_and_resize(place_count);
+    arena.explicit_retirements.clear_and_resize(place_count);
+    arena.local_homes.clear_and_resize(place_count);
+    let PlainAffineArena {
+        contracts,
+        whole_restoration,
+        qualified,
+        carried,
+        descriptor_releases,
+        explicit_retirements,
+        local_homes,
+        roots,
+        ..
+    } = &mut *arena;
     let mut protect = |place: PlaceId, path: Option<Vec<Segment>>| -> Result<(), Error> {
         qualified
             .get_mut(index(place.get())?)
@@ -179,7 +200,6 @@ pub(super) fn walk(
     // Block parameters can keep a producer's stricter multiplicity (e.g. an affine shared
     // reference while it owns its loan); every arrival must pass it whole
     // (`validate_carried_permissions`).
-    let mut carried = Vec::new();
     for parameter in machine
         .structural_parameters
         .iter()
@@ -242,10 +262,8 @@ pub(super) fn walk(
             required,
         )?;
     }
-    // Include copyable storage in the region walk when explicitly released.
-    let mut descriptor_releases = IdSet::new();
-    // Track explicit retirements per edge since a copyable home may exist on only one branch.
-    let mut explicit_retirements = IdSet::new();
+    // Include copyable storage in the region walk when explicitly released,
+    // and track explicit retirements per edge since a copyable home may exist on only one branch.
     let mut has_eliminate_empty = false;
     for block in &machine.blocks {
         has_eliminate_empty |= matches!(
@@ -255,18 +273,23 @@ pub(super) fn walk(
         for (edge, actions) in block.terminator.cleanup_rosters() {
             for action in actions {
                 if let terminal_psi::TerminalAffineCleanupAction::RetireHome(place) = action {
-                    if index(place.get())? >= machine.structural_places.len() {
+                    let slot = index(place.get())?;
+                    if slot >= place_count {
                         return Err(Error::malformed("retired place is outside the machine")
                             .at(Site::Edge(edge)));
                     }
-                    explicit_retirements.insert(*place);
+                    explicit_retirements.mark(slot as u32);
                 }
             }
         }
     }
     if let Some(candidates) = reference_candidates {
         for candidate in candidates.values().flatten() {
-            descriptor_releases.insert(candidate.argument.place);
+            if let Ok(slot) = index(candidate.argument.place.get())
+                && slot < place_count
+            {
+                descriptor_releases.mark(slot as u32);
+            }
         }
     }
     let mut has_borrowed_windows = false;
@@ -274,7 +297,6 @@ pub(super) fn walk(
     let mut placed_transfers = false;
     let mut has_referent_field_move = false;
     let mut decomposes = false;
-    let mut local_homes = IdSet::new();
     for operation in machine.operations() {
         if !placed_transfers
             && let Some(module) = module
@@ -282,8 +304,11 @@ pub(super) fn walk(
         {
             placed_transfers = true;
         }
-        if let terminal_psi::OperationKind::ReleaseReference { source, .. } = operation.kind {
-            descriptor_releases.insert(source);
+        if let terminal_psi::OperationKind::ReleaseReference { source, .. } = operation.kind
+            && let Ok(slot) = index(source.get())
+            && slot < place_count
+        {
+            descriptor_releases.mark(slot as u32);
         }
         if !has_partial_construction
             && let terminal_psi::OperationKind::EstablishRecord { fields }
@@ -308,8 +333,10 @@ pub(super) fn walk(
             if matches!(
                 operation.kind,
                 terminal_psi::OperationKind::EstablishStructuralLocal {}
-            ) {
-                local_homes.insert(result.place);
+            ) && let Ok(slot) = index(result.place.get())
+                && slot < place_count
+            {
+                local_homes.mark(slot as u32);
             }
             if !result.qualifications.is_empty()
                 || !result.additional_input_qualifications.is_empty()
@@ -420,7 +447,7 @@ pub(super) fn walk(
     if carried.len() > 1 && !carried.is_sorted() {
         carried.sort_unstable();
     }
-    validate_carried_permissions(machine, &carried, |place| {
+    validate_carried_permissions(machine, carried, |place| {
         contracts
             .get(index(place.get()).ok()?)
             .copied()
@@ -431,17 +458,21 @@ pub(super) fn walk(
     // Track copyable storage for empty-domain reads, partial init, and placed transfers
     // without turning copies into affine moves.
     let observe_copyable = has_partial_construction || placed_transfers || has_eliminate_empty;
-    let mut roots = Vec::with_capacity(machine.structural_places.len());
+    roots.clear();
+    if roots.capacity() < place_count {
+        roots.reserve(place_count - roots.len());
+    }
     let mut copyable_owned_roots = IdSet::new();
     for place in &machine.structural_places {
-        if index(place.id.get())? != roots.len() {
+        let slot = roots.len();
+        if index(place.id.get())? != slot {
             return Err(Error::malformed("places are not in dense identity order"));
         }
         let mut exclusive = false;
         let (ty, owned, parameter) = match place.kind {
             StructuralPlaceKind::Parameter { .. } => {
-                let (ty, _, access, _) = contracts[roots.len()]
-                    .ok_or(Error::malformed("parameter place has no signature"))?;
+                let (ty, _, access, _) =
+                    contracts[slot].ok_or(Error::malformed("parameter place has no signature"))?;
                 exclusive = access == StructuralAccess::MutableBorrow;
                 (ty, access == StructuralAccess::Owned, true)
             }
@@ -502,14 +533,14 @@ pub(super) fn walk(
             ));
         }
         if matches!(place.kind, StructuralPlaceKind::OperationResult { .. })
-            && contracts[roots.len()].is_none()
+            && contracts[slot].is_none()
         {
             return Err(Error::malformed(
                 "operation-result place has no producing operation",
             ));
         }
-        let required_result = contracts[roots.len()].and_then(|(_, _, _, required)| required);
-        if let Some((declared_type, multiplicity, access, required)) = contracts[roots.len()] {
+        let required_result = contracts[slot].and_then(|(_, _, _, required)| required);
+        if let Some((declared_type, multiplicity, access, required)) = contracts[slot] {
             let expected = required.unwrap_or_else(|| declared_multiplicity(declaration, access));
             if declared_type != ty || multiplicity != expected {
                 return Err(Error::malformed(
@@ -517,10 +548,9 @@ pub(super) fn walk(
                 ));
             }
         }
-        if contracts[roots.len()].is_none() {
+        if contracts[slot].is_none() {
             let access = StructuralAccess::Owned;
-            contracts[roots.len()] =
-                Some((ty, declared_multiplicity(declaration, access), access, None));
+            contracts[slot] = Some((ty, declared_multiplicity(declaration, access), access, None));
         }
         // Fresh permission roots still require disposal even when the type allows later copies.
         let tracked = !declaration.is_copyable()
@@ -538,12 +568,12 @@ pub(super) fn walk(
         {
             copyable_owned_roots.insert(place.id);
         }
-        let (_, multiplicity, _, _) = contracts[roots.len()]
-            .ok_or(Error::malformed("tracked storage has no custody contract"))?;
+        let (_, multiplicity, _, _) =
+            contracts[slot].ok_or(Error::malformed("tracked storage has no custody contract"))?;
         // Releasing a shared descriptor still vacates its own storage region.
-        let descriptor_region = owned && descriptor_releases.contains(place.id);
+        let descriptor_region = owned && descriptor_releases.is_marked(slot as u32);
         let retirement_region =
-            copyable_owned_roots.contains(place.id) && explicit_retirements.contains(place.id);
+            copyable_owned_roots.contains(place.id) && explicit_retirements.is_marked(slot as u32);
         // A borrowed descriptor block parameter (such as a copyable view
         // forwarded across nested state blocks) carries a live loan even when
         // it owns no affine cleanup, so track its region to certify edge ends.
@@ -556,14 +586,14 @@ pub(super) fn walk(
             || retirement_region
             || borrowed_descriptor_header;
         roots.push(needs_region.then_some(Root {
-            lexical_cleanup: local_homes.contains(place.id),
+            lexical_cleanup: local_homes.is_marked(slot as u32),
             structural_type: ty,
             owned,
             affine: tracked,
             multiplicity,
-            whole_restoration: owned && whole_restoration[roots.len()],
+            whole_restoration: owned && whole_restoration[slot],
             decomposition: if owned {
-                std::mem::take(&mut qualified[roots.len()])
+                std::mem::take(&mut qualified[slot])
             } else {
                 Decomposition::QualifiedRoot
             },
@@ -585,7 +615,7 @@ pub(super) fn walk(
             validate_successor(
                 machine,
                 type_index,
-                &contracts,
+                contracts,
                 target,
                 arguments,
                 walks.map(|walk| {
@@ -626,25 +656,6 @@ pub(super) fn walk(
             scheduled_roots.insert(place);
         }
     }
-    let regions = roots
-        .iter()
-        .map(|root| {
-            root.as_ref()
-                .filter(|root| root.parameter)
-                .map(|_| Region::new(true))
-        })
-        .collect();
-    let active = roots
-        .iter()
-        .enumerate()
-        .filter(|(_, root)| {
-            root.as_ref()
-                .is_some_and(|root| root.parameter && root.owned)
-        })
-        .map(|(slot, _)| {
-            PlaceId::new(slot as u64 + 1).ok_or(Error::malformed("place identity overflow"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     let (claim_flow, initial_claims) = match claim_mode {
         Some(mode) => {
             let shared_catalogue = match walks {
@@ -661,13 +672,6 @@ pub(super) fn walk(
             (Some(flow), state)
         }
         None => (None, claims::ClaimsState::default()),
-    };
-    let initial = State {
-        erased_sources: erased::sources(machine)?,
-        regions,
-        active,
-        claims: initial_claims,
-        residents: Default::default(),
     };
     let first = index(machine.entry.get())?;
     if first >= machine.blocks.len() {
@@ -752,23 +756,39 @@ pub(super) fn walk(
     if !graphed_machines.is_sorted() {
         graphed_machines.sort_unstable();
     }
-    let backing = if keeps_borrowed_storage {
+    if keeps_borrowed_storage {
         let references = references.as_mut().ok_or(Error::malformed(
             "reference backing lost its storage analysis",
         ))?;
         let graph = reference_graph
             .find(machine.id)
             .ok_or(Error::malformed("reference storage lost its machine graph"))?;
-        reference_backing_uses(machine, graph, type_index, references, reference_candidates)?
+        populate_reference_backing_uses(
+            machine,
+            graph,
+            type_index,
+            references,
+            reference_candidates,
+            &mut arena.backing_scratch,
+            &mut arena.backing,
+        )?;
     } else {
-        Default::default()
-    };
-    let live = live_entries(machine, type_index, reference_candidates, &backing)?;
-    let borrowed_headers = machine
-        .block_structural_parameters()
-        .filter(|parameter| parameter.access != StructuralAccess::Owned)
-        .map(|parameter| parameter.place)
-        .collect();
+        arena.backing.clear();
+    }
+    populate_live_entries(
+        machine,
+        type_index,
+        reference_candidates,
+        &arena.backing,
+        &mut arena.live,
+    )?;
+    arena.borrowed_headers.clear();
+    arena.borrowed_headers.extend(
+        machine
+            .block_structural_parameters()
+            .filter(|parameter| parameter.access != StructuralAccess::Owned)
+            .map(|parameter| parameter.place),
+    );
     let mut assembly_disposed_parameters = IdSet::new();
     let mut has_assembly_disposed = false;
     if let Some(module) = module
@@ -829,30 +849,55 @@ pub(super) fn walk(
     } else {
         compute_must_execute_completion_effect(machine, first)?
     };
-    let mut borrowed_roots = Vec::new();
-    let mut lent_window_roots = Vec::new();
-    for (raw, root) in roots.iter().enumerate() {
+    arena.borrowed_roots.clear();
+    arena.lent_window_roots.clear();
+    for (raw, root) in arena.roots.iter().enumerate() {
         if let Some(root) = root
             && !root.owned
         {
-            borrowed_roots.push(raw);
+            arena.borrowed_roots.push(raw);
             if root.parameter && (root.affine || placed_transfers) {
-                lent_window_roots.push(raw);
+                arena.lent_window_roots.push(raw);
             }
         }
     }
+    arena.work_state.clear();
+    erased::sources_into(machine, &mut arena.work_state.erased_sources)?;
+    arena
+        .work_state
+        .regions
+        .extend(arena.roots.iter().map(|root| {
+            if root.as_ref().is_some_and(|root| root.parameter) {
+                RegionHandle::WHOLE_AVAILABLE
+            } else {
+                RegionHandle::NONE
+            }
+        }));
+    for (slot, root) in arena.roots.iter().enumerate() {
+        if root
+            .as_ref()
+            .is_some_and(|root| root.parameter && root.owned)
+        {
+            arena.work_state.active.push(
+                PlaceId::new(slot as u64 + 1).ok_or(Error::malformed("place identity overflow"))?,
+            );
+        }
+    }
+    arena.work_state.claims = initial_claims;
+
     let mut analysis = Analysis {
         placed_transfers,
-        resolving_formations: Vec::new(),
+        resolving_formations: std::mem::take(&mut arena.resolving_formations),
         module,
         fences: walks.map(MachineAffine::fences),
         types,
         type_index,
         dispositions,
-        roots,
-        borrowed_roots,
-        lent_window_roots,
-        borrowed_headers,
+        regions: std::mem::take(&mut arena.regions),
+        roots: std::mem::take(&mut arena.roots),
+        borrowed_roots: std::mem::take(&mut arena.borrowed_roots),
+        lent_window_roots: std::mem::take(&mut arena.lent_window_roots),
+        borrowed_headers: std::mem::take(&mut arena.borrowed_headers),
         plan: Plan {
             affine_roots,
             scheduled_roots,
@@ -863,7 +908,7 @@ pub(super) fn walk(
         verify_stores: bound_output,
         references,
         body: Some(machine),
-        residences: Vec::new(),
+        residences: std::mem::take(&mut arena.residences),
         position: None,
         successor: None,
         reference_candidates,
@@ -871,199 +916,271 @@ pub(super) fn walk(
         index_relations: None,
         assembly_disposed_parameters,
         must_effect_out,
-        scratch_selectors: Vec::new(),
+        scratch_selectors: std::mem::take(&mut arena.scratch_selectors),
+        edge_explicit_retirements: std::mem::replace(
+            &mut arena.edge_explicit_retirements,
+            ::arena::EpochMarks::new(0),
+        ),
+        assembly_disposed_scratch: std::mem::take(&mut arena.assembly_disposed_scratch),
     };
-    if needs_backing {
-        analysis.prepare_residences(
-            module.ok_or(Error::malformed("a reference window has no module"))?,
-        )?;
-    }
-    // Compute each block's entry frontier by intersecting all arrivals (`ownership.md`):
-    // values moved on one path are disposed on the other edge, and loops iterate to a
-    // fixpoint because frontiers only shrink. Diagnostics wait until the final pass.
-    let mut entering: Vec<Option<State>> = vec![None; machine.blocks.len()];
-    entering[first] = Some(initial);
-    // Straight-line bodies have one arrival per block and forward frontiers in one pass.
-    let straight_line = machine
-        .blocks
-        .first()
-        .is_some_and(|first_block| first_block.id == machine.entry)
-        && machine.block_structural_parameters().next().is_none()
-        && machine
+    let walk_result = (|| -> Result<(), Error> {
+        if needs_backing {
+            analysis.prepare_residences(
+                module.ok_or(Error::malformed("a reference window has no module"))?,
+            )?;
+        }
+        // Straight-line bodies have one arrival per block and forward frontiers in one pass.
+        let straight_line = machine
             .blocks
-            .iter()
-            .enumerate()
-            .all(|(block_index, block)| {
-                block.id.get() == block_index as u64 + 1
-                    && match (&block.terminator, machine.blocks.get(block_index + 1)) {
-                        (terminal_psi::Terminator::Jump { target, .. }, Some(next)) => {
-                            *target == next.id
+            .first()
+            .is_some_and(|first_block| first_block.id == machine.entry)
+            && machine.block_structural_parameters().next().is_none()
+            && machine
+                .blocks
+                .iter()
+                .enumerate()
+                .all(|(block_index, block)| {
+                    block.id.get() == block_index as u64 + 1
+                        && match (&block.terminator, machine.blocks.get(block_index + 1)) {
+                            (terminal_psi::Terminator::Jump { target, .. }, Some(next)) => {
+                                *target == next.id
+                            }
+                            (_, None) => block.terminator.successor_edge_iter().next().is_none(),
+                            _ => false,
                         }
-                        (_, None) => block.terminator.successor_edge_iter().next().is_none(),
-                        _ => false,
+                });
+        let block_count = machine.blocks.len();
+        if straight_line {
+            let mut has_state = true;
+            for (block_index, block) in machine.blocks.iter().enumerate() {
+                if !has_state {
+                    if let Some(flow) = &mut analysis.claim_flow {
+                        flow.unreachable_block(block);
                     }
-            });
-    let block_count = machine.blocks.len();
-    // Reverse postorder (RPO) worklist for `FindJoins` so diamond/branch joins
-    // visit each block once in acyclic CFGs instead of re-walking unconverged
-    // DFS joins multiple times.
-    let mut rpo_rank = vec![usize::MAX; block_count];
-    let mut rpo_blocks: Vec<usize> = Vec::new();
-    let mut queued = vec![false; block_count];
-    if !straight_line {
-        let mut seen = vec![false; block_count];
-        let mut postorder = Vec::with_capacity(block_count);
-        let mut dfs: Vec<(usize, bool)> = vec![(first, false)];
-        while let Some((slot, exiting)) = dfs.pop() {
+                    continue;
+                }
+                analysis.walk_into(
+                    machine,
+                    block.id,
+                    &mut arena.work_state,
+                    BlockWalkInput {
+                        live: &arena.live,
+                        bound_output,
+                        pass: FrontierPass::CheckStraightLine,
+                    },
+                    &mut arena.arrivals,
+                )?;
+                has_state = false;
+                let next_block_id = machine.blocks.get(block_index + 1).map(|next| next.id);
+                let mut action_iter = arena.arrivals.actions.drain(..);
+                for (header_index, &header) in arena.arrivals.headers.iter().enumerate() {
+                    if let Some(target) = header.target
+                        && Some(target) == next_block_id
+                    {
+                        std::mem::swap(
+                            &mut arena.work_state,
+                            &mut arena.arrivals.states[header_index],
+                        );
+                        has_state = true;
+                    }
+                    let action_count = header.actions_len as usize;
+                    if action_count > 0 {
+                        let edge_actions: Vec<TerminalAffineCleanupAction> =
+                            action_iter.by_ref().take(action_count).collect();
+                        analysis.plan.cleanup.push((header.edge, edge_actions));
+                    }
+                    let ends_start = header.borrowed_ends_start as usize;
+                    let ends_end = ends_start + header.borrowed_ends_len as usize;
+                    analysis.plan.borrowed_header_ends.extend(
+                        arena.arrivals.borrowed_header_ends[ends_start..ends_end]
+                            .iter()
+                            .map(|&place| (header.edge, place)),
+                    );
+                }
+                drop(action_iter);
+            }
+            return Ok(());
+        }
+
+        // Compute each block's entry frontier by intersecting all arrivals (`ownership.md`):
+        // values moved on one path are disposed on the other edge, and loops iterate to a
+        // fixpoint because frontiers only shrink. Diagnostics wait until the final pass.
+        arena.entering.reset_for(
+            block_count,
+            place_count,
+            arena.work_state.erased_sources.len(),
+        );
+        arena.entering.store_from(first, &arena.work_state);
+
+        // Reverse postorder (RPO) worklist for `FindJoins` so diamond/branch joins
+        // visit each block once in acyclic CFGs instead of re-walking unconverged
+        // DFS joins multiple times.
+        arena.rpo_rank.clear();
+        arena.rpo_rank.resize(block_count, usize::MAX);
+        arena.rpo_blocks.clear();
+        arena.queued.clear();
+        arena.queued.resize(block_count, 0);
+        arena.seen.clear();
+        arena.seen.resize(block_count, 0);
+        arena.dfs.clear();
+        arena.dfs.push((first, false));
+        while let Some((slot, exiting)) = arena.dfs.pop() {
             if exiting {
-                postorder.push(slot);
+                arena.rpo_blocks.push(slot);
                 continue;
             }
-            if seen[slot] {
+            if arena.seen[slot] != 0 {
                 continue;
             }
-            seen[slot] = true;
-            dfs.push((slot, true));
+            arena.seen[slot] = 1;
+            arena.dfs.push((slot, true));
             for target in machine.blocks[slot].terminator.successor_target_iter() {
                 if let Ok(succ) = index(target.get())
                     && succ < block_count
-                    && !seen[succ]
+                    && arena.seen[succ] == 0
                 {
-                    dfs.push((succ, false));
+                    arena.dfs.push((succ, false));
                 }
             }
         }
-        postorder.reverse();
-        for (rank, &slot) in postorder.iter().enumerate() {
-            rpo_rank[slot] = rank;
+        arena.rpo_blocks.reverse();
+        for (rank, &slot) in arena.rpo_blocks.iter().enumerate() {
+            arena.rpo_rank[slot] = rank;
         }
-        rpo_blocks = postorder;
-        queued[first] = true;
-    }
-    let mut arrivals = Vec::new();
-    let mut pending_cursor = 0usize;
-    let mut pending_count = usize::from(!straight_line);
-    while pending_count > 0 {
-        while pending_cursor < rpo_blocks.len() && !queued[rpo_blocks[pending_cursor]] {
-            pending_cursor += 1;
+        arena.queued[first] = 1;
+
+        let mut pending_cursor = 0usize;
+        let mut pending_count = 1usize;
+        while pending_count > 0 {
+            while pending_cursor < arena.rpo_blocks.len()
+                && arena.queued[arena.rpo_blocks[pending_cursor]] == 0
+            {
+                pending_cursor += 1;
+            }
+            let Some(&slot) = arena.rpo_blocks.get(pending_cursor) else {
+                break;
+            };
+            arena.queued[slot] = 0;
+            pending_count -= 1;
+            let block_id = machine.blocks[slot].id;
+            if !arena.entering.is_present(slot) {
+                return Err(Error::malformed("block has no incoming frontier"));
+            }
+            arena.entering.load_into(slot, &mut arena.work_state);
+            for root in analysis.roots.iter_mut().flatten() {
+                root.last_unavailable = None;
+            }
+            // Do not enforce `bound_output` (the supplied cleanup action bound)
+            // during `FindJoins`: before all predecessors have met at a join, an
+            // unconverged frontier can temporarily keep a place live that is
+            // vacated in the converged join. `CheckJoins` enforces `bound_output`
+            // once every join frontier has settled.
+            analysis.walk_into(
+                machine,
+                block_id,
+                &mut arena.work_state,
+                BlockWalkInput {
+                    live: &arena.live,
+                    bound_output: false,
+                    pass: FrontierPass::FindJoins,
+                },
+                &mut arena.arrivals,
+            )?;
+            for (header_index, &header) in arena.arrivals.headers.iter().enumerate() {
+                let Some(target) = header.target else {
+                    continue;
+                };
+                let destination = index(target.get())?;
+                let changed = arena
+                    .entering
+                    .meet_with(
+                        destination,
+                        &arena.arrivals.states[header_index],
+                        &mut analysis.regions,
+                        &mut arena.scratch_active,
+                    )
+                    .map_err(|error| error.at(Site::Edge(header.edge)))?;
+                if changed
+                    && arena.queued[destination] == 0
+                    && arena.rpo_rank[destination] != usize::MAX
+                {
+                    arena.queued[destination] = 1;
+                    pending_count += 1;
+                    if arena.rpo_rank[destination] < pending_cursor {
+                        pending_cursor = arena.rpo_rank[destination];
+                    }
+                }
+            }
         }
-        let Some(&slot) = rpo_blocks.get(pending_cursor) else {
-            break;
-        };
-        queued[slot] = false;
-        pending_count -= 1;
-        let block_id = machine.blocks[slot].id;
-        let state = entering[slot]
-            .clone()
-            .ok_or(Error::malformed("block has no incoming frontier"))?;
+        analysis.plan.unavailable.clear();
+        analysis.plan.reference_ends.clear();
         for root in analysis.roots.iter_mut().flatten() {
             root.last_unavailable = None;
         }
-        // Do not enforce `bound_output` (the supplied cleanup action bound)
-        // during `FindJoins`: before all predecessors have met at a join, an
-        // unconverged frontier can temporarily keep a place live that is
-        // vacated in the converged join. `CheckJoins` enforces `bound_output`
-        // once every join frontier has settled.
-        analysis.walk_into(
-            machine,
-            block_id,
-            state,
-            BlockWalkInput {
-                live: &live,
-                bound_output: false,
-                pass: FrontierPass::FindJoins,
-            },
-            &mut arrivals,
-        )?;
-        for arrival in arrivals.drain(..) {
-            let Some(target) = arrival.target else {
+        for block in &machine.blocks {
+            let block_slot = index(block.id.get())?;
+            if !arena.entering.is_present(block_slot) {
+                if let Some(flow) = &mut analysis.claim_flow {
+                    flow.unreachable_block(block);
+                }
                 continue;
-            };
-            let destination = index(target.get())?;
-            let changed = match &entering[destination] {
-                None => {
-                    entering[destination] = Some(arrival.outgoing);
-                    true
-                }
-                Some(earlier) if *earlier == arrival.outgoing => false,
-                Some(earlier) => {
-                    let merged = earlier
-                        .meet(&arrival.outgoing)
-                        .map_err(|error| error.at(Site::Edge(arrival.edge)))?;
-                    if merged == *earlier {
-                        false
-                    } else {
-                        entering[destination] = Some(merged);
-                        true
-                    }
-                }
-            };
-            if changed && !queued[destination] && rpo_rank[destination] != usize::MAX {
-                queued[destination] = true;
-                pending_count += 1;
-                if rpo_rank[destination] < pending_cursor {
-                    pending_cursor = rpo_rank[destination];
-                }
             }
-        }
-    }
-    analysis.plan.unavailable.clear();
-    analysis.plan.reference_ends.clear();
-    for root in analysis.roots.iter_mut().flatten() {
-        root.last_unavailable = None;
-    }
-    for block in &machine.blocks {
-        let entry = &mut entering[index(block.id.get())?];
-        let state = if straight_line {
-            entry.take()
-        } else {
-            entry.clone()
-        };
-        let Some(state) = state else {
-            if let Some(flow) = &mut analysis.claim_flow {
-                flow.unreachable_block(block);
-            }
-            continue;
-        };
-        analysis.walk_into(
-            machine,
-            block.id,
-            state,
-            BlockWalkInput {
-                live: &live,
-                bound_output,
-                pass: if straight_line {
-                    FrontierPass::CheckStraightLine
-                } else {
-                    FrontierPass::CheckJoins(&entering)
+            arena.entering.load_into(block_slot, &mut arena.work_state);
+            analysis.walk_into(
+                machine,
+                block.id,
+                &mut arena.work_state,
+                BlockWalkInput {
+                    live: &arena.live,
+                    bound_output,
+                    pass: FrontierPass::CheckJoins(&arena.entering),
                 },
-            },
-            &mut arrivals,
-        )?;
-        for arrival in arrivals.drain(..) {
-            if straight_line {
-                if let Some(target) = arrival.target {
-                    entering[index(target.get())?] = Some(arrival.outgoing);
+                &mut arena.arrivals,
+            )?;
+            let mut action_iter = arena.arrivals.actions.drain(..);
+            for (header_index, &header) in arena.arrivals.headers.iter().enumerate() {
+                let outgoing = &arena.arrivals.states[header_index];
+                if let Some(target) = header.target
+                    && !arena.entering.matches_work_state(
+                        index(target.get())?,
+                        outgoing,
+                        &analysis.regions,
+                    )
+                {
+                    return Err(Error::malformed(
+                        "an edge leaves a frontier its successor does not enter with",
+                    )
+                    .at(Site::Edge(header.edge)));
                 }
-            } else if let Some(target) = arrival.target
-                && entering[index(target.get())?].as_ref() != Some(&arrival.outgoing)
-            {
-                return Err(Error::malformed(
-                    "an edge leaves a frontier its successor does not enter with",
-                )
-                .at(Site::Edge(arrival.edge)));
+                let action_count = header.actions_len as usize;
+                if action_count > 0 {
+                    let edge_actions: Vec<TerminalAffineCleanupAction> =
+                        action_iter.by_ref().take(action_count).collect();
+                    analysis.plan.cleanup.push((header.edge, edge_actions));
+                }
+                let ends_start = header.borrowed_ends_start as usize;
+                let ends_end = ends_start + header.borrowed_ends_len as usize;
+                analysis.plan.borrowed_header_ends.extend(
+                    arena.arrivals.borrowed_header_ends[ends_start..ends_end]
+                        .iter()
+                        .map(|&place| (header.edge, place)),
+                );
             }
-            if !arrival.actions.is_empty() {
-                analysis.plan.cleanup.push((arrival.edge, arrival.actions));
-            }
-            analysis.plan.borrowed_header_ends.extend(
-                arrival
-                    .borrowed_header_ends
-                    .into_iter()
-                    .map(|place| (arrival.edge, place)),
-            );
+            drop(action_iter);
         }
-    }
+        Ok(())
+    })();
+    arena.regions = analysis.regions;
+    arena.roots = analysis.roots;
+    arena.borrowed_roots = analysis.borrowed_roots;
+    arena.lent_window_roots = analysis.lent_window_roots;
+    arena.borrowed_headers = analysis.borrowed_headers;
+    arena.residences = analysis.residences;
+    arena.scratch_selectors = analysis.scratch_selectors;
+    arena.resolving_formations = analysis.resolving_formations;
+    arena.edge_explicit_retirements = analysis.edge_explicit_retirements;
+    arena.assembly_disposed_scratch = analysis.assembly_disposed_scratch;
+    walk_result?;
     // The settled walk has the original operation or edge for a storage
     // error. Publishing claims from that invalid frontier can turn a vacant
     // field into a spurious disagreement with the declared result catalogue.

@@ -267,6 +267,11 @@ impl<T> MachineTable<T> {
         }
     }
 
+    pub(crate) fn remove(&mut self, id: &MachineId) -> Option<T> {
+        let index = self.position(*id).ok()?;
+        Some(self.rows.remove(index).1)
+    }
+
     #[cfg(test)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&MachineId, &T)> {
         self.rows.iter().map(|(id, value)| (id, value))
@@ -334,9 +339,6 @@ pub(crate) struct DescriptorDataflow<'a> {
     /// state analysis has asked for so far (zero per-frame heap allocations).
     requested_frame_starts: Vec<usize>,
     requested_machines: Vec<MachineId>,
-    // A nested preparation takes its own scratch while the caller's is live.
-    state_scratch: Vec<Option<State>>,
-    assignment_scratch: Vec<(DescriptorLocation, Value)>,
 }
 
 #[derive(Clone, Copy)]
@@ -526,8 +528,6 @@ impl<'a> DescriptorDataflow<'a> {
             shared: None,
             requested_frame_starts: Vec::new(),
             requested_machines: Vec::new(),
-            state_scratch: Vec::new(),
-            assignment_scratch: Vec::new(),
         }
     }
 
@@ -559,8 +559,6 @@ impl<'a> DescriptorDataflow<'a> {
             shared: None,
             requested_frame_starts: Vec::new(),
             requested_machines: Vec::new(),
-            state_scratch: Vec::new(),
-            assignment_scratch: Vec::new(),
         }
     }
 

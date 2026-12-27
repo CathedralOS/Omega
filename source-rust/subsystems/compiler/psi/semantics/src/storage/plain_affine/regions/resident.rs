@@ -64,6 +64,18 @@ impl Contents {
         self.0.is_empty()
     }
 
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub(super) fn copy_from(&mut self, other: &Self) {
+        if other.0.is_empty() {
+            self.0.clear();
+        } else {
+            self.0.clone_from(&other.0);
+        }
+    }
+
     fn get(&self, slot: &Slot) -> Option<&Field> {
         self.0
             .binary_search_by(|(key, _)| key.cmp(slot))
@@ -118,14 +130,14 @@ impl Contents {
             .find_map(|(slot, field)| (*field == Field::Vacant).then_some(slot.owner.place))
     }
 
-    pub(super) fn meet(&self, other: &Self) -> Result<Self, Error> {
+    pub(super) fn verify_agrees(&self, other: &Self) -> Result<(), Error> {
         if self.0.len() != other.0.len() {
             return Err(Error::unsupported(
                 "arrivals disagree on the resident field custody of a placed extent",
             ));
         }
         if self.0.is_empty() {
-            return Ok(Self::default());
+            return Ok(());
         }
         if self != other
             && !self.0.iter().all(|(slot, field)| {
@@ -139,7 +151,7 @@ impl Contents {
                 "arrivals disagree on the resident field custody of a placed extent",
             ));
         }
-        Ok(self.clone())
+        Ok(())
     }
 
     pub(super) fn handoff(
@@ -186,7 +198,7 @@ impl Analysis<'_> {
     // closes the activation's knowledge of claims the callee can replace.
     pub(super) fn resident_call_argument(
         &mut self,
-        state: &mut State,
+        state: &mut WorkState,
         argument: &StructuralArgument,
         site: Site,
     ) -> Result<(), Error> {
@@ -233,7 +245,7 @@ impl Analysis<'_> {
 
     fn resident_call_path(
         &mut self,
-        state: &mut State,
+        state: &mut WorkState,
         place: PlaceId,
         path: &[StructuralPathSegment],
         root_type: StructuralTypeId,
@@ -373,7 +385,7 @@ impl Analysis<'_> {
 
     pub(super) fn resident_operation(
         &mut self,
-        state: &mut State,
+        state: &mut WorkState,
         operation: &terminal_psi::Operation,
         accessor: placed::StableAccessor,
         replacements: &[StructuralArgument],
@@ -462,7 +474,7 @@ impl Analysis<'_> {
                 .ok_or(Error::malformed(
                     "stable take lacks an exact resident payload path",
                 ))?;
-            if !self.check_nominal_ancestors(accessor.schema, None, &path)? {
+            if !self.check_nominal_ancestors(accessor.schema, RegionHandle::NONE, &path)? {
                 return Err(Error::Violation {
                     detail: "stable take crosses an intact nominal wrapper",
                     site: Some(site),
@@ -545,9 +557,9 @@ mod tests {
             },
             exclusive,
         };
-        let fresh_state = || State {
+        let fresh_state = || WorkState {
             erased_sources: Default::default(),
-            regions: vec![Some(Region::new(true))],
+            regions: vec![RegionHandle::WHOLE_AVAILABLE],
             active: vec![place],
             claims: Default::default(),
             residents: Default::default(),

@@ -29,6 +29,7 @@ mod execution;
 mod fixtures;
 #[path = "invocations/invocations.rs"]
 mod invocations;
+pub(crate) mod machine_arena;
 pub mod ordered_work;
 #[path = "proofs/proofs.rs"]
 mod proofs;

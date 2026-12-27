@@ -419,7 +419,6 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
     let mut fresh = par_analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
     let flow = fresh.flow_arc(m_caller).unwrap();
     fresh.release_storage_snapshots();
-    fresh.clear_prepared_flows();
     let mut seeded = par_analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
     seeded.install_prepared_flow(m_caller, flow);
     assert!(

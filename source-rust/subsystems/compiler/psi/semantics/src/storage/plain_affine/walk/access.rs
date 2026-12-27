@@ -23,7 +23,7 @@ impl<'a> Analysis<'a> {
     /// cannot retarget a vacancy.
     pub(super) fn backings(
         &mut self,
-        state: &State,
+        state: &WorkState,
         root: PlaceId,
         path: &[StructuralPathSegment],
         site: Site,
@@ -240,7 +240,7 @@ impl<'a> Analysis<'a> {
     /// Resolves one exact backing place for a move or store; fails if multiple targets exist.
     pub(super) fn backing(
         &mut self,
-        state: &State,
+        state: &WorkState,
         root: PlaceId,
         path: &[StructuralPathSegment],
         site: Site,
@@ -334,25 +334,24 @@ impl<'a> Analysis<'a> {
     /// Returns true if every nominal-cleanup ancestor along `path` has been decomposed.
     pub(super) fn nominal_ancestors_partitioned(
         &mut self,
-        state: &State,
+        state: &WorkState,
         place: PlaceId,
         path: &[AffineSegment],
     ) -> Result<bool, Error> {
         let root = self
             .root(place)?
             .ok_or(Error::malformed("nominal projection has no affine root"))?;
-        let region = state
+        let region = *state
             .regions
             .get(index(place.get())?)
-            .ok_or(Error::malformed("nominal projection has no storage row"))?
-            .as_ref();
+            .ok_or(Error::malformed("nominal projection has no storage row"))?;
         self.check_nominal_ancestors(root.structural_type, region, path)
     }
 
     pub(super) fn check_nominal_ancestors(
         &mut self,
         root_type: StructuralTypeId,
-        mut region: Option<&Region>,
+        mut region: RegionHandle,
         mut path: &[AffineSegment],
     ) -> Result<bool, Error> {
         let mut declaration = self
@@ -363,7 +362,7 @@ impl<'a> Analysis<'a> {
         let mut rel = Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
         while !path.is_empty() {
             if declaration.nominal_cleanup.is_some()
-                && !region.is_some_and(|region| region.mode == Mode::Components)
+                && !(region.is_some() && self.regions.mode(region) == Mode::Components)
             {
                 return Ok(false);
             }
@@ -387,24 +386,28 @@ impl<'a> Analysis<'a> {
             declaration = affine_path_tip(self.type_index, declaration.id, step)
                 .ok_or(Error::malformed("nominal projection has an untyped child"))?;
             for segment in step {
-                region = region.and_then(|region| {
-                    if let Some(query) = segment.index_selector() {
-                        region.children.iter().find_map(|(child, sub)| {
-                            child
-                                .index_selector()
-                                .is_some_and(|existing| {
-                                    rel(query, existing) == IndexRelation::Equal
-                                })
-                                .then_some(sub)
-                        })
+                if region.is_some() {
+                    let children = self.regions.children_of(region);
+                    region = if let Some(query) = segment.index_selector() {
+                        children
+                            .iter()
+                            .find_map(|child| {
+                                child
+                                    .segment
+                                    .index_selector()
+                                    .is_some_and(|existing| {
+                                        rel(query, existing) == IndexRelation::Equal
+                                    })
+                                    .then_some(child.handle)
+                            })
+                            .unwrap_or(RegionHandle::NONE)
                     } else {
-                        region
-                            .children
-                            .binary_search_by_key(segment, |(child, _)| *child)
+                        children
+                            .binary_search_by_key(segment, |child| child.segment)
                             .ok()
-                            .map(|index| &region.children[index].1)
-                    }
-                });
+                            .map_or(RegionHandle::NONE, |position| children[position].handle)
+                    };
+                }
             }
             path = remaining;
         }
@@ -514,38 +517,41 @@ impl<'a> Analysis<'a> {
 
     pub(super) fn unavailable_at(
         &mut self,
-        state: &State,
+        state: &WorkState,
         place: PlaceId,
         path: &[AffineSegment],
     ) -> Result<Option<UnavailableReason>, Error> {
         if self.root(place)?.is_none() {
             return Ok(None);
         }
-        let Some(region) = state
+        let region = state
             .regions
             .get(index(place.get())?)
-            .and_then(Option::as_ref)
-        else {
+            .copied()
+            .unwrap_or(RegionHandle::NONE);
+        if region.is_none() {
             return Ok(Some(UnavailableReason::Use));
-        };
+        }
         let mut relation = Self::relation_fn(
             &mut self.index_relations,
             self.body,
             self.module,
             self.position.map(|(block, _)| block),
         );
-        Ok(if region.initializing_with(path, &mut relation) {
-            Some(UnavailableReason::Uninitialized)
-        } else if !region.available_with(path, &mut relation) {
-            Some(UnavailableReason::Use)
-        } else {
-            None
-        })
+        Ok(
+            if self.regions.initializing_with(region, path, &mut relation) {
+                Some(UnavailableReason::Uninitialized)
+            } else if !self.regions.available_with(region, path, &mut relation) {
+                Some(UnavailableReason::Use)
+            } else {
+                None
+            },
+        )
     }
 
     pub(super) fn read(
         &mut self,
-        state: &State,
+        state: &WorkState,
         place: PlaceId,
         path: &[AffineSegment],
         site: Site,
@@ -581,7 +587,7 @@ impl<'a> Analysis<'a> {
     /// Reads a stored argument; consumes it only if its multiplicity is not unrestricted.
     pub(super) fn stored_argument(
         &mut self,
-        state: &mut State,
+        state: &mut WorkState,
         argument: &StructuralArgument,
         site: Site,
     ) -> Result<(), Error> {
@@ -593,7 +599,7 @@ impl<'a> Analysis<'a> {
 
     pub(super) fn argument(
         &mut self,
-        state: &mut State,
+        state: &mut WorkState,
         argument: &StructuralArgument,
         site: Site,
         consume: bool,
@@ -617,12 +623,14 @@ impl<'a> Analysis<'a> {
                 .residents
                 .handoff(argument.place, &argument.path, site)?;
             let block = self.position.map(|(block, _)| block);
-            let partitioned = {
+            let region = state.regions[index(argument.place.get())?];
+            let partitioned = if region.is_some() {
                 let mut rel =
                     Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
-                state.regions[index(argument.place.get())?]
-                    .as_ref()
-                    .is_some_and(|region| region.contains_partition_with(&path, &mut rel))
+                self.regions
+                    .contains_partition_with(region, &path, &mut rel)
+            } else {
+                false
             };
             if partitioned {
                 return Err(Error::Violation {
@@ -653,7 +661,7 @@ impl<'a> Analysis<'a> {
     /// Vacates `path` under `place`, ending the root home for whole owned transfers.
     pub(super) fn vacate(
         &mut self,
-        state: &mut State,
+        state: &mut WorkState,
         place: PlaceId,
         path: &[AffineSegment],
     ) -> Result<(), Error> {
@@ -662,7 +670,7 @@ impl<'a> Analysis<'a> {
             .ok_or(Error::malformed("a moved region has no affine home"))?;
         let owned = root.owned;
         if owned && path.is_empty() {
-            state.regions[index(place.get())?] = None;
+            state.regions[index(place.get())?] = RegionHandle::NONE;
             Ok(())
         } else {
             self.vacate_contents(state, place, path)
@@ -700,25 +708,29 @@ impl<'a> Analysis<'a> {
 
     pub(super) fn vacate_contents(
         &mut self,
-        state: &mut State,
+        state: &mut WorkState,
         place: PlaceId,
         path: &[AffineSegment],
     ) -> Result<(), Error> {
         let resolved = self.resolve_affine_indices(path);
         let block = self.position.map(|(block, _)| block);
         let mut rel = Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
-        let region = state
+        let slot = state
             .regions
             .get_mut(index(place.get())?)
             .ok_or(Error::malformed("vacated contents are outside the machine"))?;
-        if let Some(region) = region {
-            if region.contains_partition_with(&resolved, &mut rel) {
+        let region = *slot;
+        if region.is_some() {
+            if self
+                .regions
+                .contains_partition_with(region, &resolved, &mut rel)
+            {
                 return Err(Error::Violation {
                     detail: "a storage extraction cannot vacate an ended nominal wrapper",
                     site: None,
                 });
             }
-            region.set_with(&resolved, false, &mut rel);
+            *slot = self.regions.set_with(region, &resolved, false, &mut rel);
         }
         Ok(())
     }

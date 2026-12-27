@@ -33,8 +33,11 @@ fn observations(terms: &[ScalarTerm]) -> impl Iterator<Item = (PlaceId, &[Segmen
     })
 }
 
-pub(super) fn sources(machine: &TerminalMachine) -> Result<Vec<Option<bool>>, Error> {
-    let mut tracked = Vec::new();
+pub(super) fn sources_into(
+    machine: &TerminalMachine,
+    tracked: &mut Vec<Option<bool>>,
+) -> Result<(), Error> {
+    tracked.clear();
     let mut add = |terms: &[ScalarTerm]| -> Result<(), Error> {
         if terms.is_empty() {
             return Ok(());
@@ -87,7 +90,7 @@ pub(super) fn sources(machine: &TerminalMachine) -> Result<Vec<Option<bool>>, Er
             _ => {}
         }
     }
-    Ok(tracked)
+    Ok(())
 }
 
 /// A value silently retired by runtime last-use analysis can still supply a
@@ -95,21 +98,19 @@ pub(super) fn sources(machine: &TerminalMachine) -> Result<Vec<Option<bool>>, Er
 pub(super) fn retire(
     sources: &mut [Option<bool>],
     row: usize,
-    region: &Region,
+    region: RegionHandle,
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     declared: semantic_vocabulary::StructuralTypeId,
 ) {
     if let Some(Some(available)) = sources.get_mut(row) {
-        *available = region.available(&[])
-            && !region.initializing_at(&[])
-            && !types.has_borrowed_storage(declared);
+        *available = region.is_whole_available() && !types.has_borrowed_storage(declared);
     }
 }
 
 impl Analysis<'_> {
     pub(super) fn erased_observations(
         &mut self,
-        state: &State,
+        state: &WorkState,
         arguments: &[ScalarTerm],
         site: Site,
     ) -> Result<(), Error> {

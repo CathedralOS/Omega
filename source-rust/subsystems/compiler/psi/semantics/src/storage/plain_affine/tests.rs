@@ -1001,10 +1001,11 @@ fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.dispositions =
         permissions::DispositionTable::from_dense(vec![Some(false), Some(true), Some(false)]);
-    let mut residual = Region::new(true);
-    residual.set(&[field(1)], false);
+    let residual = analysis
+        .regions
+        .set_static(RegionHandle::WHOLE_AVAILABLE, &[field(1)], false);
     assert_eq!(
-        analysis.dispose(id(1), &residual, 1).unwrap(),
+        analysis.dispose(id(1), residual, 1).unwrap(),
         vec![
             TerminalAffineCleanupAction::DiscardResidual(StructuralAffineDiscard {
                 place: id(1),
@@ -1015,10 +1016,11 @@ fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
         ]
     );
 
-    let mut retained = Region::new(true);
-    retained.set(&[field(2)], false);
+    let retained = analysis
+        .regions
+        .set_static(RegionHandle::WHOLE_AVAILABLE, &[field(2)], false);
     assert!(matches!(
-        analysis.dispose(id(1), &retained, 1),
+        analysis.dispose(id(1), retained, 1),
         Err(Error::Violation {
             detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
             ..
@@ -1185,20 +1187,16 @@ fn a_join_cannot_discard_a_live_transfer_only_residual() {
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.dispositions.fill(Some(false));
-    let held = Region::new(true);
-    let mut joined = held.clone();
-    joined.set(&[Segment::Field(id(1))], false);
-    assert!(
-        analysis
-            .equalize(id(1), &held, &held, 0)
-            .unwrap()
-            .is_empty()
-    );
+    let held = RegionHandle::WHOLE_AVAILABLE;
+    let joined = analysis
+        .regions
+        .set_static(held, &[Segment::Field(id(1))], false);
+    assert!(analysis.equalize(id(1), held, held, 0).unwrap().is_empty());
     assert!(matches!(
-        analysis.equalize(id(1), &held, &joined, 1),
+        analysis.equalize(id(1), held, joined, 1),
         Err(Error::Unconsumed { at_join: true, .. })
     ));
-    assert!(analysis.dispose(id(1), &joined, 1).is_err());
+    assert!(analysis.dispose(id(1), joined, 1).is_err());
 }
 
 #[test]
@@ -1207,20 +1205,24 @@ fn only_an_empty_nondroppable_home_can_retire_without_disposing_a_value() {
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.dispositions.fill(Some(false));
-    let mut region = Region::new(true);
-    assert!(analysis.dispose(id(1), &region, 0).is_err());
-    region.set(&[Segment::Field(id(1))], false);
-    assert!(analysis.dispose(id(1), &region, 0).is_err());
-    region.set(&[Segment::Field(id(2))], false);
+    let mut region = RegionHandle::WHOLE_AVAILABLE;
+    assert!(analysis.dispose(id(1), region, 0).is_err());
+    region = analysis
+        .regions
+        .set_static(region, &[Segment::Field(id(1))], false);
+    assert!(analysis.dispose(id(1), region, 0).is_err());
+    region = analysis
+        .regions
+        .set_static(region, &[Segment::Field(id(2))], false);
     assert_eq!(
-        analysis.dispose(id(1), &region, 0).unwrap(),
+        analysis.dispose(id(1), region, 0).unwrap(),
         vec![TerminalAffineCleanupAction::RetireHome(id(1))]
     );
     analysis.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
     // The value has moved completely. Ending its empty home is not an
     // implicit discard of a linear value or a discharge of a claim.
     assert_eq!(
-        analysis.dispose(id(1), &region, 0).unwrap(),
+        analysis.dispose(id(1), region, 0).unwrap(),
         vec![TerminalAffineCleanupAction::RetireHome(id(1))]
     );
     let mut intrinsic_types = transfer_only_types(false);
@@ -1234,7 +1236,16 @@ fn only_an_empty_nondroppable_home_can_retire_without_disposing_a_value() {
     intrinsic.roots[0].as_mut().unwrap().multiplicity =
         terminal_psi::StructuralMultiplicity::Linear;
     intrinsic.dispositions.fill(Some(false));
-    assert!(intrinsic.dispose(id(1), &region, 0).is_err());
+    let intrinsic_region = intrinsic.regions.set_static(
+        RegionHandle::WHOLE_AVAILABLE,
+        &[Segment::Field(id(1))],
+        false,
+    );
+    let intrinsic_region =
+        intrinsic
+            .regions
+            .set_static(intrinsic_region, &[Segment::Field(id(2))], false);
+    assert!(intrinsic.dispose(id(1), intrinsic_region, 0).is_err());
 }
 
 #[test]
@@ -1568,10 +1579,10 @@ fn a_backedge_keeps_candidate_and_backing_uses_live_until_their_definition() {
         (None, &backing, true),
     ] {
         let live = live_entries(&machine, &empty_types, candidates, backing).unwrap();
-        assert_eq!(live[2].contains(id(2)), live_across_loop);
-        assert_eq!(live[0].contains(id(2)), live_across_loop);
-        assert!(live[2].contains(id(3)));
-        assert!(!live[1].contains(id(3)));
+        assert_eq!(live.contains(2, id(2)), live_across_loop);
+        assert_eq!(live.contains(0, id(2)), live_across_loop);
+        assert!(live.contains(2, id(3)));
+        assert!(!live.contains(1, id(3)));
     }
 }
 
@@ -1944,37 +1955,42 @@ fn field(raw: u64) -> Segment {
 
 #[test]
 fn availability_is_owned_by_the_region_not_its_scalar_leaves() {
-    let mut value = Region::new(true);
-    assert!(value.available(&[]));
-    value.set(&[], false);
-    assert!(!value.available(&[]), "a moved empty value is still moved");
+    let mut pool = RegionPool::default();
+    let mut value = RegionHandle::WHOLE_AVAILABLE;
+    assert!(pool.available_static(value, &[]));
+    value = pool.set_static(value, &[], false);
+    assert!(
+        !pool.available_static(value, &[]),
+        "a moved empty value is still moved"
+    );
 }
 
 #[test]
 fn fixed_window_requires_each_selected_element_to_be_available() {
+    let mut pool = RegionPool::default();
     let window = [
         AffineSegment::Static(field(1)),
         AffineSegment::Window { start: 1, end: 3 },
     ];
-    let available = |root: &Region| root.available_with(&window, &mut static_index_relation);
     let index = |i| [field(1), Segment::FixedIndex(i)];
-    let mut record = Region::new(true);
-    record.set(&index(3), false);
-    assert!(available(&record));
-    record.set(&index(2), false);
-    assert!(!available(&record));
+    let mut record = RegionHandle::WHOLE_AVAILABLE;
+    record = pool.set_static(record, &index(3), false);
+    assert!(pool.available_with(record, &window, &mut static_index_relation));
+    record = pool.set_static(record, &index(2), false);
+    assert!(!pool.available_with(record, &window, &mut static_index_relation));
 
-    let mut record = Region::new(false);
-    record.set(&index(1), true);
-    assert!(!available(&record));
-    record.set(&index(2), true);
+    let mut record = RegionHandle::WHOLE_VACANT;
+    record = pool.set_static(record, &index(1), true);
+    assert!(!pool.available_with(record, &window, &mut static_index_relation));
+    record = pool.set_static(record, &index(2), true);
     assert!(
-        !available(&record),
+        !pool.available_with(record, &window, &mut static_index_relation),
         "the enclosing array must be established"
     );
 
-    let mut record = Region::new(true);
-    record.set_with(
+    let mut record = RegionHandle::WHOLE_AVAILABLE;
+    record = pool.set_with(
+        record,
         &[
             AffineSegment::Static(field(1)),
             AffineSegment::RuntimeIndex(id(1)),
@@ -1982,35 +1998,37 @@ fn fixed_window_requires_each_selected_element_to_be_available() {
         false,
         &mut static_index_relation,
     );
-    assert!(!available(&record));
+    assert!(!pool.available_with(record, &window, &mut static_index_relation));
 }
 
 #[test]
 fn reading_a_sum_tag_after_moving_a_payload_still_requires_the_sum_itself() {
+    let mut pool = RegionPool::default();
     let sum = [field(1)];
     let payload = [field(1), Segment::Case(id(1)), field(2)];
     let sibling = [field(1), Segment::Case(id(1)), field(3)];
-    let mut record = Region::new(true);
-    record.set(&payload, false);
-    assert!(record.tag_available(&sum));
-    assert!(!record.available(&sum));
-    assert!(!record.available(&payload));
-    assert!(record.available(&sibling));
+    let mut record = RegionHandle::WHOLE_AVAILABLE;
+    record = pool.set_static(record, &payload, false);
+    assert!(pool.tag_available_static(record, &sum));
+    assert!(!pool.available_static(record, &sum));
+    assert!(!pool.available_static(record, &payload));
+    assert!(pool.available_static(record, &sibling));
 
-    record.set(&sum, false);
-    assert!(!record.tag_available(&sum));
-    record.set(&payload, true);
-    assert!(!record.tag_available(&sum));
-    record.set(&sum, true);
-    assert!(record.tag_available(&sum));
+    record = pool.set_static(record, &sum, false);
+    assert!(!pool.tag_available_static(record, &sum));
+    record = pool.set_static(record, &payload, true);
+    assert!(!pool.tag_available_static(record, &sum));
+    record = pool.set_static(record, &sum, true);
+    assert!(pool.tag_available_static(record, &sum));
 }
 
 #[test]
 fn a_qualified_payload_survives_only_in_its_selected_case() {
+    let mut pool = RegionPool::default();
     let outer = [field(1)];
     let inner = [field(1), Segment::Case(id(1)), field(2)];
     let payload = [inner.as_slice(), &[Segment::Case(id(2)), field(3)]].concat();
-    let mut held = Region::new(true);
+    let mut held = RegionHandle::WHOLE_AVAILABLE;
     let active = |prefix: &[Segment]| {
         if prefix == outer {
             Ok(id(1))
@@ -2019,53 +2037,55 @@ fn a_qualified_payload_survives_only_in_its_selected_case() {
             Ok(id(2))
         }
     };
-    assert!(held.qualification_survives(&payload, active).unwrap());
+    assert!(pool.qualification_survives(held, &payload, active).unwrap());
     assert!(
-        !held
-            .qualification_survives(&payload, |_| Ok(id(3)))
+        !pool
+            .qualification_survives(held, &payload, |_| Ok(id(3)))
             .unwrap()
     );
     assert!(
-        held.qualification_survives(&payload, |_| Err(Error::malformed("unknown case")))
+        pool.qualification_survives(held, &payload, |_| Err(Error::malformed("unknown case")))
             .is_err()
     );
-    held.set(&inner, false);
+    held = pool.set_static(held, &inner, false);
     assert!(
-        !held
-            .qualification_survives(&payload, |_| panic!("the qualified ancestor moved"))
+        !pool
+            .qualification_survives(held, &payload, |_| panic!("the qualified ancestor moved"))
             .unwrap()
     );
 }
 
 #[test]
 fn partial_moves_preserve_siblings_and_exact_replacement_restores_the_parent() {
-    let mut value = Region::new(true);
-    value.set(&[field(1), field(2)], false);
-    assert!(!value.available(&[]));
-    assert!(!value.available(&[field(1)]));
-    assert!(value.available(&[field(1), field(3)]));
-    assert!(value.available(&[field(4)]));
+    let mut pool = RegionPool::default();
+    let mut value = RegionHandle::WHOLE_AVAILABLE;
+    value = pool.set_static(value, &[field(1), field(2)], false);
+    assert!(!pool.available_static(value, &[]));
+    assert!(!pool.available_static(value, &[field(1)]));
+    assert!(pool.available_static(value, &[field(1), field(3)]));
+    assert!(pool.available_static(value, &[field(4)]));
     let mut vacancies = Vec::new();
-    value.vacancies(&mut Vec::new(), &mut vacancies);
+    pool.vacancies(value, &mut Vec::new(), &mut vacancies);
     assert_eq!(vacancies, [static_path(&[field(1), field(2)])]);
-    value.set(&[field(1), field(2)], true);
-    assert_eq!(value, Region::new(true));
+    value = pool.set_static(value, &[field(1), field(2)], true);
+    assert_eq!(value, RegionHandle::WHOLE_AVAILABLE);
 }
 
 #[test]
 fn a_join_owns_only_what_every_arrival_still_owns() {
-    let mut moved_a = Region::new(true);
-    moved_a.set(&[field(1)], false);
-    let mut moved_b = Region::new(true);
-    moved_b.set(&[field(2)], false);
-    let joined = moved_a.intersection(&moved_b);
-    assert!(!joined.available(&[field(1)]));
-    assert!(!joined.available(&[field(2)]));
-    assert!(joined.available(&[field(3)]));
-    assert_eq!(joined, moved_b.intersection(&moved_a));
-    assert_eq!(Region::new(true).intersection(&moved_a), moved_a);
+    let mut pool = RegionPool::default();
+    let moved_a = pool.set_static(RegionHandle::WHOLE_AVAILABLE, &[field(1)], false);
+    let moved_b = pool.set_static(RegionHandle::WHOLE_AVAILABLE, &[field(2)], false);
+    let joined = pool.intersection(moved_a, moved_b);
+    assert!(!pool.available_static(joined, &[field(1)]));
+    assert!(!pool.available_static(joined, &[field(2)]));
+    assert!(pool.available_static(joined, &[field(3)]));
+    let reversed = pool.intersection(moved_b, moved_a);
+    assert!(pool.eq_handles(joined, reversed));
+    let with_whole = pool.intersection(RegionHandle::WHOLE_AVAILABLE, moved_a);
+    assert!(pool.eq_handles(with_whole, moved_a));
     let mut vacancies = Vec::new();
-    joined.vacancies(&mut Vec::new(), &mut vacancies);
+    pool.vacancies(joined, &mut Vec::new(), &mut vacancies);
     assert_eq!(
         vacancies,
         [static_path(&[field(1)]), static_path(&[field(2)])]
@@ -2074,39 +2094,43 @@ fn a_join_owns_only_what_every_arrival_still_owns() {
 
 #[test]
 fn a_component_partition_keeps_fields_live_without_recreating_the_wrapper() {
+    let mut pool = RegionPool::default();
     let field = |raw| Segment::Field(id(raw));
-    let mut region = Region::new(true);
-    region.partition(&[]);
-    assert!(!region.available(&[]));
-    assert!(region.available(&[field(1)]));
-    region.set(&[field(1)], false);
-    assert!(!region.available(&[field(1)]));
-    assert!(region.available(&[field(2)]));
+    let mut region = RegionHandle::WHOLE_AVAILABLE;
+    region = pool.partition(region, &[]);
+    assert!(!pool.available_static(region, &[]));
+    assert!(pool.available_static(region, &[field(1)]));
+    region = pool.set_static(region, &[field(1)], false);
+    assert!(!pool.available_static(region, &[field(1)]));
+    assert!(pool.available_static(region, &[field(2)]));
     let mut vacancies = Vec::new();
-    region.vacancies(&mut Vec::new(), &mut vacancies);
+    pool.vacancies(region, &mut Vec::new(), &mut vacancies);
     assert_eq!(vacancies, [static_path(&[field(1)])]);
-    region.set(&[field(1)], true);
-    assert!(!region.available(&[]));
-    assert!(region.available(&[field(1)]));
-    assert_eq!(region.mode, Mode::Components);
-    assert_eq!(region.partition_count, 1);
-    assert!(!region.same_partitions(&Region::new(true)));
+    region = pool.set_static(region, &[field(1)], true);
+    assert!(!pool.available_static(region, &[]));
+    assert!(pool.available_static(region, &[field(1)]));
+    assert_eq!(pool.mode(region), Mode::Components);
+    assert_eq!(pool.partition_count(region), 1);
+    assert!(!pool.same_partitions(region, RegionHandle::WHOLE_AVAILABLE));
     let active = vec![id(1)];
     assert!(
-        State {
+        WorkState {
             erased_sources: Default::default(),
-            regions: vec![Some(region)],
+            regions: vec![region],
             active: active.clone(),
             claims: Default::default(),
             residents: Default::default(),
         }
-        .meet(&State {
-            erased_sources: Default::default(),
-            regions: vec![Some(Region::new(true))],
-            active,
-            claims: Default::default(),
-            residents: Default::default(),
-        })
+        .meet_in(
+            &WorkState {
+                erased_sources: Default::default(),
+                regions: vec![RegionHandle::WHOLE_AVAILABLE],
+                active,
+                claims: Default::default(),
+                residents: Default::default(),
+            },
+            &mut pool,
+        )
         .is_err()
     );
 }
@@ -2119,8 +2143,6 @@ fn inline_borrowed_component_cleanup_requires_the_declared_carrier() {
     };
     let mut types = reconvergence_types();
     types[1].shape = StructuralTypeShape::ByteSequence(descriptor);
-    let mut region = Region::new(true);
-    region.partition(&[]);
     for carrier in [Some(id(2)), None, Some(id(3))] {
         let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
             unreachable!()
@@ -2131,9 +2153,11 @@ fn inline_borrowed_component_cleanup_requires_the_declared_carrier() {
         let path = vec![StructuralPathSegment::Field(fields[0].identity)];
         let index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
         let mut analysis = owned_analysis(&index);
+        let region = analysis
+            .regions
+            .partition(RegionHandle::WHOLE_AVAILABLE, &[]);
         let mut actions = Vec::new();
-        let result =
-            analysis.dispose_components(id(1), id(1), &region, Vec::new(), 1, &mut actions);
+        let result = analysis.dispose_components(id(1), id(1), region, Vec::new(), 1, &mut actions);
         if carrier == Some(id(2)) {
             result.unwrap();
             assert_eq!(
@@ -2165,10 +2189,11 @@ fn ended_nominal_wrapper_disposes_only_remaining_components_in_reverse_order() {
     types[0].descriptor_cleanup = false;
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
-    let mut region = Region::new(true);
-    region.partition(&[]);
+    let mut region = analysis
+        .regions
+        .partition(RegionHandle::WHOLE_AVAILABLE, &[]);
     assert_eq!(
-        analysis.dispose(id(1), &region, 2).unwrap(),
+        analysis.dispose(id(1), region, 2).unwrap(),
         vec![
             TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
                 place: id(1),
@@ -2187,14 +2212,18 @@ fn ended_nominal_wrapper_disposes_only_remaining_components_in_reverse_order() {
             TerminalAffineCleanupAction::RetireHome(id(1)),
         ]
     );
-    assert!(analysis.dispose(id(1), &region, 1).is_err());
-    region.set(&[Segment::Field(id(2))], false);
-    let disposal = analysis.dispose(id(1), &region, 1).unwrap();
+    assert!(analysis.dispose(id(1), region, 1).is_err());
+    region = analysis
+        .regions
+        .set_static(region, &[Segment::Field(id(2))], false);
+    let disposal = analysis.dispose(id(1), region, 1).unwrap();
     assert!(
         matches!(disposal.as_slice(), [TerminalAffineCleanupAction::DiscardResidual(discard), TerminalAffineCleanupAction::RetireHome(_)] if discard.path == [StructuralPathSegment::Field(types[0].shape.direct_fields().unwrap()[0].identity)])
     );
     assert!(
-        analysis.dispose(id(1), &Region::new(true), 1).is_err(),
+        analysis
+            .dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 1)
+            .is_err(),
         "an intact wrapper requires its actual selected target, never a forged no-code discard"
     );
 }
@@ -2249,6 +2278,7 @@ pub(super) fn owned_analysis<'a>(
         types,
         type_index,
         dispositions: permissions::DispositionTable::from_dense(vec![Some(true); types.len()]),
+        regions: RegionPool::default(),
         placed_transfers: false,
         resolving_formations: Vec::new(),
         borrowed_roots: Vec::new(),
@@ -2279,6 +2309,8 @@ pub(super) fn owned_analysis<'a>(
         assembly_disposed_parameters: IdSet::default(),
         must_effect_out: Vec::new(),
         scratch_selectors: Vec::new(),
+        edge_explicit_retirements: ::arena::EpochMarks::new(0),
+        assembly_disposed_scratch: Vec::new(),
     }
 }
 
@@ -2311,18 +2343,19 @@ fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.reference_candidates = Some(&candidates);
-    let state = State {
+    let state = WorkState {
         erased_sources: Default::default(),
-        regions: vec![Some(Region::new(true))],
+        regions: vec![RegionHandle::WHOLE_AVAILABLE],
         active: vec![place],
         claims: Default::default(),
         residents: Default::default(),
     };
+    let live = LiveBits::empty_for_blocks(0);
     let result = analysis.walk(
         &machine,
         block,
         state,
-        &[],
+        &live,
         false,
         FrontierPass::CheckStraightLine,
     );
@@ -2346,9 +2379,9 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
     let place = PlaceId::new(1).unwrap();
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
-    let mut state = State {
+    let mut state = WorkState {
         erased_sources: Default::default(),
-        regions: vec![Some(Region::new(true))],
+        regions: vec![RegionHandle::WHOLE_AVAILABLE],
         active: vec![place],
         claims: Default::default(),
         residents: Default::default(),
@@ -2362,9 +2395,10 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
         },
     );
     analysis.operation(&mut state, &release, true).unwrap();
-    let region = state.regions[0].as_ref().unwrap();
-    assert!(!region.available(&[field(1)]));
-    assert!(region.available(&[field(2)]));
+    let region = state.regions[0];
+    assert!(region.is_some());
+    assert!(!analysis.regions.available_static(region, &[field(1)]));
+    assert!(analysis.regions.available_static(region, &[field(2)]));
     assert_eq!(
         analysis.dispose(place, region, 1).unwrap(),
         [
@@ -2386,9 +2420,9 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
     let borrowed_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut borrowed = owned_analysis(&borrowed_type_index);
     borrowed.roots[0].as_mut().unwrap().owned = false;
-    let mut borrowed_state = State {
+    let mut borrowed_state = WorkState {
         erased_sources: Default::default(),
-        regions: vec![Some(Region::new(true))],
+        regions: vec![RegionHandle::WHOLE_AVAILABLE],
         active: Vec::new(),
         claims: Default::default(),
         residents: Default::default(),
@@ -2423,9 +2457,10 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
         &mut vec![permissions::DispositionState::default(); declarations.len()],
     )
     .unwrap();
-    let mut partitioned = Region::new(true);
-    partitioned.partition(&[]);
-    let actions = analysis.dispose(id(1), &partitioned, 8).unwrap();
+    let partitioned = analysis
+        .regions
+        .partition(RegionHandle::WHOLE_AVAILABLE, &[]);
+    let actions = analysis.dispose(id(1), partitioned, 8).unwrap();
     assert!(matches!(
         actions.last(),
         Some(TerminalAffineCleanupAction::RetireHome(_))
@@ -2437,7 +2472,9 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
         "a linear wrapper must still clean its surviving affine fields"
     );
     assert!(
-        analysis.dispose(id(1), &Region::new(true), 8).is_err(),
+        analysis
+            .dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 8)
+            .is_err(),
         "an intact intrinsic wrapper still needs its explicit consuming pattern"
     );
 
@@ -2459,7 +2496,7 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
     )
     .unwrap();
     assert!(
-        analysis.dispose(id(1), &partitioned, 8).is_err(),
+        analysis.dispose(id(1), partitioned, 8).is_err(),
         "partitioning the parent cannot silently consume an intact linear child"
     );
 }
@@ -2525,9 +2562,9 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.reference_candidates = Some(&candidates);
-    let mut state = State {
+    let mut state = WorkState {
         erased_sources: Default::default(),
-        regions: vec![Some(Region::new(true))],
+        regions: vec![RegionHandle::WHOLE_AVAILABLE],
         active: vec![place],
         claims: Default::default(),
         residents: Default::default(),
@@ -2555,19 +2592,19 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
 
     // The validated decomposition transition leaves the component values
     // at this same home; their ordinary reference closure then applies.
-    state.regions[0].as_mut().unwrap().partition(&[]);
+    state.regions[0] = analysis.regions.partition(state.regions[0], &[]);
     let mut automatic = state.clone();
     analysis
         .end_references(&mut automatic, at, Site::Operation(release.id))
         .unwrap();
     assert_eq!(analysis.plan.reference_ends.len(), 1);
     analysis.operation(&mut state, &release, true).unwrap();
-    assert_eq!(state, automatic);
-    let region = state.regions[0].as_ref().unwrap();
-    assert_eq!(region.mode, Mode::Components);
-    assert!(!region.available(&[field(1)]));
-    assert!(region.available(&[field(2)]));
-    assert!(!region.available(&[]));
+    assert!(state.eq_in(&automatic, &analysis.regions));
+    let region = state.regions[0];
+    assert_eq!(analysis.regions.mode(region), Mode::Components);
+    assert!(!analysis.regions.available_static(region, &[field(1)]));
+    assert!(analysis.regions.available_static(region, &[field(2)]));
+    assert!(!analysis.regions.available_static(region, &[]));
 }
 
 #[test]
@@ -2583,9 +2620,9 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
     let mut analysis = owned_analysis(&analysis_type_index);
     let place = PlaceId::new(1).unwrap();
     let site = Site::Operation(OperationId::new(1).unwrap());
-    let mut state = State {
+    let mut state = WorkState {
         erased_sources: Default::default(),
-        regions: vec![Some(Region::new(true))],
+        regions: vec![RegionHandle::WHOLE_AVAILABLE],
         active: vec![place],
         claims: Default::default(),
         residents: Default::default(),
@@ -2620,7 +2657,7 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
 
     argument.path[1] = StructuralPathSegment::Field(Identity(3));
     argument.access = StructuralAccess::SharedBorrow;
-    state.regions[0] = None;
+    state.regions[0] = RegionHandle::NONE;
     analysis
         .argument(&mut state, &argument, site, true)
         .unwrap();
@@ -2643,13 +2680,16 @@ fn a_partly_moved_arrival_discards_only_the_nested_remainder_at_a_join() {
     let types = reconvergence_types();
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
-    let mut partial = Region::new(true);
-    partial.set(&[field(1), field(3)], false);
-    let mut whole = Region::new(true);
-    whole.set(&[field(1)], false);
+    let partial =
+        analysis
+            .regions
+            .set_static(RegionHandle::WHOLE_AVAILABLE, &[field(1), field(3)], false);
+    let whole = analysis
+        .regions
+        .set_static(RegionHandle::WHOLE_AVAILABLE, &[field(1)], false);
     let place = PlaceId::new(1).unwrap();
     let actions = analysis
-        .equalize(place, &partial, &whole, 1)
+        .equalize(place, partial, whole, 1)
         .expect("the partial arrival has one exact no-code residual");
     assert_eq!(
         actions,
@@ -2664,10 +2704,10 @@ fn a_partly_moved_arrival_discards_only_the_nested_remainder_at_a_join() {
             },
         )]
     );
-    assert!(analysis.equalize(place, &partial, &whole, 0).is_err());
+    assert!(analysis.equalize(place, partial, whole, 0).is_err());
     assert!(
         analysis
-            .equalize(place, &whole, &whole, 0)
+            .equalize(place, whole, whole, 0)
             .unwrap()
             .is_empty()
     );
@@ -2903,11 +2943,19 @@ fn rebuilt_children_cannot_be_erased_as_an_absent_ancestor() {
     let types = reconvergence_types();
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
-    let mut partial = Region::new(true);
-    partial.set(&[field(1)], false);
-    partial.set(&[field(1), field(3)], true);
+    let partial = analysis
+        .regions
+        .set_static(RegionHandle::WHOLE_AVAILABLE, &[field(1)], false);
+    let partial = analysis
+        .regions
+        .set_static(partial, &[field(1), field(3)], true);
     assert!(matches!(
-        analysis.equalize(PlaceId::new(1).unwrap(), &partial, &Region::new(false), 2),
+        analysis.equalize(
+            PlaceId::new(1).unwrap(),
+            partial,
+            RegionHandle::WHOLE_VACANT,
+            2
+        ),
         Err(Error::Unsupported { .. })
     ));
 }
@@ -3996,7 +4044,9 @@ fn qualified_root_allows_whole_nominal_cleanup_but_refuses_component_cleanup() {
     analysis.roots[0].as_mut().unwrap().decomposition = Decomposition::QualifiedRoot;
 
     // Positive: whole-value nominal cleanup invokes the declared cleanup machine.
-    let actions = analysis.dispose(id(1), &Region::new(true), 2).unwrap();
+    let actions = analysis
+        .dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 2)
+        .unwrap();
     assert!(
         matches!(
             actions.as_slice(),
@@ -4007,9 +4057,12 @@ fn qualified_root_allows_whole_nominal_cleanup_but_refuses_component_cleanup() {
     );
 
     // Negative: partial/component cleanup on a QualifiedRoot is still refused.
-    let mut partial = Region::new(true);
-    partial.set(&[Segment::Field(id(1))], false);
-    let err = analysis.dispose(id(1), &partial, 2).unwrap_err();
+    let partial = analysis.regions.set_static(
+        RegionHandle::WHOLE_AVAILABLE,
+        &[Segment::Field(id(1))],
+        false,
+    );
+    let err = analysis.dispose(id(1), partial, 2).unwrap_err();
     assert!(
         format!("{err:?}").contains("component cleanup cannot settle qualifications"),
         "expected qualified-root component cleanup refusal, got {err:?}"
@@ -4037,7 +4090,9 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
         .unwrap(),
     )]);
     assert_eq!(
-        analysis.dispose(id(1), &Region::new(true), 2).unwrap(),
+        analysis
+            .dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 2)
+            .unwrap(),
         vec![TerminalAffineCleanupAction::DiscardRoot(id(1))]
     );
 
@@ -4056,7 +4111,7 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
         .unwrap(),
     )]);
     assert!(matches!(
-        linear.dispose(id(1), &Region::new(true), 2),
+        linear.dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 2),
         Err(Error::Unconsumed { .. })
     ));
 }
@@ -4083,7 +4138,7 @@ fn trivial_fields_cannot_authorize_discard_of_an_intact_transfer_only_record() {
     let mut analysis = owned_analysis(&type_index);
     analysis.dispositions = prepared_dispositions(&types);
     assert!(matches!(
-        analysis.dispose(id(1), &Region::new(true), 4),
+        analysis.dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 4),
         Err(Error::Violation {
             detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
             ..
@@ -4105,7 +4160,9 @@ fn affine_type_parameter_component_allows_residual_discard_while_linear_componen
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.dispositions = prepared_dispositions(&types);
     assert_eq!(
-        analysis.dispose(id(1), &Region::new(true), 4).unwrap(),
+        analysis
+            .dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 4)
+            .unwrap(),
         vec![
             TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
                 place: id(1),
@@ -4130,7 +4187,7 @@ fn affine_type_parameter_component_allows_residual_discard_while_linear_componen
     let mut linear = owned_analysis(&linear_type_index);
     linear.dispositions = prepared_dispositions(&types);
     assert!(matches!(
-        linear.dispose(id(1), &Region::new(true), 4),
+        linear.dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 4),
         Err(Error::Unconsumed { .. })
     ));
 }
@@ -4166,19 +4223,20 @@ fn an_indexed_move_cannot_drop_a_live_logical_claim() {
 
 #[test]
 fn silent_retirement_preserves_an_erased_source_only_on_every_arrival() {
-    let arrival = |region, retired| State {
+    let mut pool = RegionPool::default();
+    let arrival = |region, retired| WorkState {
         regions: vec![region],
         erased_sources: vec![Some(retired)],
-        ..State::default()
+        ..WorkState::default()
     };
-    let silently_retired = arrival(None, true);
+    let silently_retired = arrival(RegionHandle::NONE, true);
     for (other, available) in [
-        (arrival(None, true), true),
-        (arrival(Some(Region::new(true)), false), true),
-        (arrival(None, false), false),
-        (arrival(Some(Region::new(false)), false), false),
+        (arrival(RegionHandle::NONE, true), true),
+        (arrival(RegionHandle::WHOLE_AVAILABLE, false), true),
+        (arrival(RegionHandle::NONE, false), false),
+        (arrival(RegionHandle::WHOLE_VACANT, false), false),
     ] {
-        let joined = silently_retired.meet(&other).unwrap();
+        let joined = silently_retired.meet_in(&other, &mut pool).unwrap();
         assert_eq!(joined.erased_sources[0], Some(available));
         assert!(joined.regions[0].is_none());
     }
@@ -4217,8 +4275,9 @@ fn component_cleanup_transfers_only_the_qualifications_inside_its_owned_subject(
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.module = Some(&module);
-    let mut opened = Region::new(true);
-    opened.partition(&[]);
+    let opened = analysis
+        .regions
+        .partition(RegionHandle::WHOLE_AVAILABLE, &[]);
     let protection = &mut analysis.roots[0].as_mut().unwrap().decomposition;
     protection.protect(Some(vec![Segment::Field(id(1))]));
     protection.protect(Some(vec![
@@ -4226,7 +4285,7 @@ fn component_cleanup_transfers_only_the_qualifications_inside_its_owned_subject(
         Segment::Case(id(1)),
         Segment::Field(id(3)),
     ]));
-    let actions = analysis.dispose(id(1), &opened, 2).unwrap();
+    let actions = analysis.dispose(id(1), opened, 2).unwrap();
     assert!(matches!(actions.as_slice(), [
         TerminalAffineCleanupAction::DiscardResidual(_),
         TerminalAffineCleanupAction::InvokeOwned(cleanup),
@@ -4240,7 +4299,7 @@ fn component_cleanup_transfers_only_the_qualifications_inside_its_owned_subject(
         .decomposition
         .protect(Some(vec![Segment::Field(id(2))]));
     assert!(matches!(
-        analysis.dispose(id(1), &opened, 2),
+        analysis.dispose(id(1), opened, 2),
         Err(Error::Violation {
             detail: "component cleanup cannot settle a surviving qualified field",
             ..
@@ -4273,8 +4332,8 @@ fn missing_module_handoffs_and_borrowed_window_join_violations_classify_precisel
     analysis.roots[0].as_mut().unwrap().owned = false;
     analysis.roots[0].as_mut().unwrap().parameter = true;
     analysis.roots[0].as_mut().unwrap().affine = true;
-    let mut vacant = State::default();
-    vacant.regions.push(Some(Region::new(false)));
+    let mut vacant = WorkState::default();
+    vacant.regions.push(RegionHandle::WHOLE_VACANT);
     assert!(matches!(
         analysis.fenced(&vacant, fences::Reach::Calls(id(2)), Site::Operation(id(7))),
         Err(Error::Malformed {
@@ -4367,8 +4426,8 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.module = Some(&module);
     analysis.body = Some(&module.machines[0]);
-    let mut state = State::default();
-    state.regions.push(Some(Region::new(true)));
+    let mut state = WorkState::default();
+    state.regions.push(RegionHandle::WHOLE_AVAILABLE);
     let borrowed_decompose = make_op(
         10,
         OperationKind::DecomposeStructuralValue {
@@ -4388,8 +4447,8 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
     ));
 
     // 2. Decomposing an already-moved (vacated) owned value rejects as Violation.
-    let mut moved_state = State::default();
-    moved_state.regions.push(Some(Region::new(false)));
+    let mut moved_state = WorkState::default();
+    moved_state.regions.push(RegionHandle::WHOLE_VACANT);
     let owned_decompose = make_op(
         11,
         OperationKind::DecomposeStructuralValue {
@@ -4413,8 +4472,8 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
     let mut shared_analysis = owned_analysis(&shared_analysis_type_index);
     shared_analysis.roots[0].as_mut().unwrap().owned = false;
     shared_analysis.roots[0].as_mut().unwrap().exclusive = false;
-    let mut shared_state = State::default();
-    shared_state.regions.push(Some(Region::new(true)));
+    let mut shared_state = WorkState::default();
+    shared_state.regions.push(RegionHandle::WHOLE_AVAILABLE);
     let move_field = make_op(
         12,
         OperationKind::MoveStructuralField {
@@ -4432,8 +4491,10 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
     ));
 
     // 4. MoveStructuralField on an owned root without a Referent crossing is Malformed.
-    let mut owned_window_state = State::default();
-    owned_window_state.regions.push(Some(Region::new(true)));
+    let mut owned_window_state = WorkState::default();
+    owned_window_state
+        .regions
+        .push(RegionHandle::WHOLE_AVAILABLE);
     assert!(matches!(
         analysis.operation(&mut owned_window_state, &move_field, true),
         Err(Error::Malformed {
@@ -4479,7 +4540,7 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
         cleanup_analysis.dispose_components(
             id(1),
             id(1),
-            &Region::new(true),
+            RegionHandle::WHOLE_AVAILABLE,
             Vec::new(),
             4,
             &mut actions
@@ -4656,18 +4717,26 @@ fn only_carried_residences_must_agree_before_successor_binding() {
     let mut analysis = owned_analysis(&type_index);
     analysis.roots.resize(3, analysis.roots[0].clone());
     let target = machine.blocks[1].id;
-    let source = State {
-        regions: vec![Some(Region::new(true)), Some(Region::new(true)), None],
+    let source = WorkState {
+        regions: vec![
+            RegionHandle::WHOLE_AVAILABLE,
+            RegionHandle::WHOLE_AVAILABLE,
+            RegionHandle::NONE,
+        ],
         active: vec![id(1), id(2)],
-        ..State::default()
+        ..WorkState::default()
     };
-    let destination = State {
-        regions: vec![None, None, Some(Region::new(true))],
+    let destination = WorkState {
+        regions: vec![
+            RegionHandle::NONE,
+            RegionHandle::NONE,
+            RegionHandle::WHOLE_AVAILABLE,
+        ],
         active: vec![id(3)],
-        ..State::default()
+        ..WorkState::default()
     };
-    let live = [IdSet::new(), IdSet::new()];
-    let entering = [None, Some(destination.clone())];
+    let live = LiveBits::empty_for_blocks(2);
+    let entering = EnteringTable::from_states(&[None, Some(destination.clone())]);
     let mut walk = |raw, bound_by| {
         analysis.residences = vec![(
             raw,
@@ -4688,7 +4757,7 @@ fn only_carried_residences_must_agree_before_successor_binding() {
     };
     // A capture of the destination starts after the old owners are disposed.
     let arrivals = walk(2, Some(target)).unwrap();
-    assert_eq!(arrivals[0].outgoing.regions, destination.regions);
+    assert_eq!(arrivals.states[0].regions, destination.regions);
     // The same live position for a predecessor home cannot excuse losing it.
     assert!(matches!(
         walk(1, None),
