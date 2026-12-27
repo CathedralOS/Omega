@@ -5466,14 +5466,12 @@ machine check_returned_condition_window(
     let buffer_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, array, |types|::REF_ACCESS_SHARED, 0u32);
 
     let condition: u32 = |ir|::append_local(@mutable program, 1, |types|::TYPE_BOOL, true, false);
-    match guarantees_truth {
-        true -> {
-            mutable formal: |ir|::LoweredLocal = |ir|::locals_at(@program, 0);
-            formal.truth_on_return = |ir|::TruthOnReturn::Equal { value: true };
-            require_ok(|ir|::set_locals_at(@mutable program, 0, formal));
-        },
-        false -> {}
+    mutable formal: |ir|::LoweredLocal = |ir|::locals_at(@program, 0);
+    formal.truth_on_return = match guarantees_truth {
+        true -> |ir|::TruthOnReturn::Equal { value: true },
+        false -> |ir|::TruthOnReturn::Unspecified
     };
+    require_ok(|ir|::set_locals_at(@mutable program, 0, formal));
     let guard: u32 = |ir|::append_block(@mutable program);
     let accepted: u32 = |ir|::append_block(@mutable program);
     let rejected: u32 = |ir|::append_block(@mutable program);
