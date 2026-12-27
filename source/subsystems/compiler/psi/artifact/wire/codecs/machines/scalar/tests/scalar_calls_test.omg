@@ -1771,6 +1771,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     mutable rr_pool_c: |body|::RecordResultPool;
     mutable rr_pool_c_rows: [|inputs|::RecordResult; 64];
     mutable continuations: [|body|::ScalarBlock; 3];
+    mutable join_params: [|body|::ScalarValue; 1];
+    mutable join_args: [u64; 1];
     let unit_block: |body|::ScalarBlock = |body|::ScalarBlock {
         id: 1,
         first_param: 0,
@@ -1782,6 +1784,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     };
     |fixtures|::require_true(|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         unit_block,
@@ -1801,6 +1805,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     continuations[2].exit = unit_block.exit;
     |fixtures|::require_true(|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         continuations[0],
@@ -1813,6 +1819,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     continuations[1].op_count = 1;
     |fixtures|::require_true(!|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         continuations[0],
@@ -1826,6 +1834,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     continuations[2].exit = continuations[0].exit;
     |fixtures|::require_true(!|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         continuations[0],
@@ -1840,6 +1850,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     ops[0].result.id = 6;
     |fixtures|::require_true(|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         continuations[0],
@@ -1852,6 +1864,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     ops[0].result.id = 5;
     |fixtures|::require_true(!|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         continuations[0],
@@ -1861,11 +1875,66 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
         ops[0],
         0
     ));
+    // The return block must return its parameter without doing any work.
+    ops[0].result.scalar_type = |body|::unsigned_type(64);
+    join_params[0] = |body|::ScalarValue { id: 6, scalar_type: ops[0].result.scalar_type };
+    join_args[0] = ops[0].result.id;
+    continuations[2].param_count = 1;
+    let jump: |body|::ScalarBlock = continuations[0];
+    continuations[0].exit = |body|::ScalarExit::Jump {
+        successor: |body|::ScalarSuccessor { edge: 2, target: 8, argument_count: 1, .. }
+    };
+    |fixtures|::require_true(|call_linking|::forwards_result(
+        @continuations[..],
+        @join_params[..],
+        @join_args[..],
+        0,
+        continuations.length,
+        continuations[0],
+        @rr_pool_c,
+        @rr_pool_c_rows[..],
+        @ops[..],
+        ops[0],
+        0
+    ));
+    continuations[2].op_count = 1;
+    |fixtures|::require_true(!|call_linking|::forwards_result(
+        @continuations[..],
+        @join_params[..],
+        @join_args[..],
+        0,
+        continuations.length,
+        continuations[0],
+        @rr_pool_c,
+        @rr_pool_c_rows[..],
+        @ops[..],
+        ops[0],
+        0
+    ));
+    continuations[2].op_count = 0;
+    join_params[0].id = 7;
+    |fixtures|::require_true(!|call_linking|::forwards_result(
+        @continuations[..],
+        @join_params[..],
+        @join_args[..],
+        0,
+        continuations.length,
+        continuations[0],
+        @rr_pool_c,
+        @rr_pool_c_rows[..],
+        @ops[..],
+        ops[0],
+        0
+    ));
+    continuations[2].param_count = 0;
+    continuations[0] = jump;
     ops[0].result.id = 0;
     ops[0].kind = |body|::UNIT_CALL;
     ops[1].kind = |body|::INTEGER_CONSTANT;
     |fixtures|::require_true(!|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         unit_block,
@@ -1892,6 +1961,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     };
     |fixtures|::require_true(|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         struct_block,
@@ -1912,6 +1983,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     };
     |fixtures|::require_true(!|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         wrong_source,
@@ -1925,6 +1998,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     continuations[2].exit = struct_block.exit;
     |fixtures|::require_true(|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         continuations[0],
@@ -1937,6 +2012,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     continuations[2].exit = wrong_source.exit;
     |fixtures|::require_true(!|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         continuations[0],
@@ -1950,6 +2027,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     ops[1].kind = |body|::INTEGER_CONSTANT;
     |fixtures|::require_true(!|call_linking|::forwards_result(
         @continuations[..],
+        @join_params[..],
+        @join_args[..],
         0,
         continuations.length,
         continuations[0],

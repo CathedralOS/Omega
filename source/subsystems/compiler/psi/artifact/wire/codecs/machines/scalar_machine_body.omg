@@ -1317,16 +1317,40 @@ public machine final_call(
     outcome
 }
 
-// A call can return through an empty continuation. Resolve only jumps
-// with no bindings, within this machine. Leave every other exit intact
-// so linking and lowering agree on whether a tail call is possible.
+// Linking and lowering must agree on the final call's return value.
+// A local match can pass the result as the sole argument of an empty
+// return block. Resolve that identity binding back to the caller's ID.
 public machine return_path(
     blocks: @[ScalarBlock],
     first: u64,
     count: u64,
-    block: ScalarBlock
+    block: ScalarBlock,
+    block_parameters: @[ScalarValue],
+    arguments: @[u64],
+    call: ScalarOperation
 ) -> ScalarExit {
-    follow(blocks, first, count, block, block.exit, count)
+    let outcome: ScalarExit = match block.exit {
+        ScalarExit::Jump { successor } if successor.argument_count == 1 -> {
+            let target: u64 = block_index_span(blocks, first, successor.target, count);
+            match {
+                call.kind != SCALAR_CALL || call.result.id == 0 || call.record_result_slot != 0 || call.invoke_no_normal -> block.exit,
+                successor.target == 0 || target >= blocks.length || block.transfers.taken.count != 0 -> block.exit,
+                successor.argument_start >= arguments.length || arguments[successor.argument_start] != call.result.id -> block.exit,
+                blocks[target].op_count != 0 || blocks[target].param_count != 1 || blocks[target].transfers.parameters.count != 0 -> block.exit,
+                blocks[target].first_param >= block_parameters.length -> block.exit,
+                _ -> {
+                    let parameter: ScalarValue = block_parameters[blocks[target].first_param];
+                    match blocks[target].exit {
+                        ScalarExit::Return { value,.. } if value != 0 && value == parameter.id && same_qualified_type(parameter.scalar_type, call.result.scalar_type) ->
+                            ScalarExit::Return { edge: successor.edge, value: call.result.id },
+                        _ -> block.exit
+                    }
+                }
+            }
+        },
+        _ -> follow(blocks, first, count, block, block.exit, count)
+    };
+    outcome
 
     machine follow(
         blocks: @[ScalarBlock],
