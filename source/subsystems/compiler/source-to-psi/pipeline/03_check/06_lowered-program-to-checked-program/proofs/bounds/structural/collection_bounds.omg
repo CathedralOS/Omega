@@ -264,6 +264,7 @@ machine side_stop_at_most_length(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @|projection|::History,
+    machine_idx: u32,
     stop_val: u32,
     minuend: u32,
     collection_val: u32,
@@ -280,13 +281,31 @@ machine side_stop_at_most_length(
         facts,
         |ir|::insts_at(program, rhs_slot).arg_a
     ) == collection_local) || same_window_endpoint(program, facts, history, |ir|::insts_at(program, rhs_slot).arg_a, collection_val, 8u64));
-    rhs_is_len && (same_window_expr(program, facts, history, lhs_val, stop_val) || (minuend != 0u32 && same_window_expr(
+    let direct_match: bool8 = rhs_is_len && (same_window_expr(program, facts, history, lhs_val, stop_val) || (minuend != 0u32 && same_window_expr(
         program,
         facts,
         history,
         lhs_val,
         minuend
-    )))
+    )));
+    let guard_chain_match: bool8 = match rhs_is_len && !direct_match && machine_idx != 0u32 {
+        false -> false,
+        true -> {
+            let lhs_subj: |ir|::GuardSubject = |projection_order|::field_or_param_subject(program, facts, lhs_val);
+            lhs_subj.local != 0u32 && (|projection_order|::guard_subject_le(
+                program,
+                machine_idx,
+                |projection_order|::field_or_param_subject(program, facts, stop_val),
+                lhs_subj
+            ) || (minuend != 0u32 && |projection_order|::guard_subject_le(
+                program,
+                machine_idx,
+                |projection_order|::field_or_param_subject(program, facts, minuend),
+                lhs_subj
+            )))
+        }
+    };
+    direct_match || guard_chain_match
 }
 
 machine branch_stop_at_most_length(
@@ -294,6 +313,7 @@ machine branch_stop_at_most_length(
     facts: @|types|::LoweredTypes,
     history: @|projection|::History,
     verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
     stop_val: u32,
     collection_val: u32,
     collection_local: u32,
@@ -327,6 +347,7 @@ machine branch_stop_at_most_length(
                                 program,
                                 facts,
                                 history,
+                                machine_idx,
                                 stop_val,
                                 minuend,
                                 collection_val,
@@ -342,6 +363,7 @@ machine branch_stop_at_most_length(
                                 program,
                                 facts,
                                 history,
+                                machine_idx,
                                 stop_val,
                                 minuend,
                                 collection_val,
@@ -353,6 +375,7 @@ machine branch_stop_at_most_length(
                                 program,
                                 facts,
                                 history,
+                                machine_idx,
                                 stop_val,
                                 minuend,
                                 collection_val,
@@ -371,6 +394,7 @@ machine branch_stop_at_most_length(
                         facts,
                         history,
                         verdict,
+                        machine_idx,
                         stop_val,
                         collection_val,
                         collection_local,
@@ -579,6 +603,7 @@ machine branch_stop_at_most_length_transitive(
     facts: @|types|::LoweredTypes,
     history: @|projection|::History,
     verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
     stop_val: u32,
     prev_a: u32,
     prev_b: u32,
@@ -594,7 +619,20 @@ machine branch_stop_at_most_length_transitive(
     let outcome: bool8 = match depth == 0u64 || stop_val == 0u32 {
         true -> false,
         false -> {
-            match branch_stop_at_most_length(program, facts, history, verdict, stop_val, collection_val, collection_local, branches, positive, negative, 0u64) {
+            match branch_stop_at_most_length(
+                    program,
+                    facts,
+                    history,
+                    verdict,
+                    machine_idx,
+                    stop_val,
+                    collection_val,
+                    collection_local,
+                    branches,
+                    positive,
+                    negative,
+                    0u64
+                ) {
                 true -> true,
                 false -> {
                     let mid: u32 = branch_find_upper_val(program, facts, history, stop_val, prev_a, prev_b, branches, positive, negative, 0u64);
@@ -606,6 +644,7 @@ machine branch_stop_at_most_length_transitive(
                                 facts,
                                 history,
                                 verdict,
+                                machine_idx,
                                 mid,
                                 stop_val,
                                 prev_a,
@@ -628,6 +667,7 @@ machine stop_le_len_worklist(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @|projection|::History,
+    machine_idx: u32,
     stop_val: u32,
     minuend: u32,
     collection_val: u32,
@@ -648,14 +688,28 @@ machine stop_le_len_worklist(
             let want_true: bool8 = dirs[top];
             let index: u64 = init as u64;
             match index == 0u64 || index > program.insts.length {
-                true -> stop_le_len_worklist(program, facts, history, stop_val, minuend, collection_val, collection_local, ids, dirs, top, fuel - 1u64),
+                true ->
+                    stop_le_len_worklist(program, facts, history, machine_idx, stop_val, minuend, collection_val, collection_local, ids, dirs, top, fuel - 1u64),
                 false -> {
                     let row: |ir|::LoweredInst = |ir|::insts_at(program, index - 1u64);
                     match {
                         row.op == |ir|::OP_LOG_NOT -> {
                             ids[top] = row.arg_a;
                             dirs[top] = !want_true;
-                            stop_le_len_worklist(program, facts, history, stop_val, minuend, collection_val, collection_local, ids, dirs, count, fuel - 1u64)
+                            stop_le_len_worklist(
+                                program,
+                                facts,
+                                history,
+                                machine_idx,
+                                stop_val,
+                                minuend,
+                                collection_val,
+                                collection_local,
+                                ids,
+                                dirs,
+                                count,
+                                fuel - 1u64
+                            )
                         },
                         ((want_true && row.op == |ir|::OP_LOG_AND) || (!want_true && row.op == |ir|::OP_LOG_OR)) && top + 2u64 <= 16u64 -> {
                             ids[top] = row.arg_a;
@@ -666,6 +720,7 @@ machine stop_le_len_worklist(
                                 program,
                                 facts,
                                 history,
+                                machine_idx,
                                 stop_val,
                                 minuend,
                                 collection_val,
@@ -676,9 +731,23 @@ machine stop_le_len_worklist(
                                 fuel - 1u64
                             )
                         },
-                        side_stop_at_most_length(program, facts, history, stop_val, minuend, collection_val, collection_local, row.arg_a, row.arg_b, |bounds|::order(row.op, want_true, true)) || side_stop_at_most_length(program, facts, history, stop_val, minuend, collection_val, collection_local, row.arg_b, row.arg_a, |bounds|::order(row.op, want_true, false)) ->
+                        side_stop_at_most_length(program, facts, history, machine_idx, stop_val, minuend, collection_val, collection_local, row.arg_a, row.arg_b, |bounds|::order(row.op, want_true, true)) || side_stop_at_most_length(program, facts, history, machine_idx, stop_val, minuend, collection_val, collection_local, row.arg_b, row.arg_a, |bounds|::order(row.op, want_true, false)) ->
                             true,
-                        _ -> stop_le_len_worklist(program, facts, history, stop_val, minuend, collection_val, collection_local, ids, dirs, top, fuel - 1u64)
+                        _ ->
+                            stop_le_len_worklist(
+                                program,
+                                facts,
+                                history,
+                                machine_idx,
+                                stop_val,
+                                minuend,
+                                collection_val,
+                                collection_local,
+                                ids,
+                                dirs,
+                                top,
+                                fuel - 1u64
+                            )
                     }
                 }
             }
@@ -1994,6 +2063,7 @@ public machine window(
         facts,
         history,
         verdict,
+        machine_idx,
         branch_diff_any.upper_val,
         0u32,
         0u32,
@@ -2190,6 +2260,7 @@ public machine window(
         facts,
         history,
         verdict,
+        machine_idx,
         stop_unwrapped as u32,
         instruction.arg_a,
         length.local,
@@ -2316,6 +2387,7 @@ public machine window(
                 facts,
                 history,
                 verdict,
+                machine_idx,
                 start_unwrapped,
                 instruction.arg_a,
                 length.local,

@@ -7446,7 +7446,24 @@ machine check_instruction(
                                                 true -> |cverdict|::set_value_range(verdict, inst_id, combined),
                                                 false -> {}
                                             };
-                                            let call_len: |cverdict|::Interval = |result_checks|::call_result_length_bound(program, callee_slot);
+                                            let call_len_static: |cverdict|::Interval = |result_checks|::call_result_length_bound(program, callee_slot);
+                                            let call_len_guarded: |cverdict|::Interval = |index_bounds|::call_result_length_from_guarded_ensures(
+                                                program,
+                                                facts,
+                                                @($verdict),
+                                                @($workspace),
+                                                current,
+                                                callee,
+                                                callee_slot,
+                                                inst,
+                                                inst_id
+                                            );
+                                            let call_len: |cverdict|::Interval = match {
+                                                call_len_static.known && call_len_guarded.known ->
+                                                    |scalar_facts|::intersect_intervals(call_len_static, call_len_guarded),
+                                                call_len_guarded.known -> call_len_guarded,
+                                                _ -> call_len_static
+                                            };
                                             match call_len.known {
                                                 true -> {
                                                     let cur_len: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, inst_slot);
