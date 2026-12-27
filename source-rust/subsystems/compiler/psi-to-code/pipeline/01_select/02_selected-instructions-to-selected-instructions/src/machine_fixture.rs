@@ -39,13 +39,13 @@ pub(crate) fn program_contracts(
                 },
             )
             .unwrap(),
-            entry_scalar_codecs: Vec::new(),
-            scalar_parameters: Vec::new(),
-            structural_parameters: Vec::new(),
+            entry_scalar_codecs: std::sync::Arc::from([]),
+            scalar_parameters: std::sync::Arc::from([]),
+            structural_parameters: std::sync::Arc::from([]),
             scalar: None,
             mixed_structural_scalar: None,
             assembly_return: None,
-            assembly_register_versions: Vec::new(),
+            assembly_register_versions: std::sync::Arc::from([]),
             assembly_hardware_entry: None,
         })
         .collect();

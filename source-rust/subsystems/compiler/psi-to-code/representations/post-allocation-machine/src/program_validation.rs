@@ -496,10 +496,10 @@ mod tests {
     fn a_relabelled_contract_chunk_is_refused_even_after_rehashing() {
         let (selected, mut program) = fixture();
         let admitted = program.clone();
-        Arc::make_mut(&mut program.functions.get_mut(0).unwrap().contracts)
-            .provenance
-            .operations
-            .push(OperationId::new(27).unwrap());
+        let contracts = Arc::make_mut(&mut program.functions.get_mut(0).unwrap().contracts);
+        let mut operations = contracts.provenance.operations.to_vec();
+        operations.push(OperationId::new(27).unwrap());
+        contracts.provenance.operations = Arc::from(operations);
         program.identity = program.recomputed_identity();
         assert_eq!(
             validate_current_program(&program, replay(&selected, &admitted)),
@@ -605,7 +605,7 @@ mod tests {
         let abi = target_vocabulary::function_abi::LegalizedFunctionAbi {
             ordinary_entry: None,
             assembly_return: None,
-            assembly_register_versions: Vec::new(),
+            assembly_register_versions: std::sync::Arc::from([]),
             assembly_hardware_entry: None,
             machine: original.entry,
             call_plan: calling_conventions::evaluate_call_plan(
@@ -616,9 +616,9 @@ mod tests {
                 },
             )
             .unwrap(),
-            scalar_parameters: Vec::new(),
-            entry_scalar_codecs: Vec::new(),
-            structural_parameters: Vec::new(),
+            scalar_parameters: std::sync::Arc::from([]),
+            entry_scalar_codecs: std::sync::Arc::from([]),
+            structural_parameters: std::sync::Arc::from([]),
             scalar: None,
             mixed_structural_scalar: None,
         };

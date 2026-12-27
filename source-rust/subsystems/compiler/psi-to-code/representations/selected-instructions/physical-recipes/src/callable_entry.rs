@@ -177,13 +177,13 @@ mod tests {
         target_vocabulary::LegalizedFunctionAbi {
             ordinary_entry: None,
             assembly_return: None,
-            assembly_register_versions: Vec::new(),
+            assembly_register_versions: std::sync::Arc::from([]),
             assembly_hardware_entry: None,
             machine: semantic_vocabulary::MachineId::new(1).unwrap(),
-            entry_scalar_codecs: vec![Some(0); internal.parameters.len()],
+            entry_scalar_codecs: vec![Some(0); internal.parameters.len()].into(),
             call_plan: internal,
             scalar_parameters,
-            structural_parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::from([]),
             scalar: None,
             mixed_structural_scalar: None,
         }
@@ -232,7 +232,9 @@ mod tests {
         // Permute internal parameters as [3, 0, 1, 2] of inbound parameters.
         internal.parameters.rotate_right(1);
         let mut abi = scalar_abi(internal);
-        abi.entry_scalar_codecs[1] = Some(11);
+        let mut codecs = abi.entry_scalar_codecs.to_vec();
+        codecs[1] = Some(11);
+        abi.entry_scalar_codecs = codecs.into();
         let req = plan_callable_entry(
             target,
             &abi,

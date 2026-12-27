@@ -15,7 +15,7 @@ pub fn encode_function_abi(bytes: &mut Vec<u8>, abi: &LegalizedFunctionAbi) {
         bytes.push(entry.wire_tag())
     });
     encode_len(bytes, abi.assembly_register_versions.len());
-    for version in &abi.assembly_register_versions {
+    for version in abi.assembly_register_versions.iter() {
         bytes.extend_from_slice(&version.edge.get().to_le_bytes());
         bytes.push(version.view.slot());
         bytes.extend_from_slice(&version.operation.get().to_le_bytes());
@@ -36,14 +36,14 @@ pub fn encode_function_abi(bytes: &mut Vec<u8>, abi: &LegalizedFunctionAbi) {
     }
     encode_call_plan(bytes, &abi.call_plan);
     encode_len(bytes, abi.entry_scalar_codecs.len());
-    for codec in &abi.entry_scalar_codecs {
+    for codec in abi.entry_scalar_codecs.iter() {
         encode_option(bytes, *codec, |bytes, word| {
             crate::codec_bytes::push_encoded(bytes, word.to_le_bytes());
         });
     }
     encode_scalar_values(bytes, &abi.scalar_parameters);
     encode_len(bytes, abi.structural_parameters.len());
-    for parameter in &abi.structural_parameters {
+    for parameter in abi.structural_parameters.iter() {
         encode_target_structural_parameter(bytes, parameter);
     }
     encode_option(bytes, abi.scalar.as_ref(), |bytes, scalar| {

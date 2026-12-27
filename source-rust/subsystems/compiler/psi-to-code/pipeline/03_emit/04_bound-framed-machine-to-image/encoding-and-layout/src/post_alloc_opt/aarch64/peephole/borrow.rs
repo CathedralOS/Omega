@@ -55,7 +55,7 @@ pub(in crate::post_alloc_opt) fn promote(
     writable_gprs: u32,
 ) -> Option<()> {
     let abi = contracts.function_abi(fragment.machine)?;
-    let [param] = abi.structural_parameters.as_slice() else {
+    let [param] = abi.structural_parameters.as_ref() else {
         return None;
     };
     if param.access != terminal_psi::StructuralAccess::MutableBorrow
