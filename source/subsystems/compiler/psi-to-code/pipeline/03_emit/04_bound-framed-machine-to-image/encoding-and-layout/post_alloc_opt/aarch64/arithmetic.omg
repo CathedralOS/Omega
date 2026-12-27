@@ -136,6 +136,58 @@ public machine fuse_register_operation(
     fuse_register_operation_with_liveness(producer, consumer, @dummy[..], 1u64, AARCH64_ALL_GPRS)
 }
 
+// 1:1 port of `aarch64_arithmetic::fuse_zero_extend_u32`: fuses a 64-bit
+// non-flag-setting arithmetic/shift/multiply immediately followed by an in-place
+// `UBFX Xd, Xd, #0, #32` (`0xd340_7c00 | (d << 5) | d`) into the equivalent
+// 32-bit `W` instruction, which zero-extends into `Xd` in hardware.
+public machine fuse_zero_extend_u32(
+    producer: u32,
+    consumer: u32
+) -> |ldp|::OptWord {
+    let none_res: |ldp|::OptWord = |ldp|::OptWord { some: false, word: 0u32 };
+    let rd: u32 = consumer & A64_REG_MASK;
+    let rn: u32 = (consumer >> 5u32) & A64_REG_MASK;
+    let match_ubfx: bool8 = (consumer & 0xffff_fc00u32) == 0xd340_7c00u32 && rd != A64_REG_MASK && rd == rn && (producer & A64_REG_MASK) == rd
+        && (producer & A64_WIDTH_BIT) != 0u32;
+    let outcome: |ldp|::OptWord = match match_ubfx {
+        false -> none_res,
+        true ->
+            match {
+                (producer & 0xbfe0_0000u32) == 0x8b00_0000u32 ->
+                    match ((producer >> 10u32) & 0x3fu32) < 32u32 {
+                        true -> |ldp|::OptWord { some: true, word: producer & 0x7fff_ffffu32 },
+                        false -> none_res
+                    },
+                (producer & 0xbf80_0000u32) == 0x9100_0000u32 ->
+                    match ((producer >> 5u32) & A64_REG_MASK) != A64_REG_MASK {
+                        true -> |ldp|::OptWord { some: true, word: producer & 0x7fff_ffffu32 },
+                        false -> none_res
+                    },
+                (producer & 0xffc0_0000u32) == 0xd340_0000u32 -> narrow_lsl_u32(producer, rd, none_res),
+                (producer & 0xffe0_0000u32) == 0x9b00_0000u32 -> |ldp|::OptWord { some: true, word: producer & 0x7fff_ffffu32 },
+                _ -> none_res
+            }
+    };
+    outcome
+
+    machine narrow_lsl_u32(
+        prod: u32,
+        dest: u32,
+        fail_out: |ldp|::OptWord
+    ) -> |ldp|::OptWord {
+        let immr: u32 = (prod >> 16u32) & 0x3fu32;
+        let imms: u32 = (prod >> 10u32) & 0x3fu32;
+        transition immr > 32u32 && (imms + 1u32) == immr {
+            false -> fail_out,
+            true ->
+                |ldp|::OptWord {
+                    some: true,
+                    word: 0x5300_0000u32 | ((32u32 - (64u32 - immr)) <<% 16u32) | ((31u32 - (64u32 - immr)) <<% 10u32) | (((prod >> 5u32) & A64_REG_MASK) <<% 5u32) | dest
+                }
+        }
+    }
+}
+
 // 1:1 port of `aarch64_arithmetic::fold_register_operations_with_liveness`.
 // Elided instructions are written as `|ldp|::WORD_ELIDED` (`0u32`).
 public machine fold_register_operations_with_liveness(
@@ -143,6 +195,38 @@ public machine fold_register_operations_with_liveness(
     live_gpr_at_end: u32
 ) -> bool8 {
     walk(words, live_gpr_at_end, 0u64, false, 0u64, 0u32, false)
+
+    machine try_fold_adjacent_pair(
+        ws: @mutable [u32],
+        live_end: u32,
+        prev_index: u64,
+        prev_word: u32,
+        index: u64,
+        word: u32
+    ) -> bool8
+        requires prev_index < ws.length && index < ws.length
+    {
+        let narrowed: |ldp|::OptWord = fuse_zero_extend_u32(prev_word, word);
+        let outcome: bool8 = match narrowed.some {
+            true -> {
+                ws[prev_index] = narrowed.word;
+                ws[index] = |ldp|::WORD_ELIDED;
+                true
+            },
+            false -> {
+                let fused: |ldp|::OptWord = fuse_register_operation_with_liveness(prev_word, word, @ws[..], index + 1u64, live_end);
+                match fused.some {
+                    true -> {
+                        ws[prev_index] = |ldp|::WORD_ELIDED;
+                        ws[index] = fused.word;
+                        true
+                    },
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
 
     machine walk(
         ws: @mutable [u32],
@@ -171,21 +255,16 @@ public machine fold_register_operations_with_liveness(
                                 ws[index] = |ldp|::WORD_ELIDED;
                                 walk(ws, live_end, index + 1u64, has_prev, prev_index, prev_word, true)
                             },
-                            false ->
-                                match has_prev {
-                                    true -> {
-                                        let fused: |ldp|::OptWord = fuse_register_operation_with_liveness(prev_word, word, @ws[..], index + 1u64, live_end);
-                                        match fused.some {
-                                            true -> {
-                                                ws[prev_index] = |ldp|::WORD_ELIDED;
-                                                ws[index] = fused.word;
-                                                walk(ws, live_end, index + 1u64, false, 0u64, 0u32, true)
-                                            },
-                                            false -> walk(ws, live_end, index + 1u64, true, index, word, changed)
-                                        }
-                                    },
+                            false -> {
+                                let did_fold: bool8 = match has_prev {
+                                    true -> try_fold_adjacent_pair(ws, live_end, prev_index, prev_word, index, word),
+                                    false -> false
+                                };
+                                match did_fold {
+                                    true -> walk(ws, live_end, index + 1u64, false, 0u64, 0u32, true),
                                     false -> walk(ws, live_end, index + 1u64, true, index, word, changed)
                                 }
+                            }
                         }
                     }
                 }
@@ -542,10 +621,7 @@ public machine optimize_aarch64_region_and_forward(
     let neon_folded: bool8 = |neon|::fold_shift_add_words(words, 0u32, false);
     let sub_cmp_folded: bool8 = fold_sub_cmp_pairs(words, 0u64, false);
     let paired: bool8 = |ldp|::optimize_aarch64_region(words);
-    let post_s2l: bool8 = match paired {
-        true -> fold_store_to_load(words),
-        false -> false
-    };
+    let post_s2l: bool8 = fold_store_to_load(words);
     let tail_folded: bool8 = fold_tail_copy_suffix(words);
     folded || neon_folded || sub_cmp_folded || paired || post_s2l || tail_folded
 }
