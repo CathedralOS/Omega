@@ -463,8 +463,16 @@ fn catalog_flows<'function, 'boundary>(
         }
     }
     let type_index = StructuralTypeIndex::new(types);
-    let callable_bearing_storage =
-        minimal_for_callable_free.then(|| compute_callable_bearing_types(types));
+    let full_required = minimal_for_callable_free.then(|| {
+        compute_callable_full_flow_requirements(
+            &functions,
+            functions_sorted,
+            &sorted_functions,
+            types,
+            callables,
+            track_native_address_effects,
+        )
+    });
     let flows = (0..functions.len()).map(move |index| {
         let function = functions[index];
         if let Some(graph) = &mut reusable
@@ -482,15 +490,8 @@ fn catalog_flows<'function, 'boundary>(
             let vacant = empty_descriptor_machine(row.id, row.entry, 0);
             return Some((std::mem::replace(row, vacant), false));
         }
-        if let Some((dense, sorted_slots, marked)) = &callable_bearing_storage
-            && is_callable_free_function(
-                function,
-                &CallableBearingTypes {
-                    dense: *dense,
-                    sorted_slots,
-                    marked,
-                },
-            )
+        if let Some(full_required) = &full_required
+            && !full_required[index]
         {
             return Some((callable_actual_places(function), true));
         }
@@ -660,38 +661,166 @@ fn compute_callable_bearing_types(
     (dense, sorted_slots, marked)
 }
 
-fn is_callable_free_function(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CallableFlowRequirement {
+    Minimal,
+    LocalFull,
+    TransitiveFull,
+}
+
+fn find_function_index(
+    functions: &[&PsiOptimizationFunction],
+    functions_sorted: bool,
+    sorted_functions: &[(MachineId, usize)],
+    target: MachineId,
+) -> Option<usize> {
+    if functions_sorted {
+        if let Some(slot) = usize::try_from(target.get())
+            .ok()
+            .and_then(|raw| raw.checked_sub(1))
+            && functions
+                .get(slot)
+                .is_some_and(|function| function.machine == target)
+        {
+            return Some(slot);
+        }
+        return functions
+            .binary_search_by_key(&target, |function| function.machine)
+            .ok();
+    }
+    sorted_functions
+        .binary_search_by_key(&target, |&(id, _)| id)
+        .ok()
+        .map(|position| sorted_functions[position].1)
+}
+
+/// Computes which functions in a callable-projection cohort require full
+/// descriptor adaptation rather than the minimal control-only flow.
+///
+/// Any function participating in callable semantics may trigger
+/// `DescriptorDataflow::prepare_states` during storage-source or invalidation
+/// queries, which summarizes every transitive `Machine` callee recorded in
+/// `graph.calls`. Those transitive callees must therefore also retain full
+/// descriptor flows instead of being collapsed to empty/control-only skeletons.
+fn compute_callable_full_flow_requirements(
+    functions: &[&PsiOptimizationFunction],
+    functions_sorted: bool,
+    sorted_functions: &[(MachineId, usize)],
+    types: &[StructuralTypeDeclaration],
+    callables: &terminal_psi::TerminalCallableCatalog,
+    track_native_address_effects: bool,
+) -> Vec<bool> {
+    let (dense, sorted_slots, marked) = compute_callable_bearing_types(types);
+    let callable_bearing = CallableBearingTypes {
+        dense,
+        sorted_slots: &sorted_slots,
+        marked: &marked,
+    };
+    let track_callees = !callables.contracts.is_empty();
+    let mut full_required = vec![false; functions.len()];
+    let mut expanded = if track_callees {
+        vec![false; functions.len()]
+    } else {
+        Vec::new()
+    };
+    let mut worklist = Vec::new();
+    for (index, &function) in functions.iter().enumerate() {
+        match classify_callable_flow_requirement(function, &callable_bearing) {
+            CallableFlowRequirement::Minimal => {}
+            CallableFlowRequirement::LocalFull => {
+                full_required[index] = true;
+            }
+            CallableFlowRequirement::TransitiveFull => {
+                full_required[index] = true;
+                if track_callees {
+                    expanded[index] = true;
+                    worklist.push(index);
+                }
+            }
+        }
+    }
+    while let Some(caller_index) = worklist.pop() {
+        let caller = functions[caller_index];
+        let mut mark_callee = |callee: MachineId| {
+            if let Some(callee_index) =
+                find_function_index(functions, functions_sorted, sorted_functions, callee)
+            {
+                full_required[callee_index] = true;
+                if !expanded[callee_index] {
+                    expanded[callee_index] = true;
+                    worklist.push(callee_index);
+                }
+            }
+        };
+        for block in &caller.blocks {
+            for node in &block.nodes {
+                if let O::CallStructural {
+                    callee: abstract_operations::AbstractCallTarget::Machine(callee),
+                    ..
+                } = &node.operation
+                {
+                    mark_callee(*callee);
+                } else if track_native_address_effects
+                    && let O::Call { callee, .. } = &node.operation
+                {
+                    mark_callee(*callee);
+                }
+                for (_, actions) in node.operation.cleanup_rosters() {
+                    for action in actions {
+                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
+                            action
+                        {
+                            mark_callee(cleanup.cleanup_machine);
+                        }
+                    }
+                }
+                for edge in &node.successors {
+                    for action in &edge.cleanup_actions {
+                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
+                            action
+                        {
+                            mark_callee(cleanup.cleanup_machine);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    full_required
+}
+
+fn classify_callable_flow_requirement(
     function: &PsiOptimizationFunction,
     callable_bearing: &CallableBearingTypes<'_>,
-) -> bool {
+) -> CallableFlowRequirement {
     use semantic_vocabulary::ScalarType;
     if function
         .parameters
         .iter()
         .any(|param| matches!(param.scalar_type, ScalarType::Callable(_)))
     {
-        return false;
+        return CallableFlowRequirement::TransitiveFull;
     }
     if function
         .result
         .scalar()
         .is_some_and(|res| matches!(res.scalar_type, ScalarType::Callable(_)))
     {
-        return false;
+        return CallableFlowRequirement::TransitiveFull;
     }
     if function
         .structural_parameters
         .iter()
         .any(|param| callable_bearing.contains(param.structural_type))
     {
-        return false;
+        return CallableFlowRequirement::TransitiveFull;
     }
     if function
         .result
         .structural()
         .is_some_and(|res| callable_bearing.contains(res.structural_type))
     {
-        return false;
+        return CallableFlowRequirement::TransitiveFull;
     }
     for place in function.structural_places.iter() {
         match place.kind {
@@ -703,7 +832,9 @@ fn is_callable_free_function(
             }
             | StructuralPlaceKind::TrivialAffineLocal {
                 structural_type, ..
-            } if callable_bearing.contains(structural_type) => return false,
+            } if callable_bearing.contains(structural_type) => {
+                return CallableFlowRequirement::TransitiveFull;
+            }
             StructuralPlaceKind::Parameter { .. }
             | StructuralPlaceKind::BlockParameter { .. }
             | StructuralPlaceKind::Result
@@ -721,14 +852,14 @@ fn is_callable_free_function(
             .iter()
             .any(|param| matches!(param.scalar_type, ScalarType::Callable(_)))
         {
-            return false;
+            return CallableFlowRequirement::TransitiveFull;
         }
         if block
             .structural_parameters
             .iter()
             .any(|param| callable_bearing.contains(param.structural_type))
         {
-            return false;
+            return CallableFlowRequirement::TransitiveFull;
         }
         for node in &block.nodes {
             if node
@@ -736,7 +867,7 @@ fn is_callable_free_function(
                 .iter()
                 .any(|def| matches!(def.scalar_type, ScalarType::Callable(_)))
             {
-                return false;
+                return CallableFlowRequirement::TransitiveFull;
             }
             match &node.operation {
                 O::Conditional { .. } => has_conditional = true,
@@ -744,25 +875,25 @@ fn is_callable_free_function(
                 O::SelectMachine { .. }
                 | O::BoundaryCall { .. }
                 | O::ExternalCompletion { .. }
-                | O::InvokeNoNormal { .. } => return false,
+                | O::InvokeNoNormal { .. } => return CallableFlowRequirement::TransitiveFull,
                 O::CallStructural {
                     callee: abstract_operations::AbstractCallTarget::Callable { .. },
                     ..
-                } => return false,
+                } => return CallableFlowRequirement::TransitiveFull,
                 O::StructuralScalarFieldStore {
                     opened_callable: Some(_),
                     ..
-                } => return false,
+                } => return CallableFlowRequirement::TransitiveFull,
                 O::StructuralScalarFieldStore { value, .. }
                     if matches!(value.scalar_type, ScalarType::Callable(_)) =>
                 {
-                    return false;
+                    return CallableFlowRequirement::TransitiveFull;
                 }
                 O::PrimitiveScalarRead {
                     storage_scalar: ScalarType::Callable(_),
                     ..
                 } => {
-                    return false;
+                    return CallableFlowRequirement::TransitiveFull;
                 }
                 O::EstablishActivationClaim { .. }
                 | O::ReleaseActivationClaim { .. }
@@ -876,7 +1007,7 @@ fn is_callable_free_function(
                         terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
                     )
                 }) {
-                    return false;
+                    return CallableFlowRequirement::TransitiveFull;
                 }
             }
             for edge in &node.successors {
@@ -886,7 +1017,7 @@ fn is_callable_free_function(
                         terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
                     )
                 }) {
-                    return false;
+                    return CallableFlowRequirement::TransitiveFull;
                 }
             }
         }
@@ -906,12 +1037,12 @@ fn is_callable_free_function(
                 if let O::Conditional { condition, .. } = &check_node.operation
                     && const_bools.contains(condition)
                 {
-                    return false;
+                    return CallableFlowRequirement::LocalFull;
                 }
             }
         }
     }
-    true
+    CallableFlowRequirement::Minimal
 }
 
 fn empty_descriptor_machine(
