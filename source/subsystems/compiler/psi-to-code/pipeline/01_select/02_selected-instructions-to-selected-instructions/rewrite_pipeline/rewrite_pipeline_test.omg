@@ -8041,3 +8041,322 @@ public machine test_cse_preserves_trapping_pure_opcode_and_reuses_clean_twin(
     require_ok(clean_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 1u64 && clean_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && bufs.si_instructions[clean_start].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.si_terminators[0u64].condition_vreg == 2u64);
 }
+
+public machine test_eq_cmp_imm_fold_guards_in_place_gpr32_and_trap(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // Helper-local setup builds v1 = ADD_RI(src, 5); CMP_RI(v1, 10); FUSED_CMP_BRANCH.
+    // 1. Negative twin: in-place update v1 = ADD_RI(v1, 5); CMP_RI(v1, 10) must NOT fold.
+    seed_eq_cmp_case(bufs, 1u16, |selected_ir|::SEL_REG_CLASS_GPR64, 0u16);
+    let inplace_status: u32 = rewrite_program(bufs, scalar_cleanup());
+    let inplace_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(inplace_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 2u64 && inplace_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 1u64
+        && bufs.si_instructions[inplace_start + 1u64].opcode == |selected_ir|::SEL_OP_CMP_RI && bufs.si_instructions[inplace_start + 1u64].immediate_value == 10u64);
+
+    // 2. Negative twin: GPR32 ADD_RI followed by GPR64 CMP_RI must NOT fold.
+    seed_eq_cmp_case(bufs, 0u16, |selected_ir|::SEL_REG_CLASS_GPR32, 0u16);
+    let width_status: u32 = rewrite_program(bufs, scalar_cleanup());
+    let width_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(width_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 2u64 && width_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 1u64
+        && bufs.si_instructions[width_start + 1u64].opcode == |selected_ir|::SEL_OP_CMP_RI && bufs.si_instructions[width_start + 1u64].immediate_value == 10u64);
+
+    // 3. Negative twin: trapping ADD_RI before CMP_RI must NOT fold.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    let trap_id: u16 = |selected_ir|::record_trapping(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_trapping[..],
+        |selected_ir|::TrappingInteger {
+            psi_operation: 17u64,
+            form: |arithmetic|::TrappingForm {
+                operation: |arithmetic|::TRAP_OP_ADD,
+                carrier: |arithmetic|::SAT_I64
+            },
+            operand_carrier: |arithmetic|::SAT_I64
+        }
+    );
+    require_ok(trap_id != 0u16);
+    populate_eq_cmp_case(bufs, 0u16, |selected_ir|::SEL_REG_CLASS_GPR64, trap_id);
+    let trap_status: u32 = rewrite_program(bufs, scalar_cleanup());
+    let trap_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(trap_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 2u64 && trap_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 1u64
+        && bufs.si_instructions[trap_start + 1u64].opcode == |selected_ir|::SEL_OP_CMP_RI && bufs.si_instructions[trap_start + 1u64].immediate_value == 10u64);
+
+    // 4. Positive twin: clean distinct-dst GPR64 wrapping ADD_RI folds into CMP_RI(v0, 5).
+    seed_eq_cmp_case(bufs, 0u16, |selected_ir|::SEL_REG_CLASS_GPR64, 0u16);
+    let pos_status: u32 = rewrite_program(bufs, scalar_cleanup());
+    let pos_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(pos_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 1u64 && pos_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && bufs.si_instructions[pos_start].opcode == |selected_ir|::SEL_OP_CMP_RI && bufs.si_instructions[pos_start].source_left_vreg == 0u16
+        && bufs.si_instructions[pos_start].immediate_value == 5u64);
+
+    machine seed_eq_cmp_case(
+        bufs: @mutable RewriteTestBufs,
+        src_vreg: u16,
+        prev_class: u8,
+        trap_id: u16
+    )
+        reaches |vm|::OsPageMemory
+    {
+        seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+        populate_eq_cmp_case(bufs, src_vreg, prev_class, trap_id);
+    }
+
+    machine populate_eq_cmp_case(
+        bufs: @mutable RewriteTestBufs,
+        src_vreg: u16,
+        prev_class: u8,
+        trap_id: u16
+    ) {
+        bufs.selected_program.function_count = 1u64;
+        bufs.selected_program.block_count = 3u64;
+        bufs.selected_program.instruction_count = 4u64;
+        bufs.selected_program.vreg_count = 4u64;
+        bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+            machine_id: 1u64,
+            entry_block_id: 1u64,
+            parameter_count: 2u64,
+            blocks_start: 0u64,
+            blocks_len: 3u64,
+            ..
+        };
+        bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 2u64);
+        bufs.si_blocks[1u64] = selected_block(2u64, 2u64, 1u64);
+        bufs.si_blocks[2u64] = selected_block(3u64, 3u64, 1u64);
+        bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_ADD_RI,
+            destination_vreg: 1u16,
+            source_left_vreg: src_vreg,
+            immediate_value: 5u64,
+            auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+            register_class: prev_class,
+            trapping_index: trap_id,
+            ..
+        };
+        bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_CMP_RI,
+            source_left_vreg: 1u16,
+            immediate_value: 10u64,
+            writes_flags: true,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            ..
+        };
+        bufs.si_instructions[2u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 2u16, 0u16, 5u64);
+        bufs.si_instructions[3u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 3u16, 0u16, 7u64);
+        bufs.si_terminators[0u64] = fused_compare_branch(2u64, 2u64, 3u64);
+        bufs.si_terminators[1u64] = return_register(2u64);
+        bufs.si_terminators[2u64] = return_register(3u64);
+    }
+}
+
+public machine test_trailing_branch_fusion_guards_traps_and_flag_writers(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Negative twin: trapping SUB_RR before COND_BRANCH must NOT fuse.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    let trap_id: u16 = |selected_ir|::record_trapping(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_trapping[..],
+        |selected_ir|::TrappingInteger {
+            psi_operation: 18u64,
+            form: |arithmetic|::TrappingForm {
+                operation: |arithmetic|::TRAP_OP_SUBTRACT,
+                carrier: |arithmetic|::SAT_I64
+            },
+            operand_carrier: |arithmetic|::SAT_I64
+        }
+    );
+    require_ok(trap_id != 0u16);
+    populate_branch_case(bufs, |selected_ir|::SEL_OP_SUB_RR, |selected_ir|::SEL_ARITH_WRAPPING, false, trap_id);
+    let trap_status: u32 = rewrite_program(bufs, scalar_cleanup());
+    let trap_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(trap_status == |selected_ir|::REWRITE_OK && bufs.si_terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && trap_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && bufs.si_instructions[trap_start].opcode == |selected_ir|::SEL_OP_SUB_RR);
+
+    // 2. Negative twin: flag-writing NEG before COND_BRANCH must NOT be deleted.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_branch_case(bufs, |selected_ir|::SEL_OP_NEG, 0u8, true, 0u16);
+    let flag_status: u32 = rewrite_program(bufs, scalar_cleanup());
+    let flag_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(flag_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 1u64 && flag_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && bufs.si_instructions[flag_start].opcode == |selected_ir|::SEL_OP_NEG);
+
+    // 3. Positive twin: clean wrapping SUB_RR fuses to SEL_OP_CMP_RR + SEL_TERM_FUSED_CMP_BRANCH.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_branch_case(bufs, |selected_ir|::SEL_OP_SUB_RR, |selected_ir|::SEL_ARITH_WRAPPING, false, 0u16);
+    let pos_status: u32 = rewrite_program(bufs, scalar_cleanup());
+    let pos_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(pos_status == |selected_ir|::REWRITE_OK && bufs.si_terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+        && pos_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.si_instructions[pos_start].opcode == |selected_ir|::SEL_OP_CMP_RR);
+
+    machine populate_branch_case(
+        bufs: @mutable RewriteTestBufs,
+        opcode: u8,
+        aux_kind: u8,
+        writes_flags: bool8,
+        trap_id: u16
+    ) {
+        bufs.selected_program.function_count = 1u64;
+        bufs.selected_program.block_count = 3u64;
+        bufs.selected_program.instruction_count = 3u64;
+        bufs.selected_program.vreg_count = 5u64;
+        bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+            machine_id: 1u64,
+            entry_block_id: 1u64,
+            parameter_count: 2u64,
+            blocks_start: 0u64,
+            blocks_len: 3u64,
+            ..
+        };
+        bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 1u64);
+        bufs.si_blocks[1u64] = selected_block(2u64, 1u64, 1u64);
+        bufs.si_blocks[2u64] = selected_block(3u64, 2u64, 1u64);
+        bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+            opcode: opcode,
+            destination_vreg: 2u16,
+            source_left_vreg: 0u16,
+            source_right_vreg: 1u16,
+            auxiliary_kind: aux_kind,
+            writes_flags: writes_flags,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            trapping_index: trap_id,
+            ..
+        };
+        bufs.si_instructions[1u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 3u16, 0u16, 5u64);
+        bufs.si_instructions[2u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 4u16, 1u16, 7u64);
+        bufs.si_terminators[0u64] = conditional_branch(2u64, 2u64, 2u64, 3u64);
+        bufs.si_terminators[1u64] = return_register(3u64);
+        bufs.si_terminators[2u64] = return_register(4u64);
+    }
+}
+
+public machine test_aarch64_fusion_guards_trap_width_and_shift(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Negative twin: trapping ADD_RR must NOT fuse into SEL_OP_SHIFTED_ALU_RR.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    let trap_id: u16 = |selected_ir|::record_trapping(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_trapping[..],
+        |selected_ir|::TrappingInteger {
+            psi_operation: 19u64,
+            form: |arithmetic|::TrappingForm {
+                operation: |arithmetic|::TRAP_OP_ADD,
+                carrier: |arithmetic|::SAT_I64
+            },
+            operand_carrier: |arithmetic|::SAT_I64
+        }
+    );
+    require_ok(trap_id != 0u16);
+    populate_ext_add_case(bufs, |selected_ir|::SEL_REG_CLASS_GPR64, trap_id);
+    let trap_add_status: u32 = rewrite_program(bufs, all_opt_selections());
+    let trap_add_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(trap_add_status == |selected_ir|::REWRITE_OK && trap_add_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 1u64 && bufs.si_instructions[trap_add_start + 1u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
+
+    // 2. Negative twin: GPR32 ADD_RR must NOT fuse into 64-bit extended ADD.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_ext_add_case(bufs, |selected_ir|::SEL_REG_CLASS_GPR32, 0u16);
+    let gpr32_status: u32 = rewrite_program(bufs, all_opt_selections());
+    let gpr32_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(gpr32_status == |selected_ir|::REWRITE_OK && gpr32_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 1u64 && bufs.si_instructions[gpr32_start + 1u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
+
+    // 3. Positive twin: clean GPR64 ADD_RR fuses into SEL_OP_SHIFTED_ALU_RR.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_ext_add_case(bufs, |selected_ir|::SEL_REG_CLASS_GPR64, 0u16);
+    let ok_add_status: u32 = rewrite_program(bufs, all_opt_selections());
+    let ok_add_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(ok_add_status == |selected_ir|::REWRITE_OK && ok_add_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.si_instructions[ok_add_start].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR);
+
+    // 4. Negative twin: CMP_RR with shift >= 64 must NOT mask shift amount and fuse.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_cmp_shift_case(bufs, 64u8);
+    let bad_shift_status: u32 = rewrite_program(bufs, all_opt_selections());
+    let bad_shift_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(bad_shift_status == |selected_ir|::REWRITE_OK && bad_shift_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 1u64 && bufs.si_instructions[bad_shift_start + 1u64].auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN);
+
+    // 5. Positive twin: CMP_RR with shift 2 (< 64) fuses to SEL_CMP_RR_SHIFTED.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_cmp_shift_case(bufs, 2u8);
+    let ok_shift_status: u32 = rewrite_program(bufs, all_opt_selections());
+    let ok_shift_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(ok_shift_status == |selected_ir|::REWRITE_OK && ok_shift_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.si_instructions[ok_shift_start].auxiliary_kind == |selected_ir|::SEL_CMP_RR_SHIFTED);
+
+    machine populate_ext_add_case(
+        bufs: @mutable RewriteTestBufs,
+        add_class: u8,
+        trap_id: u16
+    ) {
+        bufs.selected_program.function_count = 1u64;
+        bufs.selected_program.block_count = 1u64;
+        bufs.selected_program.instruction_count = 2u64;
+        bufs.selected_program.vreg_count = 4u64;
+        bufs.si_functions[0u64] = single_block_function(2u64);
+        bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 2u64);
+        bufs.si_instructions[0u64] = zero_extend_u32(2u16, 1u16);
+        bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_ADD_RR,
+            destination_vreg: 3u16,
+            source_left_vreg: 0u16,
+            source_right_vreg: 2u16,
+            auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+            register_class: add_class,
+            trapping_index: trap_id,
+            ..
+        };
+        bufs.si_terminators[0u64] = return_register(3u64);
+    }
+
+    machine populate_cmp_shift_case(
+        bufs: @mutable RewriteTestBufs,
+        shift_amount: u8
+    ) {
+        bufs.selected_program.function_count = 1u64;
+        bufs.selected_program.block_count = 3u64;
+        bufs.selected_program.instruction_count = 4u64;
+        bufs.selected_program.vreg_count = 5u64;
+        bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+            machine_id: 1u64,
+            entry_block_id: 1u64,
+            parameter_count: 2u64,
+            blocks_start: 0u64,
+            blocks_len: 3u64,
+            ..
+        };
+        bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 2u64);
+        bufs.si_blocks[1u64] = selected_block(2u64, 2u64, 1u64);
+        bufs.si_blocks[2u64] = selected_block(3u64, 3u64, 1u64);
+        bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_SHL_RI,
+            destination_vreg: 2u16,
+            source_left_vreg: 1u16,
+            shift_amount: shift_amount,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            ..
+        };
+        bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_CMP_RR,
+            source_left_vreg: 0u16,
+            source_right_vreg: 2u16,
+            auxiliary_kind: |selected_ir|::SEL_CMP_RR_PLAIN,
+            writes_flags: true,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            ..
+        };
+        bufs.si_instructions[2u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 3u16, 0u16, 5u64);
+        bufs.si_instructions[3u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 4u16, 1u16, 7u64);
+        bufs.si_terminators[0u64] = fused_compare_branch(2u64, 2u64, 3u64);
+        bufs.si_terminators[1u64] = return_register(3u64);
+        bufs.si_terminators[2u64] = return_register(4u64);
+    }
+}

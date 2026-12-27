@@ -729,46 +729,50 @@ machine classify_trailing_branch_fusion(
     // 0 = none, 1 = TEST_RR, 2 = TEST_RI, 3 = CMP_RR, 4 = CMP_RI, 5 = CMP_ZERO, 6 = NEG
     let opc: u8 = last_inst.opcode;
     let is_wrapping: bool8 = last_inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
-    let outcome: u8 = match (opc == |selected_ir|::SEL_OP_AND_RR) {
-        true -> 1u8,
+    let outcome: u8 = match last_inst.trapping_index != 0u16 || last_inst.writes_flags {
+        true -> 0u8,
         false ->
-            match (opc == |selected_ir|::SEL_OP_AND_RI || opc == |selected_ir|::SEL_OP_AND_MASK) {
-                true ->
-                    match is_x64_arch {
+            match (opc == |selected_ir|::SEL_OP_AND_RR) {
+                true -> 1u8,
+                false ->
+                    match (opc == |selected_ir|::SEL_OP_AND_RI || opc == |selected_ir|::SEL_OP_AND_MASK) {
                         true ->
-                            match last_inst.immediate_value <= 4294967295u64 || last_inst.immediate_value >= 18446744071562067968u64 {
-                                true -> 2u8,
-                                false -> 0u8
+                            match is_x64_arch {
+                                true ->
+                                    match last_inst.immediate_value <= 4294967295u64 || last_inst.immediate_value >= 18446744071562067968u64 {
+                                        true -> 2u8,
+                                        false -> 0u8
+                                    },
+                                false ->
+                                    match |a64_imm|::aarch64_logical_immediate_encoding(last_inst.immediate_value).present {
+                                        true -> 2u8,
+                                        false -> 0u8
+                                    }
                             },
                         false ->
-                            match |a64_imm|::aarch64_logical_immediate_encoding(last_inst.immediate_value).present {
-                                true -> 2u8,
-                                false -> 0u8
-                            }
-                    },
-                false ->
-                    match ((opc == |selected_ir|::SEL_OP_SUB_RR && is_wrapping) || opc == |selected_ir|::SEL_OP_XOR_RR) {
-                        true -> 3u8,
-                        false ->
-                            match (((opc == |selected_ir|::SEL_OP_SUB_RI || opc == |selected_ir|::SEL_OP_ADD_RI) && is_wrapping) || opc == |selected_ir|::SEL_OP_XOR_RI) {
-                                true -> {
-                                    let cmp_imm_val: u64 = match opc == |selected_ir|::SEL_OP_ADD_RI {
-                                        true -> 0u64 -% last_inst.immediate_value,
-                                        false -> last_inst.immediate_value
-                                    };
-                                    match (cmp_imm_val == 0u64) {
-                                        true -> 5u8,
+                            match ((opc == |selected_ir|::SEL_OP_SUB_RR && is_wrapping) || opc == |selected_ir|::SEL_OP_XOR_RR) {
+                                true -> 3u8,
+                                false ->
+                                    match (((opc == |selected_ir|::SEL_OP_SUB_RI || opc == |selected_ir|::SEL_OP_ADD_RI) && is_wrapping) || opc == |selected_ir|::SEL_OP_XOR_RI) {
+                                        true -> {
+                                            let cmp_imm_val: u64 = match opc == |selected_ir|::SEL_OP_ADD_RI {
+                                                true -> 0u64 -% last_inst.immediate_value,
+                                                false -> last_inst.immediate_value
+                                            };
+                                            match (cmp_imm_val == 0u64) {
+                                                true -> 5u8,
+                                                false ->
+                                                    match (|ctrack|::imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_CMP_RI, cmp_imm_val, is_x64_arch)) {
+                                                        true -> 4u8,
+                                                        false -> 0u8
+                                                    }
+                                            }
+                                        },
                                         false ->
-                                            match (|ctrack|::imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_CMP_RI, cmp_imm_val, is_x64_arch)) {
-                                                true -> 4u8,
+                                            match (opc == |selected_ir|::SEL_OP_NEG) {
+                                                true -> 6u8,
                                                 false -> 0u8
                                             }
-                                    }
-                                },
-                                false ->
-                                    match (opc == |selected_ir|::SEL_OP_NEG) {
-                                        true -> 6u8,
-                                        false -> 0u8
                                     }
                             }
                     }
@@ -829,7 +833,9 @@ machine classify_eq_cmp_imm_fold(
 ) -> EqCmpFoldResult {
     let no_fold: EqCmpFoldResult = EqCmpFoldResult { kind: 0u8, new_imm: 0u64 };
     let outcome: EqCmpFoldResult = match (last_inst.opcode == |selected_ir|::SEL_OP_CMP_RI || last_inst.opcode == |selected_ir|::SEL_OP_CMP_ZERO)
-            && !prev_inst.writes_flags && (prev_inst.destination_vreg as u64) == (last_inst.source_left_vreg as u64) {
+            && !prev_inst.writes_flags && prev_inst.trapping_index == 0u16 && last_inst.trapping_index == 0u16 && prev_inst.register_class == last_inst.register_class
+            && last_inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR64 && last_inst.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && last_inst.shift_amount == 0u8
+            && (prev_inst.destination_vreg as u64) == (last_inst.source_left_vreg as u64) && (prev_inst.destination_vreg as u64) != (prev_inst.source_left_vreg as u64) {
         false -> no_fold,
         true -> {
             let base_imm: u64 = match last_inst.opcode == |selected_ir|::SEL_OP_CMP_ZERO {
