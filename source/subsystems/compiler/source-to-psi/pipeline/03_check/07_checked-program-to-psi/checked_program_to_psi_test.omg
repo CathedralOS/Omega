@@ -474,7 +474,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
             |lowered|::record_boundary_provider_selection(@mutable program, 3, 1);
             require_ok(!publish_console(@program, @resolved, @typed, @mutable scratch, @mutable input));
             require_ok(input.candidate_count == 0 && !input.exhausted);
-            check_native_console(@mutable resolved, @mutable typed, @mutable scratch, @mutable input);
+            check_native_console(@mutable resolved, @typed, @mutable scratch, @mutable input);
             |declarations|::publication_release(move resolved);
             |facts|::lowered_types_release(move typed);
             |lowered|::lowered_program_release(move program);
@@ -538,7 +538,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
     // calls only one requirement. A missing sibling must block publication.
     machine check_native_console(
         resolved: @mutable |declarations|::Publication,
-        typed: @mutable |facts|::LoweredTypes,
+        typed: @|facts|::LoweredTypes,
         scratch: @mutable |selected|::Workspace,
         input: @mutable |codec|::CanonicalPublishInput
     ) crashes? Trap {
@@ -555,18 +555,18 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
             boundary_id: 1, parameter_count: 1,
             provider: |native|::Provider::Native { locator: |native|::Locator::Syscall { number: 1 } }, ..
         }];
+        // select_uncalled linked 512 additional siblings without declaration
+        // spellings. They are immaterial to candidate selection but they must
+        // prevent an incomplete native service from receiving an identity.
+        console_input(input);
+        input.boundary_machines[0].source.package_key = |publication_checks|::default_package_key();
+        require_ok(!|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..]));
+        require_ok(|declarations|::set_next_member(resolved, 2, 0));
         console_input(input);
         input.boundary_machines[0].source.package_key = |publication_checks|::default_package_key();
         require_ok(|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..]));
         require_ok(input.boundary_machines[0].source.present && input.boundary_machines[0].source.service in |codec|::ServiceDeclaration::Native);
         require_ok(input.services[0].name_len > 0 && input.boundary_machines[0].name_len == input.services[0].name_len +| 12);
-        s07_set_pub_kind(resolved, 4, |declarations|::KIND_STATE);
-        s07_set_pub_parent(resolved, 4, 2);
-        require_ok(|facts|::set_boundary_owner(typed, 4, 2));
-        require_ok(|declarations|::set_next_member(resolved, 2, 5));
-        console_input(input);
-        input.boundary_machines[0].source.package_key = |publication_checks|::default_package_key();
-        require_ok(!|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..]));
     }
 
     machine console_input(input: @mutable |codec|::CanonicalPublishInput) {
