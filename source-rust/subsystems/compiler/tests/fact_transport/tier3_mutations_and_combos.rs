@@ -38,7 +38,7 @@ use std::sync::Arc;
 use target::TargetProfile;
 use terminal_codec::{
     CanonicalTerminalArtifact, CanonicalTerminalArtifactEnvelopeError,
-    CanonicalTerminalArtifactError, CodecError, EvidenceSealValidationError,
+    CanonicalTerminalArtifactError, CodecError, EvidenceSealValidationError, EvidenceSealValidator,
     PsiOptimizationExecutionRecord, PsiOptimizationExecutionRecordError,
 };
 use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
@@ -631,16 +631,52 @@ fn mut_5_shared_mutable_alias_invalidates_prior_fact() {
 fn mut_6_bitflip_in_psioevd_seal_fingerprint_and_payload_rejected() {
     let raw_bytes = saved_scalar_route_psi_bytes();
 
-    // Flip last byte (inside final seal's SHA-256 fingerprint)
+    // Flip last byte inside the packed PSIOEVD format-2 section; must fail closed.
     let flipped_fingerprint = flip_bit_in_psioevd(raw_bytes, 0);
     let fingerprint_error = CanonicalTerminalArtifact::from_bytes(&flipped_fingerprint)
-        .expect_err("bit-flip in PSIOEVD seal fingerprint must be rejected");
-    assert_eq!(
-        fingerprint_error,
-        CanonicalTerminalArtifactError::Semantic(CodecError::MalformedMathematicalProofEvidence(
-            "operation evidence seal fingerprint mismatch"
-        )),
-        "expected seal fingerprint mismatch, got: {fingerprint_error:?}"
+        .expect_err("bit-flip in PSIOEVD section must be rejected");
+    assert!(
+        matches!(
+            fingerprint_error,
+            CanonicalTerminalArtifactError::Semantic(
+                CodecError::NonCanonicalEncoding
+                    | CodecError::UnexpectedEnd
+                    | CodecError::MalformedMathematicalProofEvidence(
+                        "operation evidence seal fingerprint mismatch"
+                    )
+            )
+        ),
+        "expected packed decode or seal fingerprint rejection, got: {fingerprint_error:?}"
+    );
+
+    // Flipping a bit inside a decoded seal's SHA-256 fingerprint must be rejected
+    // with the exact seal fingerprint mismatch diagnostic.
+    let intact = CanonicalTerminalArtifact::from_bytes(raw_bytes).expect("decode intact artifact");
+    let evidence = intact
+        .published_evidence()
+        .expect("saved artifact must carry PSIOEVD seals");
+    let mut tampered_seals = evidence.seals.clone();
+    let tampered = tampered_seals
+        .make_mut()
+        .last_mut()
+        .expect("non-empty seals");
+    let expected_machine = tampered.machine;
+    let expected_obligation = tampered.obligation;
+    tampered.fingerprint[31] ^= 0x01;
+    assert!(
+        matches!(
+            EvidenceSealValidator::validate_all_seals(
+                intact.semantic_module(),
+                &tampered_seals,
+                false,
+            ),
+            Err(EvidenceSealValidationError::SealMismatch {
+                machine,
+                obligation,
+                ..
+            }) if machine == expected_machine && obligation == expected_obligation
+        ),
+        "tampered seal fingerprint must be rejected with SealMismatch for the exact seal"
     );
 
     // Flip a byte earlier in the PSIOEVD payload (offset 40 before end, inside proof/goal bytes)
@@ -1045,15 +1081,44 @@ fn tier3_combo_mut_summary_report_emits_zero_undetected_mutations() {
         detected_categories += 1;
     }
 
-    // MUT-6: Bit-flipped PSIOEVD seal must be refused with exact seal fingerprint mismatch.
-    if matches!(
+    // MUT-6: Both a raw wire bit-flip in packed PSIOEVD format 2 and a direct
+    // seal fingerprint bit-flip must be refused fail-closed.
+    let raw_bitflip_rejected = matches!(
         CanonicalTerminalArtifact::from_bytes(&flip_bit_in_psioevd(raw_bytes, 0)),
         Err(CanonicalTerminalArtifactError::Semantic(
-            CodecError::MalformedMathematicalProofEvidence(
-                "operation evidence seal fingerprint mismatch"
-            )
+            CodecError::NonCanonicalEncoding
+                | CodecError::UnexpectedEnd
+                | CodecError::MalformedMathematicalProofEvidence(
+                    "operation evidence seal fingerprint mismatch"
+                )
         ))
-    ) {
+    );
+    let seal_fingerprint_rejected = CanonicalTerminalArtifact::from_bytes(raw_bytes)
+        .ok()
+        .is_some_and(|intact| {
+            intact.published_evidence().is_some_and(|evidence| {
+                let mut tampered_seals = evidence.seals.clone();
+                let Some(last) = tampered_seals.make_mut().last_mut() else {
+                    return false;
+                };
+                let expected_machine = last.machine;
+                let expected_obligation = last.obligation;
+                last.fingerprint[31] ^= 0x01;
+                matches!(
+                    EvidenceSealValidator::validate_all_seals(
+                        intact.semantic_module(),
+                        &tampered_seals,
+                        false,
+                    ),
+                    Err(EvidenceSealValidationError::SealMismatch {
+                        machine,
+                        obligation,
+                        ..
+                    }) if machine == expected_machine && obligation == expected_obligation
+                )
+            })
+        });
+    if raw_bitflip_rejected && seal_fingerprint_rejected {
         detected_categories += 1;
     }
 
