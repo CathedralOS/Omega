@@ -1,7 +1,8 @@
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use lower/freeze_types.omg;
+use lower/boundary_calls.omg;
+use {lowered_program_names}/lowered_types.omg as frozen;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use lower/positivity.omg;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
@@ -175,7 +176,8 @@ machine lower_work_stack_create(
 machine lower_work_stack_release(
     stack: LowerWorkStack
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         initializer as _,
         machine_result as _,
@@ -188,7 +190,8 @@ machine lower_work_stack_release(
     machine release_overflow(
         overflow: LowerWorkOverflow
     )
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         match move overflow {
             LowerWorkOverflow::Inline -> {},
             LowerWorkOverflow::Spilled { buf } -> {
@@ -202,7 +205,8 @@ machine swap_work_overflow(
     slot: @mutable LowerWorkOverflow,
     replacement: LowerWorkOverflow
 ) -> LowerWorkOverflow
-    reaches none {
+    reaches none
+{
     let old_val: LowerWorkOverflow = move $slot;
     $slot = move replacement;
     move old_val
@@ -212,7 +216,8 @@ machine work_stack_get(
     stack: @mutable LowerWorkStack,
     index: u64
 ) -> LowerWorkItem
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition index < WORKLIST_INLINE_CAP {
         true -> stack.inline_items[index],
         false -> {
@@ -252,7 +257,8 @@ machine work_stack_set(
     index: u64,
     item: LowerWorkItem
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition index < WORKLIST_INLINE_CAP {
         true -> {
             stack.inline_items[index] = item;
@@ -297,7 +303,8 @@ machine work_stack_set(
         stack: @mutable LowerWorkStack,
         buf: |dyn|::DynamicBuffer<LowerWorkItem>
     )
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let discarded: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Spilled { buf: move buf });
         match move discarded {
             LowerWorkOverflow::Inline -> {},
@@ -313,7 +320,8 @@ machine work_stack_set(
         item: LowerWorkItem
     ) -> bool8
         requires off < 4294967294u64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         match |dyn|::ensure_len_zeroed_in_place::<LowerWorkItem>(buf, off + 1u64) {
             false -> false,
             true -> write_overflow_item(buf, off, item)
@@ -379,7 +387,8 @@ public data ExprValueMapCreateOutcome {
 
 public machine expr_value_map_create(
 ) -> ExprValueMapCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |instance_types|::substitution_create() {
         |instance_types|::SubstitutionCreateOutcome::Failed -> ExprValueMapCreateOutcome::Failed,
         |instance_types|::SubstitutionCreateOutcome::Ok { bindings as substitutions } ->
@@ -396,7 +405,8 @@ public machine expr_value_map_create(
         substitutions: |instance_types|::Substitution,
         values: |dyn|::DynamicBuffer<ExpressionValue>
     ) -> ExprValueMapCreateOutcome
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         transition |dyn|::allocate::<PredicateBinding>(0u64) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<ExpressionValue>(move values);
@@ -423,7 +433,8 @@ public machine expr_value_map_create(
         bindings: |dyn|::DynamicBuffer<PredicateBinding>,
         operands: |dyn|::DynamicBuffer<FieldOperand>
     ) -> ExprValueMapCreateOutcome
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         transition |dyn|::allocate::<MachineLowerItem>(0u64) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<FieldOperand>(move operands);
@@ -467,7 +478,8 @@ public machine expr_value_map_create(
 public machine expr_value_map_release(
     values: ExprValueMap
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         calls_open_callable as _,
         owner_spec as _,
@@ -522,7 +534,8 @@ public machine set_expression_value(
     value: u32
 )
     reaches |vm|::OsPageMemory
-    requires slot < 4294967294u64 {
+    requires slot < 4294967294u64
+{
     transition |dyn|::ensure_len_zeroed_in_place::<ExpressionValue>(@mutable values.values, slot + 1u64) {
         false -> {},
         true -> {
@@ -650,7 +663,8 @@ machine bound_layouts(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
+    terminates by entries.length - index
+{
     transition index == entries.length {
         true -> true,
         false -> {
@@ -666,6 +680,7 @@ public machine init_lowered_program(
     program: @mutable |lpir|::LoweredProgram
 ) {
     |lpir|::init_lowered_program(program);
+    |frozen|::lowered_types_clear(@mutable program.types);
 }
 
 public machine init_lowered_program_for_symbols(
@@ -673,6 +688,7 @@ public machine init_lowered_program_for_symbols(
     symbol_count: u64
 ) {
     |lpir|::init_lowered_program_for_symbols(program, symbol_count);
+    |frozen|::lowered_types_clear(@mutable program.types);
 }
 
 // Direct call targets are complete only after all declaration pages
@@ -699,10 +715,9 @@ machine finish(
     typed: @|tside|::TypedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    |service_ceilings|::finish(roots, resolved, typed, program);
-    match |lpir|::is_ok(program) && !|freeze_types|::freeze(resolved, typed, @mutable program.types, resolved.symbol_count as u64) {
+    match |lpir|::is_ok(program) && !|boundary_calls|::finish(resolved, typed, program) {
         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-        false -> {}
+        false -> |service_ceilings|::finish(roots, resolved, typed, program)
     }
 }
 
@@ -739,7 +754,8 @@ public machine predicate_value(
         symbol: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             symbol == 0 || remaining == 0 || remaining > bindings.length -> |lpir|::VALUE_NONE,
             bindings[remaining - 1].symbol == symbol -> bindings[remaining - 1].value,
@@ -754,7 +770,8 @@ public machine push_predicate_binding(
     symbol: u32,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = values.binding_count;
     transition slot >= 4294967294u64 || !|dyn|::ensure_len_zeroed_in_place::<PredicateBinding>(@mutable values.bindings, slot + 1u64) {
         true -> false,
@@ -796,7 +813,8 @@ public machine begin_operand_probe(
     values: @mutable ExprValueMap,
     count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition count <= 4294967295u64 {
         false -> false,
         true -> {
@@ -821,7 +839,8 @@ public machine begin_operand_probe(
         size: u64
     ) -> u64
         requires size > 0u64 && size <= 8589934592u64
-        terminates by 8589934592u64 - size {
+        terminates by 8589934592u64 - size
+    {
         transition size < needed && size <= 4294967296u64 {
             true -> probe_size(needed, size + size),
             false -> size
@@ -989,7 +1008,8 @@ machine operation_position(
     remaining: u32,
     count: u32
 ) -> u32
-    terminates by remaining {
+    terminates by remaining
+{
     transition sibling == |rside|::SYMBOL_NONE || sibling >= symbol || remaining == 0 {
         true -> count,
         false ->
@@ -1267,7 +1287,8 @@ machine runtime_value_binder_count(
         accumulator: u32
     ) -> u32
         requires offset <= total
-        terminates by total - offset {
+        terminates by total - offset
+    {
         transition offset >= total {
             true -> accumulator,
             false -> {
@@ -1313,7 +1334,8 @@ machine nth_runtime_value_binder(
         target_ordinal: u64
     ) -> u32
         requires offset <= total
-        terminates by total - offset {
+        terminates by total - offset
+    {
         transition offset >= total {
             true -> 0u32,
             false -> {
@@ -1426,7 +1448,8 @@ machine append_mixed_value_arguments(
         appended: u32
     ) -> u32
         requires offset <= tp_count
-        terminates by tp_count - offset {
+        terminates by tp_count - offset
+    {
         transition offset >= tp_count {
             true -> appended,
             false -> {
@@ -1586,7 +1609,8 @@ machine append_value_arguments(
         offset: u64
     ) -> bool8
         requires offset <= arguments.length
-        terminates by arguments.length - offset {
+        terminates by arguments.length - offset
+    {
         transition offset == arguments.length {
             true -> true,
             false -> {
@@ -1699,7 +1723,8 @@ machine append_call_args_from_span(
         program: @mutable |lpir|::LoweredProgram
     )
         requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |lpir|::is_ok(program) {
             true -> {
                 let argument: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, base + offset);
@@ -1846,7 +1871,8 @@ machine emit_literal(
         count: u64
     ) -> bool8
         requires offset <= count && count <= 4294967295u64 && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset == count {
             true -> true,
             false -> {
@@ -1924,7 +1950,8 @@ machine emit_literal(
         limit: u64,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS {
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+    {
         match slot == 0 && |rside|::child_list_ready(resolved) {
             true ->
                 walk_children(
@@ -1961,7 +1988,8 @@ machine emit_literal(
         slot: u64,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires slot < |rside|::MAX_SYMBOLS {
+        requires slot < |rside|::MAX_SYMBOLS
+    {
         let supplied: u32 = operand_probe_lookup(probe_header, probe, operands, (slot + 1) as u32);
         let operand: u32 = match {
             supplied != |lpir|::VALUE_NONE -> supplied,
@@ -1993,7 +2021,8 @@ machine emit_literal(
         program: @mutable |lpir|::LoweredProgram
     )
         requires limit <= |rside|::MAX_SYMBOLS
-        terminates by remaining {
+        terminates by remaining
+    {
         transition symbol != |rside|::SYMBOL_NONE && remaining > 0 && |lpir|::is_ok(program) {
             false -> {},
             true -> {
@@ -2038,7 +2067,8 @@ machine emit_literal(
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot < limit && |lpir|::is_ok(program) {
             false -> {},
             true -> {
@@ -2061,7 +2091,8 @@ machine emit_literal(
         slot: u64,
         program: @mutable |lpir|::LoweredProgram
     ) -> u32
-        requires slot < |rside|::MAX_SYMBOLS {
+        requires slot < |rside|::MAX_SYMBOLS
+    {
         let field_ty: u32 = |tside|::sym_types_get(typed, slot);
         // Linear `[erased]` custody fields (Region / Each / BackedRange) can
         // never be zero-defaulted or fabricated via `..`.
@@ -2332,7 +2363,8 @@ machine bytes_eq_literal(
         index: u64
     ) -> bool8
         requires left.length == right.length && index <= left.length
-        terminates by left.length - index {
+        terminates by left.length - index
+    {
         transition index == left.length {
             true -> true,
             false ->
@@ -2775,7 +2807,8 @@ machine peel_callable_machine_type(
     ty: u32,
     fuel: u64
 ) -> u32
-    terminates by fuel {
+    terminates by fuel
+{
     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
     transition {
         ty == |tside|::TYPE_NONE || fuel == 0u64 -> |tside|::TYPE_NONE,
@@ -2836,7 +2869,8 @@ machine push_assembly_registers(
         requires base <= tables.statements.assembly.
         registers.length && remaining <= tables.statements.assembly.
         registers.length - base
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
@@ -2916,7 +2950,8 @@ machine finish_authored_assembly(
         requires offset <= count && base <= tables.statements.assembly.
         registers.length && count <= tables.statements.assembly.
         registers.length - base
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset == count || !|lpir|::is_ok(program) {
             true -> added,
             false -> {
@@ -3037,7 +3072,8 @@ machine can_zero_declaration(
     ty: u32,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = reference.arena_index as u64;
     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
     let owner: u32 = |tside|::type_data_a(@typed.pool, ty);
@@ -4349,6 +4385,62 @@ machine finish_lower_expr(
                                                 span_end
                                             )
                                         },
+                                        |pside|::CallTarget::Boundary { application } if application == 0 || (application as u64) > typed.boundary_count || (application as u64) > typed.boundary_applications.length -> {
+                                            |lpir|::record_refusal(
+                                                program,
+                                                |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL,
+                                                span_start,
+                                                span_end,
+                                                |rside|::expr_syms_get(resolved, slot)
+                                            );
+                                            |lpir|::VALUE_NONE
+                                        },
+                                        |pside|::CallTarget::BoundaryContract { symbol, signature, first, count } -> {
+                                            let application: u32 = match value.target_is_static && |pside|::calls_get(prepared, slot).value_count == 0 {
+                                                true ->
+                                                    |boundary_calls|::bind(
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        symbol,
+                                                        signature,
+                                                        first,
+                                                        count,
+                                                        value.arguments.count,
+                                                        declared,
+                                                        program
+                                                    ),
+                                                false -> 0
+                                            };
+                                            match application == 0 {
+                                                true -> {
+                                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, symbol);
+                                                    |lpir|::VALUE_NONE
+                                                },
+                                                false -> {
+                                                    val_map.calls_open_callable = true;
+                                                    let start: u32 = append_call_args_from_span(
+                                                        tables,
+                                                        typed,
+                                                        prepared,
+                                                        signature,
+                                                        0,
+                                                        value.arguments,
+                                                        val_map,
+                                                        program
+                                                    );
+                                                    |lpir|::append_inst(
+                                                        program,
+                                                        block_id,
+                                                        |lpir|::OP_BOUNDARY_CALL,
+                                                        expr_ty,
+                                                        application,
+                                                        start,
+                                                        value.arguments.count as u64
+                                                    )
+                                                }
+                                            }
+                                        },
                                         |pside|::CallTarget::Selection { request } ->
                                             emit_selection(tables, typed, prepared, block_id, request, expr_ty, val_map, program),
                                         _ -> {
@@ -4842,7 +4934,8 @@ machine expand_row_large(
     program: @mutable |lpir|::LoweredProgram,
     enter: u8
 )
-    terminates by enter as u64 {
+    terminates by enter as u64
+{
     transition enter > 1u8 {
         true -> expand_row_large(tables, resolved, typed, work, expression, result, span, stack, program, enter - 1u8),
         false -> {
@@ -5042,7 +5135,8 @@ machine schedule_captures(
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining > 0 && |lpir|::is_ok(program) {
         false -> {},
         true -> {
@@ -5064,7 +5158,8 @@ machine reserve_tests(
     program: @mutable |lpir|::LoweredProgram,
     remaining: u64
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining > 1 && |lpir|::is_ok(program) {
         true -> {
             _ = |lpir|::append_block(program);
@@ -5085,7 +5180,8 @@ machine schedule_tests(
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || !|lpir|::is_ok(program) -> {},
         remaining > selectors.length || remaining > 4294967295 || (base as u64) > 4294967295 - remaining ->
@@ -5370,7 +5466,8 @@ machine bind_domain_indices(
     program: @mutable |lpir|::LoweredProgram
 )
     requires offset <= count
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition {
         offset == count || !|lpir|::is_ok(program) -> {},
         first == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -5519,7 +5616,8 @@ machine read_subject(
     fuel: u64,
     program: @mutable |lpir|::LoweredProgram
 ) -> u32
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         |tside|::type_kind(@typed.pool, type_id) != |tside|::TY_KIND_REFERENCE -> operand,
         fuel == 0 || !|lpir|::is_ok(program) -> {
@@ -5700,7 +5798,8 @@ machine drain_lower_worklist(
     program: @mutable |lpir|::LoweredProgram,
     fuel: u64
 ) -> u32
-    terminates by fuel {
+    terminates by fuel
+{
     transition fuel == 0u64 || stack.len == 0u64 || !|lpir|::is_ok(program) {
         true -> {
             match fuel == 0u64 && stack.len > 0u64 && |lpir|::is_ok(program) {
@@ -6494,7 +6593,8 @@ machine enqueue_nested_lower(
         program: @mutable |lpir|::LoweredProgram
     )
         requires offset <= count && base <= 4294967294u64 && count <= 4294967294u64 - base
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |lpir|::is_ok(program) {
             true -> {
                 // The body walk pops the last sibling first. Push in reverse
@@ -6587,7 +6687,8 @@ public machine is_recursive_inductive_type(
         root: u32,
         budget: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let needed: u64 = resolved.symbol_count as u64;
         transition |dyn|::allocate_zeroed::<InductiveRow>(needed) {
             |dyn|::CreateOutcome::Failed -> false,
@@ -6617,7 +6718,8 @@ public machine is_recursive_inductive_type(
             index: u64,
             remaining: u64
         ) -> u64
-            terminates by remaining {
+            terminates by remaining
+        {
             transition {
                 remaining == 0 || index >= rows.length -> rows.length,
                 rows[index].symbol == symbol || rows[index].symbol == 0 -> index,
@@ -6650,7 +6752,8 @@ public machine is_recursive_inductive_type(
         rows: @mutable [InductiveRow],
         fuel: u64
     ) -> InductiveWalk
-        terminates by fuel {
+        terminates by fuel
+    {
         let member: u32 = |rside|::next_child_symbol(resolved, owner, after);
         let slot: u64 = (member as u64) -| 1u64;
         transition {
@@ -6734,7 +6837,8 @@ machine is_proof_only_inductive_machine(
         count: u64
     ) -> bool8
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition {
             offset == count -> false,
             first >= typed.pool.args.length || offset >= typed.pool.args.length - first -> false,
@@ -6818,7 +6922,8 @@ machine lower_single_machine(
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot <= count && count <= |pside|::MAX_SPECS
-        terminates by count - slot {
+        terminates by count - slot
+    {
         transition slot < count && |lpir|::is_ok(program) {
             false -> {},
             true -> {
@@ -6888,7 +6993,8 @@ public machine closed_instance(
     owner: u64,
     slot: u64
 ) -> bool8
-    requires slot < |pside|::MAX_SPECS {
+    requires slot < |pside|::MAX_SPECS
+{
     let start: u64 = |pside|::spec_arg_start_get(@prepared.specs, slot) as u64;
     let count: u64 = |pside|::spec_arg_count_get(@prepared.specs, slot) as u64;
     let used: u64 = prepared.specs.type_args_count as u64;
@@ -6993,7 +7099,8 @@ public machine closed_instance(
         count: u64,
         plain_types: bool8
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 -> true,
             start >= prepared.specs.type_args_count as u64 || start >= prepared.specs.type_args.length -> false,
@@ -7069,7 +7176,8 @@ machine same_regions(
     right: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> true,
         left == 0 || right == 0 || left > table.lifetime_count || right > table.lifetime_count || left > table.lifetimes.length || right > table.lifetimes.length ->
@@ -7106,7 +7214,8 @@ machine argument_regions(
     right: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> true,
         left == 0 || right == 0 || left > table.argument_count || right > table.argument_count || left > table.arguments.length || right > table.arguments.length ->
@@ -7435,7 +7544,8 @@ machine lower_instance(
         parameters: |rel|::PageHandleSpan,
         program: @mutable |lpir|::LoweredProgram
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || !|lpir|::is_ok(program) -> {},
             slot >= page.items.length || slot >= page.used as u64 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
@@ -7613,7 +7723,8 @@ machine lower_instance(
         program: @mutable |lpir|::LoweredProgram
     )
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |lpir|::is_ok(program) {
             true -> {
                 let ordinary: u64 = span.count as u64;
@@ -7726,7 +7837,8 @@ public machine lower_machine(
     machine_sym: u32,
     program: @mutable |lpir|::LoweredProgram
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition expr_value_map_create() {
         ExprValueMapCreateOutcome::Failed -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, machine_sym),
         ExprValueMapCreateOutcome::Ok { values as created } -> {
@@ -7829,7 +7941,8 @@ public machine lower_machine_with_core(
         program: @mutable |lpir|::LoweredProgram,
         fuel: u64
     )
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel == 0u64 || val_map.nested.len == 0u64 || !|lpir|::is_ok(program) {
             true -> {
                 match fuel == 0u64 && val_map.nested.len > 0u64 && |lpir|::is_ok(program) {
