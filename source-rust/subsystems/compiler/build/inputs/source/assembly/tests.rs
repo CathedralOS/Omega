@@ -473,7 +473,9 @@ fn a_prepared_build_library_can_import_a_later_frozen_file() {
                     build_consent::source_acquisition::capture::CapturedSourceTree::new([(
                         std::path::PathBuf::from("authored.omg"),
                         build_consent::source_acquisition::capture::CapturedSourceNode::File {
-                            bytes: Arc::from(b"public data Authored {}".as_slice()),
+                            bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                                b"public data Authored {}".as_slice(),
+                            ),
                             executable: false,
                         },
                     )])
@@ -485,10 +487,7 @@ fn a_prepared_build_library_can_import_a_later_frozen_file() {
     )
     .unwrap();
     let generated = |path: &str, text: &str| {
-        PackageGeneratedSource::from_retained_parts(
-            path.as_bytes().into(),
-            Arc::from(text.as_bytes()),
-        )
+        PackageGeneratedSource::from_retained_parts(path.as_bytes().into(), text.as_bytes())
     };
     let user = generated(
         "entry.omg",
@@ -815,7 +814,7 @@ fn implicit_catalog_reuse_preserves_build_judgment_and_requires_identical_source
     assert_eq!(projected.stats.lowered_psi, full.stats.lowered_psi);
     assert_eq!(projected.invocation.entry_name, full.invocation.entry_name);
 
-    checked[0].source = Arc::from("");
+    checked[0].source = source_admission::SlabStr::empty();
     let mut changed = stage.clone();
     changed.reuse_build_catalog(&checked);
     assert_eq!(changed.parsed.syntax, stage.parsed.syntax);

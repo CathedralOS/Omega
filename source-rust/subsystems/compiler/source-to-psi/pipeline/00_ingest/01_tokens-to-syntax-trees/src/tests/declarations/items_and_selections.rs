@@ -723,7 +723,7 @@ fn attached_machine_keeps_owner_and_entry_spans_separate() {
         ),
     ] {
         let path = format!("{owner}{separator}run");
-        let source: std::sync::Arc<str> = format!("machine {path} () {{}}").into();
+        let source: tokens::SlabStr = format!("machine {path} () {{}}").into();
         let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
         let parsed = parse_syntax_trees(&tokens).unwrap();
         let machine = crate::tests::root_machine(&parsed, "attached machine");

@@ -81,7 +81,10 @@ impl CapturedBuildSourceInput {
     }
 
     /// Open the retained backing so independent readers can share its bytes.
-    pub fn open_file(&self, path: &[u8]) -> Result<&std::sync::Arc<[u8]>, SourceSnapshotError> {
+    pub fn open_file(
+        &self,
+        path: &[u8],
+    ) -> Result<&platform_custody::source_slab::SlabBytes, SourceSnapshotError> {
         match self.entry_at(path)? {
             CapturedSourceEntry::File { bytes, .. } => Ok(bytes),
             CapturedSourceEntry::Directory => Err(SourceSnapshotError::NotFile),

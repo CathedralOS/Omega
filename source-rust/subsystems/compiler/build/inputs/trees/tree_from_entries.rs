@@ -10,7 +10,6 @@ use crate::build_output::staged_output_tree::{
     RetainedStagedOutputEntryKind, commitment_for_retained_entries, diagnostics,
 };
 use diagnostics::Diagnostic;
-use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutputTreeEntry<'entry> {
@@ -264,7 +263,7 @@ pub(crate) fn from_entries(
                 (
                     NamespaceEntryKind::RegularFile,
                     RetainedStagedOutputEntryKind::File {
-                        bytes: Arc::from(bytes),
+                        bytes: platform_custody::source_slab::SlabBytes::from(bytes),
                         executable,
                     },
                 )

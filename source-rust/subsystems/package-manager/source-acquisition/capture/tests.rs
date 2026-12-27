@@ -1,6 +1,6 @@
 // Integration tests for `SourceFileSystem` capture joining, host symlink aliasing, and Windows verbatim prefix routing.
 
-use super::{CapturedSourceNode, CapturedSourceTree, SourceFileSystem};
+use super::{CapturedSourceNode, CapturedSourceTree, SlabBytes, SourceFileSystem};
 #[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
@@ -22,7 +22,7 @@ fn temporary_directory() -> TemporaryDirectory {
 
 fn captured_file(text: &str) -> CapturedSourceNode {
     CapturedSourceNode::File {
-        bytes: Arc::from(text.as_bytes()),
+        bytes: SlabBytes::from(text),
         executable: false,
     }
 }

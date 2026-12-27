@@ -179,7 +179,6 @@ fn whole_capture_keeps_native_filename_identity_with_a_literal_backslash() {
 #[test]
 fn discovery_capture_and_overlapping_selections_share_only_unchanged_text() {
     use crate::source_acquisition::capture::reads::{discovery_text, with_source_reads};
-    use std::sync::Arc;
     let root = temp_root("discovered-source");
     std::fs::create_dir_all(root.join("nested")).unwrap();
     let root = root.canonicalize().unwrap();
@@ -198,7 +197,7 @@ fn discovery_capture_and_overlapping_selections_share_only_unchanged_text() {
         let wide = capture_local_source_input(&root, limits).unwrap();
         assert!(wide.tree().read_to_string(Path::new("other.omg")).is_err());
         for source in [narrow, wide] {
-            assert!(Arc::ptr_eq(
+            assert!(crate::source_acquisition::capture::SlabStr::ptr_eq(
                 &text,
                 &source.tree().read_to_string(relative).unwrap()
             ));
@@ -212,8 +211,16 @@ fn discovery_capture_and_overlapping_selections_share_only_unchanged_text() {
             ..limits
         };
         assert!(capture_selected_local_source_input(&root, small, &request).is_err());
-        with_source_reads(|| assert!(!Arc::ptr_eq(&text, &discovery_text(&path).unwrap())));
-        assert!(Arc::ptr_eq(&text, &discovery_text(&path).unwrap()));
+        with_source_reads(|| {
+            assert!(!crate::source_acquisition::capture::SlabStr::ptr_eq(
+                &text,
+                &discovery_text(&path).unwrap()
+            ))
+        });
+        assert!(crate::source_acquisition::capture::SlabStr::ptr_eq(
+            &text,
+            &discovery_text(&path).unwrap()
+        ));
         std::fs::write(root.join("replacement"), "machine next() {}").unwrap();
         std::fs::remove_file(&path).unwrap();
         std::fs::rename(root.join("replacement"), &path).unwrap();

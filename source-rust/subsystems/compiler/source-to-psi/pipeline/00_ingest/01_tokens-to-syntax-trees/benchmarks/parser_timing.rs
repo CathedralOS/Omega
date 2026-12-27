@@ -5,7 +5,6 @@ use source_text::SourceId;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::hint::black_box;
-use std::sync::Arc;
 use std::time::Instant;
 use syntax_trees::SyntaxTrees;
 use tokens::TokenScratch;
@@ -34,7 +33,7 @@ fn measure() -> Result<(), String> {
     let mut fingerprint = DefaultHasher::new();
     let mut bytes = 0u64;
     for path in &arguments[1..] {
-        let source: Arc<str> = std::fs::read_to_string(path)
+        let source: tokens::SlabStr = std::fs::read_to_string(path)
             .map_err(|error| format!("read {path}: {error}"))?
             .into();
         bytes = bytes

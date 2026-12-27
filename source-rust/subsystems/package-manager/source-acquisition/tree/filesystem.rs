@@ -296,6 +296,38 @@ fn read_opened_file_bounded(
     Ok(bytes.to_vec())
 }
 
+pub(crate) fn finish_slab_read_outcome(
+    file: &platform_custody::capability::fs::File,
+    metadata: &platform_custody::capability::fs::Metadata,
+    display_path: &Path,
+    remaining: u64,
+    limit: u64,
+    outcome: platform_custody::source_slab::SlabReadOutcome,
+) -> Result<super::capture::FileBytes, SourceResolveError> {
+    use super::capture::FileBytes;
+    use platform_custody::source_slab::SlabReadOutcome;
+
+    match outcome {
+        SlabReadOutcome::SizeChanged => {
+            if let Ok(completed) = file.metadata()
+                && completed.len() > remaining
+            {
+                return Err(SourceResolveError::TooManyBytes { limit });
+            }
+            Err(local_source_changed(display_path))
+        }
+        SlabReadOutcome::Complete(bytes) => {
+            let completed = file.metadata().at(display_path)?;
+            if completed.len() > remaining {
+                return Err(SourceResolveError::TooManyBytes { limit });
+            }
+            require_unchanged_source_file(metadata, &completed, display_path)?;
+            record_source_file_read("tree_capture", display_path, metadata.len());
+            Ok(FileBytes::from_slab_bytes(bytes, None))
+        }
+    }
+}
+
 pub(crate) fn read_opened_file_bytes(
     file: &mut platform_custody::capability::fs::File,
     metadata: &platform_custody::capability::fs::Metadata,
@@ -304,8 +336,7 @@ pub(crate) fn read_opened_file_bytes(
     limit: u64,
     is_omega_source: bool,
 ) -> Result<super::capture::FileBytes, SourceResolveError> {
-    use super::capture::FileBytes;
-    use platform_custody::source_slab::{SharedFileReadOutcome, read_file_into_shared_payload};
+    use platform_custody::source_slab::read_file_exact_into_slab;
 
     if !metadata.is_file() {
         return Err(SourceResolveError::UnsupportedFileType {
@@ -319,25 +350,9 @@ pub(crate) fn read_opened_file_bytes(
     let initial_capacity =
         usize::try_from(expected_len).map_err(|_| SourceResolveError::TooManyBytes { limit })?;
 
-    match read_file_into_shared_payload(file, initial_capacity, is_omega_source).at(display_path)? {
-        SharedFileReadOutcome::SizeChanged => {
-            if let Ok(completed) = file.metadata()
-                && completed.len() > remaining
-            {
-                return Err(SourceResolveError::TooManyBytes { limit });
-            }
-            Err(local_source_changed(display_path))
-        }
-        SharedFileReadOutcome::Complete(payload) => {
-            let completed = file.metadata().at(display_path)?;
-            if completed.len() > remaining {
-                return Err(SourceResolveError::TooManyBytes { limit });
-            }
-            require_unchanged_source_file(metadata, &completed, display_path)?;
-            record_source_file_read("tree_capture", display_path, expected_len);
-            Ok(FileBytes::from_shared_payload(payload, None))
-        }
-    }
+    let outcome =
+        read_file_exact_into_slab(file, initial_capacity, is_omega_source).at(display_path)?;
+    finish_slab_read_outcome(file, metadata, display_path, remaining, limit, outcome)
 }
 
 #[cfg(test)]

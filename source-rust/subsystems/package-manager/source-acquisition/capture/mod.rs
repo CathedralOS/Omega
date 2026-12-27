@@ -18,6 +18,7 @@ pub use crate::source_acquisition::tree::capture::workspace_arena::{
     canonicalize_in_workspace, verify_current_workspace_tree, with_workspace_tree_or_current,
 };
 pub use filesystem::SourceFileSystem;
+pub use platform_custody::source_slab::{SlabBytes, SlabStr};
 pub use tree::{CapturedSourceNode, CapturedSourceTree, VerifiedContentDigest};
 
 /// Whether a local package's capture leaves out the root entry `name`: its

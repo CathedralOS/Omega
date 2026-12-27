@@ -21,7 +21,9 @@ fn local_and_dependency_file_roots_select_only_their_exact_admitted_source() {
                             CapturedSourceNode::Directory
                         } else {
                             CapturedSourceNode::File {
-                                bytes: Arc::from(b"public machine f() {}".as_slice()),
+                                bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                                    b"public machine f() {}".as_slice(),
+                                ),
                                 executable: false,
                             }
                         },
@@ -65,7 +67,7 @@ machine inspect(layout: |layout|::Layout) {
         [source_admission::LoadedSource {
             source_id: source_text::SourceId(1),
             path: root.join("sub/main.omg").into_boxed_path(),
-            source: Arc::from(imports),
+            source: source_admission::SlabStr::from(imports),
             origin: None,
             scope: DependencyScope::Product,
         }]
@@ -81,7 +83,9 @@ machine inspect(layout: |layout|::Layout) {
         (
             PathBuf::from("memory/layout.omg"),
             CapturedSourceNode::File {
-                bytes: Arc::from(b"public data Layout {}".as_slice()),
+                bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                    b"public data Layout {}".as_slice(),
+                ),
                 executable: false,
             },
         ),
@@ -170,7 +174,9 @@ fn a_captured_file_link_selects_its_source_with_the_same_package_permissions() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("linked-import");
     let vendor = root.join("vendor");
     let file = || CapturedSourceNode::File {
-        bytes: Arc::from(b"public data Number {}".as_slice()),
+        bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+            b"public data Number {}".as_slice(),
+        ),
         executable: false,
     };
     let link = |target: &str| CapturedSourceNode::Symlink {
@@ -184,7 +190,9 @@ fn a_captured_file_link_selects_its_source_with_the_same_package_permissions() {
             (
                 PathBuf::from("configure.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"machine build() {}".as_slice()),
+                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                        b"machine build() {}".as_slice(),
+                    ),
                     executable: false,
                 },
             ),

@@ -30,7 +30,6 @@ pub use errors::parse_error::ParseError;
 use crate::declarations::items::{ParsedDeclaration, parse_item};
 use crate::token_input::cursor::Input;
 use source_text::SourceId;
-use std::sync::Arc;
 use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::item::{Item, Machine};
 use syntax_trees::{ParsedRootItems, SyntaxTrees};
@@ -65,7 +64,7 @@ pub fn parse_into(
 pub fn parse_with_shared_source(
     syntax_trees: &mut SyntaxTrees,
     source_id: SourceId,
-    shared_source: Arc<str>,
+    shared_source: tokens::SlabStr,
     tokens: &TokenStream<'_>,
 ) -> Result<ParsedRootItems, ParseError> {
     with_lossless_structure(tokens, |structure| {
@@ -163,7 +162,7 @@ impl<'tokens> FileContext<'tokens> {
 pub fn parse_pull_declarations<'source, E, F>(
     syntax_trees: &mut SyntaxTrees,
     source_id: SourceId,
-    shared_source: Arc<str>,
+    shared_source: tokens::SlabStr,
     scratch: &mut TokenScratch,
     mut next_chunk: F,
 ) -> Result<ParsedRootItems, ParallelIngestError<E>>
@@ -172,7 +171,7 @@ where
 {
     syntax_trees.reserve_for_source_bytes(shared_source.len());
     let mut roots = ParsedRootItems::for_source_bytes(shared_source.len());
-    let source_owner = syntax_trees.text.retain(Arc::clone(&shared_source));
+    let source_owner = syntax_trees.text.retain(shared_source.clone());
     let mut packed_instruction = None;
     let mut parser_scratch = take_thread_scratch();
 
@@ -223,7 +222,7 @@ where
 pub fn parse_structural_tokens(
     syntax_trees: &mut SyntaxTrees,
     source_id: SourceId,
-    shared_source: Arc<str>,
+    shared_source: tokens::SlabStr,
     tokens: &TokenStream<'_>,
     structure: &TokenStructure,
 ) -> Result<ParsedRootItems, ParseError> {

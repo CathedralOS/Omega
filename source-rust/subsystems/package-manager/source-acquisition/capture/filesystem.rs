@@ -1,6 +1,6 @@
 // Routes absolute and relative source lookups through mounted immutable `CapturedSourceTree` roots, falling back to physical disk only outside mounted subtrees.
 
-use super::{CapturedSourceNode, CapturedSourceTree};
+use super::{CapturedSourceNode, CapturedSourceTree, SlabStr};
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -686,9 +686,7 @@ impl SourceFileSystem {
             }
             SourcePath::Physical(path) => {
                 use platform_custody::capability::fs::File as CapabilityFile;
-                use platform_custody::source_slab::{
-                    SharedFileReadOutcome, read_file_into_shared_payload,
-                };
+                use platform_custody::source_slab::{SlabReadOutcome, read_file_exact_into_slab};
                 if let Some(loaded) =
                     crate::source_acquisition::tree::capture::workspace_arena::try_lookup_loaded_file(
                         path.as_ref(),
@@ -708,15 +706,15 @@ impl SourceFileSystem {
                     && let Ok(expected_len) = usize::try_from(metadata.len())
                 {
                     let mut capability_file = CapabilityFile::from_std(file);
-                    if let SharedFileReadOutcome::Complete(payload) =
-                        read_file_into_shared_payload(&mut capability_file, expected_len, false)?
+                    if let SlabReadOutcome::Complete(bytes) =
+                        read_file_exact_into_slab(&mut capability_file, expected_len, false)?
                     {
                         super::read_accounting::record_source_file_read(
                             "frontend_load",
                             path.as_ref(),
-                            payload.as_bytes().len() as u64,
+                            bytes.len() as u64,
                         );
-                        return Ok(payload.as_bytes() == expected);
+                        return Ok(bytes.as_slice() == expected);
                     }
                 }
                 let bytes = std::fs::read(path.as_ref())?;
@@ -737,31 +735,23 @@ impl SourceFileSystem {
         self.check_file_bytes(path, expected).unwrap_or(false)
     }
 
-    pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {
+    pub fn read_to_string(&self, path: &Path) -> io::Result<SlabStr> {
         match self.route(path)? {
             SourcePath::Captured { tree, relative, .. } => tree.read_to_string(&relative),
             SourcePath::Physical(path) => {
-                use crate::source_acquisition::tree::capture::FileBytes;
                 use platform_custody::capability::fs::File as CapabilityFile;
-                use platform_custody::source_slab::{
-                    SharedFilePayload, SharedFileReadOutcome, read_file_into_shared_payload,
-                };
+                use platform_custody::source_slab::{SlabReadOutcome, read_file_exact_into_slab};
                 if let Some(loaded) =
                     crate::source_acquisition::tree::capture::workspace_arena::try_lookup_loaded_file(
                         path.as_ref(),
                     )
                 {
-                    return match loaded {
-                        FileBytes::Text { text, .. } => Ok(text),
-                        FileBytes::Shared { bytes, .. } => std::str::from_utf8(&bytes)
-                            .map(Arc::from)
-                            .map_err(|_| {
-                                io::Error::new(
-                                    io::ErrorKind::InvalidData,
-                                    "stream did not contain valid UTF-8",
-                                )
-                            }),
-                    };
+                    return loaded.try_to_slab_str().map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "stream did not contain valid UTF-8",
+                        )
+                    });
                 }
                 let file = std::fs::File::open(path.as_ref())?;
                 let metadata = platform_custody::capability::fs::Metadata::from_file(&file)?;
@@ -775,8 +765,14 @@ impl SourceFileSystem {
                     && let Ok(expected_len) = usize::try_from(metadata.len())
                 {
                     let mut capability_file = CapabilityFile::from_std(file);
-                    match read_file_into_shared_payload(&mut capability_file, expected_len, true)? {
-                        SharedFileReadOutcome::Complete(SharedFilePayload::Text(text)) => {
+                    match read_file_exact_into_slab(&mut capability_file, expected_len, true)? {
+                        SlabReadOutcome::Complete(bytes) => {
+                            let text = bytes.try_into_str().map_err(|_| {
+                                io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "stream did not contain valid UTF-8",
+                                )
+                            })?;
                             super::read_accounting::record_source_file_read(
                                 "frontend_load",
                                 path.as_ref(),
@@ -784,13 +780,7 @@ impl SourceFileSystem {
                             );
                             return Ok(text);
                         }
-                        SharedFileReadOutcome::Complete(SharedFilePayload::Bytes(_)) => {
-                            return Err(io::Error::new(
-                                io::ErrorKind::InvalidData,
-                                "stream did not contain valid UTF-8",
-                            ));
-                        }
-                        SharedFileReadOutcome::SizeChanged => {}
+                        SlabReadOutcome::SizeChanged => {}
                     }
                 }
                 let bytes = std::fs::read(path.as_ref())?;
@@ -805,7 +795,7 @@ impl SourceFileSystem {
                         "stream did not contain valid UTF-8",
                     )
                 })?;
-                Ok(Arc::from(text))
+                Ok(SlabStr::from(text))
             }
         }
     }
@@ -1293,7 +1283,7 @@ mod unit_tests {
 
     fn file_node(text: &str) -> CapturedSourceNode {
         CapturedSourceNode::File {
-            bytes: Arc::from(text.as_bytes()),
+            bytes: platform_custody::source_slab::SlabBytes::from(text),
             executable: false,
         }
     }
@@ -1435,7 +1425,7 @@ mod unit_tests {
             CapturedSourceTree::new([(
                 PathBuf::from("main.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"a".as_slice()),
+                    bytes: platform_custody::source_slab::SlabBytes::from(b"a".as_slice()),
                     executable: false,
                 },
             )])
@@ -1445,7 +1435,7 @@ mod unit_tests {
             CapturedSourceTree::new([(
                 PathBuf::from("lib.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"b".as_slice()),
+                    bytes: platform_custody::source_slab::SlabBytes::from(b"b".as_slice()),
                     executable: false,
                 },
             )])
@@ -1489,7 +1479,7 @@ mod record_decode_tests {
             CapturedSourceTree::new([(
                 PathBuf::from("main.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"ok".as_slice()),
+                    bytes: platform_custody::source_slab::SlabBytes::from(b"ok".as_slice()),
                     executable: false,
                 },
             )])

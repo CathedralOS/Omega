@@ -17,14 +17,14 @@ fn generated_files_can_import_the_checked_base_and_one_another() {
         (
             PathBuf::from("build.omg"),
             build_consent::source_acquisition::capture::CapturedSourceNode::File {
-                bytes: Arc::from(b"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"generated\" }; }".as_slice()),
+                bytes: build_consent::source_acquisition::capture::SlabBytes::from(b"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"generated\" }; }".as_slice()),
                 executable: false,
             },
         ),
         (
             PathBuf::from("main.omg"),
             build_consent::source_acquisition::capture::CapturedSourceNode::File {
-                bytes: Arc::from(b"use entry.omg; public machine read() -> u8 { |entry|::make() }".as_slice()),
+                bytes: build_consent::source_acquisition::capture::SlabBytes::from(b"use entry.omg; public machine read() -> u8 { |entry|::make() }".as_slice()),
                 executable: false,
             },
         ),
@@ -41,7 +41,7 @@ fn generated_files_can_import_the_checked_base_and_one_another() {
         (
             PathBuf::from("types/base.omg"),
             build_consent::source_acquisition::capture::CapturedSourceNode::File {
-                bytes: Arc::from(base_text.as_bytes()),
+                bytes: build_consent::source_acquisition::capture::SlabBytes::from(base_text.as_bytes()),
                 executable: false,
             },
         ),
@@ -93,10 +93,7 @@ fn generated_files_can_import_the_checked_base_and_one_another() {
     }));
     let deferred = build.product_sources.unwrap();
     let generated = |path: &str, text: &str| {
-        PackageGeneratedSource::from_retained_parts(
-            path.as_bytes().into(),
-            Arc::from(text.as_bytes()),
-        )
+        PackageGeneratedSource::from_retained_parts(path.as_bytes().into(), text.as_bytes())
     };
     let units = [
         generated("math/value.omg", "public machine value() -> u8 { 7 }"),

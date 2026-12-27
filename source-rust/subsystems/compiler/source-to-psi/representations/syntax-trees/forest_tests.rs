@@ -1199,8 +1199,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
 #[test]
 fn retained_name_pages_survive_clone_copy_and_owner_retirement() {
     use source_text::{SourceId, SourceSpan, Span};
-    use std::sync::Arc;
-    let source: Arc<str> = Arc::from("first second");
+    let source = source_files::SlabStr::from("first second");
     let mut original = SyntaxTrees::new(SourceId(1));
     let page = original.text.retain(source.clone());
     let first = Identifier::source_backed(page, SourceSpan::new(SourceId(1), Span::new(0, 5)));
@@ -1213,12 +1212,12 @@ fn retained_name_pages_survive_clone_copy_and_owner_retirement() {
     });
     let checkpoint = original.clone();
     assert_eq!(
-        Arc::strong_count(&source),
+        source.strong_count(),
         3,
         "one reference per forest, independent of name count"
     );
     let mut destination = SyntaxTrees::new(SourceId(1));
-    let other_text: Arc<str> = Arc::from("other");
+    let other_text = source_files::SlabStr::from("other");
     let other_page = destination.text.retain(other_text);
     let other_name =
         Identifier::source_backed(other_page, SourceSpan::new(SourceId(1), Span::new(0, 5)));
@@ -1242,10 +1241,9 @@ fn retained_name_pages_survive_clone_copy_and_owner_retirement() {
 #[test]
 fn contextual_syntax_equality_includes_detached_nodes_and_logical_name_text() {
     use source_text::{SourceId, SourceSpan, Span};
-    use std::sync::Arc;
     fn forest(spelling: &str) -> SyntaxTrees {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let page = syntax.text.retain(Arc::from(spelling));
+        let page = syntax.text.retain(source_files::SlabStr::from(spelling));
         syntax
             .expressions
             .append_identifier_path_member(Identifier::source_backed(
@@ -1391,11 +1389,9 @@ fn copying_const_result_preserves_distinct_computation_and_materialized_value() 
 
 #[test]
 fn reset_retain_capacity_recycles_syntax_trees_across_files() {
-    use std::sync::Arc;
-
     let mut trees = SyntaxTrees::new(SourceId(1));
     trees.reserve_for_source_bytes(4096);
-    let retained = trees.text.retain(Arc::from("first_name"));
+    let retained = trees.text.retain(source_files::SlabStr::from("first_name"));
     let first_expr = trees.expressions.insert(ExpressionNode::Boolean(true));
     trees
         .expressions
@@ -1415,7 +1411,9 @@ fn reset_retain_capacity_recycles_syntax_trees_across_files() {
     assert_eq!(trees.expressions.expression_count(), 0);
     assert!(!trees.expressions.contains_expression(first_expr));
 
-    let next_retained = trees.text.retain(Arc::from("second_name"));
+    let next_retained = trees
+        .text
+        .retain(source_files::SlabStr::from("second_name"));
     let next_expr = trees.expressions.insert(ExpressionNode::Boolean(false));
     assert_eq!(next_expr.generation(), 5);
     assert_eq!(next_expr.arena_index(), 1);
@@ -1430,13 +1428,12 @@ fn reset_retain_capacity_recycles_syntax_trees_across_files() {
 fn compact_identifier_and_float_spelling_roundtrip_all_variants_and_relocation() {
     use crate::{FloatSpelling, PageRelocation, SyntaxRelocate};
     use record_storage::{RecordLimits, decode, encode};
-    use std::sync::Arc;
 
     assert_eq!(std::mem::size_of::<Identifier>(), 24);
     assert_eq!(std::mem::size_of::<FloatSpelling>(), 24);
 
     let mut owner = crate::SyntaxTextOwner::default();
-    let source = owner.retain(Arc::from("alpha 3.14159"));
+    let source = owner.retain(source_files::SlabStr::from("alpha 3.14159"));
     let long_generated = "synthesized_identifier_longer_than_twenty_two_bytes";
     let wide_span = SourceSpan::new(SourceId(usize::MAX), Span::new(0, 5));
 

@@ -22,7 +22,7 @@ struct FileFactKey<'a> {
     package_identity: Option<PackageKeyIdentity>,
     path: &'a std::path::Path,
     package_root: &'a std::path::Path,
-    source: &'a Arc<str>,
+    source: &'a source_admission::SlabStr,
 }
 
 #[derive(Clone, Copy)]
@@ -315,7 +315,7 @@ impl SharedFileFactLedger {
         hash: u64,
         source_id: SourceId,
         path: PathBuf,
-        source: Arc<str>,
+        source: source_admission::SlabStr,
         package_root: PathBuf,
         metadata: SourceInstanceMetadata,
     ) -> AdmittedSource {
@@ -348,7 +348,7 @@ impl SharedFileFactLedger {
                     dependency_scope,
                     origin,
                     resolution_stratum,
-                    source: Arc::clone(&facts.source),
+                    source: facts.source.clone(),
                 },
                 root_hash: facts.root_hash,
                 bundled: facts.bundled,
@@ -374,7 +374,7 @@ impl SharedFileFactLedger {
             package_identity: admitted.file.package_identity,
             origin: admitted.file.origin,
             resolution_stratum: admitted.file.resolution_stratum,
-            source: Arc::clone(&admitted.file.source),
+            source: admitted.file.source.clone(),
             root_hash: admitted.root_hash,
             bundled: admitted.bundled,
             logical_filename: admitted.logical_filename.clone(),
@@ -402,7 +402,7 @@ impl SharedFileFactLedger {
             dependency_scope: DependencyScope::Product,
             origin: key.origin,
             resolution_stratum: key.resolution_stratum,
-            source: Arc::clone(key.source),
+            source: key.source.clone(),
         };
         let admitted = AdmittedSource::new(file);
         let facts = Arc::new(SharedFileFacts {
@@ -568,7 +568,7 @@ impl SourceCatalogue {
         &mut self,
         hashes: (u64, u64),
         path: PathBuf,
-        source: Arc<str>,
+        source: source_admission::SlabStr,
         package_root: PathBuf,
         metadata: SourceInstanceMetadata,
     ) -> SourceId {
@@ -594,7 +594,7 @@ impl SourceCatalogue {
     pub fn prepare_file_fact(
         &self,
         path: &std::path::Path,
-        source: &Arc<str>,
+        source: &source_admission::SlabStr,
         package_root: &std::path::Path,
         package_identity: Option<PackageKeyIdentity>,
         origin: SourceOrigin,
@@ -625,7 +625,7 @@ impl SourceCatalogue {
         &mut self,
         selection: &'selection mut SourceMap,
         path: PathBuf,
-        source: impl Into<Arc<str>>,
+        source: impl Into<source_admission::SlabStr>,
         package_root: PathBuf,
         package_identity: Option<PackageKeyIdentity>,
         origin: SourceOrigin,
@@ -778,7 +778,7 @@ impl SourceCatalogue {
         let admitted = self.append_checked_instance_hashed(
             (base_hash, instance_hash),
             occurrence.path.to_path_buf(),
-            Arc::clone(&occurrence.source),
+            occurrence.source.clone(),
             occurrence.package_root.to_path_buf(),
             SourceInstanceMetadata {
                 package_identity: occurrence.package_identity,

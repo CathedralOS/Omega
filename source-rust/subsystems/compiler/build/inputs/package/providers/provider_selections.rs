@@ -31,7 +31,7 @@ const fn resolution_stratum_tag(stratum: SourceResolutionStratum) -> u8 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct AdmittedSourceKeyHeader {
-    source_ptr: usize, // Pointer to the `Arc<str>` buffer; identifies exact in-memory text without re-hashing bytes.
+    source_ptr: usize, // Pointer to the `SlabStr` slice; identifies exact in-memory text without re-hashing bytes.
     source_len: usize, // Byte length paired with `source_ptr` so sub-slices or empty buffers never alias.
     bundle_package: PackageKeyIdentity,
     origin: u8,
@@ -306,7 +306,7 @@ impl VerifiedSourceTable {
             dependency_scope: original.dependency_scope,
             origin: original.origin,
             resolution_stratum: entry.admitted_stratum,
-            source: std::sync::Arc::clone(&original.source),
+            source: original.source.clone(),
         }
     }
 }
@@ -812,7 +812,6 @@ mod tests {
     use source_declarations::declaration_selection::BuildSelectionOrigin;
     use source_provenance::DependencyScope;
     use source_text::{SourceId, Span};
-    use std::sync::Arc;
     use symbols::SymbolKind;
 
     fn make_source_file(
@@ -822,7 +821,7 @@ mod tests {
         package_identity: Option<PackageKeyIdentity>,
         origin: SourceOrigin,
         resolution_stratum: SourceResolutionStratum,
-        source: Arc<str>,
+        source: source_admission::SlabStr,
     ) -> SourceFile {
         SourceFile {
             source_id: SourceId(source_id),
@@ -840,8 +839,8 @@ mod tests {
     fn verified_source_table_reuses_entries_and_distinguishes_all_key_fields() {
         let package_alpha = PackageKeyIdentity::from_digest([1; 32]).unwrap();
         let package_beta = PackageKeyIdentity::from_digest([2; 32]).unwrap();
-        let shared_text: Arc<str> = Arc::from("machine entry() {}");
-        let distinct_text: Arc<str> = Arc::from("machine entry() {}");
+        let shared_text = source_admission::SlabStr::from("machine entry() {}");
+        let distinct_text = source_admission::SlabStr::from("machine entry() {}");
         let original_root = PathBuf::from("/original/dep");
         let original_path = original_root.join("alpha.omg");
         let admitted_root = PathBuf::from("/admitted/dep");
@@ -854,7 +853,7 @@ mod tests {
             Some(package_alpha),
             SourceOrigin::User,
             SourceResolutionStratum::Base,
-            Arc::clone(&shared_text),
+            shared_text.clone(),
         );
         let same_path_source = make_source_file(
             1,
@@ -863,7 +862,7 @@ mod tests {
             Some(package_beta),
             SourceOrigin::ToolchainLibrary,
             SourceResolutionStratum::CurrentActivationExtension,
-            Arc::clone(&shared_text),
+            shared_text.clone(),
         );
 
         let mut verified_sources = VerifiedSourceTable::default();
@@ -921,7 +920,10 @@ mod tests {
         assert_eq!(rebuilt.path.as_ref(), admitted_path.as_path());
         assert_eq!(rebuilt.package_root.as_ref(), admitted_root.as_path());
         assert_eq!(rebuilt.resolution_stratum, SourceResolutionStratum::Base);
-        assert!(Arc::ptr_eq(&rebuilt.source, &shared_text));
+        assert!(source_admission::SlabStr::ptr_eq(
+            &rebuilt.source,
+            &shared_text
+        ));
 
         // Changing any individual key field must miss.
         let mut diff_bundle = key_first;
@@ -1061,7 +1063,7 @@ mod tests {
                 Some(dependency_package),
                 SourceOrigin::User,
                 SourceResolutionStratum::Base,
-                Arc::from(text),
+                source_admission::SlabStr::from(text),
             )
         };
         let make_anchor = |file: SourceFile, kind: SymbolKind| {
@@ -1189,7 +1191,7 @@ mod tests {
                 Some(root_package),
                 SourceOrigin::User,
                 SourceResolutionStratum::Base,
-                Arc::from(root_entry_text),
+                source_admission::SlabStr::from(root_entry_text),
             ),
             dep_file(11, "subject_beta.omg", beta_subject_text),
         ]);
@@ -1211,7 +1213,7 @@ mod tests {
             Some(root_package),
             SourceOrigin::User,
             SourceResolutionStratum::Base,
-            Arc::from(root_entry_text),
+            source_admission::SlabStr::from(root_entry_text),
         )]);
         assert_eq!(
             valid_inputs
@@ -1260,7 +1262,7 @@ mod tests {
     fn verified_source_table_rehashes_and_preserves_stable_indices() {
         let package = PackageKeyIdentity::from_digest([42; 32]).unwrap();
         let root = PathBuf::from("/dep");
-        let shared_text: Arc<str> = Arc::from("machine entry() {}");
+        let shared_text = source_admission::SlabStr::from("machine entry() {}");
         let mut table = VerifiedSourceTable::default();
         let mut files = Vec::new();
         let mut indices = Vec::new();
@@ -1276,7 +1278,7 @@ mod tests {
                 Some(package),
                 SourceOrigin::User,
                 SourceResolutionStratum::Base,
-                Arc::clone(&shared_text),
+                shared_text.clone(),
             );
             let key = AdmittedSourceKeyRef::from_source(package, &file);
             let inserted = table.insert(
@@ -1362,7 +1364,7 @@ mod tests {
                 Some(dependency_package),
                 SourceOrigin::User,
                 SourceResolutionStratum::Base,
-                Arc::from(text),
+                source_admission::SlabStr::from(text),
             )
         };
         let make_anchor = |file: SourceFile, kind: SymbolKind| {

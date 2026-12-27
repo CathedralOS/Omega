@@ -392,7 +392,7 @@ mod tests {
         CapturedSourceTree::new([(
             PathBuf::from(path),
             CapturedSourceNode::File {
-                bytes: Arc::from(bytes),
+                bytes: build_consent::source_acquisition::capture::SlabBytes::from(bytes),
                 executable: false,
             },
         )])
@@ -556,14 +556,18 @@ mod tests {
             (
                 PathBuf::from("library.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"public data Token {}".as_slice()),
+                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                        b"public data Token {}".as_slice(),
+                    ),
                     executable: false,
                 },
             ),
             (
                 PathBuf::from("unused.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"const SEMANTIC_INPUT: u8 = 1;".as_slice()),
+                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                        b"const SEMANTIC_INPUT: u8 = 1;".as_slice(),
+                    ),
                     executable: false,
                 },
             ),
@@ -584,14 +588,18 @@ mod tests {
             (
                 PathBuf::from("core.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"public data Core {}".as_slice()),
+                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                        b"public data Core {}".as_slice(),
+                    ),
                     executable: false,
                 },
             ),
             (
                 PathBuf::from("other.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"public data Other {}".as_slice()),
+                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                        b"public data Other {}".as_slice(),
+                    ),
                     executable: false,
                 },
             ),

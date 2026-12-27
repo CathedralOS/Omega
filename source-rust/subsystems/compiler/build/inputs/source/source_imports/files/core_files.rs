@@ -4,6 +4,7 @@
 use build_consent::source_acquisition::capture::{
     CapturedSourceNode, CapturedSourceTree, SourceFileSystem,
 };
+use source_admission::SlabStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -55,7 +56,7 @@ struct CoreFile {
     name: Box<str>,
     path: Box<Path>,
     origin: source_admission::SourceOrigin,
-    text: OnceLock<Arc<str>>,
+    text: OnceLock<SlabStr>,
     parsed: OnceLock<(
         source_admission::SourceOrigin,
         Arc<source_compiler::RetainedSourceParse>,
@@ -200,7 +201,7 @@ impl CoreFiles {
         &self,
         index: usize,
     ) -> Option<(
-        &Arc<str>,
+        &SlabStr,
         &Arc<source_compiler::RetainedSourceParse>,
         &[CoreDirectImport],
     )> {
@@ -297,7 +298,7 @@ impl CoreFiles {
             || !file
                 .text
                 .get()
-                .is_some_and(|text| Arc::ptr_eq(text, &source.source))
+                .is_some_and(|text| SlabStr::ptr_eq(text, &source.source))
         {
             return;
         }
@@ -340,7 +341,7 @@ impl CoreFiles {
                 let _ = self.build_prelude.set(None);
                 return;
             };
-            if !Arc::ptr_eq(&summary.source, expected_source) {
+            if !SlabStr::ptr_eq(&summary.source, expected_source) {
                 let _ = self.build_prelude.set(None);
                 return;
             }
@@ -368,7 +369,7 @@ impl CoreFiles {
     ) -> Option<Arc<source_compiler::RetainedSourceParse>> {
         let file = self.direct_file(&source.path)?;
         let (origin, unit) = file.parsed.get()?;
-        (source.origin == Some(*origin) && Arc::ptr_eq(&source.source, file.text.get()?))
+        (source.origin == Some(*origin) && SlabStr::ptr_eq(&source.source, file.text.get()?))
             .then(|| Arc::clone(unit))
     }
 
@@ -383,7 +384,7 @@ impl CoreFiles {
             && file
                 .text
                 .get()
-                .is_some_and(|text| Arc::ptr_eq(text, &source.source))
+                .is_some_and(|text| SlabStr::ptr_eq(text, &source.source))
         {
             file.parsed.get_or_init(|| (origin, Arc::clone(unit)));
         }
@@ -395,13 +396,13 @@ impl CoreFiles {
         &self,
         path: &Path,
         filesystem: &SourceFileSystem,
-    ) -> Option<std::io::Result<Arc<str>>> {
+    ) -> Option<std::io::Result<SlabStr>> {
         let file = self.direct_file(path)?;
         if let Some(text) = file.text.get() {
-            return Some(Ok(Arc::clone(text)));
+            return Some(Ok(text.clone()));
         }
         match filesystem.read_to_string(path) {
-            Ok(text) => Some(Ok(Arc::clone(file.text.get_or_init(|| text)))),
+            Ok(text) => Some(Ok(file.text.get_or_init(|| text).clone())),
             Err(error) => Some(Err(error)),
         }
     }
@@ -411,7 +412,7 @@ impl CoreFiles {
         &self,
         path: &Path,
         filesystem: &SourceFileSystem,
-    ) -> std::io::Result<Arc<str>> {
+    ) -> std::io::Result<SlabStr> {
         match self.read_direct(path, filesystem) {
             Some(result) => result,
             None => filesystem.read_to_string(path),
@@ -422,6 +423,7 @@ impl CoreFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use source_admission::SlabBytes;
 
     #[test]
     fn direct_core_paths_agree_with_captured_resolution_only_on_the_original_mount() {
@@ -435,7 +437,7 @@ mod tests {
                 (
                     PathBuf::from("library/direct.omg"),
                     CapturedSourceNode::File {
-                        bytes: Arc::from(&b"machine helper() {}"[..]),
+                        bytes: SlabBytes::from(&b"machine helper() {}"[..]),
                         executable: false,
                     },
                 ),
@@ -461,7 +463,7 @@ mod tests {
         assert!(files.is_direct_file(&direct));
         let text = files.read(&direct, &filesystem).unwrap();
         assert_eq!(text, filesystem.read_to_string(&ordinary).unwrap());
-        assert!(Arc::ptr_eq(
+        assert!(SlabStr::ptr_eq(
             &text,
             &files.read(&direct, &filesystem).unwrap()
         ));
@@ -493,7 +495,7 @@ mod tests {
         source.origin = Some(source_admission::SourceOrigin::User);
         assert!(files.parsed(&source).is_none());
         source.origin = Some(source_admission::SourceOrigin::Toolchain);
-        source.source = Arc::from("machine change() {}");
+        source.source = SlabStr::from("machine change() {}");
         assert!(files.parsed(&source).is_none());
         assert!(!files.is_direct_file(&root.join("alias.omg")));
         for alias in [
@@ -537,28 +539,28 @@ public machine entry() { |api|::ping(); }
                 (
                     PathBuf::from("library/direct.omg"),
                     CapturedSourceNode::File {
-                        bytes: Arc::from(direct_body.as_bytes()),
+                        bytes: SlabBytes::from(direct_body.as_bytes()),
                         executable: false,
                     },
                 ),
                 (
                     PathBuf::from("library/via_symlink.omg"),
                     CapturedSourceNode::File {
-                        bytes: Arc::from(symlink_body.as_bytes()),
+                        bytes: SlabBytes::from(symlink_body.as_bytes()),
                         executable: false,
                     },
                 ),
                 (
                     PathBuf::from("library/via_build.omg"),
                     CapturedSourceNode::File {
-                        bytes: Arc::from(build_body.as_bytes()),
+                        bytes: SlabBytes::from(build_body.as_bytes()),
                         executable: false,
                     },
                 ),
                 (
                     PathBuf::from("library/target.omg"),
                     CapturedSourceNode::File {
-                        bytes: Arc::from(target_body.as_bytes()),
+                        bytes: SlabBytes::from(target_body.as_bytes()),
                         executable: false,
                     },
                 ),

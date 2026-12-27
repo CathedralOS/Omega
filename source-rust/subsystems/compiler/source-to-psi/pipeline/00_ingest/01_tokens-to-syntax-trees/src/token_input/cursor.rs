@@ -8,7 +8,6 @@ use arena::{Handle, HandleSpan};
 use language_core::ReferenceAccess;
 use numeric_literals::IntegerLiteral;
 use source_text::{SourceId, SourceSpan, Span};
-use std::sync::Arc;
 use syntax_trees::FloatSpelling;
 use syntax_trees::identifier::Identifier;
 use tokens::{CompactTokenKind, KeywordKind, PunctuationKind, TokenKind, TokenStream};
@@ -80,7 +79,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn with_shared_source(
         source_id: SourceId,
         stream: &'tokens TokenStream<'source>,
-        shared_source: Arc<str>,
+        shared_source: tokens::SlabStr,
         structure: &'tokens tokens::TokenStructure,
         syntax_trees: &mut syntax_trees::SyntaxTrees,
     ) -> Self {

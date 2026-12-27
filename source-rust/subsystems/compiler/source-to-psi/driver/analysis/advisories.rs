@@ -9,15 +9,15 @@ use std::sync::Arc;
 pub(super) struct AdvisoryKey {
     pub path: Arc<Path>, // Ordered first; field order defines warning emission order.
     pub byte_offset: usize,
-    pub source: Arc<str>,
+    pub source: source_files::SlabStr,
 }
 
 impl AdvisoryKey {
-    pub(super) fn new(path: &Path, byte_offset: usize, source: &Arc<str>) -> Self {
+    pub(super) fn new(path: &Path, byte_offset: usize, source: &source_files::SlabStr) -> Self {
         Self {
             path: Arc::from(path),
             byte_offset,
-            source: Arc::clone(source),
+            source: source.clone(),
         }
     }
 }
@@ -27,7 +27,7 @@ pub(super) fn upsert_sorted_ref<'a, V>(
     entries: &'a mut Vec<(AdvisoryKey, V)>,
     path: &Path,
     byte_offset: usize,
-    source: &Arc<str>,
+    source: &source_files::SlabStr,
     default: impl FnOnce() -> V,
 ) -> &'a mut V {
     let compare = |(key, _): &(AdvisoryKey, V)| {
@@ -53,7 +53,7 @@ pub(super) fn upsert_sorted_ref<'a, V>(
         let key = AdvisoryKey {
             path,
             byte_offset,
-            source: Arc::clone(source),
+            source: source.clone(),
         };
         entries.insert(index, (key, default()));
         index
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn sorted_merge_keeps_every_key_and_both_stages_flags() {
-        let source: Arc<str> = Arc::from("abcde");
+        let source = source_files::SlabStr::from("abcde");
         let rows = |mask: u8, flag: u8| {
             (0..source.len())
                 .filter(|&offset| mask & (1 << offset) != 0)

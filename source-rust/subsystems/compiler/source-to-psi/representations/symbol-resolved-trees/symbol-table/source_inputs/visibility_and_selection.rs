@@ -325,7 +325,7 @@ impl SourceMap {
     pub fn select_checked_instance(
         &mut self,
         path: PathBuf,
-        source: impl Into<Arc<str>>,
+        source: impl Into<source_admission::SlabStr>,
         package_root: PathBuf,
         package_identity: Option<PackageKeyIdentity>,
         origin: SourceOrigin,
@@ -558,7 +558,7 @@ impl SourceMap {
     /// (used for staged source-rewrite rechecking before committing edits).
     pub fn with_replaced_sources(
         &self,
-        overrides: &[(SourceId, Arc<str>)],
+        overrides: &[(SourceId, source_admission::SlabStr)],
     ) -> Result<Self, String> {
         for (id, _) in overrides {
             let Some(file) = self.get(*id) else {
@@ -580,7 +580,7 @@ impl SourceMap {
         for (id, new_source) in overrides {
             let row = Arc::make_mut(&mut local_rows[id.0]);
             let content_digest = source_provenance::source_content_digest(new_source.as_bytes());
-            row.file.source = Arc::clone(new_source);
+            row.file.source = new_source.clone();
             row.content_digest = content_digest;
             row.digest = Ok(content_digest);
         }
@@ -668,7 +668,7 @@ impl SourceMap {
     pub fn add_checked_instance(
         &mut self,
         path: PathBuf,
-        source: impl Into<Arc<str>>,
+        source: impl Into<source_admission::SlabStr>,
         package_root: PathBuf,
         package_identity: Option<PackageKeyIdentity>,
         origin: SourceOrigin,
@@ -692,14 +692,12 @@ impl SourceMap {
             })
             .flatten();
         let source = reused_metadata.map_or(source, |index| {
-            Arc::clone(
-                &self
-                    .files
-                    .get(index)
-                    .expect("reused toolchain row exists")
-                    .file
-                    .source,
-            )
+            self.files
+                .get(index)
+                .expect("reused toolchain row exists")
+                .file
+                .source
+                .clone()
         });
         let file = SourceFile {
             source_id: SourceId(self.files.len()),

@@ -1,11 +1,9 @@
 // Support module defining `SyntaxTextOwner` and `RetainedSource` with process-wide generation IDs and lazy open-addressed lookup.
 
 use arena::Handle;
+use source_files::SlabStr;
 use std::borrow::Borrow;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU32, Ordering},
-};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 // :RetainedTextGeneration
 // Every retained source buffer gets a unique process-wide monotonic generation
@@ -18,7 +16,7 @@ static NEXT_SOURCE_GENERATION: AtomicU32 = AtomicU32::new(1);
 #[derive(Clone)]
 pub struct RetainedSource {
     generation: u32, // Nonzero process-wide generation from `NEXT_SOURCE_GENERATION`.
-    text: Arc<str>,
+    text: SlabStr,
 }
 
 pub trait SyntaxTextContext {
@@ -121,7 +119,7 @@ impl SyntaxTextOwner {
         self.generation_buckets.clear();
     }
 
-    pub fn retain(&mut self, text: Arc<str>) -> Handle<RetainedSource> {
+    pub fn retain(&mut self, text: SlabStr) -> Handle<RetainedSource> {
         let generation = NEXT_SOURCE_GENERATION
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
@@ -285,7 +283,7 @@ impl RetainedSource {
         if original == 0 {
             return Err(input.error("retained syntax source has a zero generation"));
         }
-        let text: Arc<str> = record_storage::Record::read(input)?;
+        let text: SlabStr = record_storage::Record::read(input)?;
         let generation = input.define_generation::<Self, _>(original, &text, || {
             NEXT_SOURCE_GENERATION
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
@@ -356,9 +354,9 @@ mod generation_index_tests {
         for i in 0..48 {
             let label = format!("file_{i:02}");
             let handle = if i % 2 == 0 {
-                even.retain(Arc::from(label.as_str()))
+                even.retain(SlabStr::from(label.as_str()))
             } else {
-                odd.retain(Arc::from(label.as_str()))
+                odd.retain(SlabStr::from(label.as_str()))
             };
             handles.push((handle, label));
         }
@@ -382,10 +380,10 @@ mod generation_index_tests {
     fn indexed_owner_rejects_foreign_handle() {
         let mut owner = SyntaxTextOwner::default();
         for i in 0..16 {
-            owner.retain(Arc::from(format!("source_{i}")));
+            owner.retain(SlabStr::from(format!("source_{i}")));
         }
         let mut foreign = SyntaxTextOwner::default();
-        let missing = foreign.retain(Arc::from("foreign"));
+        let missing = foreign.retain(SlabStr::from("foreign"));
         let _ = owner.source_text(missing);
     }
 }

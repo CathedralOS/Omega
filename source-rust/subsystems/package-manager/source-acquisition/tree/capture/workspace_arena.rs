@@ -9,7 +9,8 @@
 // buffer without per-directory `openat(".")`/`fcntl`/`fdopendir`/`OsString`
 // churn. Parallel file reads and BLAKE3 content digests execute on a single lazy
 // `ScopedWorkerPool` using direct zero-copy single-read OS transfers straight
-// into shared `Arc<[u8]>` / `Arc<str>` buffers.
+// into one contiguous `WorkspaceSourceSlab` addressed by `SlabBytes` / `SlabStr`
+// views.
 //
 // Outside an active workspace scope — or on entries containing symlinks that
 // require containment verification — capture delegates directly to the
@@ -20,14 +21,16 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use platform_custody::capability::fs::{
-    Dir as CapabilityDirectory, DirScanBuffer, FollowSymlinks, Metadata,
+    Dir as CapabilityDirectory, DirScanBuffer, File as CapabilityFile, FollowSymlinks, Metadata,
     OpenOptions as CapabilityOpenOptions, ScannedEntryKind,
 };
-use platform_custody::source_slab::{ByteRange, ScopedWorkerPool, WorkspacePathSlab};
+use platform_custody::source_slab::{
+    ByteRange, ScopedWorkerPool, SlabStr, SlabWriteSlot, WorkspacePathSlab, WorkspaceSourceSlab,
+};
 
 use super::selection::{join_canonical_child_bytes, native_capture_path_is_canonical};
 use super::traversal::excluded_from_capture;
@@ -45,10 +48,9 @@ use crate::source_acquisition::selection::{
 };
 use crate::source_acquisition::tree::ResolvedLocalSource;
 use crate::source_acquisition::tree::filesystem::{
-    IoResultAt, capability_metadata_is_executable, io_error,
+    IoResultAt, capability_metadata_is_executable, finish_slab_read_outcome, io_error,
     open_canonical_source_root_with_metadata, open_captured_directory_with_metadata,
-    read_opened_file_bytes, require_same_entry, require_unchanged_source_file,
-    retained_directory_handles,
+    require_same_entry, require_unchanged_source_file, retained_directory_handles,
 };
 use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 
@@ -145,7 +147,23 @@ fn reserve_bytes_atomic(
     }
 }
 
-fn read_single_file_from_handle(
+enum PreparedFileRead {
+    AlreadyLoaded {
+        metadata: Metadata,
+        bytes: FileBytes,
+    },
+    NeedRead {
+        display: PathBuf,
+        file: CapabilityFile,
+        metadata: Metadata,
+        remaining: u64,
+        expected_len: usize,
+        expect_utf8: bool,
+    },
+    Failed(SourceResolveError),
+}
+
+fn prepare_file_read(
     directory: &CapabilityDirectory,
     entry: &FileEntry,
     name: &OsStr,
@@ -154,7 +172,7 @@ fn read_single_file_from_handle(
     reserved_bytes: &AtomicU64,
     limit: u64,
     force_utf8: bool,
-) -> Result<(Metadata, FileBytes), SourceResolveError> {
+) -> PreparedFileRead {
     let display = display_dir.join(name);
     let active_observations = observations.filter(|reads| !reads.is_empty());
 
@@ -162,42 +180,86 @@ fn read_single_file_from_handle(
     // and an outer `SourceReads` table already holds this exact unchanged file.
     if let Some(opening) = &entry.metadata {
         if opening.is_symlink() || !opening.is_file() {
-            return Err(SourceResolveError::UnsupportedFileType { path: display });
+            return PreparedFileRead::Failed(SourceResolveError::UnsupportedFileType {
+                path: display,
+            });
         }
         if let Some(reads) = active_observations
             && let Some(retained) = reads.lookup_file(&display, opening)
         {
-            let _ = reserve_bytes_atomic(reserved_bytes, opening.len(), limit)?;
+            if let Err(error) = reserve_bytes_atomic(reserved_bytes, opening.len(), limit) {
+                return PreparedFileRead::Failed(error);
+            }
             let with_digest = ensure_inline_digest(retained);
-            return Ok((opening.clone(), with_digest));
+            return PreparedFileRead::AlreadyLoaded {
+                metadata: opening.clone(),
+                bytes: with_digest,
+            };
         }
     }
 
-    let (mut file, metadata) =
-        open_regular_file(directory, name, entry.metadata.as_ref(), &display)?;
-    let remaining = reserve_bytes_atomic(reserved_bytes, metadata.len(), limit)?;
+    let (file, metadata) =
+        match open_regular_file(directory, name, entry.metadata.as_ref(), &display) {
+            Ok(pair) => pair,
+            Err(error) => return PreparedFileRead::Failed(error),
+        };
+    let remaining = match reserve_bytes_atomic(reserved_bytes, metadata.len(), limit) {
+        Ok(remaining) => remaining,
+        Err(error) => return PreparedFileRead::Failed(error),
+    };
 
     if let Some(reads) = active_observations
         && let Some(retained) = reads.lookup_file(&display, &metadata)
     {
-        let completed = file.metadata().at(&display)?;
+        let completed = match file.metadata().at(&display) {
+            Ok(meta) => meta,
+            Err(error) => return PreparedFileRead::Failed(error),
+        };
         if completed.len() > remaining {
-            return Err(too_many_bytes(limit));
+            return PreparedFileRead::Failed(too_many_bytes(limit));
         }
-        require_unchanged_source_file(&metadata, &completed, &display)?;
+        if let Err(error) = require_unchanged_source_file(&metadata, &completed, &display) {
+            return PreparedFileRead::Failed(error);
+        }
         let with_digest = ensure_inline_digest(retained);
-        return Ok((metadata, with_digest));
+        return PreparedFileRead::AlreadyLoaded {
+            metadata,
+            bytes: with_digest,
+        };
     }
 
+    if metadata.len() > remaining {
+        return PreparedFileRead::Failed(too_many_bytes(limit));
+    }
+    let expected_len = match usize::try_from(metadata.len()) {
+        Ok(len) => len,
+        Err(_) => return PreparedFileRead::Failed(too_many_bytes(limit)),
+    };
     let expect_utf8 = force_utf8 || Path::new(name).extension().is_some_and(|ext| ext == "omg");
-    let bytes = read_opened_file_bytes(
-        &mut file,
-        &metadata,
-        &display,
+    PreparedFileRead::NeedRead {
+        display,
+        file,
+        metadata,
         remaining,
-        limit,
+        expected_len,
         expect_utf8,
-    )?;
+    }
+}
+
+fn finish_prepared_slab_read(
+    mut file: CapabilityFile,
+    metadata: Metadata,
+    display: &Path,
+    remaining: u64,
+    limit: u64,
+    expect_utf8: bool,
+    slot: SlabWriteSlot,
+) -> Result<(Metadata, FileBytes), SourceResolveError> {
+    let outcome = slot
+        .read_exact_from_file(&mut file, expect_utf8)
+        .at(display)?;
+    let bytes = finish_slab_read_outcome(&file, &metadata, display, remaining, limit, outcome)?;
+    drop(file);
     // Compute the independent BLAKE3 file commitment while the bytes are hot in cache.
     let with_digest = ensure_inline_digest(bytes);
     Ok((metadata, with_digest))
@@ -215,6 +277,7 @@ fn ensure_inline_digest(bytes: FileBytes) -> FileBytes {
 
 struct WorkspaceTreeArena {
     path_slab: WorkspacePathSlab,
+    source_slab: WorkspaceSourceSlab,
     anchors: Vec<(ByteRange, u32)>, // Sorted by anchor root path (e.g. `/` or `\\?\C:\`).
     dirs: Vec<DirNode>,
     dir_children: Vec<u32>, // Contiguous slices of `DirNode` indices, sorted by child `name`.
@@ -299,7 +362,7 @@ pub(super) fn try_capture_local_selected(
 pub(crate) fn try_discovery_read_file(
     parent: &Path,
     file_name: &OsStr,
-) -> Option<io::Result<Arc<str>>> {
+) -> Option<io::Result<SlabStr>> {
     let arena_rc = ACTIVE_WORKSPACE_TREE.with_borrow(Clone::clone)?;
     let mut arena = arena_rc.borrow_mut();
     arena.discovery_read_file(parent, file_name)
@@ -314,7 +377,7 @@ pub(crate) fn try_discovery_is_regular_file(root: &Path, relative_path: &str) ->
 pub(crate) fn try_discovery_read_wave(
     root: &Path,
     relative_paths: &[String],
-) -> Option<Vec<Option<Arc<str>>>> {
+) -> Option<Vec<Option<SlabStr>>> {
     let arena_rc = ACTIVE_WORKSPACE_TREE.with_borrow(Clone::clone)?;
     let mut arena = arena_rc.borrow_mut();
     arena.discovery_read_wave(root, relative_paths)
@@ -334,7 +397,7 @@ pub(crate) fn try_lookup_loaded_file(path: &Path) -> Option<FileBytes> {
     if entry.is_other {
         return None;
     }
-    entry.payload.as_ref().map(share_file_bytes)
+    entry.payload.clone()
 }
 
 fn split_normalized_absolute_path(path: &Path) -> Option<(PathBuf, Vec<&OsStr>)> {
@@ -378,19 +441,6 @@ fn split_absolute_path_steps(path: &Path) -> Option<(PathBuf, Vec<AbsolutePathSt
         return None;
     }
     Some((anchor, steps))
-}
-
-fn share_file_bytes(bytes: &FileBytes) -> FileBytes {
-    match bytes {
-        FileBytes::Shared { bytes, digest } => FileBytes::Shared {
-            bytes: Arc::clone(bytes),
-            digest: *digest,
-        },
-        FileBytes::Text { text, digest } => FileBytes::Text {
-            text: Arc::clone(text),
-            digest: *digest,
-        },
-    }
 }
 
 fn insert_sorted<T>(vec: &mut Vec<T>, index: usize, value: T) {
@@ -469,6 +519,7 @@ impl WorkspaceTreeArena {
     fn new(handle_limit: usize) -> Self {
         Self {
             path_slab: WorkspacePathSlab::with_capacity(INITIAL_PATH_SLAB_BYTES),
+            source_slab: WorkspaceSourceSlab::new(),
             anchors: Vec::new(),
             dirs: Vec::new(),
             dir_children: Vec::new(),
@@ -1111,6 +1162,61 @@ impl WorkspaceTreeArena {
         Ok(())
     }
 
+    fn read_one_into_slab(
+        &mut self,
+        directory: &CapabilityDirectory,
+        dir_id: u32,
+        file_id: u32,
+        observations: Option<&reads::SourceReads>,
+        reserved_bytes: &AtomicU64,
+        limit: u64,
+        force_utf8: bool,
+    ) -> Result<(Metadata, FileBytes), SourceResolveError> {
+        let prepared = {
+            let entry = &self.file_entries[file_id as usize];
+            let name = self.path_slab.os_str(entry.name);
+            let display_dir = self
+                .path_slab
+                .path(self.dirs[dir_id as usize].canonical_path);
+            prepare_file_read(
+                directory,
+                entry,
+                name,
+                display_dir,
+                observations,
+                reserved_bytes,
+                limit,
+                force_utf8,
+            )
+        };
+        match prepared {
+            PreparedFileRead::AlreadyLoaded {
+                metadata, bytes, ..
+            } => Ok((metadata, bytes)),
+            PreparedFileRead::Failed(error) => Err(error),
+            PreparedFileRead::NeedRead {
+                display,
+                file,
+                metadata,
+                remaining,
+                expected_len,
+                expect_utf8,
+                ..
+            } => {
+                let slot = self.source_slab.reserve_one(expected_len).at(&display)?;
+                finish_prepared_slab_read(
+                    file,
+                    metadata,
+                    &display,
+                    remaining,
+                    limit,
+                    expect_utf8,
+                    slot,
+                )
+            }
+        }
+    }
+
     fn flush_retained_read_wave(
         &mut self,
         wave: &mut Vec<(u32, u32)>,
@@ -1126,52 +1232,150 @@ impl WorkspaceTreeArena {
         let reserved_bytes = AtomicU64::new(*charged_bytes);
         let jobs = std::mem::take(wave);
 
-        let mut results: Vec<OnceLock<Result<(u32, Metadata, FileBytes), SourceResolveError>>> =
-            Vec::with_capacity(jobs.len());
-        results.resize_with(jobs.len(), OnceLock::new);
+        if jobs.len() < PARALLEL_READ_THRESHOLD {
+            for &(dir_id, file_id) in &jobs {
+                let prepared = {
+                    let dir_node = &self.dirs[dir_id as usize];
+                    let directory = dir_node
+                        .handle
+                        .as_ref()
+                        .expect("wave invariant guarantees retained dir handle");
+                    let entry = &self.file_entries[file_id as usize];
+                    let name = self.path_slab.os_str(entry.name);
+                    let display_dir = self.path_slab.path(dir_node.canonical_path);
+                    prepare_file_read(
+                        directory,
+                        entry,
+                        name,
+                        display_dir,
+                        observations,
+                        &reserved_bytes,
+                        limit,
+                        force_utf8,
+                    )
+                };
+                let outcome = match prepared {
+                    PreparedFileRead::AlreadyLoaded {
+                        metadata, bytes, ..
+                    } => Ok((metadata, bytes)),
+                    PreparedFileRead::Failed(error) => Err(error),
+                    PreparedFileRead::NeedRead {
+                        display,
+                        file,
+                        metadata,
+                        remaining,
+                        expected_len,
+                        expect_utf8,
+                        ..
+                    } => self
+                        .source_slab
+                        .reserve_one(expected_len)
+                        .at(&display)
+                        .and_then(|slot| {
+                            finish_prepared_slab_read(
+                                file,
+                                metadata,
+                                &display,
+                                remaining,
+                                limit,
+                                expect_utf8,
+                                slot,
+                            )
+                        }),
+                };
+                match outcome {
+                    Ok((metadata, bytes)) => {
+                        let entry = &mut self.file_entries[file_id as usize];
+                        entry.executable = capability_metadata_is_executable(&metadata);
+                        entry.opened_metadata = Some(metadata);
+                        entry.payload = Some(bytes);
+                    }
+                    Err(error) if !best_effort => return Err(error),
+                    Err(_) => {}
+                }
+            }
+            *charged_bytes = reserved_bytes.load(Ordering::Acquire);
+            return Ok(());
+        }
 
+        // Single-stage parallel wave: each worker opens one file, bumps the
+        // workspace slab cursor under a ~10ns lock to claim its disjoint
+        // `SlabWriteSlot`, reads directly from the OS descriptor, closes the
+        // FD immediately (bounding live FDs to `<= worker_count`), and validates
+        // UTF-8 + BLAKE3 in parallel with zero extra thread-pool barriers.
+        let mut outcomes: Vec<Option<Result<(u32, Metadata, FileBytes), SourceResolveError>>> =
+            (0..jobs.len()).map(|_| None).collect();
         {
             let dirs = &self.dirs;
             let file_entries = &self.file_entries;
             let path_slab = &self.path_slab;
-            let worker_pool = &mut self.worker_pool;
-
-            let run_job = |job_index: usize| {
-                let (dir_id, file_id) = jobs[job_index];
-                let dir_node = &dirs[dir_id as usize];
-                let directory = dir_node
-                    .handle
-                    .as_ref()
-                    .expect("wave invariant guarantees retained dir handle");
-                let entry = &file_entries[file_id as usize];
-                let name = path_slab.os_str(entry.name);
-                let display_dir = path_slab.path(dir_node.canonical_path);
-                let outcome = read_single_file_from_handle(
-                    directory,
-                    entry,
-                    name,
-                    display_dir,
-                    observations,
-                    &reserved_bytes,
-                    limit,
-                    force_utf8,
-                )
-                .map(|(metadata, bytes)| (file_id, metadata, bytes));
-                let _ = results[job_index].set(outcome);
-            };
-
-            if jobs.len() < PARALLEL_READ_THRESHOLD {
-                for job_index in 0..jobs.len() {
-                    run_job(job_index);
-                }
-            } else {
-                worker_pool.run_scoped(jobs.len(), &run_job);
-            }
+            let slab_lock = std::sync::Mutex::new(&mut self.source_slab);
+            self.worker_pool
+                .run_scoped_mut(&mut outcomes, &|job_index, outcome_slot| {
+                    let (dir_id, file_id) = jobs[job_index];
+                    let dir_node = &dirs[dir_id as usize];
+                    let directory = dir_node
+                        .handle
+                        .as_ref()
+                        .expect("wave invariant guarantees retained dir handle");
+                    let entry = &file_entries[file_id as usize];
+                    let name = path_slab.os_str(entry.name);
+                    let display_dir = path_slab.path(dir_node.canonical_path);
+                    let prepared = prepare_file_read(
+                        directory,
+                        entry,
+                        name,
+                        display_dir,
+                        observations,
+                        &reserved_bytes,
+                        limit,
+                        force_utf8,
+                    );
+                    let outcome = match prepared {
+                        PreparedFileRead::AlreadyLoaded {
+                            metadata, bytes, ..
+                        } => Ok((file_id, metadata, bytes)),
+                        PreparedFileRead::Failed(error) => Err(error),
+                        PreparedFileRead::NeedRead {
+                            display,
+                            file,
+                            metadata,
+                            remaining,
+                            expected_len,
+                            expect_utf8,
+                            ..
+                        } => {
+                            let slot_result = if expected_len == 0 {
+                                Ok(SlabWriteSlot::empty())
+                            } else {
+                                let mut guard = slab_lock
+                                    .lock()
+                                    .unwrap_or_else(|poison| poison.into_inner());
+                                guard.reserve_one(expected_len)
+                            };
+                            slot_result
+                                .at(&display)
+                                .and_then(|slot| {
+                                    finish_prepared_slab_read(
+                                        file,
+                                        metadata,
+                                        &display,
+                                        remaining,
+                                        limit,
+                                        expect_utf8,
+                                        slot,
+                                    )
+                                })
+                                .map(|(meta, bytes)| (file_id, meta, bytes))
+                        }
+                    };
+                    *outcome_slot = Some(outcome);
+                });
         }
 
         // Apply results in deterministic discovery order.
-        for outcome_slot in results {
-            let outcome = outcome_slot.into_inner().expect("worker completed slot");
+        for item in outcomes {
+            let outcome = item.expect("worker populated outcome slot");
             match outcome {
                 Ok((file_id, metadata, bytes)) => {
                     let entry = &mut self.file_entries[file_id as usize];
@@ -1214,23 +1418,15 @@ impl WorkspaceTreeArena {
                         Err(error) if !best_effort => return Err(error),
                         Err(_) => continue,
                     };
-                let outcome = {
-                    let entry = &self.file_entries[file_id as usize];
-                    let name = self.path_slab.os_str(entry.name);
-                    let display_dir = self
-                        .path_slab
-                        .path(self.dirs[dir_id as usize].canonical_path);
-                    read_single_file_from_handle(
-                        &handle,
-                        entry,
-                        name,
-                        display_dir,
-                        active_observations,
-                        &reserved_bytes,
-                        limit,
-                        force_utf8,
-                    )
-                };
+                let outcome = self.read_one_into_slab(
+                    &handle,
+                    dir_id,
+                    file_id,
+                    active_observations,
+                    &reserved_bytes,
+                    limit,
+                    force_utf8,
+                );
                 self.restore_handle(dir_id, handle, was_retained, cursor_dirty);
                 match outcome {
                     Ok((metadata, bytes)) => {
@@ -1295,11 +1491,10 @@ impl WorkspaceTreeArena {
     }
 
     fn file_bytes(&self, file_id: u32) -> FileBytes {
-        let payload = self.file_entries[file_id as usize]
+        self.file_entries[file_id as usize]
             .payload
-            .as_ref()
-            .expect("successful workspace reads retain shared payloads");
-        share_file_bytes(payload)
+            .clone()
+            .expect("successful workspace reads retain shared payloads")
     }
 
     fn finish_captured_tree(
@@ -1871,7 +2066,7 @@ impl WorkspaceTreeArena {
         &mut self,
         parent: &Path,
         file_name: &OsStr,
-    ) -> Option<io::Result<Arc<str>>> {
+    ) -> Option<io::Result<SlabStr>> {
         let (_, parent_id) = self.resolve_root(parent).ok()?;
         let file_id = if let Some(file_id) = self.known_child_file(parent_id, file_name) {
             if self.file_entries[file_id as usize].is_other {
@@ -1928,23 +2123,20 @@ impl WorkspaceTreeArena {
         {
             return Some(Err(io::Error::other(error.to_string())));
         }
-        match self.file_entries[file_id as usize].payload.as_ref()? {
-            FileBytes::Text { text, .. } => Some(Ok(Arc::clone(text))),
-            FileBytes::Shared { bytes, .. } => match std::str::from_utf8(bytes) {
-                Ok(text) => Some(Ok(Arc::from(text))),
-                Err(_) => Some(Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "source discovery file did not contain valid UTF-8",
-                ))),
-            },
-        }
+        let payload = self.file_entries[file_id as usize].payload.as_ref()?;
+        Some(payload.try_to_slab_str().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "source discovery file did not contain valid UTF-8",
+            )
+        }))
     }
 
     fn discovery_read_wave(
         &mut self,
         root: &Path,
         relative_paths: &[String],
-    ) -> Option<Vec<Option<Arc<str>>>> {
+    ) -> Option<Vec<Option<SlabStr>>> {
         let (_, root_dir_id) = self.resolve_root(root).ok()?;
         let mut resolved_ids: Vec<Option<u32>> = Vec::with_capacity(relative_paths.len());
         let mut to_read: Vec<(u32, u32)> = Vec::new();
@@ -2014,12 +2206,11 @@ impl WorkspaceTreeArena {
         let mut texts = Vec::with_capacity(resolved_ids.len());
         for maybe_id in resolved_ids {
             let text = maybe_id.and_then(|file_id| {
-                match self.file_entries[file_id as usize].payload.as_ref()? {
-                    FileBytes::Text { text, .. } => Some(Arc::clone(text)),
-                    FileBytes::Shared { bytes, .. } => {
-                        std::str::from_utf8(bytes).ok().map(Arc::from)
-                    }
-                }
+                self.file_entries[file_id as usize]
+                    .payload
+                    .as_ref()?
+                    .try_to_slab_str()
+                    .ok()
             });
             texts.push(text);
         }
@@ -2400,7 +2591,7 @@ impl WorkspaceTreeArena {
         &mut self,
         root_dir_id: u32,
         limits: LocalSourceLimits,
-    ) -> Result<Arc<str>, String> {
+    ) -> Result<SlabStr, String> {
         let catalog_name = OsStr::new("packages.tsv");
         let Some(file_id) = self.known_child_file(root_dir_id, catalog_name) else {
             return Err(
@@ -2417,12 +2608,9 @@ impl WorkspaceTreeArena {
         self.read_files_inner(&[(root_dir_id, file_id)], limits.max_bytes, true, false)
             .map_err(|error| error.to_string())?;
         let bytes = self.file_bytes(file_id);
-        let text = match &bytes {
-            FileBytes::Text { text, .. } => Arc::clone(text),
-            FileBytes::Shared { bytes, .. } => std::str::from_utf8(bytes)
-                .map(Arc::from)
-                .map_err(|error| format!("cannot read installed package catalog: {error}"))?,
-        };
+        let text = bytes
+            .try_to_slab_str()
+            .map_err(|error| format!("cannot read installed package catalog: {error}"))?;
         let (dir_handle, was_retained, cursor_dirty) = self
             .take_or_open_dir_handle(root_dir_id)
             .map_err(|error| error.to_string())?;
@@ -2555,19 +2743,12 @@ fn build_local_source_from_tree(
     use crate::source_acquisition::local::resolution_observations::CapturedLocalSource;
     let mut observed_entries = Vec::with_capacity(captured.entries.len());
     for entry in captured.entries {
-        let (node, text_view, shared_digest) = match entry.kind {
-            CapturedLocalEntryKind::Directory => (CapturedSourceNode::Directory, None, None),
+        let (node, shared_digest) = match entry.kind {
+            CapturedLocalEntryKind::Directory => (CapturedSourceNode::Directory, None),
             CapturedLocalEntryKind::File { bytes, executable } => {
-                let (bytes, text_view, shared_digest) = match bytes {
-                    FileBytes::Shared { bytes, digest } => (bytes, None, digest),
-                    FileBytes::Text { text, digest } => {
-                        let shared_text = Arc::clone(&text);
-                        (text.into(), Some(shared_text), digest)
-                    }
-                };
+                let (bytes, shared_digest) = bytes.into_parts();
                 (
                     CapturedSourceNode::File { bytes, executable },
-                    text_view,
                     shared_digest,
                 )
             }
@@ -2585,10 +2766,10 @@ fn build_local_source_from_tree(
                             path: requested_root.clone(),
                             message: error.to_string(),
                         })?;
-                (CapturedSourceNode::Symlink { target }, None, None)
+                (CapturedSourceNode::Symlink { target }, None)
             }
         };
-        observed_entries.push((entry.relative_path, node, text_view, shared_digest));
+        observed_entries.push((entry.relative_path, node, shared_digest));
     }
     let tree = CapturedSourceTree::from_observed_entries_with_digest(
         observed_entries,
@@ -2869,29 +3050,23 @@ mod tests {
         assert_eq!(full.normalized.file_count, 2);
         let scoped_text = scoped.entries.iter().find_map(|entry| {
             if entry.relative_bytes == b"private/main.omg"
-                && let CapturedLocalEntryKind::File {
-                    bytes: FileBytes::Text { text, .. },
-                    ..
-                } = &entry.kind
+                && let CapturedLocalEntryKind::File { bytes, .. } = &entry.kind
             {
-                Some(Arc::clone(text))
+                Some(bytes.try_to_slab_str().unwrap())
             } else {
                 None
             }
         });
         let full_text = full.entries.iter().find_map(|entry| {
             if entry.relative_bytes == b"private/main.omg"
-                && let CapturedLocalEntryKind::File {
-                    bytes: FileBytes::Text { text, .. },
-                    ..
-                } = &entry.kind
+                && let CapturedLocalEntryKind::File { bytes, .. } = &entry.kind
             {
-                Some(Arc::clone(text))
+                Some(bytes.try_to_slab_str().unwrap())
             } else {
                 None
             }
         });
-        assert!(Arc::ptr_eq(&scoped_text.unwrap(), &full_text.unwrap()));
+        assert!(SlabStr::ptr_eq(&scoped_text.unwrap(), &full_text.unwrap()));
 
         // Mutating the selected file must fail closing verification.
         std::fs::write(package.join("private/main.omg"), "drifted").unwrap();
@@ -2932,34 +3107,38 @@ mod tests {
                 LocalSourceLimits::default(),
             )
             .unwrap();
-            assert!(Arc::ptr_eq(
+            assert!(SlabStr::ptr_eq(
                 &direct,
                 &captured
                     .tree()
                     .read_to_string(Path::new("build.omg"))
                     .unwrap()
             ));
-            assert!(Arc::ptr_eq(
+            assert!(SlabStr::ptr_eq(
                 unit_text,
                 &captured
                     .tree()
                     .read_to_string(Path::new("sub/unit.omg"))
                     .unwrap()
             ));
-            assert!(Arc::ptr_eq(
+            assert!(SlabStr::ptr_eq(
                 extra_text,
                 &captured
                     .tree()
                     .read_to_string(Path::new("sub/extra.omg"))
                     .unwrap()
             ));
-            assert!(Arc::ptr_eq(
+            assert!(SlabStr::ptr_eq(
                 third_text,
                 &captured
                     .tree()
                     .read_to_string(Path::new("sub/third.omg"))
                     .unwrap()
             ));
+            // Distinct workspace files pack contiguously inside one shared slab chunk.
+            assert!(SlabStr::shares_slab(&direct, unit_text));
+            assert!(SlabStr::shares_slab(unit_text, extra_text));
+            assert!(SlabStr::shares_slab(extra_text, third_text));
             let looked_up = try_lookup_loaded_file(&package.join("sub/extra.omg")).unwrap();
             assert_eq!(&*looked_up, b"const EXTRA: u64 = 8;\n");
             verify_current_workspace_tree().unwrap();

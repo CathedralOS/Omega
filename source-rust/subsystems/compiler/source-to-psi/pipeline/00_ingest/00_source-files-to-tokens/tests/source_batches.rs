@@ -4,12 +4,11 @@
 use source_lexer::lex_unit_reusing;
 use source_text::SourcePosition;
 use std::path::PathBuf;
-use std::sync::Arc;
-use tokens::{TokenKind, TokenScratch};
+use tokens::{SlabStr, TokenKind, TokenScratch};
 
 #[test]
 fn lexing_retains_source_backing_and_decoded_bytes_after_dropping_source_handle() {
-    let text: Arc<str> = Arc::from(r#"alpha "\xff""#);
+    let text = SlabStr::from(r#"alpha "\xff""#);
     let mut scratch = TokenScratch::default();
     let mut results = Vec::new();
     for _ in 0..2 {
@@ -20,7 +19,7 @@ fn lexing_retains_source_backing_and_decoded_bytes_after_dropping_source_handle(
     }
     for stream in &results {
         let backing = stream.source_owner().unwrap();
-        assert!(Arc::ptr_eq(backing, &text));
+        assert!(SlabStr::ptr_eq(backing, &text));
     }
     let retained_tokens = results[0].clone();
     drop(results);

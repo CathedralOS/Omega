@@ -90,7 +90,7 @@ pub(crate) mod name {
         Missing,
         Source(SourceSpan),
         SourceSlice {
-            source: Arc<str>,
+            source: platform_custody::source_slab::SlabStr,
             source_span: SourceSpan,
         },
         OwnedSource {
@@ -182,7 +182,10 @@ pub(crate) mod name {
         }
 
         /// Share the exact authored byte slice when it matches this spelling.
-        pub fn from_ref_with_text(name: SymbolNameRef<'_>, source: Option<&Arc<str>>) -> Self {
+        pub fn from_ref_with_text(
+            name: SymbolNameRef<'_>,
+            source: Option<&platform_custody::source_slab::SlabStr>,
+        ) -> Self {
             if let SymbolNameRef::OwnedSource { value, source_span } = name
                 && let Some(source) = source
                 && source.get(source_span.span.start..source_span.span.end) == Some(value)
@@ -250,8 +253,8 @@ pub(crate) mod name {
     #[cfg(test)]
     mod tests {
         use super::{SourceSpan, SymbolName, SymbolNameRef};
+        use platform_custody::source_slab::SlabStr;
         use source_text::{SourceId, Span};
-        use std::sync::Arc;
 
         #[test]
         fn retained_names_compare_and_format_only_the_selected_spelling() {
@@ -262,7 +265,7 @@ pub(crate) mod name {
             };
             let owned = SymbolName::from_ref(seed);
             for text in ["Ready first", "Ready other"] {
-                let text: Arc<str> = Arc::from(text);
+                let text = SlabStr::from(text);
                 let borrowed = SymbolName::from_ref_with_text(seed, Some(&text));
                 assert_eq!(borrowed, owned);
                 assert_eq!(format!("{borrowed:?}"), format!("{owned:?}"));

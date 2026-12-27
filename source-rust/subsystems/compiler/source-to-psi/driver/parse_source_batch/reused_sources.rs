@@ -6,7 +6,7 @@ use source_text::SourceId;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-fn core_sources() -> Vec<(PathBuf, Arc<str>)> {
+fn core_sources() -> Vec<(PathBuf, source_files::SlabStr)> {
     fn collect(dir: &std::path::Path, paths: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).expect("bundled core is readable") {
             let path = entry.expect("core entry").path();
@@ -25,12 +25,16 @@ fn core_sources() -> Vec<(PathBuf, Arc<str>)> {
         .into_iter()
         .map(|path| {
             let text = std::fs::read_to_string(&path).expect("core source is UTF-8");
-            (path, Arc::from(text))
+            (path, source_files::SlabStr::from(text))
         })
         .collect()
 }
 
-fn loaded(source_id: usize, path: &std::path::Path, source: &Arc<str>) -> LoadedSource {
+fn loaded(
+    source_id: usize,
+    path: &std::path::Path,
+    source: &source_files::SlabStr,
+) -> LoadedSource {
     LoadedSource {
         source_id: SourceId(source_id),
         path: Box::from(path),
@@ -42,8 +46,8 @@ fn loaded(source_id: usize, path: &std::path::Path, source: &Arc<str>) -> Loaded
 #[test]
 fn compilation_parses_identical_bytes_once_and_replaces_changed_source() {
     let path = PathBuf::from("unit.omg");
-    let first: Arc<str> = Arc::from("machine first() {}");
-    let next: Arc<str> = Arc::from("machine next() {}");
+    let first = source_files::SlabStr::from("machine first() {}");
+    let next = source_files::SlabStr::from("machine next() {}");
     let mut compilation = CompilationSources::default();
     let mut parse = |file| {
         compilation
@@ -78,7 +82,7 @@ fn adopted_discovery_parse_equals_a_fresh_parse_at_admitted_coordinates() {
     )
     .into_parsed_units(&mut CompileTimings::default())
     .expect("core parses");
-    let prefix = Arc::from("data Prefix {}");
+    let prefix = source_files::SlabStr::from("data Prefix {}");
     let mut fresh = SourceSyntax::default();
     let mut adopted = SourceSyntax::default();
     for forest in [&mut fresh, &mut adopted] {
@@ -145,8 +149,8 @@ fn adopted_discovery_parse_equals_a_fresh_parse_at_admitted_coordinates() {
 #[test]
 fn retained_parse_of_other_bytes_is_not_adopted() {
     let path = std::path::Path::new("unit.omg");
-    let old: Arc<str> = Arc::from("data Old {}");
-    let new: Arc<str> = Arc::from("data New { value: u8 }");
+    let old = source_files::SlabStr::from("data Old {}");
+    let new = source_files::SlabStr::from("data New { value: u8 }");
     let units = SourceInput([loaded(usize::MAX, path, &old)].into_iter().collect())
         .into_parsed_units(&mut CompileTimings::default())
         .unwrap();
@@ -173,7 +177,7 @@ fn mixed_reuse_places_the_roots_and_source_records_in_capture_order() {
             loaded(
                 index,
                 std::path::Path::new(name),
-                &Arc::from(format!("data {name} {{}}")),
+                &source_files::SlabStr::from(format!("data {name} {{}}")),
             )
         })
         .collect();
@@ -219,12 +223,12 @@ fn refused_reuse_does_not_leave_the_fresh_file_in_the_forest() {
     let fresh = loaded(
         1,
         std::path::Path::new("fresh.omg"),
-        &Arc::from("data Fresh {}"),
+        &source_files::SlabStr::from("data Fresh {}"),
     );
     let cached = loaded(
         2,
         std::path::Path::new("cached.omg"),
-        &Arc::from("data Cached {}"),
+        &source_files::SlabStr::from("data Cached {}"),
     );
     let mut retained = SourceInput([cached.clone()].into_iter().collect())
         .into_parsed_units(&mut CompileTimings::default())

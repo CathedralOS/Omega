@@ -228,7 +228,7 @@ fn long_bound_operands_rewrite_on_a_small_stack() {
 #[test]
 #[ignore = "manual single-core parser measurement"]
 fn arithmetic_throughput() {
-    let source: std::sync::Arc<str> =
+    let source: tokens::SlabStr =
         format!("machine compute() -> u32 {{ {}1 }}", "1 + ".repeat(4998)).into();
     let mut scratch = TokenScratch::default();
     let tokens = lex_unit_reusing(&source, &mut scratch).expect("arithmetic input");

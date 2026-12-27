@@ -69,7 +69,7 @@ fn parenthesized_static_applications_keep_their_display_spelling() {
             "Selector::<0x100000000000000aa>",
         ),
     ] {
-        let source: std::sync::Arc<str> =
+        let source: tokens::SlabStr =
             format!("data Packet = Layout<({written})>; use wire.omg;").into();
         let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
         let syntax = crate::parse_syntax_trees(&tokens).unwrap();
@@ -97,7 +97,7 @@ fn parenthesized_static_applications_keep_their_display_spelling() {
 
 #[test]
 fn parenthesized_static_names_keep_paths_and_inner_spans() {
-    let source: std::sync::Arc<str> = "data Packet = Layout<(Limit), ((Limits /* gap */ ::Size)), (|wire|::Width), (Limits.maximum)>; use wire.omg;".into();
+    let source: tokens::SlabStr = "data Packet = Layout<(Limit), ((Limits /* gap */ ::Size)), (|wire|::Width), (Limits.maximum)>; use wire.omg;".into();
     let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
     let syntax = crate::parse_syntax_trees(&tokens).unwrap();
     let mut items = syntax.root_items();

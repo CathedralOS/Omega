@@ -6,9 +6,9 @@ use record_storage::{RecordLimits, decode, encode};
 #[test]
 fn restored_forests_keep_shared_pages_without_colliding_with_live_names() {
     let mut first = SyntaxTextOwner::default();
-    let first_name = first.retain(Arc::from("first"));
+    let first_name = first.retain(source_files::SlabStr::from("first"));
     let mut second = SyntaxTextOwner::default();
-    let second_name = second.retain(Arc::from("second"));
+    let second_name = second.retain(source_files::SlabStr::from("second"));
     let mut both = first.clone();
     both.retain_from(&second);
     let bytes = encode(
@@ -17,7 +17,7 @@ fn restored_forests_keep_shared_pages_without_colliding_with_live_names() {
     )
     .unwrap();
     let mut live = SyntaxTextOwner::default();
-    let live_name = live.retain(Arc::from("live"));
+    let live_name = live.retain(source_files::SlabStr::from("live"));
     let (second, both, restored_first, restored_second): (
         SyntaxTextOwner,
         SyntaxTextOwner,
@@ -38,11 +38,11 @@ fn restored_forests_keep_shared_pages_without_colliding_with_live_names() {
 #[test]
 fn duplicate_page_identity_cannot_change_its_retained_text() {
     let mut first = SyntaxTextOwner::default();
-    let handle = first.retain(Arc::from("original"));
+    let handle = first.retain(source_files::SlabStr::from("original"));
     let conflicting = SyntaxTextOwner {
         sources: vec![RetainedSource {
             generation: handle.generation(),
-            text: Arc::from("substituted"),
+            text: source_files::SlabStr::from("substituted"),
         }],
         generation_buckets: Vec::new(),
     };

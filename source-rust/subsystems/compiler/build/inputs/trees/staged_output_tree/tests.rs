@@ -73,13 +73,13 @@ fn recovery_requires_each_recorded_parent_to_be_a_directory() {
         BuildStagedOutputEntryInput, RetainedStagedOutputEntry, RetainedStagedOutputEntryKind,
         commitment_for_retained_entries,
     };
-    use std::sync::Arc;
+    use platform_custody::source_slab::SlabBytes;
     let path = b"docs/notes.txt".to_vec();
-    let contents: Arc<[u8]> = Arc::from(b"notes".as_slice());
+    let contents = SlabBytes::from(b"notes".as_slice());
     let child = RetainedStagedOutputEntry {
         relative_path: path.clone(),
         kind: RetainedStagedOutputEntryKind::File {
-            bytes: Arc::clone(&contents),
+            bytes: contents.clone(),
             executable: false,
         },
     };
@@ -174,7 +174,6 @@ fn staged_output_tree_and_generated_source_records_verify_invariants_on_read() {
         RetainedStagedOutputEntryKind, commitment_for_retained_entries,
     };
     use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
-    use std::sync::Arc;
 
     let tree = baseline_tree();
     let mut writer = RecordWriter::new(RecordLimits::default());
@@ -209,7 +208,7 @@ fn staged_output_tree_and_generated_source_records_verify_invariants_on_read() {
     let orphan_entries = vec![RetainedStagedOutputEntry {
         relative_path: b"missing/child.txt".to_vec(),
         kind: RetainedStagedOutputEntryKind::File {
-            bytes: Arc::from(b"x".as_slice()),
+            bytes: platform_custody::source_slab::SlabBytes::from(b"x".as_slice()),
             executable: false,
         },
     }];
@@ -225,7 +224,7 @@ fn staged_output_tree_and_generated_source_records_verify_invariants_on_read() {
     // Valid PackageGeneratedSource round-trips cleanly.
     let generated = PackageGeneratedSource::from_retained_parts(
         b"gen/item.omg".to_vec(),
-        Arc::from(b"data Item {}\n".as_slice()),
+        b"data Item {}\n".as_slice(),
     );
     let mut gen_writer = RecordWriter::new(RecordLimits::default());
     generated.write(&mut gen_writer).unwrap();
@@ -245,7 +244,7 @@ fn staged_output_tree_and_generated_source_records_verify_invariants_on_read() {
     // Invalid generated source path (not `.omg`) must fail on read even with matching digest.
     let bad_path_source = PackageGeneratedSource::from_retained_parts(
         b"not_omega.txt".to_vec(),
-        Arc::from(b"data Item {}\n".as_slice()),
+        b"data Item {}\n".as_slice(),
     );
     let mut bad_path_writer = RecordWriter::new(RecordLimits::default());
     bad_path_source.write(&mut bad_path_writer).unwrap();

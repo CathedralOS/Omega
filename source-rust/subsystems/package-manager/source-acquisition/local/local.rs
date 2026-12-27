@@ -104,29 +104,20 @@ pub fn capture_selected_local_source_input(
         SourceTreePolicy::LocalPackage,
         selected,
     )?;
-    use crate::source_acquisition::tree::capture::FileBytes;
     let mut observed_entries = Vec::with_capacity(captured.entries.len());
     for entry in captured.entries {
-        let (node, text_view, shared_digest) = match entry.kind {
+        let (node, shared_digest) = match entry.kind {
             CapturedLocalEntryKind::Directory => (
                 crate::source_acquisition::capture::CapturedSourceNode::Directory,
                 None,
-                None,
             ),
             CapturedLocalEntryKind::File { bytes, executable } => {
-                let (bytes, text_view, shared_digest) = match bytes {
-                    FileBytes::Shared { bytes, digest } => (bytes, None, digest),
-                    FileBytes::Text { text, digest } => {
-                        let shared_text = Arc::clone(&text);
-                        (text.into(), Some(shared_text), digest)
-                    }
-                };
+                let (bytes, shared_digest) = bytes.into_parts();
                 (
                     crate::source_acquisition::capture::CapturedSourceNode::File {
                         bytes,
                         executable,
                     },
-                    text_view,
                     shared_digest,
                 )
             }
@@ -135,10 +126,9 @@ pub fn capture_selected_local_source_input(
                     target: captured_link_path(target_bytes, &requested_root)?,
                 },
                 None,
-                None,
             ),
         };
-        observed_entries.push((entry.relative_path, node, text_view, shared_digest));
+        observed_entries.push((entry.relative_path, node, shared_digest));
     }
     let tree =
         crate::source_acquisition::capture::CapturedSourceTree::from_observed_entries_with_digest(
@@ -253,16 +243,7 @@ pub fn capture_verified_package_source_snapshot(
                 CapturedLocalEntryKind::Directory => VerifiedPackageSourceEntryKind::Directory,
                 CapturedLocalEntryKind::File { bytes, executable } => {
                     VerifiedPackageSourceEntryKind::File {
-                        bytes: match bytes {
-                            crate::source_acquisition::tree::capture::FileBytes::Shared {
-                                bytes,
-                                ..
-                            } => bytes.to_vec(),
-                            crate::source_acquisition::tree::capture::FileBytes::Text {
-                                text,
-                                ..
-                            } => text.as_bytes().to_vec(),
-                        },
+                        bytes: bytes.to_vec(),
                         executable,
                     }
                 }

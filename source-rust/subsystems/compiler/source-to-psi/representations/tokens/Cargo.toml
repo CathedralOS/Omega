@@ -9,4 +9,5 @@ name = "tokens"
 path = "token_stream.rs"
 
 [dependencies]
+platform-custody = { path = "../../../../../foundation/filesystem" }
 source-text = { path = "../../../../../foundation/source-text" }

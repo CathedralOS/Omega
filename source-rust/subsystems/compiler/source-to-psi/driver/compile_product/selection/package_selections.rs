@@ -2989,7 +2989,7 @@ machine build() {}
             package_identity: None,
             path: std::path::Path::new("main/provider.omg").into(),
             package_root: std::path::Path::new(".").into(),
-            source: Arc::from(provider_source),
+            source: source_admission::SlabStr::from(provider_source),
         };
         let build_file = SourceFile {
             source_id: build_id,
@@ -2999,7 +2999,7 @@ machine build() {}
             package_identity: None,
             path: std::path::Path::new("build.omg").into(),
             package_root: std::path::Path::new(".").into(),
-            source: Arc::from(build_source),
+            source: source_admission::SlabStr::from(build_source),
         };
         let map = SourceMap::from_files(vec![provider_file, build_file]);
         (map, provider_id, build_id)

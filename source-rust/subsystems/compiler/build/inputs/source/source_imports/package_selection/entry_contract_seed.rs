@@ -183,7 +183,7 @@ fn push_captured_file(
     entries.push((
         path,
         CapturedSourceNode::File {
-            bytes: Arc::from(bytes),
+            bytes: build_consent::source_acquisition::capture::SlabBytes::from(bytes),
             executable: false,
         },
     ));

@@ -1658,7 +1658,6 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
 #[test]
 fn exported_layout_demand_with_many_boundary_methods_and_repeated_calls() {
     use std::fmt::Write;
-    use std::sync::Arc;
 
     // A shared library can expose a small reachable body amid thousands of
     // boundary methods. Looking up every local by scanning all signatures and
@@ -1692,7 +1691,7 @@ fn exported_layout_demand_with_many_boundary_methods_and_repeated_calls() {
     source_parser::parse_with_shared_source(
         &mut syntax,
         file.source_id,
-        Arc::from(file.source.as_ref()),
+        file.source.clone(),
         &tokens,
     )
     .unwrap();

@@ -2,11 +2,10 @@
 
 use crate::item::ItemHandle;
 use arena::{Arena, HandleSpan};
-use source_files::{DependencyScope, SourceOrigin};
+use source_files::{DependencyScope, SlabStr, SourceOrigin};
 use source_text::SourceId;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ParsedRootItems {
@@ -33,7 +32,7 @@ impl ParsedRootItems {
 pub struct ParsedSource {
     pub source_id: SourceId,
     pub path: Box<Path>,
-    pub source: Arc<str>,
+    pub source: SlabStr,
     pub origin: Option<SourceOrigin>,
     pub root_items: Vec<ItemHandle>, // Root declarations belonging to this file in the shared forest.
     pub import_root_range: Range<usize>, // Slice into `root_items` covering this file's import declarations.
@@ -45,7 +44,7 @@ impl Default for ParsedSource {
         Self {
             source_id: SourceId::default(),
             path: Path::new("").into(),
-            source: Arc::from(""),
+            source: SlabStr::empty(),
             origin: None,
             root_items: Vec::new(),
             import_root_range: 0..0,
@@ -66,7 +65,7 @@ pub struct ParsedSources {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ParsedUnit {
     pub syntax: crate::SyntaxTrees, // Must hold a single page so `relocate_unit` can rebase it cleanly.
-    pub source: Arc<str>, // Raw source bytes retained for downstream diagnostics and reuse checks.
+    pub source: SlabStr, // Raw source bytes retained for downstream diagnostics and reuse checks.
     pub root_items: Vec<ItemHandle>, // Root item handles in `syntax`'s private coordinates; relocated on admission.
     pub import_root_range: Range<usize>, // Slice into `root_items` covering import declarations.
 }

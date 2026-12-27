@@ -3020,7 +3020,7 @@ machine build(builder: @mutable Build) {
             source_parser::parse_with_shared_source(
                 &mut unit_trees,
                 source_id,
-                std::sync::Arc::from(unit_source.as_str()),
+                source_admission::SlabStr::from(unit_source.as_str()),
                 &tokens,
             )
             .expect("parse prelude");
@@ -3082,7 +3082,7 @@ machine build(builder: @mutable Build) {
             source_parser::parse_with_shared_source(
                 &mut unit_trees,
                 source_id,
-                std::sync::Arc::from(file_text.as_str()),
+                source_admission::SlabStr::from(file_text.as_str()),
                 &tokens,
             )
             .expect("parse core prelude dep");
@@ -3151,7 +3151,7 @@ machine build(builder: @mutable Build) {
             if source_parser::parse_with_shared_source(
                 &mut build_trees,
                 build_source_id,
-                std::sync::Arc::from(build_text.as_str()),
+                source_admission::SlabStr::from(build_text.as_str()),
                 &build_tokens,
             )
             .is_err()
@@ -3250,7 +3250,7 @@ machine build(builder: @mutable Build) {
                     if source_parser::parse_with_shared_source(
                         &mut parsed_trees,
                         source_id,
-                        std::sync::Arc::from(file_text.as_str()),
+                        source_admission::SlabStr::from(file_text.as_str()),
                         &tokens,
                     )
                     .is_err()

@@ -2,7 +2,6 @@
 
 use crate::frontend_fixture::Lexer;
 use crate::token_input::cursor::Input;
-use std::sync::Arc;
 use syntax_trees::expression::ExpressionNode;
 
 #[test]
@@ -16,7 +15,7 @@ fn constructor_paths_keep_authored_field_evaluation_order_and_full_span() {
         "settings :: Value",
         "dep :: settings :: Value :: Some",
     ] {
-        let source: Arc<str> =
+        let source: tokens::SlabStr =
             format!("{name} {{ second: observe_second(), first: observe_first() }}").into();
         let source_id = source_text::SourceId::default();
         let tokens = crate::frontend_fixture::lex_retained(source.clone()).expect("tokens");

@@ -6,7 +6,6 @@ use source_files::{LoadedSource, LoadedSources};
 use source_text::SourceId;
 use std::hash::{Hash, Hasher};
 use std::hint::black_box;
-use std::sync::Arc;
 use std::time::Instant;
 
 fn main() -> Result<(), String> {
@@ -30,7 +29,7 @@ fn measure() -> Result<(), String> {
         .iter()
         .enumerate()
         .map(|(index, path)| {
-            let source: Arc<str> = std::fs::read_to_string(path)
+            let source: tokens::SlabStr = std::fs::read_to_string(path)
                 .expect("benchmark source")
                 .into();
             bytes += source.len() as u64;

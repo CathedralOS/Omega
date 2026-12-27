@@ -213,7 +213,7 @@ mod tests {
             dependency_scope: DependencyScope::Build,
             origin: SourceOrigin::default(),
             resolution_stratum: SourceResolutionStratum::Base,
-            source: Arc::from(bytes),
+            source: source_admission::SlabStr::from(bytes),
         }
     }
 

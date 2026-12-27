@@ -16,16 +16,16 @@ use platform_custody::capability::{
     ambient_authority,
     fs::{Dir, FollowSymlinks, OpenOptions as CapabilityOpenOptions},
 };
+use platform_custody::source_slab::SlabBytes;
 #[cfg(not(windows))]
 use std::fs::Metadata;
 use std::io::Read;
 use std::path::Path;
-use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CapturedFileContent {
     pub(crate) executable: bool, // Always `false` on non-Unix hosts; derived from `mode & 0o111 != 0` on Unix.
-    pub(crate) bytes: Arc<[u8]>,
+    pub(crate) bytes: SlabBytes,
 }
 #[derive(Debug)]
 pub(crate) enum StagedOutputEntryKind {
@@ -260,7 +260,7 @@ fn capture_file(
     }
     Ok(CapturedFileContent {
         executable: is_executable(&before),
-        bytes: Arc::from(bytes.into_boxed_slice()),
+        bytes: SlabBytes::from(bytes),
     })
 }
 

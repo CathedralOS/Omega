@@ -27,7 +27,7 @@ pub(crate) struct RetainedParseSummary {
 pub(crate) struct DeferredParsedUnit {
     pub(crate) id: SourceId,
     pub(crate) path: Box<Path>,
-    pub(crate) source: Arc<str>,
+    pub(crate) source: source_files::SlabStr,
     pub(crate) scope: DependencyScope,
     pub(crate) origin: Option<SourceOrigin>,
     pub(crate) unit: Arc<RetainedSourceParse>,
@@ -81,7 +81,7 @@ impl record_storage::Record for SourceSyntax {
 struct ParsedFile {
     id: SourceId,
     path: Box<Path>,
-    source: Arc<str>,
+    source: source_files::SlabStr,
     scope: DependencyScope,
     origin: Option<SourceOrigin>,
     items: SourceItems,
@@ -109,7 +109,7 @@ impl record_storage::Record for ParsedFile {
             Ok(Self {
                 id: SourceId::read(input)?,
                 path: std::path::PathBuf::read(input)?.into_boxed_path(),
-                source: Arc::<str>::read(input)?,
+                source: source_files::SlabStr::read(input)?,
                 scope: DependencyScope::read(input)?,
                 origin: Option::<SourceOrigin>::read(input)?,
                 items: SourceItems::read(input)?,
@@ -182,7 +182,7 @@ impl SourceSyntax {
             ParsedSourceSummary {
                 source_id: file.source_id,
                 path: file.path.clone(),
-                source: Arc::clone(&file.source),
+                source: file.source.clone(),
                 origin: file.origin,
                 root_items: SourceItems {
                     handles: Vec::new(),
@@ -213,7 +213,7 @@ impl SourceSyntax {
         self.files.push(ParsedFile {
             id: summary.source_id,
             path: summary.path.clone(),
-            source: Arc::clone(&summary.source),
+            source: summary.source.clone(),
             scope: summary.scope,
             origin: summary.origin,
             items: summary.root_items.clone(),
@@ -221,7 +221,7 @@ impl SourceSyntax {
         self.deferred.push(DeferredParsedUnit {
             id: file.source_id,
             path: file.path.clone(),
-            source: Arc::clone(&file.source),
+            source: file.source.clone(),
             scope: file.scope,
             origin: file.origin,
             unit,
@@ -323,7 +323,7 @@ impl SourceSyntax {
                 .map(|unit| ParsedFile {
                     id: unit.source_id,
                     path: unit.path.clone(),
-                    source: Arc::clone(&unit.source),
+                    source: unit.source.clone(),
                     scope: unit.scope,
                     origin: unit.origin,
                     items: unit.root_items.clone(),
@@ -652,7 +652,7 @@ impl std::fmt::Display for SourceImportTarget {
 pub struct ParsedSourceSummary {
     pub source_id: SourceId,
     pub path: Box<Path>,
-    pub source: Arc<str>,
+    pub source: source_files::SlabStr,
     pub origin: Option<SourceOrigin>,
     pub root_items: SourceItems,
     pub imports: Vec<SourceImport>,
@@ -664,7 +664,7 @@ impl Default for ParsedSourceSummary {
         Self {
             source_id: SourceId::default(),
             path: Path::new("").into(),
-            source: Arc::from(""),
+            source: source_files::SlabStr::empty(),
             origin: None,
             root_items: SourceItems::default(),
             imports: Vec::new(),
@@ -731,7 +731,7 @@ impl ParsedSourceSummary {
     pub(super) fn project_unit(
         source_id: SourceId,
         path: &std::path::Path,
-        source: &Arc<str>,
+        source: &source_files::SlabStr,
         origin: Option<SourceOrigin>,
         scope: DependencyScope,
         unit_root_items: &[syntax_trees::item::ItemHandle],
@@ -762,7 +762,7 @@ impl ParsedSourceSummary {
         Self {
             source_id,
             path: Box::from(path),
-            source: Arc::clone(source),
+            source: source.clone(),
             origin,
             root_items,
             imports,
@@ -877,7 +877,7 @@ impl RetainedSourceParse {
             .get_or_init(|| syntax_uses_floats(&self.unit.syntax))
     }
 
-    pub(crate) fn source(&self) -> &Arc<str> {
+    pub(crate) fn source(&self) -> &source_files::SlabStr {
         &self.unit.source
     }
 

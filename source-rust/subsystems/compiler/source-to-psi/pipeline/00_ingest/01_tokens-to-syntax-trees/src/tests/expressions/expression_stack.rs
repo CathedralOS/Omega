@@ -906,7 +906,6 @@ fn cast_entries_preserve_each_sign_and_the_bracketed_run() {
 #[test]
 fn cast_labels_borrow_the_complete_consumed_spelling() {
     use source_text::SourceId;
-    use std::sync::Arc;
 
     for (source, expected) in [
         (
@@ -922,7 +921,7 @@ fn cast_labels_borrow_the_complete_consumed_spelling() {
             &["u8 /* width */ "][..],
         ),
     ] {
-        let source: Arc<str> = Arc::from(source);
+        let source: tokens::SlabStr = tokens::SlabStr::from(source);
         let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
         let source_id = SourceId(17);
         let mut parsed = SyntaxTrees::new(source_id);

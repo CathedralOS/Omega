@@ -1400,7 +1400,9 @@ mod tests {
             entries.insert(
                 path,
                 CapturedSourceNode::File {
-                    bytes: Arc::from(body.as_bytes()),
+                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                        body.as_bytes(),
+                    ),
                     executable: false,
                 },
             );
@@ -1497,7 +1499,7 @@ mod tests {
             let mut catalogue = CompilationSources::default();
             let toolchain = LoadedSource {
                 path: capture_root().join("unit.omg").into_boxed_path(),
-                source: Arc::from(TEXT),
+                source: source_admission::SlabStr::from(TEXT),
                 origin: Some(SourceOrigin::Toolchain),
                 ..Default::default()
             };
@@ -1733,7 +1735,7 @@ mod tests {
         let tree_entries = BTreeMap::from([(
             PathBuf::from("unit.omg"),
             CapturedSourceNode::File {
-                bytes: Arc::from(
+                bytes: build_consent::source_acquisition::capture::SlabBytes::from(
                     b"public machine + add(left: u64, right: u64) -> u64 { left }".as_slice(),
                 ),
                 executable: false,

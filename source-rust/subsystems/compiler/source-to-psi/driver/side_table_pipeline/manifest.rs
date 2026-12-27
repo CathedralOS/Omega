@@ -100,7 +100,7 @@ fn operation<'syntax>(
 
 fn read_manifest(directory: &Path) -> Option<Manifest> {
     let path = directory.join("build.omg");
-    let source: Arc<str> = std::fs::read_to_string(&path).ok()?.into();
+    let source: source_admission::SlabStr = std::fs::read_to_string(&path).ok()?.into();
     // Product resolution defers BuildPlan bodies. Resolve the manifest as Build
     // source so dependency declarations and borrowed alias targets share symbols.
     let mut sources = crate::source_inputs::SourceMap::default();

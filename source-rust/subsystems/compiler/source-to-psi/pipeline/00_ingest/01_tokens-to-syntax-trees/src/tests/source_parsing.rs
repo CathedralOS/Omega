@@ -4,7 +4,6 @@ use crate::frontend_fixture::Lexer;
 use crate::{parse_into as parse, parse_with_shared_source};
 use source_text::{SourceId, SourcePosition};
 use std::path::PathBuf;
-use std::sync::Arc;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::Item;
 
@@ -15,8 +14,8 @@ fn as_import(item: &Item) -> Option<&syntax_trees::item::UseItem> {
     Some(import)
 }
 
-fn lex_owned(text: &str) -> (Arc<str>, tokens::TokenStream<'static>) {
-    let source: Arc<str> = Arc::from(text);
+fn lex_owned(text: &str) -> (tokens::SlabStr, tokens::TokenStream<'static>) {
+    let source: tokens::SlabStr = tokens::SlabStr::from(text);
     let tokens = source_lexer::lex_unit_reusing(&source, &mut tokens::TokenScratch::default())
         .unwrap()
         .retain_source(source.clone());
@@ -34,7 +33,10 @@ fn appending_sources_preserves_root_handles_and_source_identity() {
         .items;
     let original = trees.root_item(first[0]).clone();
     let (backing, second_tokens) = lex_owned("data Second {} data Third {}");
-    assert!(Arc::ptr_eq(second_tokens.source_owner().unwrap(), &backing));
+    assert!(tokens::SlabStr::ptr_eq(
+        second_tokens.source_owner().unwrap(),
+        &backing
+    ));
     let mut page = SyntaxTrees::new_with_generation(SourceId(22), 2);
     let appended =
         parse_with_shared_source(&mut page, SourceId(22), backing.clone(), &second_tokens).unwrap();
@@ -204,14 +206,14 @@ fn syntax_names_remain_valid_after_all_token_and_source_rows_are_released() {
 #[test]
 fn float_spellings_share_forest_custody_and_survive_cross_forest_copy() {
     use syntax_trees::expression::ExpressionNode;
-    let source: Arc<str> = Arc::from(
+    let source: tokens::SlabStr = tokens::SlabStr::from(
         "machine numbers() { let first: f32 = 1.25f32; let second: f64 = -2.5e-2f64; first }",
     );
     let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
     let syntax = crate::parse_syntax_trees(&tokens).unwrap();
     drop(tokens);
     assert_eq!(
-        Arc::strong_count(&source),
+        source.strong_count(),
         2,
         "one forest owner, no literal owners"
     );
@@ -245,12 +247,12 @@ fn float_spellings_share_forest_custody_and_survive_cross_forest_copy() {
         .map(|handle| copied.copy_expression_from(&syntax, *handle))
         .collect::<Vec<_>>();
     assert_eq!(
-        Arc::strong_count(&source),
+        source.strong_count(),
         3,
         "copies retain one page, not one owner per literal"
     );
     drop(syntax);
-    assert_eq!(Arc::strong_count(&source), 2);
+    assert_eq!(source.strong_count(), 2);
     drop(source);
     for (handle, (spelling, span)) in handles.into_iter().zip(expected) {
         assert_eq!(copied.display_expression_name(handle), spelling);

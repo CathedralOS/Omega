@@ -65,7 +65,7 @@ pub struct SourceRewriteFinding {
 pub struct SourceRewriteSnapshot {
     pub source_id: SourceId,
     pub path: Box<Path>,
-    pub source: Arc<str>,
+    pub source: source_files::SlabStr,
 }
 
 /// Checked rewrite findings and exact source snapshots for one Product stage.
@@ -181,7 +181,7 @@ pub fn analyze_source_rewrites(
                 snapshots.push(SourceRewriteSnapshot {
                     source_id: file.source_id,
                     path: file.path.clone(),
-                    source: Arc::clone(&file.source),
+                    source: file.source.clone(),
                 });
             }
 
@@ -268,7 +268,7 @@ impl MachineSites {
 #[derive(Debug, Clone)]
 pub struct StagedSourceOverride {
     pub source_id: SourceId,
-    pub updated_source: Arc<str>,
+    pub updated_source: source_files::SlabStr,
     pub edit_deltas: Vec<(usize, usize, usize)>, // Must be sorted and non-overlapping `(old_start, old_end, replacement_len)`.
 }
 
@@ -286,12 +286,12 @@ pub fn recheck_staged_source_rewrites(
         ]
     };
 
-    let text_overrides: Vec<(SourceId, Arc<str>)> = overrides
+    let text_overrides: Vec<(SourceId, source_files::SlabStr)> = overrides
         .iter()
         .map(|override_entry| {
             (
                 override_entry.source_id,
-                Arc::clone(&override_entry.updated_source),
+                override_entry.updated_source.clone(),
             )
         })
         .collect();
@@ -367,7 +367,7 @@ pub fn recheck_staged_source_rewrites(
             {
                 let new_span = remap_span(decl.span(), edits)?;
                 let mut new_file = orig.clone();
-                new_file.source = Arc::clone(&updated_file.source);
+                new_file.source = updated_file.source.clone();
                 return RetainedDeclaration::from_retained_parts(new_file, new_span, decl.kind())
                     .map_err(|reason| reason.to_owned());
             }

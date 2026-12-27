@@ -6,7 +6,7 @@
 // 1. `retained_source_input` and `retained_scoped_source_input` derive
 //    `CapturedBuildSourceInput` directly from an already-captured in-memory
 //    `CapturedSourceTree` or `CapturedBuildSourceInput` without touching the host
-//    filesystem, sharing `Arc<[u8]>` file buffers while computing `Build`'s
+//    filesystem, sharing `SlabBytes` file slices while computing `Build`'s
 //    canonical metadata commitment under `OMEGA-CANONICAL-BUILD-SOURCE-CONTENT-V1`.
 // 2. `capture_package_source_input` and `capture` traverse a physical sealed
 //    package root in a single pass, enforcing canonical POSIX modes (`0o555`
@@ -147,7 +147,7 @@ pub(crate) fn retained_source_input(
                 let digest = tree
                     .content_digest_at(index)
                     .expect("file entry produces a verified content digest");
-                CapturedSourceEntry::file_verified(Arc::clone(bytes), digest, *executable)
+                CapturedSourceEntry::file_verified(bytes.clone(), digest, *executable)
             }
             build_consent::source_acquisition::capture::CapturedSourceNode::Symlink { target } => {
                 CapturedSourceEntry::symlink(os_str_bytes(target.as_os_str())?)

@@ -6,10 +6,9 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::hint::black_box;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Instant;
 use syntax_trees::SyntaxTrees;
-use tokens::TokenScratch;
+use tokens::{SlabStr, TokenScratch};
 
 // Shared with the Omega runtime kernel. Mix the full compact representation
 // outside timing, including the terminal offset and decoded string payloads.
@@ -63,11 +62,11 @@ fn measure() -> Result<(), String> {
     if repeats == 0 {
         return Err("repeats must be positive".into());
     }
-    let sources: Vec<Arc<str>> = arguments[2..]
+    let sources: Vec<SlabStr> = arguments[2..]
         .iter()
         .map(|path| {
             std::fs::read_to_string(Path::new(path))
-                .map(Arc::from)
+                .map(SlabStr::from)
                 .map_err(|error| format!("read {path}: {error}"))
         })
         .collect::<Result<_, _>>()?;

@@ -33,7 +33,7 @@ impl FileImportAdvisories {
         &mut self,
         path: &std::path::Path,
         offset: usize,
-        source: &Arc<str>,
+        source: &source_files::SlabStr,
         alias: &str,
         used: bool,
     ) {
@@ -141,7 +141,7 @@ impl FileImportAdvisories {
                 AdvisoryKey {
                     path: shared_path,
                     byte_offset: span.span.start,
-                    source: Arc::clone(&file.source),
+                    source: file.source.clone(),
                 },
                 ImportUsage {
                     alias: Arc::from(alias.as_str(syntax)),
@@ -174,7 +174,7 @@ impl FileImportAdvisories {
                         AdvisoryKey {
                             path: Arc::clone(&file_path),
                             byte_offset: import.span.start,
-                            source: Arc::clone(&file.source),
+                            source: file.source.clone(),
                         },
                         ImportUsage {
                             alias: Arc::from(import.target.alias.as_ref()),
@@ -211,7 +211,7 @@ impl FileImportAdvisories {
                         AdvisoryKey {
                             path: file_path,
                             byte_offset: span.span.start,
-                            source: Arc::clone(&file.source),
+                            source: file.source.clone(),
                         },
                         ImportUsage {
                             alias: Arc::from(alias.as_str(unit_syntax)),
@@ -328,9 +328,9 @@ mod tests {
         let path_a = PathBuf::from("a.omg");
         let path_b = PathBuf::from("b.omg");
         let path_c = PathBuf::from("c.omg");
-        let src_a: Arc<str> = Arc::from("use x.omg as x;");
-        let src_b: Arc<str> = Arc::from("use y.omg as y;\nuse z.omg as z;");
-        let src_c: Arc<str> = Arc::from("use w.omg as w;");
+        let src_a = source_files::SlabStr::from("use x.omg as x;");
+        let src_b = source_files::SlabStr::from("use y.omg as y;\nuse z.omg as z;");
+        let src_c = source_files::SlabStr::from("use w.omg as w;");
 
         let mut advisories = FileImportAdvisories::default();
         advisories.upsert_import_ref(&path_c, 0, &src_c, "w", false);
@@ -342,7 +342,7 @@ mod tests {
             source_id: SourceId(1),
             path: path_b.clone().into_boxed_path(),
             package_root: Path::new(".").into(),
-            source: Arc::clone(&src_b),
+            source: src_b.clone(),
             origin: SourceOrigin::User,
             package_identity: None,
             resolution_stratum: SourceResolutionStratum::Base,
@@ -366,8 +366,8 @@ mod tests {
     #[test]
     fn same_path_and_offset_with_different_contents_remain_distinct() {
         let path = PathBuf::from("a.omg");
-        let first: Arc<str> = Arc::from("use x.omg as x;");
-        let second: Arc<str> = Arc::from("use y.omg as x;");
+        let first = source_files::SlabStr::from("use x.omg as x;");
+        let second = source_files::SlabStr::from("use y.omg as x;");
         let mut imports = FileImportAdvisories::default();
         imports.upsert_import_ref(&path, 0, &second, "x", false);
         imports.upsert_import_ref(&path, 0, &first, "x", false);
@@ -390,7 +390,7 @@ mod tests {
     #[test]
     fn interleaved_imports_share_paths_and_merge_usage_without_losing_late_rows() {
         let path = std::path::Path::new("library.omg");
-        let source: Arc<str> = Arc::from("use a.omg;\n".repeat(32));
+        let source = source_files::SlabStr::from("use a.omg;\n".repeat(32));
         let mut left = FileImportAdvisories::default();
         let mut right = FileImportAdvisories::default();
         for index in 0..32 {
@@ -437,7 +437,7 @@ mod tests {
             source_id: build_id,
             path: Path::new("build.omg").into(),
             package_root: Path::new(".").into(),
-            source: Arc::from(
+            source: source_files::SlabStr::from(
                 "use helper.omg as helper;\nuse unused.omg as unused;\nmachine build_entry() -> u64 reaches none { |helper|::value() }\n",
             ),
             origin: SourceOrigin::User,
@@ -493,8 +493,8 @@ mod tests {
     fn merge_unsorted_incoming_preserves_order_first_alias_usage_and_path_sharing() {
         let path_a = PathBuf::from("alpha.omg");
         let path_b = PathBuf::from("beta.omg");
-        let src_a: Arc<str> = Arc::from("use x.omg as x;\nuse y.omg as y;");
-        let src_b: Arc<str> = Arc::from("use z.omg as z;");
+        let src_a = source_files::SlabStr::from("use x.omg as x;\nuse y.omg as y;");
+        let src_b = source_files::SlabStr::from("use z.omg as z;");
 
         let mut advisories = FileImportAdvisories::default();
         advisories.merge_unsorted_incoming(vec![
