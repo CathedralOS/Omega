@@ -269,6 +269,32 @@ public machine parse_iso_epoch(
 
 use foundation/string_list.omg as slist;
 
+machine view_bytes(
+    buffer: @|bytes|::DynamicBytes
+) -> @[u8]
+    reaches none {
+    let raw: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
+    @raw[0..|bytes|::min_u64(buffer.length, raw.length)]
+}
+
+machine list_item_at(
+    list: @|slist|::DynamicStringList,
+    index: u64
+) -> @[u8]
+    reaches none {
+    let full: @[u8] = view_bytes(@list.text);
+    let span: |slist|::StringSpanRange = |slist|::list_span(list, index, full.length);
+    @full[span.start..span.end]
+}
+
+machine trim_ascii_view(
+    text: @[u8]
+) -> @[u8]
+    reaches none {
+    let bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(text);
+    @text[bounds.start..bounds.end]
+}
+
 public data TranscriptFormat [copy] {
     case Unknown;
     case Antigravity;
@@ -332,9 +358,7 @@ machine trim_ascii_lowercase_to_buffer(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let span_src_1: @[u8] = text;
-    let span_bounds_1: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_1);
-    let span_slice_1: @[u8] = @span_src_1[span_bounds_1.start..span_bounds_1.end];
+    let span_slice_1: @[u8] = trim_ascii_view(text);
     let trimmed: @[u8] = span_slice_1;
     mutable target: |bytes|::DynamicBytes = move out_buffer;
     |bytes|::buffer_clear(@mutable target);
@@ -509,8 +533,7 @@ public machine detect_transcript_format(
         |bytes|::BufferCreateOutcome::Ok { buffer as snap_buffer } ->
             match blocks? read_transcript_snapshot(path, move snap_buffer) {
                 |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                    let slice_raw_bytes_1: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                    let slice_bytes_1: @[u8] = @slice_raw_bytes_1[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_1.length)];
+                    let slice_bytes_1: @[u8] = view_bytes(@loaded);
                     let fmt: TranscriptFormat = detect_transcript_format_bytes(slice_bytes_1);
                     |bytes|::buffer_release(move loaded);
                     fmt
@@ -560,9 +583,7 @@ public machine detect_transcript_format_bytes(
                     true -> raw_end,
                     false -> text.length
                 };
-                let span_src_2: @[u8] = @text[start..line_end];
-                let span_bounds_2: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_2);
-                let span_slice_2: @[u8] = @span_src_2[span_bounds_2.start..span_bounds_2.end];
+                let span_slice_2: @[u8] = trim_ascii_view(@text[start..line_end]);
                 let line: @[u8] = span_slice_2;
                 mutable next_session: bool8 = saw_session_meta;
                 let detected: TranscriptFormat = match line.length >= 2u64 && line[0] == 123u8 {
@@ -768,9 +789,7 @@ public machine extract_antigravity_settings_model(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        let span_src_3: @[u8] = @content[sel_start..sel_end];
-        let span_bounds_3: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_3);
-        let span_slice_3: @[u8] = @span_src_3[span_bounds_3.start..span_bounds_3.end];
+        let span_slice_3: @[u8] = trim_ascii_view(@content[sel_start..sel_end]);
         let raw_sel: @[u8] = span_slice_3;
         let open_paren: |bytes|::FindOutcome = |bytes|::last_byte_index(raw_sel, 40u8);
         match open_paren {
@@ -873,8 +892,7 @@ machine record_timestamp_epoch(
         |bytes|::BufferCreateOutcome::Ok { buffer as ts_buffer } ->
             match |json|::parse_object_string_field_to_buffer(record, field_name, move ts_buffer) {
                 |json|::JsonStringFieldOutcome::Found { buffer as ready_ts } -> {
-                    let slice_raw_bytes_2: @[u8] = |pages|::as_slice::<u8>(@ready_ts.run);
-                    let slice_bytes_2: @[u8] = @slice_raw_bytes_2[0..|bytes|::min_u64(ready_ts.length, slice_raw_bytes_2.length)];
+                    let slice_bytes_2: @[u8] = view_bytes(@ready_ts);
                     let parsed: IsoEpochOutcome = parse_iso_epoch(slice_bytes_2);
                     |bytes|::buffer_release(move ready_ts);
                     parsed
@@ -938,8 +956,7 @@ machine parse_antigravity_transcript(
         |bytes|::BufferCreateOutcome::Ok { buffer as snap_buffer } ->
             match blocks? read_transcript_snapshot(path, move snap_buffer) {
                 |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                    let slice_raw_bytes_3: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                    let slice_bytes_3: @[u8] = @slice_raw_bytes_3[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_3.length)];
+                    let slice_bytes_3: @[u8] = view_bytes(@loaded);
                     let out: MetricsParseOutcome = parse_text(slice_bytes_3, has_cutoff, cutoff_epoch);
                     |bytes|::buffer_release(move loaded);
                     out
@@ -1026,9 +1043,7 @@ machine parse_antigravity_transcript(
                     true -> raw_end,
                     false -> text.length
                 };
-                let span_src_5: @[u8] = @text[start..line_end];
-                let span_bounds_5: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_5);
-                let span_slice_5: @[u8] = @span_src_5[span_bounds_5.start..span_bounds_5.end];
+                let span_slice_5: @[u8] = trim_ascii_view(@text[start..line_end]);
                 let line: @[u8] = span_slice_5;
                 match line.length >= 2u64 && line[0] == 123u8 {
                     false -> advance_ag_lines(text, start, line_end, has_cutoff, cutoff_epoch, move metrics, detected_format, user_inputs, has_prev, prev_ts),
@@ -1058,35 +1073,12 @@ machine parse_antigravity_transcript(
                 failed_metrics()
             },
             false -> {
-                let SessionMetrics {
-                    agent as ka,
-                    model as km,
-                    effort as ke,
-                    input_tokens as ki,
-                    cached_tokens as kc,
-                    output_tokens as ko,
-                    steps as ks,
-                    active_seconds as kt,
-                    steers as _
-                } = move metrics;
-                let ready_steers: u64 = match user_inputs > 0u64 {
+                mutable updated: SessionMetrics = move metrics;
+                updated.steers = match user_inputs > 0u64 {
                     true -> user_inputs - 1u64,
                     false -> 0u64
                 };
-                MetricsParseOutcome {
-                    ok: true,
-                    metrics: SessionMetrics {
-                        agent: move ka,
-                        model: move km,
-                        effort: move ke,
-                        input_tokens: ki,
-                        cached_tokens: kc,
-                        output_tokens: ko,
-                        steps: ks,
-                        active_seconds: kt,
-                        steers: ready_steers
-                    }
-                }
+                MetricsParseOutcome { ok: true, metrics: move updated }
             }
         }
     }
@@ -1137,9 +1129,7 @@ machine parse_antigravity_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let span_src_6: @[u8] = @text[start..line_end];
-        let span_bounds_6: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_6);
-        let span_slice_6: @[u8] = @span_src_6[span_bounds_6.start..span_bounds_6.end];
+        let span_slice_6: @[u8] = trim_ascii_view(@text[start..line_end]);
         let line: @[u8] = span_slice_6;
         let next_fmt: TranscriptFormat = match detected_format {
             TranscriptFormat::Unknown -> detect_record_format(line),
@@ -1199,8 +1189,7 @@ machine parse_antigravity_transcript(
                                     active_seconds as keep_sec,
                                     steers as keep_str
                                 } = move metrics;
-                                let slice_raw_bytes_4: @[u8] = |pages|::as_slice::<u8>(@ready_content.run);
-                                let slice_bytes_4: @[u8] = @slice_raw_bytes_4[0..|bytes|::min_u64(ready_content.length, slice_raw_bytes_4.length)];
+                                let slice_bytes_4: @[u8] = view_bytes(@ready_content);
                                 let extracted: SettingsModelOutcome = extract_antigravity_settings_model(slice_bytes_4, move cur_m, move cur_e);
                                 |bytes|::buffer_release(move ready_content);
                                 let next_metrics: SessionMetrics = SessionMetrics {
@@ -1287,9 +1276,7 @@ machine parse_antigravity_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let span_src_7: @[u8] = @text[start..line_end];
-        let span_bounds_7: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_7);
-        let span_slice_7: @[u8] = @span_src_7[span_bounds_7.start..span_bounds_7.end];
+        let span_slice_7: @[u8] = trim_ascii_view(@text[start..line_end]);
         let line: @[u8] = span_slice_7;
         let step_ts: IsoEpochOutcome = record_timestamp_epoch(line, "created_at");
         let missing_required_ts: bool8 = has_cutoff && (is_user_input || is_planner_resp) && match step_ts {
@@ -1404,8 +1391,7 @@ machine parse_codex_transcript(
         |bytes|::BufferCreateOutcome::Ok { buffer as snap_buffer } ->
             match blocks? read_transcript_snapshot(path, move snap_buffer) {
                 |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                    let slice_raw_bytes_5: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                    let slice_bytes_5: @[u8] = @slice_raw_bytes_5[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_5.length)];
+                    let slice_bytes_5: @[u8] = view_bytes(@loaded);
                     let out: MetricsParseOutcome = parse_text(slice_bytes_5, has_cutoff, cutoff_epoch);
                     |bytes|::buffer_release(move loaded);
                     out
@@ -1493,9 +1479,7 @@ machine parse_codex_transcript(
                     true -> raw_end,
                     false -> text.length
                 };
-                let span_src_8: @[u8] = @text[start..line_end];
-                let span_bounds_8: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_8);
-                let span_slice_8: @[u8] = @span_src_8[span_bounds_8.start..span_bounds_8.end];
+                let span_slice_8: @[u8] = trim_ascii_view(@text[start..line_end]);
                 let line: @[u8] = span_slice_8;
                 match line.length >= 2u64 && line[0] == 123u8 {
                     false ->
@@ -1552,35 +1536,12 @@ machine parse_codex_transcript(
                 failed_metrics()
             },
             false -> {
-                let SessionMetrics {
-                    agent as ka,
-                    model as km,
-                    effort as ke,
-                    input_tokens as ki,
-                    cached_tokens as kc,
-                    output_tokens as ko,
-                    steps as ks,
-                    active_seconds as kt,
-                    steers as _
-                } = move metrics;
-                let ready_steers: u64 = match user_inputs > 0u64 {
+                mutable updated: SessionMetrics = move metrics;
+                updated.steers = match user_inputs > 0u64 {
                     true -> user_inputs - 1u64,
                     false -> 0u64
                 };
-                MetricsParseOutcome {
-                    ok: true,
-                    metrics: SessionMetrics {
-                        agent: move ka,
-                        model: move km,
-                        effort: move ke,
-                        input_tokens: ki,
-                        cached_tokens: kc,
-                        output_tokens: ko,
-                        steps: ks,
-                        active_seconds: kt,
-                        steers: ready_steers
-                    }
-                }
+                MetricsParseOutcome { ok: true, metrics: move updated }
             }
         }
     }
@@ -1634,9 +1595,7 @@ machine parse_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let span_src_9: @[u8] = @text[start..line_end];
-        let span_bounds_9: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_9);
-        let span_slice_9: @[u8] = @span_src_9[span_bounds_9.start..span_bounds_9.end];
+        let span_slice_9: @[u8] = trim_ascii_view(@text[start..line_end]);
         let line: @[u8] = span_slice_9;
         let next_fmt: TranscriptFormat = match detected_format {
             TranscriptFormat::Unknown -> detect_record_format(line),
@@ -1672,9 +1631,7 @@ machine parse_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let span_src_10: @[u8] = @text[start..line_end];
-        let span_bounds_10: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_10);
-        let span_slice_10: @[u8] = @span_src_10[span_bounds_10.start..span_bounds_10.end];
+        let span_slice_10: @[u8] = trim_ascii_view(@text[start..line_end]);
         let line: @[u8] = span_slice_10;
         let payload_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "payload");
         let payload: @[u8] = match payload_span.found && payload_span.start <= payload_span.end && payload_span.end <= line.length {
@@ -1801,9 +1758,7 @@ machine parse_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let span_src_11: @[u8] = @text[start..line_end];
-        let span_bounds_11: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_11);
-        let span_slice_11: @[u8] = @span_src_11[span_bounds_11.start..span_bounds_11.end];
+        let span_slice_11: @[u8] = trim_ascii_view(@text[start..line_end]);
         let line: @[u8] = span_slice_11;
         let payload_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "payload");
         let payload: @[u8] = match payload_span.found && payload_span.start <= payload_span.end && payload_span.end <= line.length {
@@ -1919,29 +1874,10 @@ machine parse_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let SessionMetrics {
-            agent as ka,
-            model as old_m,
-            effort as ke,
-            input_tokens as ki,
-            cached_tokens as kc,
-            output_tokens as ko,
-            steps as ks,
-            active_seconds as kt,
-            steers as kr
-        } = move metrics;
-        |bytes|::buffer_release(move old_m);
-        SessionMetrics {
-            agent: move ka,
-            model: move ready_m,
-            effort: move ke,
-            input_tokens: ki,
-            cached_tokens: kc,
-            output_tokens: ko,
-            steps: ks,
-            active_seconds: kt,
-            steers: kr
-        }
+        mutable updated: SessionMetrics = move metrics;
+        |bytes|::buffer_release(move updated.model);
+        updated.model = move ready_m;
+        move updated
     }
 
     machine swap_effort_lowered(
@@ -1951,32 +1887,11 @@ machine parse_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let SessionMetrics {
-            agent as ka,
-            model as km,
-            effort as old_e,
-            input_tokens as ki,
-            cached_tokens as kc,
-            output_tokens as ko,
-            steps as ks,
-            active_seconds as kt,
-            steers as kr
-        } = move metrics;
-        let slice_raw_bytes_6: @[u8] = |pages|::as_slice::<u8>(@ready_e.run);
-        let slice_bytes_6: @[u8] = @slice_raw_bytes_6[0..|bytes|::min_u64(ready_e.length, slice_raw_bytes_6.length)];
-        let lowered: |bytes|::DynamicBytes = trim_ascii_lowercase_to_buffer(slice_bytes_6, move old_e);
+        mutable updated: SessionMetrics = move metrics;
+        let slice_bytes_6: @[u8] = view_bytes(@ready_e);
+        updated.effort = trim_ascii_lowercase_to_buffer(slice_bytes_6, move updated.effort);
         |bytes|::buffer_release(move ready_e);
-        SessionMetrics {
-            agent: move ka,
-            model: move km,
-            effort: move lowered,
-            input_tokens: ki,
-            cached_tokens: kc,
-            output_tokens: ko,
-            steps: ks,
-            active_seconds: kt,
-            steers: kr
-        }
+        move updated
     }
 
     machine after_codex_context(
@@ -1997,9 +1912,7 @@ machine parse_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let span_src_12: @[u8] = @text[start..line_end];
-        let span_bounds_12: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_12);
-        let span_slice_12: @[u8] = @span_src_12[span_bounds_12.start..span_bounds_12.end];
+        let span_slice_12: @[u8] = trim_ascii_view(@text[start..line_end]);
         let line: @[u8] = span_slice_12;
         let type_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "type");
         let type_bytes: @[u8] = match type_span.found && type_span.start <= type_span.end && type_span.end <= line.length {
@@ -2242,9 +2155,7 @@ public machine claude_human_message_check(
         raw_text: @[u8]
     ) -> bool8
         reaches none {
-        let span_src_13: @[u8] = raw_text;
-        let span_bounds_13: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_13);
-        let span_slice_13: @[u8] = @span_src_13[span_bounds_13.start..span_bounds_13.end];
+        let span_slice_13: @[u8] = trim_ascii_view(raw_text);
         let trimmed: @[u8] = span_slice_13;
         trimmed.length > 0u64 && !|bytes|::starts_with(trimmed, "<system-reminder>") && !|bytes|::starts_with(trimmed, "<task-notification>")
             && !|bytes|::starts_with(trimmed, "<local-command-") && !|bytes|::starts_with(trimmed, "<bash-stdout>") && !|bytes|::starts_with(
@@ -2274,8 +2185,7 @@ public machine claude_human_message_check(
                                         false
                                     },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                                        let slice_raw_bytes_7: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                                        let slice_bytes_7: @[u8] = @slice_raw_bytes_7[0..|bytes|::min_u64(ready.length, slice_raw_bytes_7.length)];
+                                        let slice_bytes_7: @[u8] = view_bytes(@ready);
                                         let ok: bool8 = is_allowed_text(slice_bytes_7);
                                         |bytes|::buffer_release(move ready);
                                         ok
@@ -2321,8 +2231,7 @@ public machine claude_human_message_check(
                                     |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } -> {
                                         match |json|::parse_object_string_field_to_buffer(block, "text", move text_decode_buffer) {
                                             |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
-                                                let slice_raw_bytes_8: @[u8] = |pages|::as_slice::<u8>(@ready_t.run);
-                                                let slice_bytes_8: @[u8] = @slice_raw_bytes_8[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_8.length)];
+                                                let slice_bytes_8: @[u8] = view_bytes(@ready_t);
                                                 next_allowed = is_allowed_text(slice_bytes_8);
                                                 |bytes|::buffer_release(move ready_t);
                                             },
@@ -2363,8 +2272,7 @@ machine parse_claude_transcript_with_env(
         |bytes|::BufferCreateOutcome::Ok { buffer as snap_buffer } ->
             match blocks? read_transcript_snapshot(path, move snap_buffer) {
                 |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                    let slice_raw_bytes_9: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                    let slice_bytes_9: @[u8] = @slice_raw_bytes_9[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_9.length)];
+                    let slice_bytes_9: @[u8] = view_bytes(@loaded);
                     let out: MetricsParseOutcome = blocks? parse_text(slice_bytes_9, has_home, home_path, has_cutoff, cutoff_epoch, skip_effort_env);
                     |bytes|::buffer_release(move loaded);
                     out
@@ -2410,8 +2318,7 @@ machine parse_claude_transcript_with_env(
                                         crash Trap;
                                     },
                                     |bytes|::BufferCreateOutcome::Ok { buffer as output_destination } -> {
-                                        let slice_raw_bytes_10: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                                        let slice_bytes_10: @[u8] = @slice_raw_bytes_10[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_10.length)];
+                                        let slice_bytes_10: @[u8] = view_bytes(@loaded);
                                         let outcome_value: |bytes|::DynamicBytes = trim_ascii_lowercase_to_buffer(slice_bytes_10, move output_destination);
                                         |bytes|::buffer_release(move loaded);
                                         outcome_value
@@ -2474,8 +2381,7 @@ machine parse_claude_transcript_with_env(
                         set_dynamic_buffer(move out_storage, "high")
                     },
                     |bytes|::BufferCreateOutcome::Ok { buffer as sbuf } -> {
-                        let slice_raw_bytes_11: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
-                        let slice_bytes_11: @[u8] = @slice_raw_bytes_11[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_11.length)];
+                        let slice_bytes_11: @[u8] = view_bytes(@ready_path);
                         let read_res: |fs_helpers|::BytesReadOutcome = blocks? |fs_helpers|::read_entire_file_exact(slice_bytes_11, move sbuf);
                         |bytes|::buffer_release(move ready_path);
                         match read_res {
@@ -2504,8 +2410,7 @@ machine parse_claude_transcript_with_env(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                let slice_raw_bytes_12: @[u8] = |pages|::as_slice::<u8>(@loaded_settings.run);
-                let slice_bytes_12: @[u8] = @slice_raw_bytes_12[0..|bytes|::min_u64(loaded_settings.length, slice_raw_bytes_12.length)];
+                let slice_bytes_12: @[u8] = view_bytes(@loaded_settings);
                 let parsed: |json|::JsonStringFieldOutcome = |json|::parse_object_string_field_to_buffer(slice_bytes_12, "effortLevel", move out_storage);
                 |bytes|::buffer_release(move loaded_settings);
                 transition parsed {
@@ -2513,8 +2418,7 @@ machine parse_claude_transcript_with_env(
                         match |bytes|::buffer_allocate(64u64) {
                             |bytes|::BufferCreateOutcome::Failed -> set_dynamic_buffer(move found_e, "high"),
                             |bytes|::BufferCreateOutcome::Ok { buffer as output_destination } -> {
-                                let slice_raw_bytes_13: @[u8] = |pages|::as_slice::<u8>(@found_e.run);
-                                let slice_bytes_13: @[u8] = @slice_raw_bytes_13[0..|bytes|::min_u64(found_e.length, slice_raw_bytes_13.length)];
+                                let slice_bytes_13: @[u8] = view_bytes(@found_e);
                                 let outcome_value: |bytes|::DynamicBytes = trim_ascii_lowercase_to_buffer(slice_bytes_13, move output_destination);
                                 |bytes|::buffer_release(move found_e);
                                 outcome_value
@@ -2602,9 +2506,7 @@ machine parse_claude_transcript_with_env(
                     true -> raw_end,
                     false -> text.length
                 };
-                let span_src_14: @[u8] = @text[start..line_end];
-                let span_bounds_14: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_14);
-                let span_slice_14: @[u8] = @span_src_14[span_bounds_14.start..span_bounds_14.end];
+                let span_slice_14: @[u8] = trim_ascii_view(@text[start..line_end]);
                 let line: @[u8] = span_slice_14;
                 match line.length >= 2u64 && line[0] == 123u8 {
                     false ->
@@ -2661,35 +2563,12 @@ machine parse_claude_transcript_with_env(
                 failed_metrics()
             },
             false -> {
-                let SessionMetrics {
-                    agent as ka,
-                    model as km,
-                    effort as ke,
-                    input_tokens as ki,
-                    cached_tokens as kc,
-                    output_tokens as ko,
-                    steps as ks,
-                    active_seconds as kt,
-                    steers as _
-                } = move metrics;
-                let ready_steers: u64 = match user_inputs > 0u64 {
+                mutable updated: SessionMetrics = move metrics;
+                updated.steers = match user_inputs > 0u64 {
                     true -> user_inputs - 1u64,
                     false -> 0u64
                 };
-                MetricsParseOutcome {
-                    ok: true,
-                    metrics: SessionMetrics {
-                        agent: move ka,
-                        model: move km,
-                        effort: move ke,
-                        input_tokens: ki,
-                        cached_tokens: kc,
-                        output_tokens: ko,
-                        steps: ks,
-                        active_seconds: kt,
-                        steers: ready_steers
-                    }
-                }
+                MetricsParseOutcome { ok: true, metrics: move updated }
             }
         }
     }
@@ -2754,9 +2633,7 @@ machine parse_claude_transcript_with_env(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let span_src_15: @[u8] = @text[start..line_end];
-        let span_bounds_15: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_15);
-        let span_slice_15: @[u8] = @span_src_15[span_bounds_15.start..span_bounds_15.end];
+        let span_slice_15: @[u8] = trim_ascii_view(@text[start..line_end]);
         let line: @[u8] = span_slice_15;
         let next_fmt: TranscriptFormat = match detected_format {
             TranscriptFormat::Unknown -> detect_record_format(line),
@@ -2843,30 +2720,8 @@ machine parse_claude_transcript_with_env(
                     false -> {
                         mutable next_has_prev: bool8 = has_prev;
                         mutable next_prev_ts: i64 = prev_ts;
-                        mutable cur_active: u64 = metrics_api.active_seconds;
-                        update_active_seconds(step_ts, @mutable next_has_prev, @mutable next_prev_ts, @mutable cur_active);
-                        let SessionMetrics {
-                            agent as ka,
-                            model as km,
-                            effort as ke,
-                            input_tokens as ki,
-                            cached_tokens as kc,
-                            output_tokens as ko,
-                            steps as ks,
-                            active_seconds as _,
-                            steers as kr
-                        } = move metrics_api;
-                        let metrics_active: SessionMetrics = SessionMetrics {
-                            agent: move ka,
-                            model: move km,
-                            effort: move ke,
-                            input_tokens: ki,
-                            cached_tokens: kc,
-                            output_tokens: ko,
-                            steps: ks,
-                            active_seconds: cur_active,
-                            steers: kr
-                        };
+                        mutable metrics_active: SessionMetrics = move metrics_api;
+                        update_active_seconds(step_ts, @mutable next_has_prev, @mutable next_prev_ts, @mutable metrics_active.active_seconds);
                         let next_inputs: u64 = match claude_human_message_check(line) {
                             true -> user_inputs +| 1u64,
                             false -> user_inputs
@@ -2936,65 +2791,25 @@ machine parse_claude_transcript_with_env(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(128u64) {
-                |bytes|::BufferCreateOutcome::Failed -> metrics,
-                |bytes|::BufferCreateOutcome::Ok { buffer as mb } -> {
-                    let SessionMetrics {
-                        agent as ka,
-                        model as old_m,
-                        effort as ke,
-                        input_tokens as ki,
-                        cached_tokens as kc,
-                        output_tokens as ko,
-                        steps as ks,
-                        active_seconds as kt,
-                        steers as kr
-                    } = move metrics;
+            mutable updated: SessionMetrics = move metrics;
+            match |bytes|::buffer_allocate(128u64) {
+                |bytes|::BufferCreateOutcome::Failed -> move updated,
+                |bytes|::BufferCreateOutcome::Ok { buffer as mb } ->
                     match |json|::parse_object_string_field_to_buffer(obj, key, move mb) {
                         |json|::JsonStringFieldOutcome::Found { buffer as ready_m } -> {
-                            |bytes|::buffer_release(move old_m);
-                            SessionMetrics {
-                                agent: move ka,
-                                model: move ready_m,
-                                effort: move ke,
-                                input_tokens: ki,
-                                cached_tokens: kc,
-                                output_tokens: ko,
-                                steps: ks,
-                                active_seconds: kt,
-                                steers: kr
-                            }
+                            |bytes|::buffer_release(move updated.model);
+                            updated.model = move ready_m;
+                            move updated
                         },
                         |json|::JsonStringFieldOutcome::Missing { buffer as discarded_buffer } -> {
                             |bytes|::buffer_release(move discarded_buffer);
-                            SessionMetrics {
-                                agent: move ka,
-                                model: move old_m,
-                                effort: move ke,
-                                input_tokens: ki,
-                                cached_tokens: kc,
-                                output_tokens: ko,
-                                steps: ks,
-                                active_seconds: kt,
-                                steers: kr
-                            }
+                            move updated
                         },
                         |json|::JsonStringFieldOutcome::Failed { buffer as discarded_buffer } -> {
                             |bytes|::buffer_release(move discarded_buffer);
-                            SessionMetrics {
-                                agent: move ka,
-                                model: move old_m,
-                                effort: move ke,
-                                input_tokens: ki,
-                                cached_tokens: kc,
-                                output_tokens: ko,
-                                steps: ks,
-                                active_seconds: kt,
-                                steers: kr
-                            }
+                            move updated
                         }
                     }
-                }
             }
         }
 
@@ -3006,68 +2821,26 @@ machine parse_claude_transcript_with_env(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(64u64) {
-                |bytes|::BufferCreateOutcome::Failed -> metrics,
-                |bytes|::BufferCreateOutcome::Ok { buffer as effort_env_buffer } -> {
-                    let SessionMetrics {
-                        agent as ka,
-                        model as km,
-                        effort as old_e,
-                        input_tokens as ki,
-                        cached_tokens as kc,
-                        output_tokens as ko,
-                        steps as ks,
-                        active_seconds as kt,
-                        steers as kr
-                    } = move metrics;
+            mutable updated: SessionMetrics = move metrics;
+            match |bytes|::buffer_allocate(64u64) {
+                |bytes|::BufferCreateOutcome::Failed -> move updated,
+                |bytes|::BufferCreateOutcome::Ok { buffer as effort_env_buffer } ->
                     match |json|::parse_object_string_field_to_buffer(obj, key, move effort_env_buffer) {
                         |json|::JsonStringFieldOutcome::Found { buffer as ready_e } -> {
-                            let slice_raw_bytes_14: @[u8] = |pages|::as_slice::<u8>(@ready_e.run);
-                            let slice_bytes_14: @[u8] = @slice_raw_bytes_14[0..|bytes|::min_u64(ready_e.length, slice_raw_bytes_14.length)];
-                            let lowered: |bytes|::DynamicBytes = trim_ascii_lowercase_to_buffer(slice_bytes_14, move old_e);
+                            let slice_bytes_14: @[u8] = view_bytes(@ready_e);
+                            updated.effort = trim_ascii_lowercase_to_buffer(slice_bytes_14, move updated.effort);
                             |bytes|::buffer_release(move ready_e);
-                            SessionMetrics {
-                                agent: move ka,
-                                model: move km,
-                                effort: move lowered,
-                                input_tokens: ki,
-                                cached_tokens: kc,
-                                output_tokens: ko,
-                                steps: ks,
-                                active_seconds: kt,
-                                steers: kr
-                            }
+                            move updated
                         },
                         |json|::JsonStringFieldOutcome::Missing { buffer as discarded_buffer } -> {
                             |bytes|::buffer_release(move discarded_buffer);
-                            SessionMetrics {
-                                agent: move ka,
-                                model: move km,
-                                effort: move old_e,
-                                input_tokens: ki,
-                                cached_tokens: kc,
-                                output_tokens: ko,
-                                steps: ks,
-                                active_seconds: kt,
-                                steers: kr
-                            }
+                            move updated
                         },
                         |json|::JsonStringFieldOutcome::Failed { buffer as discarded_buffer } -> {
                             |bytes|::buffer_release(move discarded_buffer);
-                            SessionMetrics {
-                                agent: move ka,
-                                model: move km,
-                                effort: move old_e,
-                                input_tokens: ki,
-                                cached_tokens: kc,
-                                output_tokens: ko,
-                                steps: ks,
-                                active_seconds: kt,
-                                steers: kr
-                            }
+                            move updated
                         }
                     }
-                }
             }
         }
 
@@ -3089,9 +2862,7 @@ machine parse_claude_transcript_with_env(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            let span_src_16: @[u8] = @text[start..line_end];
-            let span_bounds_16: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_16);
-            let span_slice_16: @[u8] = @span_src_16[span_bounds_16.start..span_bounds_16.end];
+            let span_slice_16: @[u8] = trim_ascii_view(@text[start..line_end]);
             let line: @[u8] = span_slice_16;
             let msg_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "message");
             let message: @[u8] = match msg_span.found && msg_span.start <= msg_span.end && msg_span.end <= line.length {
@@ -3182,9 +2953,7 @@ machine parse_claude_transcript_with_env(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                let span_src_17: @[u8] = @text[start..line_end];
-                let span_bounds_17: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_17);
-                let span_slice_17: @[u8] = @span_src_17[span_bounds_17.start..span_bounds_17.end];
+                let span_slice_17: @[u8] = trim_ascii_view(@text[start..line_end]);
                 let line: @[u8] = span_slice_17;
                 let msg_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "message");
                 let message: @[u8] = match msg_span.found && msg_span.start <= msg_span.end && msg_span.end <= line.length {
@@ -3263,17 +3032,14 @@ machine parse_claude_transcript_with_env(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                let span_src_18: @[u8] = @text[start..line_end];
-                let span_bounds_18: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_18);
-                let span_slice_18: @[u8] = @span_src_18[span_bounds_18.start..span_bounds_18.end];
+                let span_slice_18: @[u8] = trim_ascii_view(@text[start..line_end]);
                 let line: @[u8] = span_slice_18;
                 let msg_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "message");
                 let message: @[u8] = match msg_span.found && msg_span.start <= msg_span.end && msg_span.end <= line.length {
                     true -> @line[msg_span.start..msg_span.end],
                     false -> @line[0..0]
                 };
-                let slice_raw_bytes_15: @[u8] = |pages|::as_slice::<u8>(@ready_id.run);
-                let slice_bytes_15: @[u8] = @slice_raw_bytes_15[0..|bytes|::min_u64(ready_id.length, slice_raw_bytes_15.length)];
+                let slice_bytes_15: @[u8] = view_bytes(@ready_id);
                 let id_slice: @[u8] = slice_bytes_15;
                 let already: bool8 = |slist|::list_contains(@counted, id_slice);
                 transition already {
@@ -3367,28 +3133,12 @@ machine parse_claude_transcript_with_env(
                         match uncached +| cached +| out > 0u64 {
                             false -> metrics,
                             true -> {
-                                let SessionMetrics {
-                                    agent as ka,
-                                    model as km,
-                                    effort as ke,
-                                    input_tokens as ki,
-                                    cached_tokens as kc,
-                                    output_tokens as ko,
-                                    steps as ks,
-                                    active_seconds as kt,
-                                    steers as kr
-                                } = move metrics;
-                                SessionMetrics {
-                                    agent: move ka,
-                                    model: move km,
-                                    effort: move ke,
-                                    input_tokens: ki +| uncached +| cached,
-                                    cached_tokens: kc +| cached,
-                                    output_tokens: ko +| out,
-                                    steps: ks +| 1u64,
-                                    active_seconds: kt,
-                                    steers: kr
-                                }
+                                mutable updated: SessionMetrics = move metrics;
+                                updated.input_tokens = updated.input_tokens +| uncached +| cached;
+                                updated.cached_tokens = updated.cached_tokens +| cached;
+                                updated.output_tokens = updated.output_tokens +| out;
+                                updated.steps = updated.steps +| 1u64;
+                                move updated
                             }
                         }
                     }
@@ -3446,8 +3196,7 @@ machine read_dir_entries_into_list(
                     list_init
                 },
                 |fs_helpers|::DirListOutcome::Ok { buffer as ready_nul } -> {
-                    let slice_raw_bytes_16: @[u8] = |pages|::as_slice::<u8>(@ready_nul.run);
-                    let slice_bytes_16: @[u8] = @slice_raw_bytes_16[0..|bytes|::min_u64(ready_nul.length, slice_raw_bytes_16.length)];
+                    let slice_bytes_16: @[u8] = view_bytes(@ready_nul);
                     let final_list: |slist|::DynamicStringList = push_nul_items(slice_bytes_16, 0u64, move list_init);
                     |bytes|::buffer_release(move ready_nul);
                     final_list
@@ -3563,8 +3312,7 @@ machine find_latest_antigravity_transcript(
                     TranscriptCandidate { found: false, modified_secs: 0i64, path: move empty_p }
                 },
                 |bytes|::BufferAppendOutcome::Ok { buffer as brain_ready } -> {
-                    let slice_raw_bytes_17: @[u8] = |pages|::as_slice::<u8>(@brain_ready.run);
-                    let slice_bytes_17: @[u8] = @slice_raw_bytes_17[0..|bytes|::min_u64(brain_ready.length, slice_raw_bytes_17.length)];
+                    let slice_bytes_17: @[u8] = view_bytes(@brain_ready);
                     let entries: |slist|::DynamicStringList = blocks? read_dir_entries_into_list(slice_bytes_17);
                     let any_p: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(64u64) {
                         |bytes|::BufferCreateOutcome::Failed -> {
@@ -3580,8 +3328,7 @@ machine find_latest_antigravity_transcript(
                         best_any_mtime: -9223372036854775808i64,
                         best_any_path: move any_p
                     };
-                    let slice_raw_bytes_18: @[u8] = |pages|::as_slice::<u8>(@brain_ready.run);
-                    let slice_bytes_18: @[u8] = @slice_raw_bytes_18[0..|bytes|::min_u64(brain_ready.length, slice_raw_bytes_18.length)];
+                    let slice_bytes_18: @[u8] = view_bytes(@brain_ready);
                     let done_state: BrainSearchState = blocks? scan_brain_entries(slice_bytes_18, @entries, 0u64, is_win, move init_state);
                     |slist|::list_release(move entries);
                     |bytes|::buffer_release(move brain_ready);
@@ -3630,10 +3377,7 @@ machine find_latest_antigravity_transcript(
         transition index >= entries.count {
             true -> state,
             false -> {
-                let list_raw_text_19: @[u8] = |pages|::as_slice::<u8>(@entries.text.run);
-                let list_full_text_19: @[u8] = @list_raw_text_19[0..|bytes|::min_u64(entries.text.length, list_raw_text_19.length)];
-                let list_item_span_19: |slist|::StringSpanRange = |slist|::list_span(entries, index, list_full_text_19.length);
-                let list_item_view_19: @[u8] = @list_full_text_19[list_item_span_19.start..list_item_span_19.end];
+                let list_item_view_19: @[u8] = list_item_at(entries, index);
                 let name: @[u8] = list_item_view_19;
                 match |bytes|::buffer_allocate(512u64) {
                     |bytes|::BufferCreateOutcome::Failed -> blocks? scan_brain_entries(brain_dir, entries, index + 1u64, is_win, move state),
@@ -3670,8 +3414,7 @@ machine find_latest_antigravity_transcript(
                     blocks? scan_brain_entries(brain_dir, entries, index + 1u64, is_win, move state)
                 },
                 |bytes|::BufferCreateOutcome::Ok { buffer as path_step_2 } -> {
-                    let slice_raw_bytes_20: @[u8] = |pages|::as_slice::<u8>(@conv_dir.run);
-                    let slice_bytes_20: @[u8] = @slice_raw_bytes_20[0..|bytes|::min_u64(conv_dir.length, slice_raw_bytes_20.length)];
+                    let slice_bytes_20: @[u8] = view_bytes(@conv_dir);
                     let join_cand: |bytes|::BufferAppendOutcome = |bytes|::path_join_to_buffer(
                         move path_step_2,
                         slice_bytes_20,
@@ -3685,8 +3428,7 @@ machine find_latest_antigravity_transcript(
                             blocks? scan_brain_entries(brain_dir, entries, index + 1u64, is_win, move state)
                         },
                         |bytes|::BufferAppendOutcome::Ok { buffer as cand_buffer } -> {
-                            let slice_raw_bytes_21: @[u8] = |pages|::as_slice::<u8>(@cand_buffer.run);
-                            let slice_bytes_21: @[u8] = @slice_raw_bytes_21[0..|bytes|::min_u64(cand_buffer.length, slice_raw_bytes_21.length)];
+                            let slice_bytes_21: @[u8] = view_bytes(@cand_buffer);
                             let cand_slice: @[u8] = slice_bytes_21;
                             match blocks? |fs_helpers|::query_metadata_path(cand_slice) {
                                 |fs_helpers|::MetadataQueryResult::Ok { metadata as meta } -> {
@@ -3772,8 +3514,7 @@ machine find_latest_antigravity_transcript(
                 |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } ->
                     match blocks? |fs_helpers|::read_first_line_exact(path, move byte_buffer) {
                         |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                            let slice_raw_bytes_22: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                            let slice_bytes_22: @[u8] = @slice_raw_bytes_22[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_22.length)];
+                            let slice_bytes_22: @[u8] = view_bytes(@loaded);
                             let content: @[u8] = slice_bytes_22;
                             let raw_end: u64 = match |bytes|::find_byte_from(content, 10u8, 0u64) {
                                 |bytes|::FindOutcome::Found { index } -> index,
@@ -3835,16 +3576,14 @@ machine find_latest_claude_transcript(
                     TranscriptCandidate { found: false, modified_secs: 0i64, path: move empty_p }
                 },
                 |bytes|::BufferAppendOutcome::Ok { buffer as projects_ready } -> {
-                    let slice_raw_bytes_23: @[u8] = |pages|::as_slice::<u8>(@projects_ready.run);
-                    let slice_bytes_23: @[u8] = @slice_raw_bytes_23[0..|bytes|::min_u64(projects_ready.length, slice_raw_bytes_23.length)];
+                    let slice_bytes_23: @[u8] = view_bytes(@projects_ready);
                     let proj_entries: |slist|::DynamicStringList = blocks? read_dir_entries_into_list(slice_bytes_23);
                     let init_state: ClaudeSearchState = ClaudeSearchState {
                         best_found: false,
                         best_mtime: -9223372036854775808i64,
                         best_path: move empty_p
                     };
-                    let slice_raw_bytes_24: @[u8] = |pages|::as_slice::<u8>(@projects_ready.run);
-                    let slice_bytes_24: @[u8] = @slice_raw_bytes_24[0..|bytes|::min_u64(projects_ready.length, slice_raw_bytes_24.length)];
+                    let slice_bytes_24: @[u8] = view_bytes(@projects_ready);
                     let done_state: ClaudeSearchState = blocks? scan_projects(slice_bytes_24, @proj_entries, 0u64, is_win, move init_state);
                     |slist|::list_release(move proj_entries);
                     |bytes|::buffer_release(move projects_ready);
@@ -3872,10 +3611,7 @@ machine find_latest_claude_transcript(
         transition index >= proj_entries.count {
             true -> state,
             false -> {
-                let list_raw_text_25: @[u8] = |pages|::as_slice::<u8>(@proj_entries.text.run);
-                let list_full_text_25: @[u8] = @list_raw_text_25[0..|bytes|::min_u64(proj_entries.text.length, list_raw_text_25.length)];
-                let list_item_span_25: |slist|::StringSpanRange = |slist|::list_span(proj_entries, index, list_full_text_25.length);
-                let list_item_view_25: @[u8] = @list_full_text_25[list_item_span_25.start..list_item_span_25.end];
+                let list_item_view_25: @[u8] = list_item_at(proj_entries, index);
                 let proj_name: @[u8] = list_item_view_25;
                 match |bytes|::buffer_allocate(512u64) {
                     |bytes|::BufferCreateOutcome::Failed -> blocks? scan_projects(projects_dir, proj_entries, index + 1u64, is_win, move state),
@@ -3886,8 +3622,7 @@ machine find_latest_claude_transcript(
                                 blocks? scan_projects(projects_dir, proj_entries, index + 1u64, is_win, move state)
                             },
                             |bytes|::BufferAppendOutcome::Ok { buffer as proj_path } -> {
-                                let slice_raw_bytes_26: @[u8] = |pages|::as_slice::<u8>(@proj_path.run);
-                                let slice_bytes_26: @[u8] = @slice_raw_bytes_26[0..|bytes|::min_u64(proj_path.length, slice_raw_bytes_26.length)];
+                                let slice_bytes_26: @[u8] = view_bytes(@proj_path);
                                 let proj_slice: @[u8] = slice_bytes_26;
                                 let files: |slist|::DynamicStringList = blocks? read_dir_entries_into_list(proj_slice);
                                 let scanned: ClaudeSearchState = blocks? check_jsonl_files(proj_slice, @files, 0u64, is_win, move state);
@@ -3916,10 +3651,7 @@ machine find_latest_claude_transcript(
         transition index >= files.count {
             true -> state,
             false -> {
-                let list_raw_text_27: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let list_full_text_27: @[u8] = @list_raw_text_27[0..|bytes|::min_u64(files.text.length, list_raw_text_27.length)];
-                let list_item_span_27: |slist|::StringSpanRange = |slist|::list_span(files, index, list_full_text_27.length);
-                let list_item_view_27: @[u8] = @list_full_text_27[list_item_span_27.start..list_item_span_27.end];
+                let list_item_view_27: @[u8] = list_item_at(files, index);
                 let file_name: @[u8] = list_item_view_27;
                 match |bytes|::ends_with(file_name, ".jsonl") {
                     false -> blocks? check_jsonl_files(dir_path, files, index + 1u64, is_win, move state),
@@ -3933,8 +3665,7 @@ machine find_latest_claude_transcript(
                                         blocks? check_jsonl_files(dir_path, files, index + 1u64, is_win, move state)
                                     },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as full } -> {
-                                        let slice_raw_bytes_28: @[u8] = |pages|::as_slice::<u8>(@full.run);
-                                        let slice_bytes_28: @[u8] = @slice_raw_bytes_28[0..|bytes|::min_u64(full.length, slice_raw_bytes_28.length)];
+                                        let slice_bytes_28: @[u8] = view_bytes(@full);
                                         let full_slice: @[u8] = slice_bytes_28;
                                         match blocks? |fs_helpers|::query_metadata_path(full_slice) {
                                             |fs_helpers|::MetadataQueryResult::Ok { metadata as meta } -> {
@@ -5773,8 +5504,7 @@ machine find_codex_transcript(
                         },
                         |slist|::StringListCreateOutcome::Ok { list as allocated_list } -> allocated_list
                     };
-                    let slice_raw_bytes_29: @[u8] = |pages|::as_slice::<u8>(@sessions_dir.run);
-                    let slice_bytes_29: @[u8] = @slice_raw_bytes_29[0..|bytes|::min_u64(sessions_dir.length, slice_raw_bytes_29.length)];
+                    let slice_bytes_29: @[u8] = view_bytes(@sessions_dir);
                     let seeded_stack: |slist|::DynamicStringList = match |slist|::list_push(move init_list, slice_bytes_29) {
                         |slist|::StringListAppendOutcome::Ok { list as updated_string_list } -> updated_string_list,
                         |slist|::StringListAppendOutcome::Failed { list as kept_list } -> kept_list
@@ -5818,15 +5548,11 @@ machine find_codex_transcript(
                         crash Trap;
                     },
                     |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> {
-                        let list_raw_text_30: @[u8] = |pages|::as_slice::<u8>(@state.stack.text.run);
-                        let list_full_text_30: @[u8] = @list_raw_text_30[0..|bytes|::min_u64(state.stack.text.length, list_raw_text_30.length)];
-                        let list_item_span_30: |slist|::StringSpanRange = |slist|::list_span(@state.stack, cursor, list_full_text_30.length);
-                        let list_item_view_30: @[u8] = @list_full_text_30[list_item_span_30.start..list_item_span_30.end];
+                        let list_item_view_30: @[u8] = list_item_at(@state.stack, cursor);
                         set_dynamic_buffer(move byte_buffer, list_item_view_30)
                     }
                 };
-                let slice_raw_bytes_31: @[u8] = |pages|::as_slice::<u8>(@dir_buffer.run);
-                let slice_bytes_31: @[u8] = @slice_raw_bytes_31[0..|bytes|::min_u64(dir_buffer.length, slice_raw_bytes_31.length)];
+                let slice_bytes_31: @[u8] = view_bytes(@dir_buffer);
                 let dir_slice: @[u8] = slice_bytes_31;
                 let entries: |slist|::DynamicStringList = blocks? read_dir_entries_into_list(dir_slice);
                 let next_state: CodexSearchState = blocks? inspect_entries(dir_slice, @entries, 0u64, is_win, has_thread_id, thread_id, move state);
@@ -5854,10 +5580,7 @@ machine find_codex_transcript(
         transition index >= entries.count {
             true -> state,
             false -> {
-                let list_raw_text_32: @[u8] = |pages|::as_slice::<u8>(@entries.text.run);
-                let list_full_text_32: @[u8] = @list_raw_text_32[0..|bytes|::min_u64(entries.text.length, list_raw_text_32.length)];
-                let list_item_span_32: |slist|::StringSpanRange = |slist|::list_span(entries, index, list_full_text_32.length);
-                let list_item_view_32: @[u8] = @list_full_text_32[list_item_span_32.start..list_item_span_32.end];
+                let list_item_view_32: @[u8] = list_item_at(entries, index);
                 let name: @[u8] = list_item_view_32;
                 match |bytes|::buffer_allocate(512u64) {
                     |bytes|::BufferCreateOutcome::Failed ->
@@ -5869,8 +5592,7 @@ machine find_codex_transcript(
                                 blocks? inspect_entries(dir_slice, entries, index + 1u64, is_win, has_thread_id, thread_id, move state)
                             },
                             |bytes|::BufferAppendOutcome::Ok { buffer as full_buffer } -> {
-                                let slice_raw_bytes_33: @[u8] = |pages|::as_slice::<u8>(@full_buffer.run);
-                                let slice_bytes_33: @[u8] = @slice_raw_bytes_33[0..|bytes|::min_u64(full_buffer.length, slice_raw_bytes_33.length)];
+                                let slice_bytes_33: @[u8] = view_bytes(@full_buffer);
                                 let full_slice: @[u8] = slice_bytes_33;
                                 match blocks? |fs_helpers|::query_metadata_path(full_slice) {
                                     |fs_helpers|::MetadataQueryResult::Ok { metadata as meta } ->
@@ -6001,8 +5723,7 @@ machine find_codex_transcript(
             |bytes|::BufferCreateOutcome::Ok { buffer as home_dir_buffer } ->
                 match blocks? |fs_helpers|::read_first_line_exact(path, move home_dir_buffer) {
                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                        let slice_raw_bytes_34: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                        let slice_bytes_34: @[u8] = @slice_raw_bytes_34[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_34.length)];
+                        let slice_bytes_34: @[u8] = view_bytes(@loaded);
                         let matched: bool8 = match_codex_header_content(slice_bytes_34, thread_id);
                         |bytes|::buffer_release(move loaded);
                         matched
@@ -6037,9 +5758,7 @@ machine find_codex_transcript(
                 true -> raw_end,
                 false -> content.length
             };
-            let span_src_19: @[u8] = @content[0..line_end];
-            let span_bounds_19: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_19);
-            let span_slice_19: @[u8] = @span_src_19[span_bounds_19.start..span_bounds_19.end];
+            let span_slice_19: @[u8] = trim_ascii_view(@content[0..line_end]);
             let line: @[u8] = span_slice_19;
             let type_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "type");
             let is_meta: bool8 = type_span.found && type_span.start <= type_span.end && type_span.end <= line.length && |json|::is_json_string_equal(
@@ -6058,8 +5777,7 @@ machine find_codex_transcript(
                                 |bytes|::BufferCreateOutcome::Ok { buffer as id_b } ->
                                     match |json|::parse_object_string_field_to_buffer(@line[pl_span.start..pl_span.end], "id", move id_b) {
                                         |json|::JsonStringFieldOutcome::Found { buffer as ready_id } -> {
-                                            let slice_raw_bytes_35: @[u8] = |pages|::as_slice::<u8>(@ready_id.run);
-                                            let slice_bytes_35: @[u8] = @slice_raw_bytes_35[0..|bytes|::min_u64(ready_id.length, slice_raw_bytes_35.length)];
+                                            let slice_bytes_35: @[u8] = view_bytes(@ready_id);
                                             let eq: bool8 = |bytes|::slice_equal(slice_bytes_35, thread_id);
                                             |bytes|::buffer_release(move ready_id);
                                             eq
@@ -6250,8 +5968,7 @@ machine run_cli_internal(
                                     empty_capture_result(1i32)
                                 },
                                 |repo|::RepoDiscoverOutcome::Found { root_buffer as found_root } -> {
-                                    let slice_raw_bytes_36: @[u8] = |pages|::as_slice::<u8>(@found_root.run);
-                                    let slice_bytes_36: @[u8] = @slice_raw_bytes_36[0..|bytes|::min_u64(found_root.length, slice_raw_bytes_36.length)];
+                                    let slice_bytes_36: @[u8] = view_bytes(@found_root);
                                     let root_slice: @[u8] = slice_bytes_36;
                                     let result: ProvenanceCaptureResult = blocks? execute_provenance(
                                         root_slice,
@@ -6301,10 +6018,7 @@ machine run_cli_internal(
         transition index >= arguments.count {
             true -> 0i32,
             false -> {
-                let list_raw_text_37: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                let list_full_text_37: @[u8] = @list_raw_text_37[0..|bytes|::min_u64(arguments.text.length, list_raw_text_37.length)];
-                let list_item_span_37: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_37.length);
-                let list_item_view_37: @[u8] = @list_full_text_37[list_item_span_37.start..list_item_span_37.end];
+                let list_item_view_37: @[u8] = list_item_at(arguments, index);
                 let arg: @[u8] = list_item_view_37;
                 match |bytes|::slice_equal(arg, "-h") || |bytes|::slice_equal(arg, "--help") {
                     true -> {
@@ -6564,8 +6278,7 @@ machine run_cli_internal(
                                 }
                         }
                 };
-                let slice_raw_bytes_38: @[u8] = |pages|::as_slice::<u8>(@home_buffer.run);
-                let slice_bytes_38: @[u8] = @slice_raw_bytes_38[0..|bytes|::min_u64(home_buffer.length, slice_raw_bytes_38.length)];
+                let slice_bytes_38: @[u8] = view_bytes(@home_buffer);
                 let home_slice: @[u8] = slice_bytes_38;
                 let result: ProvenanceCaptureResult = blocks? select_and_print(
                     repository_root,
@@ -6623,10 +6336,7 @@ machine run_cli_internal(
         let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
         transition has_transcript_override && transcript_arg_index < arguments.count {
             true -> {
-                let list_raw_text_39: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                let list_full_text_39: @[u8] = @list_raw_text_39[0..|bytes|::min_u64(arguments.text.length, list_raw_text_39.length)];
-                let list_item_span_39: |slist|::StringSpanRange = |slist|::list_span(arguments, transcript_arg_index, list_full_text_39.length);
-                let list_item_view_39: @[u8] = @list_full_text_39[list_item_span_39.start..list_item_span_39.end];
+                let list_item_view_39: @[u8] = list_item_at(arguments, transcript_arg_index);
                 let explicit_path: @[u8] = list_item_view_39;
                 let parsed: MetricsParseOutcome = blocks? parse_by_path_with_env(explicit_path, has_home, home_path, has_cutoff, cutoff_epoch, use_isolated);
                 let MetricsParseOutcome { ok as parsed_ok, metrics as parsed_metrics } = move parsed;
@@ -6744,8 +6454,7 @@ machine run_cli_internal(
         };
         match conv_check.present {
             true -> {
-                let slice_raw_bytes_40: @[u8] = |pages|::as_slice::<u8>(@conv_check.buffer.run);
-                let slice_bytes_40: @[u8] = @slice_raw_bytes_40[0..|bytes|::min_u64(conv_check.buffer.length, slice_raw_bytes_40.length)];
+                let slice_bytes_40: @[u8] = view_bytes(@conv_check.buffer);
                 let conv_id: @[u8] = slice_bytes_40;
                 let parsed: MetricsParseOutcome = blocks? resolve_antigravity_by_id(conv_id, has_home, home_path, is_win, has_cutoff, cutoff_epoch);
                 |bytes|::buffer_release(move conv_check.buffer);
@@ -6790,8 +6499,7 @@ machine run_cli_internal(
                                 let cand: TranscriptCandidate = blocks? find_latest_antigravity_transcript(home_path);
                                 let parsed: MetricsParseOutcome = match cand.found {
                                     true -> {
-                                        let slice_raw_bytes_41: @[u8] = |pages|::as_slice::<u8>(@cand.path.run);
-                                        let slice_bytes_41: @[u8] = @slice_raw_bytes_41[0..|bytes|::min_u64(cand.path.length, slice_raw_bytes_41.length)];
+                                        let slice_bytes_41: @[u8] = view_bytes(@cand.path);
                                         blocks? parse_antigravity_transcript(slice_bytes_41, has_cutoff, cutoff_epoch)
                                     },
                                     false -> failed_metrics()
@@ -6912,8 +6620,7 @@ machine run_cli_internal(
                                 };
                                 match tid_check.present {
                                     true -> {
-                                        let slice_raw_bytes_44: @[u8] = |pages|::as_slice::<u8>(@tid_check.buffer.run);
-                                        let slice_bytes_44: @[u8] = @slice_raw_bytes_44[0..|bytes|::min_u64(tid_check.buffer.length, slice_raw_bytes_44.length)];
+                                        let slice_bytes_44: @[u8] = view_bytes(@tid_check.buffer);
                                         let tid_slice: @[u8] = slice_bytes_44;
                                         let thread_result: ProvenanceCaptureResult = match tid_slice.length == 0u64 {
                                             true -> {
@@ -6931,8 +6638,7 @@ machine run_cli_internal(
                                                                 codex_thread_missing_output(tid_slice, allow_unavailable, emit_to_console)
                                                             },
                                                             true -> {
-                                                                let slice_raw_bytes_45: @[u8] = |pages|::as_slice::<u8>(@cand.path.run);
-                                                                let slice_bytes_45: @[u8] = @slice_raw_bytes_45[0..|bytes|::min_u64(cand.path.length, slice_raw_bytes_45.length)];
+                                                                let slice_bytes_45: @[u8] = view_bytes(@cand.path);
                                                                 let parsed: MetricsParseOutcome = blocks? parse_codex_transcript(
                                                                     slice_bytes_45,
                                                                     has_cutoff,
@@ -7051,8 +6757,7 @@ machine run_cli_internal(
         let app_check: EnvCheck = env_is_present("ANTIGRAVITY_APP_DATA_DIR", alloc_small());
         transition app_check.present && app_check.buffer.length > 0u64 {
             true -> {
-                let slice_raw_bytes_46: @[u8] = |pages|::as_slice::<u8>(@app_check.buffer.run);
-                let slice_bytes_46: @[u8] = @slice_raw_bytes_46[0..|bytes|::min_u64(app_check.buffer.length, slice_raw_bytes_46.length)];
+                let slice_bytes_46: @[u8] = view_bytes(@app_check.buffer);
                 let out: MetricsParseOutcome = blocks? resolve_with_ag_base(slice_bytes_46, conv_id, is_win, has_cutoff, cutoff_epoch);
                 |bytes|::buffer_release(move app_check.buffer);
                 out
@@ -7071,8 +6776,7 @@ machine run_cli_internal(
                                         failed_metrics()
                                     },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready_base } -> {
-                                        let slice_raw_bytes_47: @[u8] = |pages|::as_slice::<u8>(@ready_base.run);
-                                        let slice_bytes_47: @[u8] = @slice_raw_bytes_47[0..|bytes|::min_u64(ready_base.length, slice_raw_bytes_47.length)];
+                                        let slice_bytes_47: @[u8] = view_bytes(@ready_base);
                                         let out: MetricsParseOutcome = blocks? resolve_with_ag_base(slice_bytes_47, conv_id, is_win, has_cutoff, cutoff_epoch);
                                         |bytes|::buffer_release(move ready_base);
                                         out
@@ -7110,8 +6814,7 @@ machine run_cli_internal(
                                     failed_metrics()
                                 },
                                 |bytes|::BufferCreateOutcome::Ok { buffer as joined_conv_buffer } -> {
-                                    let slice_raw_bytes_48: @[u8] = |pages|::as_slice::<u8>(@buffer_step_2.run);
-                                    let slice_bytes_48: @[u8] = @slice_raw_bytes_48[0..|bytes|::min_u64(buffer_step_2.length, slice_raw_bytes_48.length)];
+                                    let slice_bytes_48: @[u8] = view_bytes(@buffer_step_2);
                                     let joined_path_outcome: |bytes|::BufferAppendOutcome = |bytes|::path_join_to_buffer(
                                         move joined_conv_buffer,
                                         slice_bytes_48,
@@ -7131,8 +6834,7 @@ machine run_cli_internal(
                                                     failed_metrics()
                                                 },
                                                 |bytes|::BufferCreateOutcome::Ok { buffer as joined_transcript_buffer } -> {
-                                                    let slice_raw_bytes_49: @[u8] = |pages|::as_slice::<u8>(@buffer_step_3.run);
-                                                    let slice_bytes_49: @[u8] = @slice_raw_bytes_49[0..|bytes|::min_u64(buffer_step_3.length, slice_raw_bytes_49.length)];
+                                                    let slice_bytes_49: @[u8] = view_bytes(@buffer_step_3);
                                                     let tail_res: |bytes|::BufferAppendOutcome = |bytes|::path_join_to_buffer(
                                                         move joined_transcript_buffer,
                                                         slice_bytes_49,
@@ -7146,8 +6848,7 @@ machine run_cli_internal(
                                                             failed_metrics()
                                                         },
                                                         |bytes|::BufferAppendOutcome::Ok { buffer as full } -> {
-                                                            let slice_raw_bytes_50: @[u8] = |pages|::as_slice::<u8>(@full.run);
-                                                            let slice_bytes_50: @[u8] = @slice_raw_bytes_50[0..|bytes|::min_u64(full.length, slice_raw_bytes_50.length)];
+                                                            let slice_bytes_50: @[u8] = view_bytes(@full);
                                                             let out: MetricsParseOutcome = blocks? parse_antigravity_transcript(
                                                                 slice_bytes_50,
                                                                 has_cutoff,
@@ -7207,8 +6908,7 @@ machine run_cli_internal(
                         let cand: TranscriptCandidate = blocks? find_codex_transcript(home_path, false, "");
                         let outcome_value: MetricsParseOutcome = match cand.found {
                             true -> {
-                                let slice_raw_bytes_51: @[u8] = |pages|::as_slice::<u8>(@cand.path.run);
-                                let slice_bytes_51: @[u8] = @slice_raw_bytes_51[0..|bytes|::min_u64(cand.path.length, slice_raw_bytes_51.length)];
+                                let slice_bytes_51: @[u8] = view_bytes(@cand.path);
                                 blocks? parse_codex_transcript(slice_bytes_51, has_cutoff, cutoff_epoch)
                             },
                             false -> failed_metrics()
@@ -7270,8 +6970,7 @@ machine run_cli_internal(
             let pick: u64 = pick_winner(@ag, @cl, @cx);
             transition pick {
                 1u64 -> {
-                    let slice_raw_bytes_52: @[u8] = |pages|::as_slice::<u8>(@ag.path.run);
-                    let slice_bytes_52: @[u8] = @slice_raw_bytes_52[0..|bytes|::min_u64(ag.path.length, slice_raw_bytes_52.length)];
+                    let slice_bytes_52: @[u8] = view_bytes(@ag.path);
                     let first: MetricsParseOutcome = blocks? parse_antigravity_transcript(slice_bytes_52, has_cutoff, cutoff_epoch);
                     release_candidate(move ag);
                     let MetricsParseOutcome { ok as first_ok, metrics as first_metrics } = move first;
@@ -7288,8 +6987,7 @@ machine run_cli_internal(
                     }
                 },
                 2u64 -> {
-                    let slice_raw_bytes_53: @[u8] = |pages|::as_slice::<u8>(@cl.path.run);
-                    let slice_bytes_53: @[u8] = @slice_raw_bytes_53[0..|bytes|::min_u64(cl.path.length, slice_raw_bytes_53.length)];
+                    let slice_bytes_53: @[u8] = view_bytes(@cl.path);
                     let first: MetricsParseOutcome = blocks? parse_claude_transcript_with_env(
                         slice_bytes_53,
                         true,
@@ -7313,8 +7011,7 @@ machine run_cli_internal(
                     }
                 },
                 3u64 -> {
-                    let slice_raw_bytes_54: @[u8] = |pages|::as_slice::<u8>(@cx.path.run);
-                    let slice_bytes_54: @[u8] = @slice_raw_bytes_54[0..|bytes|::min_u64(cx.path.length, slice_raw_bytes_54.length)];
+                    let slice_bytes_54: @[u8] = view_bytes(@cx.path);
                     let first: MetricsParseOutcome = blocks? parse_codex_transcript(slice_bytes_54, has_cutoff, cutoff_epoch);
                     release_candidate(move cx);
                     let MetricsParseOutcome { ok as first_ok, metrics as first_metrics } = move first;
@@ -7387,8 +7084,7 @@ machine run_cli_internal(
             let first_wins: bool8 = first_c.found && (!second_c.found || first_c.modified_secs >= second_c.modified_secs);
             transition first_wins {
                 true -> {
-                    let slice_raw_bytes_55: @[u8] = |pages|::as_slice::<u8>(@first_c.path.run);
-                    let slice_bytes_55: @[u8] = @slice_raw_bytes_55[0..|bytes|::min_u64(first_c.path.length, slice_raw_bytes_55.length)];
+                    let slice_bytes_55: @[u8] = view_bytes(@first_c.path);
                     let parse_step_1: MetricsParseOutcome = blocks? parse_by_path_with_env(
                         slice_bytes_55,
                         true,
@@ -7431,8 +7127,7 @@ machine run_cli_internal(
             reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
             let outcome_value: MetricsParseOutcome = match candidate.found {
                 true -> {
-                    let slice_raw_bytes_56: @[u8] = |pages|::as_slice::<u8>(@candidate.path.run);
-                    let slice_bytes_56: @[u8] = @slice_raw_bytes_56[0..|bytes|::min_u64(candidate.path.length, slice_raw_bytes_56.length)];
+                    let slice_bytes_56: @[u8] = view_bytes(@candidate.path);
                     blocks? parse_by_path_with_env(slice_bytes_56, true, home_path, has_cutoff, cutoff_epoch, skip_effort_env)
                 },
                 false -> failed_metrics()
@@ -7542,15 +7237,11 @@ machine run_cli_internal(
             reaches |virtual_memory|::OsPageMemory {
             transition has_override && override_arg_index < arguments.count {
                 true -> {
-                    let list_raw_text_57: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                    let list_full_text_57: @[u8] = @list_raw_text_57[0..|bytes|::min_u64(arguments.text.length, list_raw_text_57.length)];
-                    let list_item_span_57: |slist|::StringSpanRange = |slist|::list_span(arguments, override_arg_index, list_full_text_57.length);
-                    let list_item_view_57: @[u8] = @list_full_text_57[list_item_span_57.start..list_item_span_57.end];
+                    let list_item_view_57: @[u8] = list_item_at(arguments, override_arg_index);
                     append_line_slice(move buffer, list_item_view_57)
                 },
                 false -> {
-                    let slice_raw_bytes_58: @[u8] = |pages|::as_slice::<u8>(@value_buffer.run);
-                    let slice_bytes_58: @[u8] = @slice_raw_bytes_58[0..|bytes|::min_u64(value_buffer.length, slice_raw_bytes_58.length)];
+                    let slice_bytes_58: @[u8] = view_bytes(value_buffer);
                     let slice: @[u8] = slice_bytes_58;
                     match slice.length == 0u64 {
                         true -> append_line_slice(move buffer, fallback),
