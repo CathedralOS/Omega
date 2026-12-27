@@ -5332,3 +5332,145 @@ public machine test_nested_sub_slice_twins()
     |ir|::lowered_program_release(move first_param);
     |ir|::lowered_program_release(move second_param);
 }
+
+// A normal return establishes the short-circuit argument, including its
+// final equality. The window reads the length again after the call.
+machine check_returned_condition_window(
+    endpoint: u64,
+    guarantees_truth: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+    |ir|::init_lowered_program(@mutable program);
+    let bytes: u32 = init_bytes_slice_type(@mutable program.types);
+    let array: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 96u64 });
+    let buffer_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, array, |types|::REF_ACCESS_SHARED, 0u32);
+
+    let condition: u32 = |ir|::append_local(@mutable program, 1, |types|::TYPE_BOOL, true, false);
+    match guarantees_truth {
+        true -> {
+            mutable formal: |ir|::LoweredLocal = |ir|::locals_at(@program, 0);
+            formal.truth_on_return = |ir|::TruthOnReturn::Equal { value: true };
+            require_ok(|ir|::set_locals_at(@mutable program, 0, formal));
+        },
+        false -> {}
+    };
+    let guard: u32 = |ir|::append_block(@mutable program);
+    let accepted: u32 = |ir|::append_block(@mutable program);
+    let rejected: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, guard);
+    _ = |ir|::append_inst(@mutable program, guard, |ir|::OP_PARAM, |types|::TYPE_BOOL, condition, 0, 0);
+    let test: u32 = |ir|::append_inst(@mutable program, guard, |ir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, condition, 0, 0);
+    |ir|::set_block_terminator(@mutable program, guard, |ir|::TERM_BRANCH, test, 0, accepted, rejected);
+    |ir|::begin_block_insts(@mutable program, accepted);
+    |ir|::set_block_terminator(@mutable program, accepted, |ir|::TERM_RETURN, 0, 0, 0, 0);
+    |ir|::begin_block_insts(@mutable program, rejected);
+    |ir|::set_block_terminator(@mutable program, rejected, |ir|::TERM_CRASH, |ir|::CRASH_TRAP, 0, 0, 0);
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        0,
+        |ir|::LoweredMachine {
+            sym_id: 1,
+            spec_id: 1,
+            param_count: 1,
+            local_count: 1,
+            return_type: |types|::TYPE_UNIT,
+            entry_block: guard,
+            block_count: 3,
+            ..
+        }
+    );
+
+    let buffer: u32 = |ir|::append_local(@mutable program, 2, buffer_type, true, false);
+    let prefix: u32 = |ir|::append_local(@mutable program, 3, |types|::TYPE_BOOL, true, false);
+    let total: u32 = |ir|::append_local(@mutable program, 4, |types|::TYPE_U64, true, false);
+    let entry: u32 = |ir|::append_block(@mutable program);
+    let compare: u32 = |ir|::append_block(@mutable program);
+    let yes: u32 = |ir|::append_block(@mutable program);
+    let no: u32 = |ir|::append_block(@mutable program);
+    let join: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, entry);
+    _ = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, buffer_type, buffer, 0, 0);
+    _ = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, |types|::TYPE_BOOL, prefix, 0, 0);
+    _ = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, |types|::TYPE_U64, total, 0, 0);
+    let first: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, prefix, 0, 0);
+    |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_BRANCH, first, 0, compare, no);
+    |ir|::begin_block_insts(@mutable program, compare);
+    let length: u32 = |ir|::append_inst(@mutable program, compare, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, total, 0, 0);
+    let limit: u32 = |ir|::append_inst(@mutable program, compare, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, endpoint);
+    let equal: u32 = |ir|::append_inst(@mutable program, compare, |ir|::OP_EQ, |types|::TYPE_BOOL, length, limit, 0);
+    |ir|::set_block_terminator(@mutable program, compare, |ir|::TERM_BRANCH, equal, 0, yes, no);
+    |ir|::begin_block_insts(@mutable program, yes);
+    let truth: u32 = |ir|::append_inst(@mutable program, yes, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0, 0, 1);
+    |ir|::set_block_terminator(@mutable program, yes, |ir|::TERM_JUMP, truth, 0, join, 0);
+    |ir|::begin_block_insts(@mutable program, no);
+    let falsity: u32 = |ir|::append_inst(@mutable program, no, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0, 0, 0);
+    |ir|::set_block_terminator(@mutable program, no, |ir|::TERM_JUMP, falsity, 0, join, 0);
+    |ir|::begin_block_insts(@mutable program, join);
+    let argument: u32 = |ir|::append_inst(@mutable program, join, |ir|::OP_BLOCK_PARAM, |types|::TYPE_BOOL, 0, 0, 0);
+    require_ok(|ir|::append_arg(@mutable program, argument));
+    _ = |ir|::append_inst(@mutable program, join, |ir|::OP_CALL, |types|::TYPE_UNIT, 1, 0, 1);
+    let base: u32 = |ir|::append_inst(@mutable program, join, |ir|::OP_LOAD_LOCAL, buffer_type, buffer, 0, 0);
+    let start: u32 = |ir|::append_inst(@mutable program, join, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 0);
+    let stop: u32 = |ir|::append_inst(@mutable program, join, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, total, 0, 0);
+    let window: u32 = |ir|::append_inst(@mutable program, join, |ir|::OP_COLLECTION_WINDOW, bytes, base, start, stop as u64);
+    let count: u32 = |ir|::append_inst(@mutable program, join, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, window, 0, 0);
+    |ir|::set_block_terminator(@mutable program, join, |ir|::TERM_RETURN, count, 0, 0, 0);
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        1,
+        |ir|::LoweredMachine {
+            sym_id: 2,
+            spec_id: 2,
+            param_start: 1,
+            param_count: 3,
+            local_start: 1,
+            local_count: 3,
+            return_type: |types|::TYPE_U64,
+            block_start: 3,
+            entry_block: entry,
+            block_count: 5,
+            ..
+        }
+    );
+    program.machine_count = 2;
+    require_ok(|ir|::append_crash_route(
+        @mutable program,
+        |ir|::LoweredCrashRoute {
+            machine_id: 1,
+            cause: |ir|::CRASH_TRAP,
+            unconditional: true,
+            guaranteed: false
+        },
+        1
+    ));
+    require_ok(|ir|::append_crash_route(
+        @mutable program,
+        |ir|::LoweredCrashRoute {
+            machine_id: 2,
+            cause: |ir|::CRASH_TRAP,
+            unconditional: true,
+            guaranteed: false
+        },
+        2
+    ));
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    let refusal: u8 = match |checker|::is_admitted(@verdict) {
+        true -> |checks|::CHECK_REFUSAL_NONE,
+        false -> verdict.refusal.kind
+    };
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
+    refusal
+}
+
+public machine test_returned_condition_window_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    require_ok(check_returned_condition_window(84, true) == |checks|::CHECK_REFUSAL_NONE);
+    require_ok(check_returned_condition_window(97, true) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(check_returned_condition_window(84, false) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
