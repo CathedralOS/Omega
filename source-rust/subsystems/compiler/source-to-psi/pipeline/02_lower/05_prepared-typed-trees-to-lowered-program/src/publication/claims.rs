@@ -4,11 +4,12 @@
 
 use crate::{MachineNames, MachineSources};
 use arena::IdTable;
-use semantic_vocabulary::{MachineId, StructuralTypeId};
+use semantic_vocabulary::{ClaimId, MachineId, StructuralTypeId};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 use terminal_psi::{
-    OperationKind, StructuralFieldType, StructuralTypeShape, TerminalAffineCleanupAction,
-    TerminalMachine, TerminalModule, Terminator,
+    EntryClaim, MachineContract, OperationKind, StructuralAccess, StructuralDomainDeclaration,
+    StructuralFieldType, StructuralTypeDeclaration, StructuralTypeShape,
+    TerminalAffineCleanupAction, TerminalMachine, TerminalModule, Terminator,
 };
 
 // In publication order, one-based machine IDs usually name their slots
@@ -291,7 +292,7 @@ pub(crate) fn publish_headers(
     finished_slots: &[bool],
 ) -> Checked<(Option<Vec<bool>>, Vec<bool>)> {
     let type_flags = type_needs_claims(&module.types.structural_types);
-    let headers = module
+    let mut headers: Vec<(MachineId, &mut MachineContract)> = module
         .execution
         .declaration_contracts
         .iter_mut()
@@ -304,45 +305,13 @@ pub(crate) fn publish_headers(
                 .filter(|(slot, _)| !finished_slots.get(*slot).copied().unwrap_or(false))
                 .map(|(_, machine)| (machine.id, &mut machine.contract)),
         )
-        .enumerate();
-    let publish_header = |(slot, (machine, contract)): (
-        usize,
-        (MachineId, &mut terminal_psi::MachineContract),
-    )|
-     -> Checked<()> {
-        // The first header always validates the shared catalogues.
-        let needs_contract_claims = slot == 0
-            || !contract.entry_claims.is_empty()
-            || type_flags.as_deref().is_none_or(|flags| {
-                contract.structural_parameters.iter().any(|parameter| {
-                    parameter.access == terminal_psi::StructuralAccess::Owned
-                        && type_flag(flags, parameter.structural_type)
-                })
-            });
-        if needs_contract_claims {
-            terminal_semantics::plain_affine::publish_contract_claims(
-                contract,
-                &module.types.structural_types,
-            )
-            .map_err(|error| preparation_error(machine, error, None))?;
-        }
-        terminal_semantics::content_transformations::entry_claims::publish_declared_entry_contents(
-            &module.types.structural_types,
-            &module.types.structural_domains,
-            &module.identities,
-            contract,
-        )
-        .map_err(|detail| Refusal {
-            reason: RefusalReason::ForeignIdentity,
-            site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
-            source_span: None,
-            detail: detail.into(),
-            obligation: None,
-        })
-    };
-    for header in headers {
-        publish_header(header)?;
-    }
+        .collect();
+    publish_header_claims(
+        &mut headers,
+        &module.types.structural_types,
+        &module.types.structural_domains,
+        &module.identities,
+    )?;
     terminal_semantics::plain_affine::publish_callable_claims(
         &mut module.execution.callables.contracts,
         &module.types.structural_types,
@@ -350,6 +319,96 @@ pub(crate) fn publish_headers(
     .map_err(|error| preparation_error(diagnostic, error, None))?;
     let needs_walk = compute_needs_walk_with_flags(module, type_flags.as_deref());
     Ok((type_flags, needs_walk))
+}
+
+/// Prepare the same guarded paths as plain_affine::publish_contract_claims
+/// once per owned type. Each contract numbers its claims in parameter order.
+/// Keep lookup failures with their type until the first header that needs it.
+fn publish_header_claims(
+    headers: &mut [(MachineId, &mut MachineContract)],
+    types: &[StructuralTypeDeclaration],
+    domains: &[StructuralDomainDeclaration],
+    identities: &terminal_psi::TerminalIdentityTable,
+) -> Checked<()> {
+    use terminal_semantics::content_transformations::entry_claims::publish_declared_entry_contents;
+    use terminal_semantics::owned_structure::{ClaimTypes, claim_catalogue};
+    let Some(&(first, _)) = headers.first() else {
+        return Ok(());
+    };
+    let malformed = |machine, detail| {
+        preparation_error(
+            machine,
+            terminal_semantics::plain_affine::Error::Malformed { detail, site: None },
+            None,
+        )
+    };
+    let mut paths: Vec<_> = types.iter().map(|row| (row.id, None)).collect();
+    if !paths.is_sorted_by_key(|row| row.0) {
+        paths.sort_unstable_by_key(|row| row.0);
+    }
+    if paths.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(malformed(
+            first,
+            "claim catalogue repeats a structural type",
+        ));
+    }
+    let catalogue = ClaimTypes::new(types).map_err(|detail| malformed(first, detail))?;
+    for (_, contract) in headers.iter() {
+        for formal in &contract.structural_parameters {
+            if formal.access == StructuralAccess::Owned
+                && let Ok(slot) = paths.binary_search_by_key(&formal.structural_type, |row| row.0)
+            {
+                let _ = paths[slot].1.get_or_insert_with(|| {
+                    claim_catalogue(&catalogue, formal.structural_type, usize::MAX)
+                });
+            }
+        }
+    }
+    let parallel = worker_budget::current_workers() > 1 && headers.len() > 1;
+    let outcomes =
+        crate::lower::machine_order::map_ordered(parallel, headers, |(machine, contract)| {
+            let mut entries = Vec::new();
+            let mut next = 1u64;
+            for formal in &contract.structural_parameters {
+                if formal.access != StructuralAccess::Owned {
+                    continue;
+                }
+                let slot = paths
+                    .binary_search_by_key(&formal.structural_type, |row| row.0)
+                    .map_err(|_| {
+                        malformed(*machine, "claim catalogue names an absent structural type")
+                    })?;
+                let owned_paths = paths[slot]
+                    .1
+                    .as_ref()
+                    .ok_or_else(|| malformed(*machine, "owned parameter has no claim catalogue"))?
+                    .as_ref()
+                    .map_err(|&detail| malformed(*machine, detail))?;
+                for path in owned_paths {
+                    let claim = ClaimId::new(next)
+                        .ok_or_else(|| malformed(*machine, "claim identity overflows"))?;
+                    next = next
+                        .checked_add(1)
+                        .ok_or_else(|| malformed(*machine, "claim identity overflows"))?;
+                    entries.push(EntryClaim {
+                        claim,
+                        input: formal.place,
+                        path: path.clone(),
+                    });
+                }
+            }
+            contract.entry_claims = entries;
+            publish_declared_entry_contents(types, domains, identities, contract).map_err(
+                |detail| Refusal {
+                    reason: RefusalReason::ForeignIdentity,
+                    site: terminal_check_tables::RefusalSite::Machine(*machine, Construct::Machine),
+                    source_span: None,
+                    detail: detail.into(),
+                    obligation: None,
+                },
+            )
+        });
+    outcomes.into_iter().collect()
 }
 
 fn compute_needs_walk_with_flags(
@@ -462,7 +521,11 @@ pub(crate) fn publish(
                     &dirty.summary_changed,
                 );
                 let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
-                let out: Vec<_> = missing_slots.iter().map(plan).collect();
+                let out = crate::lower::machine_order::map_ordered(
+                    worker_budget::current_workers() > 1 && missing_slots.len() > 1,
+                    &missing_slots,
+                    plan,
+                );
                 (out, walks.into_reusable())
             };
             carried_out = returned_carried;
@@ -752,6 +815,84 @@ mod tests {
             scalar_restriction: None,
             requires: Vec::new(),
         }
+    }
+
+    #[test]
+    fn shared_header_paths_match_independent_publication_and_refuse_the_first_bad_owner() {
+        let mut module = TerminalModule::declarations();
+        let types = [
+            structural_type(
+                9,
+                StructuralMultiplicity::Linear,
+                false,
+                false,
+                true,
+                StructuralTypeShape::Opaque,
+            ),
+            structural_type(
+                3,
+                StructuralMultiplicity::Linear,
+                false,
+                false,
+                false,
+                StructuralTypeShape::Record {
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: id(8),
+                        identity: Default::default(),
+                        field_type: StructuralFieldType::Structural(id(9)),
+                        relevance: language_core::BindingRelevance::Relevant,
+                        storage: None,
+                    }],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+        ];
+        module.types.structural_types.extend(types);
+        for owner in 1..=4 {
+            let mut machine = unit_machine(owner, Vec::new());
+            for (position, raw) in [3, 9, 3].into_iter().enumerate() {
+                machine.contract.structural_parameters.push(
+                    terminal_psi::StructuralParameterDeclaration {
+                        place: id(position as u64 + 1),
+                        position: position as u32,
+                        structural_type: id(raw),
+                        access: StructuralAccess::Owned,
+                        multiplicity: StructuralMultiplicity::Linear,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        additional_input_qualifications: Vec::new(),
+                    },
+                );
+            }
+            module.machines.push(machine);
+        }
+        let mut expected = module.machines[0].contract.clone();
+        terminal_semantics::plain_affine::publish_contract_claims(
+            &mut expected,
+            &module.types.structural_types,
+        )
+        .unwrap();
+        assert_eq!(expected.entry_claims.len(), 3);
+        let workers = worker_budget::ExecutionBudget::with_workers(3).unwrap();
+        workers
+            .run(|| publish_headers(id(1), &mut module, &[]))
+            .unwrap();
+        for machine in &module.machines {
+            assert_eq!(machine.contract.entry_claims, expected.entry_claims);
+        }
+        for machine in &mut module.machines[1..] {
+            machine.contract.structural_parameters[1].structural_type = id(99);
+        }
+        let refused = workers
+            .run(|| publish_headers(id(1), &mut module, &[]))
+            .unwrap_err();
+        assert_eq!(
+            refused.site,
+            terminal_check_tables::RefusalSite::Machine(id(2), Construct::Machine)
+        );
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
     }
 
     #[test]

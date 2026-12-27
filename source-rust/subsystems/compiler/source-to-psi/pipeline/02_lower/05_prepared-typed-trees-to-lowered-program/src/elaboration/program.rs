@@ -585,7 +585,6 @@ pub(super) fn lower_program(
     let mut sources = IdTable::default();
     let declaration_envelopes = Vec::new();
     let clause_applications = Vec::new();
-    let loop_rows = std::sync::Mutex::new(terminal_check_tables::LoopCheckingRows::default());
     let mut static_reach_applications = Vec::new();
     let mut installed_interrupt_sites = Vec::new();
     let decl_contracts_len = module.execution.declaration_contracts.len();
@@ -651,14 +650,6 @@ pub(super) fn lower_program(
         };
         lowered.tables.has_body_law_contract = false;
 
-        // A family member keeps its own entry, edges, roots and proof obligations.
-        // Share equal machine-local rows before retaining the completed body.
-        if component.len() > 1 {
-            loop_rows
-                .lock()
-                .expect("loop row storage poisoned")
-                .retain(&mut lowered.tables);
-        }
         Ok(lowered)
     };
     let frozen_range = frozen_tail.map(|tail| {
@@ -685,7 +676,6 @@ pub(super) fn lower_program(
         } else {
             slots.map(lower_slot).collect()
         };
-    drop(loop_rows);
     drop(structural_type_index);
     if let Some((_, schemas)) = packages {
         module.execution.packages.schemas.extend_from_slice(schemas);
@@ -707,6 +697,7 @@ pub(super) fn lower_program(
     let mut capture_pre_identities: Option<terminal_psi::TerminalIdentityTable> = None;
     let mut capture_valid = capture_tail.is_some();
     module.machines.reserve(lowered_machines.len());
+    let mut loop_rows = terminal_check_tables::LoopCheckingRows::default();
     for (zero_idx, lowered) in lowered_machines.into_iter().enumerate() {
         let position = zero_idx + 1;
         let Some(mut lowered) = lowered? else {
@@ -729,6 +720,11 @@ pub(super) fn lower_program(
             sources.push(frozen_entry.sources.clone());
             continue;
         };
+        // Intern equal rows in machine order, after workers release their bodies.
+        // Each member still owns its entry, edges, roots and proof obligations.
+        if components.invocation_members(lowered.machine.id)?.len() > 1 {
+            loop_rows.retain(&mut lowered.tables);
+        }
         let in_capture_tail = capture_tail.as_ref().is_some_and(|(first, last, _)| {
             position >= first.get() as usize && position <= last.get() as usize
         });
@@ -1287,7 +1283,7 @@ pub(crate) fn finish_side_table_storage(
                 ),
             }
         };
-    let parallel = false;
+    let parallel = program.module.machines.len() > 1 && worker_budget::current_workers() > 1;
     let carried =
         references::results::publish(program, &[], finished_slots, seeded_semantics, parallel)?;
     let mut retained_analyses = finish_storage(

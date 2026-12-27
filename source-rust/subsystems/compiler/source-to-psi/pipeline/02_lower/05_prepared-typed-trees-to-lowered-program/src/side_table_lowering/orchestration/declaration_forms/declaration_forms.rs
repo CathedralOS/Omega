@@ -104,6 +104,7 @@ pub(crate) fn publish_machine_declarations(
     if declarations.is_empty() {
         return Ok(());
     }
+    let mut commitment_types = None;
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     for declaration in declarations {
         let machine_id = declaration.machine;
@@ -135,18 +136,27 @@ pub(crate) fn publish_machine_declarations(
                     Unserved::Contract("scalar declaration has unplanned service reach"),
                 ));
             }
+            let refused =
+                |detail| refuse(machine_id, Construct::Machine, Unserved::Contract(detail));
+            let commitment_types = match &commitment_types {
+                Some(prepared) => prepared,
+                None => commitment_types.insert(
+                    crate::declare::commitment_types::CommitmentTypes::new(
+                        &module.types.structural_types,
+                    )
+                    .map_err(refused)?,
+                ),
+            };
             terminal_machine.declaration = Some(
                 crate::declare::boundary_sources::checked_declaration(
                     source,
                     signature,
                     &terminal_machine.contract,
-                    &module.types.structural_types,
+                    commitment_types,
                     &mut identities,
                     true,
                 )
-                .map_err(|detail| {
-                    refuse(machine_id, Construct::Machine, Unserved::Contract(detail))
-                })?,
+                .map_err(refused)?,
             );
             continue;
         }

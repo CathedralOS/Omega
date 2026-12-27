@@ -1,6 +1,7 @@
 // Holds declaration identities for bodyless boundaries and computes the
 // domain-separated contract commitments published on `CheckedMachineDeclaration`.
 
+use super::commitment_types::CommitmentTypes;
 use crate::Signature;
 use ::wire::digest_encoder::DomainDigestEncoder;
 use std::hash::Hash;
@@ -170,7 +171,7 @@ pub(crate) fn boundary_declaration(
     source: &BoundaryDeclarationSource,
     signature: &Signature,
     proof: &terminal_psi::MachineContract,
-    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    structural_types: &CommitmentTypes<'_>,
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<CheckedMachineDeclaration, &'static str> {
     checked_declaration(
@@ -187,7 +188,7 @@ pub(crate) fn checked_declaration(
     source: &BoundaryDeclarationSource,
     signature: &Signature,
     proof: &MachineContract,
-    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    structural_types: &CommitmentTypes<'_>,
     identities: &mut TerminalIdentityTableBuilder,
     body: bool,
 ) -> Result<CheckedMachineDeclaration, &'static str> {
@@ -198,36 +199,27 @@ pub(crate) fn checked_declaration(
     }
     source.result_type.hash(&mut commitment);
     proof.requires.len().hash(&mut commitment);
-    for proposition in &proof.requires {
-        let lookup = |index| identities.text(index);
-        terminal_psi::types::hash_proposition_for_commitment(
-            structural_types,
-            &lookup,
-            proposition,
-            &mut commitment,
-        );
-    }
-    let mut content_rows = 0;
-    for clause in &proof.ensures {
-        // The portable source commitment below resolves each domain and path by
-        // identity; module-local projection ordinals may change on publication.
-        if !signature.content_ensures.is_empty()
+    let identity_text = |index| identities.text(index);
+    structural_types.hash_clauses(&identity_text, proof.requires.iter(), &mut commitment);
+    // The portable source commitment below resolves each domain and path by
+    // identity; module-local projection ordinals may change on publication.
+    let is_content_row = |clause: &&terminal_psi::ContractClause| {
+        !signature.content_ensures.is_empty()
             && matches!(
                 clause.proposition,
                 semantic_vocabulary::Proposition::ContentConservation(_)
             )
-        {
-            content_rows += 1;
-        } else {
-            let lookup = |index| identities.text(index);
-            terminal_psi::types::hash_proposition_for_commitment(
-                structural_types,
-                &lookup,
-                &clause.proposition,
-                &mut commitment,
-            );
-        }
-    }
+    };
+    structural_types.hash_clauses(
+        &identity_text,
+        proof
+            .ensures
+            .iter()
+            .filter(|clause| !is_content_row(clause))
+            .map(|clause| &clause.proposition),
+        &mut commitment,
+    );
+    let content_rows = proof.ensures.iter().filter(is_content_row).count();
     if content_rows != signature.content_ensures.len() {
         return Err("boundary declaration lost an authored content guarantee");
     }
@@ -277,7 +269,7 @@ pub(crate) fn provider_declaration(
     signature: &Signature,
     proof: &terminal_psi::MachineContract,
     envelope: &terminal_psi::TerminalCallableEnvelope,
-    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    structural_types: &CommitmentTypes<'_>,
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<CheckedMachineDeclaration, &'static str> {
     let mut declaration = boundary_declaration(

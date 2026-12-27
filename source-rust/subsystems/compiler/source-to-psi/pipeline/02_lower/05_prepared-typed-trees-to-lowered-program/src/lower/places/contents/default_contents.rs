@@ -15,13 +15,11 @@ impl Lowering<'_> {
 
         let subject = terminal_check_tables::program::self_place()
             .ok_or_else(|| self.internal("default clause subject identity"))?;
+        let domains =
+            default_observations.machine_domains(&self.qualifications.structural, machine);
         let requirements = match type_index {
-            Some(index) => DefaultRequirements::with_type_index(
-                index,
-                &self.qualifications.structural,
-                machine,
-            ),
-            None => DefaultRequirements::new(types, &self.qualifications.structural, machine),
+            Some(index) => DefaultRequirements::with_type_index(index, &domains, machine),
+            None => DefaultRequirements::new(types, &domains, machine),
         }
         .map_err(|error| self.internal(error.detail))?;
         let seeds = requirements

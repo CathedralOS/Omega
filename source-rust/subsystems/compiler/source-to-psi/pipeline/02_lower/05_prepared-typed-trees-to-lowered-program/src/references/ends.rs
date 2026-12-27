@@ -188,21 +188,17 @@ pub(crate) fn install(
         if active.is_empty() {
             return Ok((walks.into_reusable(), Vec::new()));
         }
-        let _ = parallel;
-        let planned: Vec<_> = active
-            .into_iter()
-            .map(|index| {
-                (
-                    index,
-                    plan_machine_reference_ends(
-                        &walks,
-                        &module.machines[index],
-                        &candidates,
-                        sources_ref,
-                    ),
-                )
-            })
-            .collect();
+        let planned = crate::lower::machine_order::map_ordered(parallel, active, |index| {
+            (
+                index,
+                plan_machine_reference_ends(
+                    &walks,
+                    &module.machines[index],
+                    &candidates,
+                    sources_ref,
+                ),
+            )
+        });
         (planned, walks.into_reusable())
     };
     let mut pending_sources: Vec<(MachineId, Vec<terminal_check_tables::program::SourceOrigin>)> =

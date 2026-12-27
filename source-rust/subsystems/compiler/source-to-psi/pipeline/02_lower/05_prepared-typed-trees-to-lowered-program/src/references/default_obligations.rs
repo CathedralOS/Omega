@@ -92,12 +92,9 @@ pub(crate) fn install(
     .with_nominal_calls(nominal_calls);
     let type_index = analyses.types();
     let is_finished = |slot: usize| finished_slots.get(slot).copied().unwrap_or(false);
-    let _ = parallel;
-    let defaults = module
-        .machines
-        .iter()
-        .enumerate()
-        .map(|(slot, machine)| {
+    let defaults =
+        crate::lower::machine_order::map_ordered(parallel, 0..module.machines.len(), |slot| {
+            let machine = &module.machines[slot];
             if is_finished(slot) {
                 return Ok(None);
             }
@@ -106,6 +103,7 @@ pub(crate) fn install(
             let has_borrowed_read = required.has_borrowed_read_source();
             Ok(Some((required, needs_borrowed, has_borrowed_read)))
         })
+        .into_iter()
         .collect::<Checked<Vec<_>>>()?;
     let roots: Vec<MachineId> = module
         .machines
