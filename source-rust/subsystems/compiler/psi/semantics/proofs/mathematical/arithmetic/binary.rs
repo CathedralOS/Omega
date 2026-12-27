@@ -132,25 +132,22 @@ pub(super) fn cmp3_disc(
     goal: TermHandle,
     eq: TermHandle,
 ) -> TermHandle {
-    let cmp3 = builder.c0(ops.cmp3);
-    let rec = builder.c_level(ops.cmp3_rec, 1);
-    let ctors = [ops.cmp_lt, ops.cmp_eq, ops.cmp_gt];
-    let left = builder.c0(ctors[left_tag as usize]);
-    let right = builder.c0(ctors[right_tag as usize]);
-    let motive = builder.lam("_cd_w", cmp3, |builder| {
-        let witness = builder.var("_cd_w");
-        builder.lam("_cd_p", builder.id(cmp3, left, witness), |builder| {
-            let witness = builder.var("_cd_w");
-            let goal2 = builder.shift(goal, 0, 2);
-            let self_id = builder.id(cmp3, left, left);
-            let dm = builder.lam("_cd_c", cmp3, |builder| builder.type_n(0));
-            let b0 = if left_tag == 0 { self_id } else { goal2 };
-            let b1 = if left_tag == 1 { self_id } else { goal2 };
-            let b2 = if left_tag == 2 { self_id } else { goal2 };
-            builder.apps(rec, &[dm, b0, b1, b2, witness])
-        })
-    });
-    builder.id_elim(motive, builder.refl(cmp3, left), right, eq)
+    kernel_term!(builder, {
+        let cmp3 = (decl ops.cmp3);
+        let rec = (decl_level ops.cmp3_rec, 1);
+        let ctors = (expr [ops.cmp_lt, ops.cmp_eq, ops.cmp_gt]);
+        let left = (expr builder.c0(ctors[left_tag as usize]));
+        let right = (expr builder.c0(ctors[right_tag as usize]));
+        let motive = (lam [_cd_w: cmp3, _cd_p: (id cmp3, left, (var _cd_w))] {
+            let goal2 = (shift goal, 0, 2);
+            let self_id = (id cmp3, left, left);
+            let b0 = (expr if left_tag == 0 { self_id } else { goal2 });
+            let b1 = (expr if left_tag == 1 { self_id } else { goal2 });
+            let b2 = (expr if left_tag == 2 { self_id } else { goal2 });
+            (apply rec, (lam [_cd_c: cmp3] (type_sort 0)), b0, b1, b2, (var _cd_w))
+        });
+        (id_elim motive, (refl cmp3, left), right, eq)
+    })
 }
 
 /// Discriminate `Id BinInt (BPos/BNeg p) BZero -> Empty` via `Box Empty`.
@@ -161,70 +158,22 @@ fn bin_nonzero_ne_zero(
     left: TermHandle,
     eq: TermHandle,
 ) -> TermHandle {
-    let bi = builder.c0(ops.bin_int);
-    let bin_pos_type = builder.c0(ops.bin_pos);
-    let two = builder.two();
-    let empty = builder.empty();
-    // We wrap `Empty` in `Box` so both branches of the large-elimination
-    // discriminator land in `Type 0` alongside `Two`.
-    let box_empty = builder.boxed(empty);
-    let t0 = builder.type_n(0);
-    let rec1 = builder.c_level(ops.bin_int_rec, 1);
-    let disc = builder.lam("_bn_x", bi, |builder| {
-        let motive = builder.lam("_bn_m", bi, |_| t0);
-        let cz = box_empty;
-        let cp = builder.lam(
-            "_bn_p",
-            bin_pos_type,
-            |_| if is_pos { two } else { box_empty },
-        );
-        let cn = builder.lam(
-            "_bn_n",
-            bin_pos_type,
-            |_| if is_pos { box_empty } else { two },
-        );
-        builder.apps(rec1, &[motive, cz, cp, cn, builder.var("_bn_x")])
-    });
-    let boxed_e = builder.transport(
-        bi,
-        disc,
-        left,
-        builder.c0(ops.bin_zero),
-        eq,
-        builder.two_zero(),
-    );
-    let unbox_m = builder.lam("_bn_b", box_empty, |_| empty);
-    let unbox_body = builder.lam("_bn_e", empty, |builder| builder.var("_bn_e"));
-    builder.box_elim(unbox_m, unbox_body, boxed_e)
-}
-
-fn two_disc(
-    builder: &Builder<'_>,
-    left_is_one: bool,
-    goal: TermHandle,
-    eq: TermHandle,
-) -> TermHandle {
-    let two = builder.two();
-    let zero_bit = builder.two_zero();
-    let one_bit = builder.two_one();
-    let left = if left_is_one { one_bit } else { zero_bit };
-    let right = if left_is_one { zero_bit } else { one_bit };
-    let motive = builder.lam("_btd_w", two, |builder| {
-        let witness = builder.var("_btd_w");
-        builder.lam("_btd_p", builder.id(two, left, witness), |builder| {
-            let witness = builder.var("_btd_w");
-            let goal2 = builder.shift(goal, 0, 2);
-            let self_id = builder.id(two, left, left);
-            let dm = builder.lam("_btd_b", two, |builder| builder.type_n(0));
-            let (zb, ob) = if left_is_one {
-                (goal2, self_id)
-            } else {
-                (self_id, goal2)
-            };
-            builder.case_two(dm, zb, ob, witness)
-        })
-    });
-    builder.id_elim(motive, builder.refl(two, left), right, eq)
+    kernel_term!(builder, {
+        let bi = (decl ops.bin_int);
+        let bin_pos_type = (decl ops.bin_pos);
+        let two = (two);
+        let empty = (empty);
+        let box_empty = (boxed empty);
+        let t0 = (type_sort 0);
+        let rec1 = (decl_level ops.bin_int_rec, 1);
+        let disc = (lam [_bn_x: bi] {
+            let cp = (lam [_bn_p: bin_pos_type] (expr if is_pos { two } else { box_empty }));
+            let cn = (lam [_bn_n: bin_pos_type] (expr if is_pos { box_empty } else { two }));
+            (apply rec1, (lam [_bn_m: bi] t0), box_empty, cp, cn, (var _bn_x))
+        });
+        (box_elim (lam [_bn_b: box_empty] empty), (lam [_bn_e: empty] (var _bn_e)),
+            (transport bi, disc, left, (decl ops.bin_zero), eq, (two_zero)))
+    })
 }
 
 /// Build a closed `BinPos` literal term for `value >= 1`.
@@ -294,24 +243,14 @@ fn pos_case(
     c_x0: impl FnOnce(&Builder<'_>, TermHandle) -> TermHandle,
     c_x1: impl FnOnce(&Builder<'_>, TermHandle) -> TermHandle,
 ) -> TermHandle {
-    let bin_pos_type = builder.c0(ops.bin_pos);
-    let rec = builder.c_level(ops.pos_rec, 0);
-    let b1 = c_one(builder);
-    let b0 = builder.lam("_pc_y0", bin_pos_type, |builder| {
-        let y0 = builder.var("_pc_y0");
-        let ih_ty = builder.apps(builder.shift(motive, 0, 1), &[y0]);
-        builder.lam("_pc_ih0", ih_ty, |builder| {
-            c_x0(builder, builder.var("_pc_y0"))
-        })
-    });
-    let bx1 = builder.lam("_pc_y1", bin_pos_type, |builder| {
-        let y1 = builder.var("_pc_y1");
-        let ih_ty = builder.apps(builder.shift(motive, 0, 1), &[y1]);
-        builder.lam("_pc_ih1", ih_ty, |builder| {
-            c_x1(builder, builder.var("_pc_y1"))
-        })
-    });
-    builder.apps(rec, &[motive, b1, b0, bx1, scrutinee])
+    kernel_term!(builder, {
+        let b1 = (expr c_one(builder));
+        let b0 = (lam [_pc_y0: (decl ops.bin_pos), _pc_ih0: (apply (shift motive, 0, 1), (var _pc_y0))]
+            (expr c_x0(builder, kernel_term!(builder, (var _pc_y0)))));
+        let bx1 = (lam [_pc_y1: (decl ops.bin_pos), _pc_ih1: (apply (shift motive, 0, 1), (var _pc_y1))]
+            (expr c_x1(builder, kernel_term!(builder, (var _pc_y1)))));
+        (apply (decl_level ops.pos_rec, 0), motive, b1, b0, bx1, scrutinee)
+    })
 }
 
 mod arith_ops;

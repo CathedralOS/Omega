@@ -28,6 +28,9 @@ use crate::signature::{Declaration, Signature};
 use crate::substitution::shift;
 use crate::term::{Level, Sort, Term, TermArena, TermHandle};
 
+#[macro_use]
+mod term_dsl;
+
 mod binary;
 mod bitwise;
 pub use binary::{
@@ -1981,10 +1984,9 @@ impl<'a> Builder<'a> {
         })
     }
 
-    // Only the expression inside a binder depends on the caller's closure.
-    // Share the scope mutation across the many nested proof constructors.
+    // Share scope mutations across all flat and macro-generated proof constructors.
     #[inline(never)]
-    fn enter_binder(&self, name: &'static str) {
+    pub(super) fn enter_binder(&self, name: &'static str) {
         self.scope.borrow_mut().push(name);
     }
 
@@ -1992,6 +1994,40 @@ impl<'a> Builder<'a> {
     fn finish_binder(&self, term: Term) -> TermHandle {
         self.scope.borrow_mut().pop();
         self.insert(term)
+    }
+
+    #[inline(never)]
+    pub(super) fn finish_pi(&self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
+        self.finish_binder(Term::Pi { domain, codomain })
+    }
+
+    #[inline(never)]
+    pub(super) fn finish_lambda(&self, domain: TermHandle, body: TermHandle) -> TermHandle {
+        self.finish_binder(Term::Lambda { domain, body })
+    }
+
+    #[inline(never)]
+    pub(super) fn finish_sigma(&self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
+        self.finish_binder(Term::Sigma { domain, codomain })
+    }
+
+    #[inline(never)]
+    pub(super) fn finish_pi_and_lambda(
+        &self,
+        domain: TermHandle,
+        codomain: TermHandle,
+        body: TermHandle,
+    ) -> (TermHandle, TermHandle) {
+        self.scope.borrow_mut().pop();
+        let mut arena = self.arena.borrow_mut();
+        let pi_term = arena.insert(Term::Pi { domain, codomain });
+        let lambda_term = arena.insert(Term::Lambda { domain, body });
+        (pi_term, lambda_term)
+    }
+
+    #[inline(always)]
+    pub(super) fn assert_empty_scope(&self) {
+        debug_assert!(self.scope.borrow().is_empty());
     }
 
     pub(super) fn pi(
@@ -2055,6 +2091,11 @@ impl<'a> Builder<'a> {
 
     pub(super) fn apps(&self, head: TermHandle, args: &[TermHandle]) -> TermHandle {
         self.arena.borrow_mut().apply_arguments(head, args)
+    }
+
+    pub(super) fn app_decl(&self, declaration: u32, arguments: &[TermHandle]) -> TermHandle {
+        let head = self.c0(declaration);
+        self.apps(head, arguments)
     }
 
     pub(super) fn app1(&self, decl: u32, argument: TermHandle) -> TermHandle {
@@ -2231,21 +2272,46 @@ impl<'a> Builder<'a> {
             builder.case_two(m1, z1, o1, tag)
         })
     }
+
+    /// Discriminates `Id Two Zero One` (`left_is_one == false`) or `Id Two One Zero` (`left_is_one == true`) into any `goal`.
+    pub(super) fn two_disc(
+        &self,
+        left_is_one: bool,
+        goal: TermHandle,
+        equality_proof: TermHandle,
+    ) -> TermHandle {
+        let two = self.two();
+        let zero_bit = self.two_zero();
+        let one_bit = self.two_one();
+        let (left, right) = if left_is_one {
+            (one_bit, zero_bit)
+        } else {
+            (zero_bit, one_bit)
+        };
+        let motive = self.lam("_two_disc_w", two, |builder| {
+            let witness = builder.var("_two_disc_w");
+            builder.lam("_two_disc_p", builder.id(two, left, witness), |builder| {
+                let witness = builder.var("_two_disc_w");
+                let shifted_goal = builder.shift(goal, 0, 2);
+                let self_id = builder.id(two, left, left);
+                let branch_motive = builder.lam("_two_disc_b", two, |builder| builder.type_n(0));
+                let (zero_branch, one_branch) = if left_is_one {
+                    (shifted_goal, self_id)
+                } else {
+                    (self_id, shifted_goal)
+                };
+                builder.case_two(branch_motive, zero_branch, one_branch, witness)
+            })
+        });
+        self.id_elim(motive, self.refl(two, left), right, equality_proof)
+    }
 }
 
-pub(super) fn push_def(
-    arena: &mut TermArena,
+pub(super) fn push_checked_definition(
     declarations: &mut Vec<Declaration>,
-    build_ty: impl FnOnce(&Builder<'_>) -> TermHandle,
-    build_body: impl FnOnce(&Builder<'_>) -> TermHandle,
+    ty: TermHandle,
+    body: TermHandle,
 ) -> Option<u32> {
-    let (ty, body) = {
-        let builder = Builder::new(arena);
-        let ty = build_ty(&builder);
-        debug_assert!(builder.scope.borrow().is_empty());
-        let body = build_body(&builder);
-        (ty, body)
-    };
     let declaration_index = u32::try_from(declarations.len()).ok()?;
     declarations.push(Declaration::definition(0, ty, body));
     Some(declaration_index)
