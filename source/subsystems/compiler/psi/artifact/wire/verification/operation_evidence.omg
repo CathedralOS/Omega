@@ -62,7 +62,39 @@ public machine read_packed(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> Receipt {
-    read_bundle(bytes, module, scratch, goals, work, rows, dictionary, model, stream, "", false)
+    read_bundle(bytes, module, scratch, goals, work, rows, dictionary, model, stream, "", false, false, 0u64)
+}
+
+// Reads Section 4 publication `PSIOEVD\0` evidence bytes with explicit
+// `1 <= machine_id <= machine_count` ownership bounds on every seal.
+// Unlike `read_candidates`, Section 4 has no aligned machine range table;
+// unsorted unique seals are accepted when `scratch` is large enough for an
+// index, while unindexed disorder still returns `Receipt::ResourceLimit`.
+public machine read_publication_evidence(
+    bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    machine_count: u64,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [GoalLink],
+    work: @mutable |loading|::LoadAccount
+) -> Receipt {
+    mutable page: |prefix|::PageScratch;
+    mutable rows: [u8; |expanded|::CAPACITY];
+    read_bundle(
+        bytes,
+        module,
+        scratch,
+        goals,
+        work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..],
+        "",
+        false,
+        true,
+        machine_count
+    )
 }
 
 // A proof ledger is never an execution index. The unindexed reader enforces
@@ -89,7 +121,9 @@ public machine read_candidates(
         @mutable page.model[..],
         @mutable page.stream[..],
         machines,
-        true
+        true,
+        false,
+        0u64
     )
 }
 
@@ -104,7 +138,9 @@ machine read_bundle(
     model: @mutable [u32],
     stream: @mutable [u8],
     machines: @[u8],
-    require_ordered: bool8
+    require_ordered: bool8,
+    enforce_machine_bound: bool8,
+    max_machine_id: u64
 ) -> Receipt {
     mutable position: |cursor|::Cursor = |cursor|::cursor_new();
     let magic: [u8; 8] = "PSIOEVD\0";
@@ -128,7 +164,7 @@ machine read_bundle(
                     let end: u64 = decoded.length;
                     match !decoded.ok || decoded.next != table.length || end != size.value || end > rows.length {
                         true -> Receipt::Invalid,
-                        false -> receive_rows(@rows[..end], machines, require_ordered, seals, scratch, goals, work)
+                        false -> receive_rows(@rows[..end], machines, require_ordered, enforce_machine_bound, max_machine_id, seals, scratch, goals, work)
                     }
                 }
             }
@@ -141,6 +177,8 @@ machine receive_rows(
     bytes: @[u8],
     machines: @[u8],
     require_ordered: bool8,
+    enforce_machine_bound: bool8,
+    max_machine_id: u64,
     count: u64,
     scratch: @mutable [|prefix|::IdentitySlot],
     goals: @mutable [GoalLink],
@@ -165,6 +203,8 @@ machine receive_rows(
                 work,
                 machines,
                 require_ordered,
+                enforce_machine_bound,
+                max_machine_id,
                 count,
                 count
             )
@@ -256,6 +296,8 @@ machine read_seals(
     work: @mutable |loading|::LoadAccount,
     machines: @[u8],
     require_ordered: bool8,
+    enforce_machine_bound: bool8,
+    max_machine_id: u64,
     count: u64,
     remaining: u64
 ) -> u8
@@ -267,7 +309,7 @@ machine read_seals(
         remaining == 0 && start == bytes.length -> |codec|::CODEC_OK,
         remaining == 0 -> |codec|::CODEC_ERR_TRAILING_BYTES,
         _ -> {
-            let status: u8 = read_parts(reader, bytes, proof_scratch, slots, goals, previous, require_ordered, work);
+            let status: u8 = read_parts(reader, bytes, proof_scratch, slots, goals, previous, require_ordered, enforce_machine_bound, max_machine_id, work);
             let end: u64 = reader.offset;
             match {
                 status != |codec|::CODEC_OK -> status,
@@ -283,7 +325,22 @@ machine read_seals(
                         false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                         true -> {
                             reader.offset = end + 32;
-                            read_seals(bytes, reader, enc, proof_scratch, slots, goals, previous, work, machines, require_ordered, count, remaining - 1)
+                            read_seals(
+                                bytes,
+                                reader,
+                                enc,
+                                proof_scratch,
+                                slots,
+                                goals,
+                                previous,
+                                work,
+                                machines,
+                                require_ordered,
+                                enforce_machine_bound,
+                                max_machine_id,
+                                count,
+                                remaining - 1
+                            )
                         }
                     }
                 }
@@ -301,6 +358,8 @@ machine read_parts(
     goals: @mutable [GoalLink],
     previous: @mutable |prefix|::IdentitySlot,
     require_ordered: bool8,
+    enforce_machine_bound: bool8,
+    max_machine_id: u64,
     work: @mutable |loading|::LoadAccount
 ) -> u8 {
     let owner: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -308,6 +367,7 @@ machine read_parts(
     let outcome: u8 = match {
         owner.status != |codec|::CODEC_OK -> owner.status,
         obligation.status != |codec|::CODEC_OK -> obligation.status,
+        enforce_machine_bound && (owner.value == 0u64 || owner.value > max_machine_id) -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
         _ -> {
             let key: |wire|::ReadU64Result = remember(slots, previous, owner.value, obligation.value, require_ordered, work);
             match key.status == |codec|::CODEC_OK {

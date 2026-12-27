@@ -1,7 +1,13 @@
+use proof_ledger.omg as ledger;
+use publication/closed_module.omg as closed;
 use slab_stream.omg as stream;
 use {omega_arena}/flat_slab.omg as slab;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/verification/proof_system.omg;
+use {psi_packed_tables}/packed.omg;
+use {wire}/codec_bytes.omg as bytes;
 use {wire}/hashes/digest_encoder.omg as de;
 
 public trait SlabStreamTests {
@@ -236,4 +242,342 @@ public machine test_streamed_aligned_machines_round_trip_and_refusals()
             false -> {}
         };
     }
+}
+
+machine write_sealed_publication_record(
+    enc: @mutable |de|::DomainDigestEncoder,
+    expanded: @mutable [u8],
+    start: u64,
+    machine_id: u64,
+    obligation: u64,
+    corrupt_digest: bool8
+)
+    requires start <= 92u64 && expanded.length >= start + 92u64
+    crashes? Trap
+{
+    require_ok(|bytes|::write_u64(expanded, start, machine_id).ok);
+    require_ok(|bytes|::write_u64(expanded, start + 8u64, obligation).ok);
+    require_ok(|bytes|::write_bytes(expanded, start + 16u64, "\x01\0\0\0\x01").ok);
+    require_ok(|bytes|::write_bytes(expanded, start + 21u64, "\x01\0\0\0\x01\0\0\0\x01").ok);
+    require_ok(|bytes|::write_bytes(expanded, start + 30u64, "\x01\0\0\0\x01\0\0\0\x01").ok);
+    require_ok(|bytes|::write_u64(expanded, start + 39u64, 3u64).ok);
+    require_ok(|bytes|::write_u16(expanded, start + 47u64, |proof_system|::CURRENT).ok);
+    require_ok(|bytes|::write_bytes(expanded, start + 49u64, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
+    |de|::dde_init(enc, "psi-obligation-evidence-fingerprint\0");
+    |de|::dde_bytes(enc, @expanded[start..start + 60u64]);
+    mutable fingerprint: [u8; 32] = |de|::dde_finish(enc);
+    match corrupt_digest {
+        true -> {
+            fingerprint[0u64] = fingerprint[0u64] ^ 1u8;
+        },
+        false -> {}
+    };
+    require_ok(|bytes|::write_bytes(expanded, start + 60u64, @fingerprint[..]).ok);
+}
+
+machine build_packed_psioevd(
+    enc: @mutable |de|::DomainDigestEncoder,
+    semantic: @[u8],
+    first_machine: u64,
+    first_obligation: u64,
+    second_machine: u64,
+    second_obligation: u64,
+    corrupt_first_digest: bool8,
+    out_bytes: @mutable [u8]
+) -> u64
+    requires out_bytes.length == 512u64
+    crashes? Trap
+    ensures result >= 48u64 && result <= 512u64
+{
+    mutable expanded: [u8; 184];
+    write_sealed_publication_record(enc, @mutable expanded[..], 0u64, first_machine, first_obligation, corrupt_first_digest);
+    write_sealed_publication_record(enc, @mutable expanded[..], 92u64, second_machine, second_obligation, false);
+    |de|::dde_init(enc, "psi-terminal-semantic-fingerprint\0");
+    |de|::dde_bytes(enc, semantic);
+    let semantic_fp: [u8; 32] = |de|::dde_finish(enc);
+    require_ok(|bytes|::write_bytes(out_bytes, 0u64, "PSIOEVD\0\x02\0\x8f\0").ok);
+    require_ok(|bytes|::write_bytes(out_bytes, 12u64, @semantic_fp[..]).ok);
+    require_ok(|bytes|::write_u32(out_bytes, 44u64, 2u32).ok);
+    mutable page: |prefix|::PageScratch;
+    let packed_len: u64 = |packed|::write(
+        @expanded[..],
+        @mutable out_bytes[48u64..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    );
+    require_ok(packed_len > 0u64 && packed_len <= out_bytes.length - 48u64);
+    48u64 + packed_len
+}
+
+machine wrap_publication_payload(
+    evidence: @[u8],
+    out_payload: @mutable [u8]
+) -> u64
+    requires evidence.length <= 512u64 && out_payload.length == 524u64
+    crashes? Trap
+    ensures result >= 12u64 && result <= 524u64
+{
+    require_ok(|bytes|::write_u64(out_payload, 0u64, 4u64).ok);
+    require_ok(|bytes|::write_bytes(out_payload, 8u64, "META").ok);
+    require_ok(|bytes|::write_bytes(out_payload, 12u64, evidence).ok);
+    12u64 + evidence.length
+}
+
+machine sign_ledger_payload(
+    enc: @mutable |de|::DomainDigestEncoder,
+    payload: @mutable [u8],
+    total_len: u64
+)
+    requires total_len >= 32u64 && total_len <= payload.length
+    crashes? Trap
+{
+    let body_end: u64 = total_len - 32u64;
+    |de|::dde_init(enc, "");
+    |de|::dde_raw(enc, @payload[..body_end]);
+    let commitment: [u8; 32] = |de|::dde_finish(enc);
+    require_ok(|bytes|::write_bytes(payload, body_end, @commitment[..]).ok);
+}
+
+machine build_section6_ledger(
+    enc: @mutable |de|::DomainDigestEncoder,
+    evidence: @[u8],
+    out_payload: @mutable [u8]
+) -> u64
+    requires evidence.length <= 512u64 && out_payload.length == 952u64
+    crashes? Trap
+    ensures result >= 440u64 && result <= 952u64
+{
+    // 80-byte PSIALN\0\0 header + 48-byte alignment pad + two 128-byte machine
+    // rows + two 12-byte empty reverse graphs = 408 bytes before PSIOEVD\0.
+    require_ok(|bytes|::write_bytes(out_payload, 0u64, "PSIALN\0\0").ok);
+    require_ok(|bytes|::write_u32(out_payload, 8u64, 2u32).ok);
+    require_ok(|bytes|::write_u32(out_payload, 12u64, 2u32).ok);
+    require_ok(|bytes|::write_u64(out_payload, 128u64, 1u64).ok);
+    require_ok(|bytes|::write_u32(out_payload, 136u64, 0u32).ok);
+    require_ok(|bytes|::write_u32(out_payload, 140u64, 1u32).ok);
+    require_ok(|bytes|::write_u64(out_payload, 256u64, 2u64).ok);
+    require_ok(|bytes|::write_u32(out_payload, 264u64, 1u32).ok);
+    require_ok(|bytes|::write_u32(out_payload, 268u64, 1u32).ok);
+    require_ok(|bytes|::write_bytes(out_payload, 408u64, evidence).ok);
+    let total_len: u64 = 440u64 + evidence.length;
+    sign_ledger_payload(enc, out_payload, total_len);
+    total_len
+}
+
+public machine test_streamed_publication_evidence_and_ledger_parity()
+    satisfies SlabStreamTests::run
+    crashes? Trap
+{
+    mutable enc: |de|::DomainDigestEncoder;
+    let semantic: [u8; 12] = "PSITERM\0\x4a\x01\x8f\0";
+    let wrong_semantic: [u8; 12] = "PSITERM\0\x4b\x01\x8f\0";
+
+    // Build valid PSIOEVD\0 covering machine 1 (obligation 4) and machine 2 (obligation 1).
+    mutable valid_evd: [u8; 512];
+    let valid_evd_len: u64 = build_packed_psioevd(@mutable enc, @semantic[..], 1u64, 4u64, 2u64, 1u64, false, @mutable valid_evd[..]);
+    mutable valid_pub: [u8; 524];
+    let valid_pub_len: u64 = wrap_publication_payload(@valid_evd[..valid_evd_len], @mutable valid_pub[..]);
+    mutable pub_frame: [u8; 640];
+    let pub_frame_len: u64 = write_section_frame(
+        @mutable enc,
+        |stream|::PSI_SECTION_ID_PUBLICATION,
+        |loading|::CURRENT_VOCABULARY_MARKER,
+        64u64,
+        @valid_pub[..valid_pub_len],
+        @mutable pub_frame[..]
+    );
+
+    mutable ledger_payload: [u8; 952];
+    let ledger_len: u64 = build_section6_ledger(@mutable enc, @valid_evd[..valid_evd_len], @mutable ledger_payload[..]);
+    mutable ledger_frame: [u8; 1088];
+    let ledger_frame_len: u64 = write_section_frame(
+        @mutable enc,
+        |stream|::PSI_SECTION_ID_PROOF_LEDGER,
+        |loading|::CURRENT_VOCABULARY_MARKER,
+        768u64,
+        @ledger_payload[..ledger_len],
+        @mutable ledger_frame[..]
+    );
+
+    // Positive: zero-copy Section 4 extraction and combined Section 4 + Section 6 verification.
+    let evd_span: |stream|::SectionFrameView = |stream|::open_streamed_publication_evidence_span(@mutable enc, 64u64, @pub_frame[..pub_frame_len]);
+    require_ok(evd_span.status == |stream|::STREAM_OK);
+    require_ok(evd_span.payload_start == 76u64 && evd_span.payload_end == 76u64 + valid_evd_len);
+    mutable account: |closed|::LoadAccount = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
+    require_ok(|stream|::open_streamed_publication_and_ledger(
+        @mutable enc,
+        64u64,
+        @pub_frame[..pub_frame_len],
+        768u64,
+        @ledger_frame[..ledger_frame_len],
+        @semantic[..],
+        @mutable account
+    ) == |stream|::STREAM_OK);
+
+    // Negative twin: tampered byte inside Section 4 PSIOEVD\0 seal digest with
+    // recomputed Section 4 PSISECT\0 digest AND recomputed Section 6 outer BLAKE3 commitment.
+    mutable tampered_evd: [u8; 512];
+    let tampered_evd_len: u64 = build_packed_psioevd(@mutable enc, @semantic[..], 1u64, 4u64, 2u64, 1u64, true, @mutable tampered_evd[..]);
+    mutable tampered_pub: [u8; 524];
+    let tampered_pub_len: u64 = wrap_publication_payload(@tampered_evd[..tampered_evd_len], @mutable tampered_pub[..]);
+    let tampered_pub_frame_len: u64 = write_section_frame(
+        @mutable enc,
+        |stream|::PSI_SECTION_ID_PUBLICATION,
+        |loading|::CURRENT_VOCABULARY_MARKER,
+        64u64,
+        @tampered_pub[..tampered_pub_len],
+        @mutable pub_frame[..]
+    );
+    ledger_payload[63u64] = ledger_payload[63u64] ^ 1u8;
+    sign_ledger_payload(@mutable enc, @mutable ledger_payload[..], ledger_len);
+    let resigned_ledger_frame_len: u64 = write_section_frame(
+        @mutable enc,
+        |stream|::PSI_SECTION_ID_PROOF_LEDGER,
+        |loading|::CURRENT_VOCABULARY_MARKER,
+        768u64,
+        @ledger_payload[..ledger_len],
+        @mutable ledger_frame[..]
+    );
+    mutable fresh_account: |closed|::LoadAccount = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
+    require_ok(|ledger|::verify(@ledger_payload[..ledger_len], 0u64, @semantic[..], @mutable fresh_account) in |ledger|::Status::Valid);
+    fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
+    require_ok(|ledger|::verify_with_publication(@ledger_payload[..ledger_len], 0u64, @semantic[..], @tampered_pub[..tampered_pub_len], @mutable fresh_account) in |ledger|::Status::Invalid);
+    fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
+    require_ok(|stream|::open_streamed_publication_and_ledger(
+        @mutable enc,
+        64u64,
+        @pub_frame[..tampered_pub_frame_len],
+        768u64,
+        @ledger_frame[..resigned_ledger_frame_len],
+        @semantic[..],
+        @mutable fresh_account
+    ) == |stream|::STREAM_ERR_INVALID_RECORD);
+
+    // Negative twin: wrong TerminalPsiIdentity.
+    mutable wrong_id_evd: [u8; 512];
+    let wrong_id_len: u64 = build_packed_psioevd(@mutable enc, @wrong_semantic[..], 1u64, 4u64, 2u64, 1u64, false, @mutable wrong_id_evd[..]);
+    mutable wrong_id_pub: [u8; 524];
+    let wrong_id_pub_len: u64 = wrap_publication_payload(@wrong_id_evd[..wrong_id_len], @mutable wrong_id_pub[..]);
+    let wrong_id_frame_len: u64 = write_section_frame(
+        @mutable enc,
+        |stream|::PSI_SECTION_ID_PUBLICATION,
+        |loading|::CURRENT_VOCABULARY_MARKER,
+        64u64,
+        @wrong_id_pub[..wrong_id_pub_len],
+        @mutable pub_frame[..]
+    );
+    fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
+    require_ok(|stream|::open_streamed_publication_and_ledger(
+        @mutable enc,
+        64u64,
+        @pub_frame[..wrong_id_frame_len],
+        768u64,
+        @ledger_frame[..resigned_ledger_frame_len],
+        @semantic[..],
+        @mutable fresh_account
+    ) == |stream|::STREAM_ERR_INVALID_RECORD);
+
+    // Negative twins: out-of-range machine_id (0 and > count).
+    mutable zero_owner_evd: [u8; 512];
+    let zero_owner_len: u64 = build_packed_psioevd(@mutable enc, @semantic[..], 0u64, 4u64, 2u64, 1u64, false, @mutable zero_owner_evd[..]);
+    mutable zero_owner_pub: [u8; 524];
+    let zero_owner_pub_len: u64 = wrap_publication_payload(@zero_owner_evd[..zero_owner_len], @mutable zero_owner_pub[..]);
+    fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
+    require_ok(|ledger|::verify_publication_evidence(@zero_owner_pub[..zero_owner_pub_len], @semantic[..], 2u64, @mutable fresh_account) in |ledger|::Status::Invalid);
+
+    mutable high_owner_evd: [u8; 512];
+    let high_owner_len: u64 = build_packed_psioevd(@mutable enc, @semantic[..], 1u64, 4u64, 3u64, 1u64, false, @mutable high_owner_evd[..]);
+    mutable high_owner_pub: [u8; 524];
+    let high_owner_pub_len: u64 = wrap_publication_payload(@high_owner_evd[..high_owner_len], @mutable high_owner_pub[..]);
+    fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
+    require_ok(|ledger|::verify_publication_evidence(@high_owner_pub[..high_owner_pub_len], @semantic[..], 2u64, @mutable fresh_account) in |ledger|::Status::Invalid);
+
+    // Negative twin: duplicate obligation seal, plus unsorted unique seals
+    // accepted when indexed and ResourceLimit when unindexed.
+    mutable dup_evd: [u8; 512];
+    let dup_len: u64 = build_packed_psioevd(@mutable enc, @semantic[..], 1u64, 4u64, 1u64, 4u64, false, @mutable dup_evd[..]);
+    mutable dup_pub: [u8; 524];
+    let dup_pub_len: u64 = wrap_publication_payload(@dup_evd[..dup_len], @mutable dup_pub[..]);
+    fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
+    require_ok(|ledger|::verify_publication_evidence(@dup_pub[..dup_pub_len], @semantic[..], 2u64, @mutable fresh_account) in |ledger|::Status::Invalid);
+
+    mutable unsorted_evd: [u8; 512];
+    let unsorted_len: u64 = build_packed_psioevd(@mutable enc, @semantic[..], 2u64, 1u64, 1u64, 4u64, false, @mutable unsorted_evd[..]);
+    mutable unsorted_pub: [u8; 524];
+    let unsorted_pub_len: u64 = wrap_publication_payload(@unsorted_evd[..unsorted_len], @mutable unsorted_pub[..]);
+    fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
+    require_ok(|ledger|::verify_publication_evidence(@unsorted_pub[..unsorted_pub_len], @semantic[..], 2u64, @mutable fresh_account) in |ledger|::Status::Valid);
+    mutable empty_scratch: [|prefix|::IdentitySlot; 0] = [];
+    fresh_account = |closed|::LoadAccount { limit: 100000u64, used: 0u64 };
+    require_ok(|ledger|::verify_publication_evidence_with_scratch(
+        @unsorted_pub[..unsorted_pub_len],
+        @semantic[..],
+        2u64,
+        @mutable empty_scratch[..],
+        @mutable fresh_account
+    ) in |ledger|::Status::ResourceLimit);
+
+    // Negative twins: truncated metadata_len, out-of-bounds metadata_len, empty trailing PSIOEVD\0.
+    let truncated_pub: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    require_ok(!|ledger|::extract_publication_evidence(@truncated_pub[..]).valid);
+    let truncated_frame_len: u64 = write_section_frame(
+        @mutable enc,
+        |stream|::PSI_SECTION_ID_PUBLICATION,
+        |loading|::CURRENT_VOCABULARY_MARKER,
+        64u64,
+        @truncated_pub[..],
+        @mutable pub_frame[..]
+    );
+    require_ok(|stream|::open_streamed_publication_evidence_span(@mutable enc, 64u64, @pub_frame[..truncated_frame_len]).status == |stream|::STREAM_ERR_TRUNCATED);
+    require_ok(|stream|::open_streamed_publication_evidence_span(@mutable enc, 64u64, @ledger_frame[..resigned_ledger_frame_len]).status == |stream|::STREAM_ERR_SECTION_MISMATCH);
+
+    mutable oob_pub: [u8; 16];
+    require_ok(|bytes|::write_u64(@mutable oob_pub[..], 0u64, 100u64).ok);
+    require_ok(!|ledger|::extract_publication_evidence(@oob_pub[..]).valid);
+    let oob_frame_len: u64 = write_section_frame(
+        @mutable enc,
+        |stream|::PSI_SECTION_ID_PUBLICATION,
+        |loading|::CURRENT_VOCABULARY_MARKER,
+        64u64,
+        @oob_pub[..],
+        @mutable pub_frame[..]
+    );
+    require_ok(|stream|::open_streamed_publication_evidence_span(@mutable enc, 64u64, @pub_frame[..oob_frame_len]).status == |stream|::STREAM_ERR_INVALID_RECORD);
+
+    mutable empty_tail_pub: [u8; 12];
+    require_ok(|bytes|::write_u64(@mutable empty_tail_pub[..], 0u64, 4u64).ok);
+    require_ok(|bytes|::write_bytes(@mutable empty_tail_pub[..], 8u64, "META").ok);
+    require_ok(!|ledger|::extract_publication_evidence(@empty_tail_pub[..]).valid);
+    let empty_tail_frame_len: u64 = write_section_frame(
+        @mutable enc,
+        |stream|::PSI_SECTION_ID_PUBLICATION,
+        |loading|::CURRENT_VOCABULARY_MARKER,
+        64u64,
+        @empty_tail_pub[..],
+        @mutable pub_frame[..]
+    );
+    require_ok(|stream|::open_streamed_publication_evidence_span(@mutable enc, 64u64, @pub_frame[..empty_tail_frame_len]).status == |stream|::STREAM_ERR_INVALID_RECORD);
+
+    // Negative twin: LoadAccount resource exhaustion.
+    let restore_pub_frame_len: u64 = write_section_frame(
+        @mutable enc,
+        |stream|::PSI_SECTION_ID_PUBLICATION,
+        |loading|::CURRENT_VOCABULARY_MARKER,
+        64u64,
+        @valid_pub[..valid_pub_len],
+        @mutable pub_frame[..]
+    );
+    mutable tiny_account: |closed|::LoadAccount = |closed|::LoadAccount { limit: 10u64, used: 0u64 };
+    require_ok(|ledger|::verify_publication_evidence(@valid_pub[..valid_pub_len], @semantic[..], 2u64, @mutable tiny_account) in |ledger|::Status::ResourceLimit);
+    tiny_account = |closed|::LoadAccount { limit: 10u64, used: 0u64 };
+    require_ok(|stream|::open_streamed_publication_and_ledger(
+        @mutable enc,
+        64u64,
+        @pub_frame[..restore_pub_frame_len],
+        768u64,
+        @ledger_frame[..resigned_ledger_frame_len],
+        @semantic[..],
+        @mutable tiny_account
+    ) == |stream|::STREAM_ERR_RESOURCE_LIMIT);
 }
