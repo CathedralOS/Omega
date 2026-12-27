@@ -55,7 +55,6 @@ fn multiple_writes_find_indirect_aliases_and_preserve_sibling_snapshots() {
     let cached_indirect: Vec<_> = slots
         .indirect_keys()
         .unwrap()
-        .iter()
         .filter_map(|key| resolve(key).map(|coordinate| (key, coordinate)))
         .collect();
     for definitions in [written.as_slice(), std::slice::from_ref(&field)] {
@@ -908,7 +907,20 @@ fn slot_joins_share_supersets_and_merge_distinct_sets_of_equal_size() {
         state
     };
     let smaller = with_origins(&[2]);
-    let larger = with_origins(&[2, 3]);
+    let independent = with_origins(&[2, 3]);
+    let mut separate = smaller.clone();
+    assert!(merge_state(std::iter::empty(), &mut separate, &independent));
+    assert_eq!(separate.slots, independent.slots);
+
+    // Branches of one analysis can share the incoming value by ID.
+    let mut larger = smaller.clone();
+    larger.slots_mut().insert(
+        key.clone(),
+        Some(OriginSet::from([
+            Origin::Storage(location(2)),
+            Origin::Storage(location(3)),
+        ])),
+    );
     let mut joined = smaller.clone();
     assert!(merge_state(std::iter::empty(), &mut joined, &larger));
     assert!(std::ptr::eq(

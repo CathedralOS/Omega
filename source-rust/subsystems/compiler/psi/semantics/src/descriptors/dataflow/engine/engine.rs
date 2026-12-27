@@ -45,8 +45,7 @@ pub(crate) use origin_set::OriginSet;
 #[cfg(test)]
 use state::Slots;
 use state::{
-    AliasIndex, TransferDestination, is_empty_case_slot, merge_state, shared_none_value,
-    sort_and_merge_assigned,
+    AliasIndex, TransferDestination, is_empty_case_slot, merge_state, sort_and_merge_assigned,
 };
 pub(crate) use state::{
     EffectObservations, InvocationStates, ResultObservations, State, States, StorageFrame,
@@ -335,6 +334,9 @@ pub(crate) struct DescriptorDataflow<'a> {
     /// state analysis has asked for so far (zero per-frame heap allocations).
     requested_frame_starts: Vec<usize>,
     requested_machines: Vec<MachineId>,
+    // A nested preparation takes its own scratch while the caller's is live.
+    state_scratch: Vec<Option<State>>,
+    assignment_scratch: Vec<(DescriptorLocation, Value)>,
 }
 
 #[derive(Clone, Copy)]
@@ -524,6 +526,8 @@ impl<'a> DescriptorDataflow<'a> {
             shared: None,
             requested_frame_starts: Vec::new(),
             requested_machines: Vec::new(),
+            state_scratch: Vec::new(),
+            assignment_scratch: Vec::new(),
         }
     }
 
@@ -555,6 +559,8 @@ impl<'a> DescriptorDataflow<'a> {
             shared: None,
             requested_frame_starts: Vec::new(),
             requested_machines: Vec::new(),
+            state_scratch: Vec::new(),
+            assignment_scratch: Vec::new(),
         }
     }
 

@@ -1,6 +1,7 @@
 //! Initial state setup, operation/edge transfers, invocations, and cleanup effects.
 
 use super::super::contents_queries::{PayloadTargetSet, has_frozen_target, merge_replacement};
+use super::super::location_map::LocationId;
 use super::super::location_map::{merge_sorted_owned, sort_and_dedup_last_wins};
 use super::state::RootStorage;
 use super::*;
@@ -35,7 +36,7 @@ fn retain_changed_assignments(
                 while existing.next_if(|(key, _)| *key < location).is_some() {}
                 existing
                     .next_if(|(key, _)| *key == location)
-                    .is_some_and(|(_, previous)| previous.as_ref() == value)
+                    .is_some_and(|(_, previous)| previous == value)
             } else {
                 slots.get(location) == Some(value)
             };
@@ -57,14 +58,15 @@ impl<'a> DescriptorDataflow<'a> {
             self.machines
                 .entry_state_cell(machine, self.slot_kind, self.types.len())
         {
-            return cell.get_or_init(|| self.build_initial(machine)).clone();
+            let mut initial = cell.get_or_init(|| self.build_initial(machine)).clone()?;
+            initial.slots_mut().values.start_analysis();
+            return Some(initial);
         }
         self.build_initial(machine)
     }
 
     fn build_initial(&self, machine: &DescriptorMachine) -> Option<State> {
         let mut independent = Vec::with_capacity(machine.places.len());
-        let none = shared_none_value();
         let mut root_entries = Vec::with_capacity(machine.places.len());
         let mut indirect = Vec::new();
         let mut unknown_projected_roots = Vec::new();
@@ -99,10 +101,10 @@ impl<'a> DescriptorDataflow<'a> {
                 structural_type,
                 &row.definition,
             )?;
-            let mut whole = Arc::clone(&none);
+            let whole = root_entries.len();
+            root_entries.push((DescriptorLocation::whole(row.place), None));
             let sorted_non_empty = &template.sorted_non_empty;
-            let mut projected: Vec<(DescriptorLocation, Arc<Value>)> =
-                Vec::with_capacity(sorted_non_empty.len());
+            root_entries.reserve(sorted_non_empty.len());
             let mut has_unknown_projected = false;
 
             let is_initialized_parameter = match row.definition {
@@ -127,7 +129,7 @@ impl<'a> DescriptorDataflow<'a> {
             // Push the whole root before its sorted non-empty paths so `indirect`
             // stays strictly sorted whenever `machine.places` is strictly ordered.
             if storage == RootStorage::Dependent {
-                indirect.push(DescriptorLocation::whole(row.place));
+                indirect.push(LocationId::at(whole));
             }
 
             if is_initialized_parameter
@@ -150,14 +152,14 @@ impl<'a> DescriptorDataflow<'a> {
                 } else {
                     Origin::Storage(DescriptorLocation::whole(row.place))
                 };
-                whole = if access != StructuralAccess::WriteOnlyBorrow
+                root_entries[whole].1 = if access != StructuralAccess::WriteOnlyBorrow
                     && template.whole_unknown_value
                 {
-                    Arc::new(Some(OriginSet::singleton(Origin::Incoming(
+                    Some(OriginSet::singleton(Origin::Incoming(
                         DescriptorLocation::whole(row.place),
-                    ))))
+                    )))
                 } else {
-                    Arc::new(Some(OriginSet::singleton(origin)))
+                    Some(OriginSet::singleton(origin))
                 };
                 let allow_unknown_value = access != StructuralAccess::WriteOnlyBorrow;
                 for entry in sorted_non_empty {
@@ -168,7 +170,7 @@ impl<'a> DescriptorDataflow<'a> {
                     if all_projected_redirect
                         || (check_per_path_redirect && entry.path_may_redirect)
                     {
-                        indirect.push(location.clone());
+                        indirect.push(LocationId::at(root_entries.len()));
                     }
                     let is_known = match entry.kind {
                         crate::descriptor_lifetimes::locations::InitialSlotKind::Slot => true,
@@ -180,13 +182,12 @@ impl<'a> DescriptorDataflow<'a> {
                         }
                     };
                     if is_known {
-                        let origin_value = Arc::new(Some(OriginSet::singleton(Origin::Incoming(
-                            location.clone(),
-                        ))));
-                        projected.push((location, origin_value));
+                        let origin_value =
+                            Some(OriginSet::singleton(Origin::Incoming(location.clone())));
+                        root_entries.push((location, origin_value));
                     } else {
                         has_unknown_projected = true;
-                        projected.push((location, Arc::clone(&none)));
+                        root_entries.push((location, None));
                     }
                 }
             } else if !sorted_non_empty.is_empty() {
@@ -199,25 +200,20 @@ impl<'a> DescriptorDataflow<'a> {
                     if all_projected_redirect
                         || (check_per_path_redirect && entry.path_may_redirect)
                     {
-                        indirect.push(slot.clone());
+                        indirect.push(LocationId::at(root_entries.len()));
                     }
-                    projected.push((slot, Arc::clone(&none)));
+                    root_entries.push((slot, None));
                 }
             }
 
             if has_unknown_projected {
                 unknown_projected_roots.push(row.place);
             }
-            root_entries.push((row.place, Some(whole), projected));
         }
 
         if !places_strictly_sorted {
             independent.sort_unstable_by_key(|&(root, _)| root);
             independent.dedup_by_key(|(root, _)| *root);
-            if indirect.len() > 1 && indirect.windows(2).any(|pair| pair[0] >= pair[1]) {
-                indirect.sort_unstable();
-                indirect.dedup();
-            }
             if unknown_projected_roots.len() > 1
                 && unknown_projected_roots
                     .windows(2)
@@ -228,18 +224,29 @@ impl<'a> DescriptorDataflow<'a> {
             }
         }
         debug_assert!(independent.windows(2).all(|pair| pair[0].0 < pair[1].0));
-        debug_assert!(indirect.windows(2).all(|pair| pair[0] < pair[1]));
+
         debug_assert!(
             unknown_projected_roots
                 .windows(2)
                 .all(|pair| pair[0] < pair[1])
         );
 
+        let values = LocationMap::from_entries(root_entries, Some(None));
+        let independent = super::state::IndependentRoots::from_sorted(independent);
+        if !places_strictly_sorted {
+            // Sorting or coalescing duplicate places changed their dense IDs.
+            indirect.clear();
+            indirect.extend(
+                values
+                    .ids()
+                    .filter(|&id| independent.may_redirect(values.key(id))),
+            );
+        }
         let state = State {
             slots: Arc::new(super::state::Slots {
-                values: LocationMap::from_sorted_root_entries(root_entries),
+                values,
                 alias_index: Some(AliasIndex {
-                    independent: super::state::IndependentRoots::from_sorted(independent),
+                    independent,
                     indirect: Arc::new(indirect),
                 }),
                 unknown_projected_roots: Arc::new(unknown_projected_roots),
@@ -452,6 +459,7 @@ impl<'a> DescriptorDataflow<'a> {
             derivations,
             transfer,
             case_storage,
+            &mut Vec::new(),
         )
     }
     pub(crate) fn captured_source_value(
@@ -685,6 +693,7 @@ impl<'a> DescriptorDataflow<'a> {
         >,
         transfer: super::super::case_flow::Transfer<'_>,
         case_storage: &super::super::case_flow::Storage,
+        assigned: &mut Vec<(DescriptorLocation, Value)>,
     ) -> Option<State> {
         let (before, base) = states;
         if definitions.is_empty() && consumed.is_empty() && derivations.clone().next().is_none() {
@@ -853,8 +862,8 @@ impl<'a> DescriptorDataflow<'a> {
             }
             std::borrow::Cow::Owned(definitions)
         };
-        let mut assigned: Vec<(DescriptorLocation, Value)> =
-            Vec::with_capacity(derivations.size_hint().0);
+        assigned.clear();
+        assigned.reserve(derivations.size_hint().0);
         let mut target_replacements = super::super::contents_queries::PayloadReplacementMap::new();
         let mut assigned_target_slots: Vec<(DescriptorLocation, Vec<DescriptorPathSegment>)> =
             Vec::new();
@@ -986,7 +995,7 @@ impl<'a> DescriptorDataflow<'a> {
                         })
                         && before.slots.is_direct_storage(location)
                     {
-                        (**slot_val).clone()
+                        slot_val.clone()
                     } else {
                         self.read_with_depth(machine, before, location, reads)
                     };
@@ -999,7 +1008,7 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             }
         }
-        sort_and_merge_assigned(&mut assigned);
+        sort_and_merge_assigned(assigned);
         for (definition, mut targets, relative_slots) in target_definitions {
             let mut relative_slots = relative_slots.iter();
             while let Some(relative) = relative_slots.next() {
@@ -1076,16 +1085,14 @@ impl<'a> DescriptorDataflow<'a> {
             }
         }
         if !assigned.is_empty() {
-            retain_changed_assignments(&base.slots, &mut assigned);
+            retain_changed_assignments(&base.slots, assigned);
         }
-        let updates = if cleared.is_empty() {
-            assigned
-        } else {
+        if !cleared.is_empty() {
             sort_and_dedup_last_wins(&mut cleared);
-            merge_sorted_owned(cleared, assigned.into_iter())
-        };
-        if !updates.is_empty() {
-            after.slots_mut().insert_sorted_batch(updates);
+            after.slots_mut().insert_sorted_batch(cleared);
+        }
+        if !assigned.is_empty() {
+            after.slots_mut().insert_sorted_batch(assigned.drain(..));
         }
         Self::install_contents(&mut after, target_replacements);
         after.contents_invalidated |= invalidate_contents;
@@ -1119,6 +1126,7 @@ impl<'a> DescriptorDataflow<'a> {
             edge.derivations(),
             super::super::case_flow::Transfer::Arrival { edge, reads },
             case_storage,
+            &mut Vec::new(),
         )?;
         // A captured indexed address is an exact projection, even when
         // it cannot be expressed as a descriptor-slot location. Forward

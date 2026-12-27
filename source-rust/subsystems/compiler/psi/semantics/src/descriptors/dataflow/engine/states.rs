@@ -128,7 +128,7 @@ impl<'flow> RankTable<'flow> {
     }
 
     /// Move snapshots out in flow order so the map never needs to sort states.
-    fn snapshots_with_count(&self, mut by_rank: Vec<Option<State>>, populated: usize) -> States {
+    fn snapshots_with_count(&self, by_rank: &mut [Option<State>], populated: usize) -> States {
         if populated == 0 {
             return States::new();
         }
@@ -440,7 +440,9 @@ impl<'a> DescriptorDataflow<'a> {
         let ranks = RankTable::from_validated(machine.flow.as_slice(), &validated)?;
         let entry_rank = ranks.get(&machine.entry)?;
         let row_count = validated.order_rows.len();
-        let mut states_by_rank: Vec<Option<State>> = vec![None; row_count];
+        let mut states_by_rank = std::mem::take(&mut self.state_scratch);
+        states_by_rank.resize_with(row_count, || None);
+        let mut assigned = std::mem::take(&mut self.assignment_scratch);
         let mut arrivals = States::new();
         let mut normal_exits = States::new();
         states_by_rank[entry_rank] = Some(self.initial(machine)?);
@@ -512,9 +514,9 @@ impl<'a> DescriptorDataflow<'a> {
                     Some(position),
                     "descriptor storage transfer cannot be reconstructed",
                 );
-                let mut after = self.transfer(
+                let mut after = self.transfer_states(
                     machine,
-                    &before,
+                    (&before, &before),
                     &step.definitions,
                     &step.consumed,
                     step.derivations
@@ -525,6 +527,7 @@ impl<'a> DescriptorDataflow<'a> {
                         reads: &reads,
                     },
                     &case_storage,
+                    &mut assigned,
                 )?;
                 let unresolved_write =
                     has_unresolved_writes && machine.unresolved_contents_writes.contains(&position);
@@ -879,7 +882,11 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             }
         }
-        let states = ranks.snapshots_with_count(states_by_rank, states_populated);
+        let states = ranks.snapshots_with_count(&mut states_by_rank, states_populated);
+        states_by_rank.clear();
+        self.state_scratch = states_by_rank;
+        assigned.clear();
+        self.assignment_scratch = assigned;
         let pruned_before = self.analyze_pruned_case_arms(
             machine,
             &ranks,
@@ -1502,12 +1509,16 @@ mod rank_tests {
             ..State::default()
         };
         let snapshots =
-            ranks.snapshots_with_count(vec![Some(invalidated), Some(State::default()), None], 2);
+            ranks.snapshots_with_count(&mut [Some(invalidated), Some(State::default()), None], 2);
         assert_eq!(snapshots.len(), 2);
         assert!(!snapshots.get(&first).unwrap().contents_invalidated);
         assert!(snapshots.get(&second).is_none());
         assert!(snapshots.get(&last).unwrap().contents_invalidated);
-        assert!(ranks.snapshots_with_count(vec![None; 3], 0).is_empty());
+        assert!(
+            ranks
+                .snapshots_with_count(&mut [const { None }; 3], 0)
+                .is_empty()
+        );
 
         let missing = (first.0, 1);
         assert_eq!(ranks.get(&missing), None);

@@ -15,43 +15,55 @@ fn field(id: u64, f: u64) -> DescriptorLocation {
     loc
 }
 
+fn blocks<Value>(map: &LocationMap<Value>) -> &[Arc<[ValueId]>] {
+    let DenseValues::Blocks(blocks) = &map.snapshot.as_ref().unwrap().dense else {
+        panic!("expected a large inventory");
+    };
+    blocks
+}
+
 #[test]
-fn historical_maps_share_untouched_directory_branches() {
+fn historical_maps_share_untouched_value_blocks() {
     let before: LocationMap<_> = (1..=4096).map(|id| (root(id), id)).collect();
     let mut after = before.clone();
     after.insert(root(1), 17);
     assert_eq!(before.get(&root(1)), Some(&1));
     assert_eq!(after.get(&root(1)), Some(&17));
-    // An edit on the first page must not even copy distant page handles.
-    let last = before.pages.len() - 1;
-    assert!(std::ptr::eq(&before.pages[last], &after.pages[last]));
+    assert!(Arc::ptr_eq(&blocks(&before)[1], &blocks(&after)[1]));
     assert_eq!(after.get(&root(4096)), Some(&4096));
 }
 
 #[test]
-fn sparse_directory_preserves_order_through_growth_and_removal() {
+fn sparse_roots_preserve_order_through_growth_and_removal() {
     let mut map = LocationMap::new();
     let mut keys = Vec::new();
     for step in 0..192u64 {
         let id = 1 + 4 * ((step * 73) % 192);
         for key in [id, u64::MAX - id] {
-            assert_eq!(map.insert(root(key), key), None);
+            assert!(map.insert(root(key), key));
             keys.push(key);
         }
     }
     let saved = map.clone();
     for key in keys.iter().copied().step_by(2) {
-        assert_eq!(map.remove(&root(key)), Some(key));
+        assert!(map.remove(&root(key)));
         assert_eq!(saved.get(&root(key)), Some(&key));
     }
     keys.sort_unstable();
     let sorted: Vec<_> = keys.into_iter().map(|key| (root(key), key)).collect();
-    assert_eq!(saved.clone().into_iter().collect::<Vec<_>>(), sorted);
+    assert_eq!(
+        saved
+            .iter()
+            .map(|(key, value)| (key.clone(), *value))
+            .collect::<Vec<_>>(),
+        sorted
+    );
     let mut retained = saved;
     retained.retain(|location, _| location.root.get() > 1024);
     assert_eq!(map, retained);
-    for (key, value) in retained {
-        assert_eq!(map.remove(&key), Some(value));
+    for (key, value) in retained.iter() {
+        assert_eq!(map.get(key), Some(value));
+        assert!(map.remove(key));
     }
     assert!(map.is_empty());
 }
@@ -126,8 +138,8 @@ fn counted_roots(
 }
 
 #[test]
-fn rewriting_a_held_value_keeps_the_saved_page_shared() {
-    let page = ROOTS_PER_PAGE;
+fn rewriting_a_held_value_keeps_the_saved_block_shared() {
+    let page = BLOCK as u64;
     let held = page + 2;
     let copies = Arc::new(AtomicUsize::new(0));
     let before = counted_roots(1..=2 * page, &copies);
@@ -140,8 +152,8 @@ fn rewriting_a_held_value_keeps_the_saved_page_shared() {
         },
     );
     assert_eq!(copies.load(Ordering::Relaxed), 0);
-    assert!(Arc::ptr_eq(&before.pages[1].1, &after.pages[1].1));
-    // A different value still copies only its own page.
+    assert!(Arc::ptr_eq(&blocks(&before)[1], &blocks(&after)[1]));
+    // Changing an ID must never clone the value it replaces.
     after.insert(
         root(held),
         Counted {
@@ -149,15 +161,15 @@ fn rewriting_a_held_value_keeps_the_saved_page_shared() {
             copies: Arc::clone(&copies),
         },
     );
-    assert_eq!(copies.load(Ordering::Relaxed), page as usize);
-    assert!(Arc::ptr_eq(&before.pages[0].1, &after.pages[0].1));
+    assert_eq!(copies.load(Ordering::Relaxed), 0);
+    assert!(Arc::ptr_eq(&blocks(&before)[0], &blocks(&after)[0]));
     assert_eq!(before.get(&root(held)).unwrap().value, held);
     assert_eq!(after.get(&root(held)).unwrap().value, 7);
 }
 
 #[test]
-fn retaining_from_a_saved_state_copies_only_the_rows_that_stay() {
-    let page = ROOTS_PER_PAGE;
+fn retaining_from_a_saved_state_never_copies_values() {
+    let page = BLOCK as u64;
     let copies = Arc::new(AtomicUsize::new(0));
     let before = counted_roots(1..=3 * page, &copies);
     let mut after = before.clone();
@@ -173,10 +185,9 @@ fn retaining_from_a_saved_state_copies_only_the_rows_that_stay() {
         (1..=3 * page).collect::<Vec<_>>(),
         "each row is asked once, in order"
     );
-    let halved = (page / 2) as usize;
-    assert_eq!(copies.load(Ordering::Relaxed), halved);
-    assert!(Arc::ptr_eq(&before.pages[0].1, &after.pages[0].1));
-    assert_eq!(after.pages.len(), 2);
+    assert_eq!(copies.load(Ordering::Relaxed), 0);
+    assert!(Arc::ptr_eq(&blocks(&before)[0], &blocks(&after)[0]));
+
     assert_eq!(
         after.keys().map(|key| key.root.get()).collect::<Vec<_>>(),
         (1..=page)
@@ -184,15 +195,12 @@ fn retaining_from_a_saved_state_copies_only_the_rows_that_stay() {
             .collect::<Vec<_>>()
     );
     assert_eq!(before.iter().count(), 3 * page as usize);
-    // `before` still holds page 0, so dropping root 2 copies its other rows.
     after.retain(|location, _| location.root.get() != 2);
-    let rest = page as usize - 1;
-    assert_eq!(copies.load(Ordering::Relaxed), halved + rest);
+    assert_eq!(copies.load(Ordering::Relaxed), 0);
     // Once no saved state holds a page, retain filters it in place.
     drop(before);
     after.retain(|location, _| location.root.get() > page);
-    assert_eq!(copies.load(Ordering::Relaxed), halved + rest);
-    assert_eq!(after.pages.len(), 1);
+    assert_eq!(copies.load(Ordering::Relaxed), 0);
 }
 
 #[test]
@@ -211,8 +219,14 @@ fn changing_one_snapshot_keeps_history_without_copying_every_root() {
         .collect::<LocationMap<_>>();
     let mut after = before.clone();
     assert_eq!(copies.load(Ordering::Relaxed), 0);
-    after.get_mut(&root(65)).unwrap().value = 700;
-    assert_eq!(copies.load(Ordering::Relaxed), ROOTS_PER_PAGE as usize);
+    after.insert(
+        root(65),
+        Counted {
+            value: 700,
+            copies: Arc::clone(&copies),
+        },
+    );
+    assert_eq!(copies.load(Ordering::Relaxed), 0);
     let mut differences = Vec::new();
     after.for_each_difference(&before, |key, a, b| {
         differences.push((key.clone(), a.unwrap().value, b.unwrap().value));
@@ -221,10 +235,8 @@ fn changing_one_snapshot_keeps_history_without_copying_every_root() {
     assert_eq!(before.get(&root(65)).unwrap().value, 65);
     assert_eq!(after.get(&root(65)).unwrap().value, 700);
     assert_eq!(after.get(&root(64)).unwrap().value, 64);
-    assert!(Arc::ptr_eq(&before.pages[0].1, &after.pages[0].1));
-    assert!(Arc::ptr_eq(&before.pages[2].1, &after.pages[2].1));
-    // Saving another state lets a field change without changing the whole
-    // root beside it or either earlier state.
+    assert!(!Arc::ptr_eq(&blocks(&before)[0], &blocks(&after)[0]));
+    assert!(Arc::ptr_eq(&blocks(&before)[2], &blocks(&after)[2]));
     let mut projected = root(65);
     projected.path.push(DescriptorPathSegment::Field(
         StructuralFieldId::new(1).unwrap(),
@@ -287,7 +299,7 @@ fn sparse_roots_and_removal_keep_canonical_contents() {
         (root(65), None),
         (root(1), Some(9)),
     ]);
-    assert_eq!(locations.pages.len(), 3);
+
     let before = locations.clone();
     locations.retain(|location, _| location.root.get() != 65);
     assert_eq!(before.get(&root(65)), Some(&None));
@@ -308,8 +320,8 @@ fn sparse_roots_and_removal_keep_canonical_contents() {
     assert_eq!(locations, LocationMap::new());
     assert_eq!(
         before
-            .into_iter()
-            .map(|(key, value)| (key.root.get(), value))
+            .iter()
+            .map(|(key, value)| (key.root.get(), *value))
             .collect::<Vec<_>>(),
         [(1, Some(9)), (65, None), (u64::MAX, Some(7))]
     );
@@ -351,18 +363,13 @@ fn update_compaction_keeps_the_last_write_per_exact_location() {
 }
 
 #[test]
-fn sorted_batches_reuse_single_page_storage_and_keep_every_row() {
+fn sorted_batches_keep_every_row() {
     let mut initial = Vec::with_capacity(16);
     initial.extend((1..=8).map(|number| (field(1, number), number)));
     let mut locations = LocationMap::new();
     locations.extend_sorted(initial);
-    let page = Arc::as_ptr(&locations.pages[0].1);
     locations.extend_sorted((9..=16).map(|number| (field(1, number), number)).collect());
-    assert_eq!(Arc::as_ptr(&locations.pages[0].1), page);
-    let PageData::Flat(rows) = locations.pages[0].1.as_ref() else {
-        panic!("sixteen rows fit on a flat page");
-    };
-    assert_eq!(rows.len(), 16);
+    assert_eq!(locations.iter().count(), 16);
     for number in 1..=16 {
         assert_eq!(locations.get(&field(1, number)), Some(&number));
     }
@@ -385,16 +392,15 @@ fn sorted_batches_reuse_single_page_storage_and_keep_every_row() {
 }
 
 #[test]
-fn extend_sorted_matches_sequential_insert_and_preserves_shared_pages() {
+fn extend_sorted_matches_sequential_insert_and_preserves_history() {
     let mut base = LocationMap::new();
     for i in 1..=12u64 {
         base.insert(field(1, i), i);
     }
     let saved = base.clone();
-    // Re-inserting identical values across >4 entries keeps the shared page untouched.
     let identical: Vec<_> = (2..=8u64).map(|i| (field(1, i), i)).collect();
     base.extend_sorted(identical);
-    assert!(Arc::ptr_eq(&base.pages[0].1, &saved.pages[0].1));
+    assert_eq!(base, saved);
 
     // Updating existing keys, inserting new keys across multiple pages, and
     // deduplicating via `Extend` must agree with sequential `insert`.
@@ -450,16 +456,13 @@ fn replace_subtrees_sorted_matches_sequential_replace_subtree() {
     assert_eq!(base, expected);
     assert_eq!(saved.get(&indexed(1, 1, 0)), Some(&110));
 
-    // Unchanged leaf replacements on a shared page keep the page Arc shared.
     let shared_copy = base.clone();
     base.replace_subtrees_sorted(vec![(field(1, 1), 901), (field(5, 2), 952)]);
     assert_eq!(base, shared_copy);
-    assert!(Arc::ptr_eq(&base.pages[0].1, &shared_copy.pages[0].1));
-    assert!(Arc::ptr_eq(&base.pages[1].1, &shared_copy.pages[1].1));
 }
 
 #[test]
-fn retain_for_roots_matches_retain_and_preserves_untouched_pages() {
+fn retain_for_roots_matches_retain_and_preserves_untouched_roots() {
     let mut map = LocationMap::new();
     for r in [1u64, 2, 5, 9] {
         map.insert(root(r), r * 10);
@@ -475,35 +478,31 @@ fn retain_for_roots_matches_retain_and_preserves_untouched_pages() {
     expected.retain(|loc, val| !target_roots.contains(&loc.root) || *val % 2 == 0);
     map.retain_for_roots(&target_roots, |_, val| *val % 2 == 0);
     assert_eq!(map, expected);
-    // Page for root 5 (page index 1) was untouched and stays Arc-shared.
-    assert!(Arc::ptr_eq(&map.pages[1].1, &saved.pages[1].1));
+    assert_eq!(map.get(&root(5)), saved.get(&root(5)));
 
-    // Chunked page: untouched chunks stay Arc-shared and rows_for_root spans chunks.
     let p1 = PlaceId::new(1).unwrap();
     let p2 = PlaceId::new(2).unwrap();
     let p3 = PlaceId::new(3).unwrap();
     let large_projected: Vec<_> = (1..=200u64).map(|f| (field(2, f), f)).collect();
-    let mut chunked = LocationMap::from_sorted_root_entries(vec![
-        (p1, Some(10), Vec::new()),
-        (p2, Some(20), large_projected),
-        (p3, Some(30), Vec::new()),
-    ]);
-    assert!(matches!(chunked.pages[0].1.as_ref(), PageData::Chunked(_)));
+    let mut chunked = LocationMap::from_iter(
+        [
+            (DescriptorLocation::whole(p1), 10),
+            (DescriptorLocation::whole(p2), 20),
+            (DescriptorLocation::whole(p3), 30),
+        ]
+        .into_iter()
+        .chain(large_projected),
+    );
     assert_eq!(chunked.rows_for_root(p2).count(), 201);
     let chunked_saved = chunked.clone();
     let mut chunked_expected = chunked_saved.clone();
     chunked_expected.retain(|loc, val| loc.root != p1 || *val % 2 != 0);
     chunked.retain_for_roots(&[p1], |_, val| *val % 2 != 0);
     assert_eq!(chunked, chunked_expected);
-    if let (PageData::Chunked(after_chunks), PageData::Chunked(before_chunks)) = (
-        chunked.pages[0].1.as_ref(),
-        chunked_saved.pages[0].1.as_ref(),
-    ) {
-        assert!(Arc::ptr_eq(
-            after_chunks.last().unwrap(),
-            before_chunks.last().unwrap()
-        ));
-    }
+    assert!(Arc::ptr_eq(
+        &blocks(&chunked)[1],
+        &blocks(&chunked_saved)[1]
+    ));
 }
 
 #[test]
@@ -517,31 +516,27 @@ fn chunked_large_aggregate_isolates_neighbor_and_single_slot_writes() {
     let p2 = PlaceId::new(2).unwrap();
     let p3 = PlaceId::new(3).unwrap();
     let large_projected: Vec<_> = (1..=200u64).map(|f| (field(2, f), make(f))).collect();
-    let before = LocationMap::from_sorted_root_entries(vec![
-        (p1, Some(make(10)), Vec::new()),
-        (p2, Some(make(20)), large_projected),
-        (p3, Some(make(30)), Vec::new()),
-    ]);
-    assert!(matches!(before.pages[0].1.as_ref(), PageData::Chunked(_)));
+    let before = LocationMap::from_iter(
+        [
+            (DescriptorLocation::whole(p1), make(10)),
+            (DescriptorLocation::whole(p2), make(20)),
+            (DescriptorLocation::whole(p3), make(30)),
+        ]
+        .into_iter()
+        .chain(large_projected),
+    );
     copies.store(0, Ordering::Relaxed);
 
-    // Mutating scalar neighbor `p1` on the same 4-root page copies only `p1`'s
-    // tiny chunk (1 row), never touching `p2`'s 200 projected slots.
     let mut after_neighbor = before.clone();
     after_neighbor.insert(root(1), make(11));
-    assert_eq!(copies.load(Ordering::Relaxed), 1);
+    assert_eq!(copies.load(Ordering::Relaxed), 0);
     assert_eq!(after_neighbor.get_whole(p1).unwrap().value, 11);
     assert_eq!(after_neighbor.get(&field(2, 150)).unwrap().value, 150);
 
-    // Mutating 1 slot inside `p2` copies only one ~16-row chunk, not all 201 rows.
     copies.store(0, Ordering::Relaxed);
     let mut after_slot = before.clone();
     after_slot.insert(field(2, 123), make(999));
-    let copied = copies.load(Ordering::Relaxed);
-    assert!(
-        copied <= CHUNK_SPLIT_THRESHOLD,
-        "expected single-chunk copy <= {CHUNK_SPLIT_THRESHOLD}, got {copied}"
-    );
+    assert_eq!(copies.load(Ordering::Relaxed), 0);
     assert_eq!(after_slot.get(&field(2, 123)).unwrap().value, 999);
     assert_eq!(before.get(&field(2, 123)).unwrap().value, 123);
 
@@ -636,7 +631,6 @@ fn chunked_replace_subtree_and_batch_ops_agree_with_reference_map() {
             }
         }
     }
-    assert!(matches!(map.pages[0].1.as_ref(), PageData::Chunked(_)));
 
     // Whole-root replacement drains multiple full chunks on root 2.
     let saved = map.clone();
@@ -663,12 +657,11 @@ fn chunked_replace_subtree_and_batch_ops_agree_with_reference_map() {
     }
     assert_eq!(batch_map, seq_map);
 
-    // No-op `replace_subtrees_sorted` preserves shared page pointer.
     let saved_after = batch_map.clone();
     batch_map.replace_subtrees_sorted(vec![(field(1, 2), 701), (root(2), 703)]);
-    assert!(Arc::ptr_eq(&batch_map.pages[0].1, &saved_after.pages[0].1));
+    assert_eq!(batch_map, saved_after);
 
-    // `intersect_with` assumes idempotent `merge` (matching `Arc::ptr_eq` reuse)
+    // `intersect_with` assumes idempotent `merge`
     // and agrees with key-by-key intersection across differing chunk layouts.
     let merged = saved.intersect_with(&batch_map, |a, b| (*a).min(*b));
     let mut expected_intersect = Vec::new();
@@ -696,7 +689,7 @@ fn chunked_replace_subtree_and_batch_ops_agree_with_reference_map() {
         expected_retained
     );
 
-    // `get_by_parts` matches `get` across flat and chunked pages, including
+    // `get_by_parts` matches `get` across dense and added locations, including
     // misses before the first entry, between entries, and after the last.
     let mut flat = LocationMap::new();
     flat.insert(field(2, 2), 22);
@@ -752,7 +745,6 @@ fn chunked_batch_extend_and_replace_match_oracle_for_unique_and_shared_pages() {
             oracle.insert(loc, val);
         }
     }
-    assert!(matches!(base.pages[0].1.as_ref(), PageData::Chunked(_)));
     for batch in [
         vec![(indexed(1, 1, 0), 9001), (indexed(1, 1, 1), 9002)],
         vec![(indexed(1, 4, 10), 9003), (indexed(1, 5, 2), 9004)],
@@ -772,7 +764,7 @@ fn chunked_batch_extend_and_replace_match_oracle_for_unique_and_shared_pages() {
         assert_eq!(to_vec(&unique), expected);
         let before_noop = base.clone();
         base.extend_sorted(batch);
-        assert!(Arc::ptr_eq(&base.pages[0].1, &before_noop.pages[0].1));
+        assert_eq!(base, before_noop);
     }
     let replace_batch = vec![
         (field(1, 2), 5555),
@@ -793,5 +785,116 @@ fn chunked_batch_extend_and_replace_match_oracle_for_unique_and_shared_pages() {
     assert_eq!(to_vec(&unique), expected);
     let after_replace = shared.clone();
     shared.replace_subtrees_sorted(replace_batch);
-    assert!(Arc::ptr_eq(&shared.pages[0].1, &after_replace.pages[0].1));
+    assert_eq!(shared, after_replace);
+}
+
+#[test]
+fn dense_joins_reuse_values_and_distinguish_absence_from_unknown() {
+    let initial = LocationMap::from_entries(
+        (1..=300).map(|place| (root(place), Some(place))).collect(),
+        Some(None),
+    );
+    let mut right = initial.clone();
+    right.remove(&root(2));
+    right.insert(root(130), None);
+    right.insert(root(300), Some(4));
+    let mut changed = Vec::new();
+    let result = initial
+        .join(
+            &right,
+            |_, _, arriving| match arriving {
+                Some(_) => Join::Arriving,
+                None => Join::Set(None),
+            },
+            |map, id, _, inserted| {
+                assert!(!inserted);
+                changed.push(map.key(id).root.get());
+            },
+        )
+        .unwrap();
+    assert_eq!(changed, [2, 130, 300]);
+    assert_eq!(result.get(&root(2)), Some(&None));
+    assert_eq!(right.get(&root(2)), None);
+    assert_eq!(initial.get(&root(2)), Some(&Some(2)));
+    assert!(std::ptr::eq(
+        result.get(&root(300)).unwrap(),
+        right.get(&root(300)).unwrap()
+    ));
+    assert_eq!(result.get(&root(130)), Some(&None));
+}
+
+#[test]
+fn discoveries_in_opposite_orders_intern_once_and_never_change_a_saved_snapshot() {
+    let initial = LocationMap::from([(root(2), 42), (field(7, 20), 3)]);
+    let mut left = initial.clone();
+    let mut right = initial.clone();
+    for number in 1..=512 {
+        left.insert(field(7, number), number);
+    }
+    for number in (1..=512).rev() {
+        right.insert(field(7, number), number);
+    }
+    assert_eq!(left, right);
+    assert_eq!(initial.get(&field(7, 20)), Some(&3));
+    assert_eq!(initial.get(&field(7, 10)), None);
+    for (first, second) in left.keys().zip(right.keys()) {
+        assert!(std::ptr::eq(first, second));
+    }
+    let mut independent = LocationMap::from([(root(2), 99), (field(7, 19), 11)]);
+    independent.insert(field(7, 1), 100);
+    let merged = initial
+        .join(
+            &independent,
+            |_, _, arriving| {
+                if arriving.is_some() {
+                    Join::Arriving
+                } else {
+                    Join::Keep
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .unwrap();
+    assert_eq!(
+        merged.iter().map(|(_, &value)| value).collect::<Vec<_>>(),
+        [99, 100, 11, 3]
+    );
+}
+
+#[test]
+fn join_visits_dense_and_discovered_keys_in_one_order() {
+    let initial = LocationMap::from([(root(3), 1), (root(5), 2), (root(8), 3)]);
+    let mut first = initial.clone();
+    let mut second = initial;
+    for place in [9, 1, 4, 6] {
+        first.insert(root(place), place);
+    }
+    for place in [10, 6, 5, 4, 3, 2] {
+        second.insert(root(place), place * 2);
+    }
+    let mut visits = Vec::new();
+    let joined = first
+        .join(
+            &second,
+            |key, _, arriving| {
+                visits.push(key.root.get());
+                if arriving.is_some() {
+                    Join::Arriving
+                } else {
+                    Join::Keep
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .unwrap();
+    assert_eq!(visits, [1, 2, 3, 4, 5, 6, 9, 10]);
+    assert_eq!(
+        joined.iter().map(|(_, &value)| value).collect::<Vec<_>>(),
+        [1, 4, 6, 8, 10, 12, 3, 9, 20]
+    );
+    assert_eq!(first.get(&root(4)), Some(&4));
+    assert!(std::ptr::eq(
+        joined.get(&root(4)).unwrap(),
+        second.get(&root(4)).unwrap()
+    ));
 }
