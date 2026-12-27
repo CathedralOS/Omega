@@ -13,7 +13,6 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -31,11 +30,11 @@ public data Obligation [copy] {
     right: u32;
     carrier: u32;
     covered: u8;
-    arms: |rel|::PageHandleSpan;
+    dispatch: |rows|::Dispatch;
 }
 
-// Keep all existing finite proofs and their diagnostics. Only terminal
-// guard rows with no pattern subjects can use parameter order.
+// Preserve finite proofs and their diagnostics. Subjectless matches and
+// transitions alike must cover every arrival at their final guard.
 public machine check_final_row(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -52,21 +51,24 @@ public machine check_final_row(
         false -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION
     };
     let start: u64 = dispatch.arms.start.arena_index as u64;
-    let count: u64 = dispatch.arms.count as u64;
-    let generation: u32 = dispatch.arms.start.generation;
+    let count: u32 = dispatch.arms.count;
+    let end: u64 = start + (count as u64) -| 1;
+    let in_bounds: bool8 = match dispatch.terminal {
+        true -> end <= tables.statements.dispatches.arms.length && end <= tables.statements.dispatches.used.arms as u64,
+        false -> end <= tables.expressions.arms.length && end <= tables.expressions.arm_count as u64
+    };
     transition {
-        status != |ir|::LOWER_REFUSAL_INVALID_TRANSITION || !dispatch.terminal || dispatch.subjects.count != 0 -> status,
-        start == 0 || count == 0 || generation != tables.text.sources[0].generation || start - 1 + count > tables.statements.dispatches.arms.length || start - 1 + count > tables.statements.dispatches.used.arms as u64 ->
-            |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        status != |ir|::LOWER_REFUSAL_INVALID_TRANSITION || dispatch.subjects.count != 0 -> status,
+        start == 0 || count == 0 || dispatch.arms.start.generation != tables.text.sources[0].generation || !in_bounds -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
-            let last: u64 = start - 1 + count - 1;
-            let final_test: OrderTest = read_test(tables, resolved, typed, last, generation);
+            let last: u32 = count - 1;
+            let final_test: OrderTest = read_test(tables, resolved, typed, dispatch, last);
             transition final_test.outcomes == 0 {
                 true -> status,
                 false -> {
                     let covered: u8 = match final_test.right == 0 {
                         true -> 0,
-                        false -> collect(tables, resolved, typed, generation, start - 1, last, final_test, final_test.outcomes)
+                        false -> collect(tables, resolved, typed, dispatch, last, final_test, final_test.outcomes)
                     };
                     let obligation: Obligation = Obligation {
                         span: span,
@@ -74,7 +76,7 @@ public machine check_final_row(
                         right: final_test.right,
                         carrier: final_test.carrier,
                         covered: covered,
-                        arms: dispatch.arms
+                        dispatch: dispatch
                     };
                     match |dyn|::push_in_place::<Obligation>(pending, obligation) {
                         true -> |ir|::LOWER_REFUSAL_NONE,
@@ -122,20 +124,14 @@ machine read_test(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    index: u64,
-    generation: u32
+    dispatch: |rows|::Dispatch,
+    offset: u32
 ) -> OrderTest {
-    let invalid: OrderTest = OrderTest { .. };
-    let arm: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, index);
-    transition arm.guard {
-        |flow|::TransitionGuardNode::Always -> invalid,
-        |flow|::TransitionGuardNode::When { condition } -> {
-            let slot: u64 = |exprs|::expression_slot(@tables.expressions, condition, generation);
-            match arm.patterns.count == 0 {
-                true -> comparison(tables, resolved, typed, slot),
-                false -> invalid
-            }
-        }
+    let guard: |rel|::PageHandle = |rows|::patternless_guard(tables, dispatch, offset);
+    let slot: u64 = |exprs|::expression_slot(@tables.expressions, guard, dispatch.arms.start.generation);
+    match slot < tables.expressions.nodes.length {
+        true -> comparison(tables, resolved, typed, slot),
+        false -> OrderTest { .. }
     }
 }
 
@@ -222,25 +218,24 @@ machine collect(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    generation: u32,
-    start: u64,
-    end: u64,
+    dispatch: |rows|::Dispatch,
+    remaining: u32,
     subject: OrderTest,
     covered: u8
 ) -> u8
-    terminates by end
+    terminates by remaining
 {
-    transition end <= start || covered == ALL {
+    transition remaining == 0 || covered == ALL {
         true -> covered,
         false -> {
-            let test: OrderTest = read_test(tables, resolved, typed, end - 1, generation);
+            let test: OrderTest = read_test(tables, resolved, typed, dispatch, remaining - 1);
             let outcomes: u8 = match {
                 test.carrier != subject.carrier -> 0,
                 test.left == subject.left && test.right == subject.right -> test.outcomes,
                 test.left == subject.right && test.right == subject.left -> reverse(test.outcomes),
                 _ -> 0
             };
-            collect(tables, resolved, typed, generation, start, end - 1, subject, covered | outcomes)
+            collect(tables, resolved, typed, dispatch, remaining - 1, subject, covered | outcomes)
         }
     }
 }
@@ -393,7 +388,7 @@ machine interval_covered(
             transition domain {
                 |ir|::EntryRange::Unrestricted -> false,
                 |ir|::EntryRange::Bounded { minimum, maximum } ->
-                    sweep(tables, resolved, typed, prepared, obligation, biased, Gap { low: minimum, high: maximum,.. }, obligation.arms.count)
+                    sweep(tables, resolved, typed, prepared, obligation, biased, Gap { low: minimum, high: maximum,.. }, obligation.dispatch.arms.count)
             }
         }
     }
@@ -414,7 +409,7 @@ machine sweep(
     transition remaining == 0 || gap.low > gap.high {
         true -> false,
         false -> {
-            let next: Gap = narrow_misses(tables, resolved, typed, prepared, obligation, biased, gap, obligation.arms.count);
+            let next: Gap = narrow_misses(tables, resolved, typed, prepared, obligation, biased, gap, obligation.dispatch.arms.count);
             transition {
                 next.empty -> true,
                 next.low == gap.low && next.high == gap.high -> false,
@@ -436,12 +431,10 @@ machine narrow_misses(
 ) -> Gap
     terminates by remaining
 {
-    let first: u64 = obligation.arms.start.arena_index as u64;
-    transition remaining == 0 || first == 0 || gap.empty {
+    transition remaining == 0 || gap.empty {
         true -> gap,
         false -> {
-            let index: u64 = first - 1 + ((remaining - 1) as u64);
-            let test: OrderTest = read_test(tables, resolved, typed, index, obligation.arms.start.generation);
+            let test: OrderTest = read_test(tables, resolved, typed, obligation.dispatch, remaining - 1);
             let value: |preparation|::ConstValue = match test.right == 0 && test.left == obligation.left && test.carrier == obligation.carrier
                     && test.constant < prepared.expr_const.length {
                 true -> |preparation|::expr_const_get(prepared, test.constant),
@@ -450,7 +443,7 @@ machine narrow_misses(
             let known: bool8 = admits_constant(typed, obligation.carrier, value);
             let key: i128 = order_key(value, biased);
             transition {
-                !known && remaining == obligation.arms.count -> gap,
+                !known && remaining == obligation.dispatch.arms.count -> gap,
                 !known -> narrow_misses(tables, resolved, typed, prepared, obligation, biased, gap, remaining - 1),
                 _ -> narrow_misses(tables, resolved, typed, prepared, obligation, biased, miss(gap, test.outcomes, key), remaining - 1)
             }
@@ -749,7 +742,7 @@ machine equality_covered(
                 obligation,
                 biased,
                 singleton,
-                obligation.arms.count
+                obligation.dispatch.arms.count
             ).empty
         }
     }

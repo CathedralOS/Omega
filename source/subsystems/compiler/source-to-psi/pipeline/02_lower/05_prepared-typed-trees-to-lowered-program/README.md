@@ -73,11 +73,11 @@ its selected case. Any unrecognized part leaves a residual obligation.
 substitutes actual arguments at each call before using the condition in
 the callee.
 
-## Terminal guards
+## Dispatch guards
 
 [Match rows](read/coverage/match_rows.omg) keep each written guard for execution. For a subjectless transition, [coverage subjects](read/coverage/coverage_subjects.omg) identifies Boolean tests and complementary comparisons by their operands. The [finite matrix](read/coverage/finite_coverage.omg) can then cover both outcomes of the same read. A field uses its selected declaration and receiver. An indexed read also needs the same index. An opaque guard can change storage, so later reads use fresh axes.
 
-[Integer guard coverage](read/coverage/parameter_order.omg) waits for the machine's entry contracts. A failed comparison against a constant narrows the remaining interval of the same immutable input. An equality can remove an endpoint once earlier misses expose it. For example, `end > 0` and `end == 0` cover every `u64`. A signed input also needs coverage for negative values or an entry bound that excludes them.
+[Integer guard coverage](read/coverage/parameter_order.omg) applies to both subjectless `match` expressions and `transition` statements. The pending proof keeps the dispatch so it can read the same guards from the correct syntax page when the machine's entry contracts are available. For two immutable integer parameters, the guards must cover every ordering those contracts allow. A failed comparison against a constant narrows the remaining interval of the same immutable input. An equality can remove an endpoint once earlier misses expose it. For example, `end > 0` and `end == 0` cover every `u64`. A signed input also needs coverage for negative values or an entry bound that excludes them.
 
 For a sparse set such as `requires step == 1 || step == 4 || step == 16`, the interval from 1 to 16 includes values the contract excludes. Stage 05 checks each admitted point against the written guards of the same immutable parameter. Both sides of `||` must establish coverage. Either side of `&&` can establish it independently. The proof uses the current machine’s typed requirements and leaves all caller obligations in place.
 
