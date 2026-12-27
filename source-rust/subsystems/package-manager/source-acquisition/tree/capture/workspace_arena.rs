@@ -5,7 +5,6 @@
 
 use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -47,13 +46,11 @@ struct DirNode {
     enumerated_depth_zero: bool,
     enumerated_nested: bool,
     included_in_slice: bool,
-    has_non_regular_entry: bool,
+
     child_dirs_start: u32,
     child_dirs_len: u32,
     child_files_start: u32,
     child_files_len: u32,
-    all_names_start: u32,
-    all_names_len: u32,
 }
 
 struct FileEntry {
@@ -66,13 +63,117 @@ struct FileEntry {
     is_other: bool,
 }
 
+// A directory listing can supply an identity and byte length on Windows.
+// Otherwise open the file once to reserve its exact length before scheduling.
+// In both cases bytes come from the checked, no-follow handle.
+enum ReadSource {
+    Listed(Arc<CapabilityDirectory>),
+    Opened(platform_custody::capability::fs::File, Metadata),
+}
+
+struct FileRead {
+    slot: usize,
+    display: PathBuf,
+    source: ReadSource,
+}
+
+fn open_regular_file(
+    directory: &CapabilityDirectory,
+    entry: &FileEntry,
+    display: &Path,
+) -> Result<(platform_custody::capability::fs::File, Metadata), SourceResolveError> {
+    let mut options = CapabilityOpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
+    let file = directory
+        .open_with(&entry.name, &options)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                local_source_changed(display)
+            } else {
+                io_error(display, error)
+            }
+        })?;
+    let metadata = file.metadata().at(display)?;
+    if metadata.is_symlink() || !metadata.is_file() {
+        return Err(SourceResolveError::UnsupportedFileType {
+            path: display.to_owned(),
+        });
+    }
+    if let Some(opening) = &entry.metadata {
+        require_unchanged_source_file(opening, &metadata, display)?;
+    }
+    Ok((file, metadata))
+}
+
+impl FileRead {
+    fn read(
+        self,
+        entries: &[FileEntry],
+        observations: Option<&reads::SourceReads>,
+        scratch: &mut Vec<u8>,
+        limit: u64,
+    ) -> Result<(usize, Metadata, FileBytes), SourceResolveError> {
+        let Self {
+            slot,
+            display,
+            source,
+        } = self;
+        let entry = &entries[slot];
+        let opening = match &source {
+            ReadSource::Listed(_) => entry.metadata.as_ref().expect("listed file metadata"),
+            ReadSource::Opened(_, metadata) => metadata,
+        };
+        let (metadata, bytes) = if let Some(retained) =
+            observations.and_then(|reads| reads.lookup_file(&display, opening))
+        {
+            (opening.clone(), retained)
+        } else {
+            let (mut file, metadata) = match source {
+                ReadSource::Listed(directory) => open_regular_file(&directory, entry, &display)?,
+                ReadSource::Opened(file, metadata) => (file, metadata),
+            };
+            if scratch.is_empty() {
+                scratch.resize(FILE_READ_BUFFER_BYTES, 0);
+            }
+            let bytes = read_opened_file_bytes(
+                &mut file,
+                &metadata,
+                &display,
+                metadata.len(),
+                limit,
+                scratch,
+                ReadFileOptions {
+                    share_payload: true,
+                    is_omega_source: display.extension().is_some_and(|ext| ext == "omg"),
+                    verify_after_read: true,
+                },
+            )?;
+            let bytes = match observations {
+                Some(reads) => reads.retain_file(&display, &metadata, bytes),
+                None => bytes,
+            };
+            (metadata, bytes)
+        };
+        // The tree hash still consumes the canonical byte stream in path order.
+        // Only the independent, shared file commitments are computed here.
+        match &bytes {
+            FileBytes::Text { digest, .. } | FileBytes::Shared { digest, .. } => {
+                digest.get_or_init(|| {
+                    crate::source_acquisition::digest_encoder::content_identity(&bytes)
+                });
+            }
+            FileBytes::Owned(_) => return Err(local_source_changed(&display)),
+        }
+        Ok((slot, metadata, bytes))
+    }
+}
+
 struct WorkspaceTreeArena {
     anchors: Vec<(PathBuf, u32)>, // Sorted by anchor root path (e.g. `\\?\C:\`).
     dirs: Vec<DirNode>,
     dir_children: Vec<u32>, // Contiguous slices of `DirNode` indices, sorted by child `name`.
     file_entries: Vec<FileEntry>, // Contiguous slices sorted by `name`.
-    raw_names: Vec<OsString>, // Contiguous slices sorted by name.
-    canonical_requests: Vec<(PathBuf, PathBuf, u32)>, // Sorted by requested path -> (canonical, dir_id).
+    canonical_requests: Vec<(PathBuf, u32)>, // Requested spelling -> directory with the canonical path.
     handle_limit: usize,
     retained_handles: Vec<u32>, // Directories holding a `handle`; a ring once full.
     oldest_retained: usize,     // Ring slot replaced by the next retained handle.
@@ -107,7 +208,7 @@ pub fn with_workspace_tree_or_current<T>(work: impl FnOnce() -> T) -> T {
 
 /// Verify all workspace directories and files observed in the active arena against
 /// the live filesystem (one closing class-38 sweep per unique visited directory plus
-/// one anchor re-open per root-most visited directory).
+/// one no-follow check per shared root component).
 pub fn verify_current_workspace_tree() -> Result<(), SourceResolveError> {
     let Some(arena) = ACTIVE_WORKSPACE_TREE.with_borrow(Clone::clone) else {
         return Ok(());
@@ -115,40 +216,16 @@ pub fn verify_current_workspace_tree() -> Result<(), SourceResolveError> {
     arena.borrow_mut().verify_all_visited()
 }
 
-/// Resolve `path` to its canonical spelling using already-verified arena nodes
-/// with zero filesystem syscalls when every component is already present.
-pub fn canonicalize_in_workspace(path: &Path) -> Option<PathBuf> {
-    let arena_rc = ACTIVE_WORKSPACE_TREE.with_borrow(Clone::clone)?;
-    let arena = arena_rc.borrow();
-    if let Ok(slot) = arena
-        .canonical_requests
-        .binary_search_by(|(requested, _, _)| requested.as_path().cmp(path))
-    {
-        return Some(arena.canonical_requests[slot].1.clone());
-    }
-    let (anchor, components) = split_normalized_absolute_path(path)?;
-    let slot = arena
-        .anchors
-        .binary_search_by(|(existing, _)| existing.as_path().cmp(anchor.as_path()))
-        .ok()?;
-    let mut current = arena.anchors[slot].1;
-    for component in components {
-        let dir = &arena.dirs[current as usize];
-        let start = dir.child_dirs_start as usize;
-        let end = start + dir.child_dirs_len as usize;
-        let found = arena.dir_children[start..end]
-            .binary_search_by(|&child_id| {
-                arena.dirs[child_id as usize]
-                    .name
-                    .as_os_str()
-                    .cmp(component)
-            })
-            .ok()?;
-        let child_id = arena.dir_children[start + found];
-        arena.dirs[child_id as usize].metadata.as_ref()?;
-        current = child_id;
-    }
-    Some(arena.dirs[current as usize].canonical_path.clone())
+/// Bind the request to the same no-follow directory that will supply its files.
+/// Outside a workspace scope the caller owns canonicalization.
+pub fn canonicalize_in_workspace(path: &Path) -> Result<Option<PathBuf>, SourceResolveError> {
+    let Some(arena) = ACTIVE_WORKSPACE_TREE.with_borrow(Clone::clone) else {
+        return Ok(None);
+    };
+    arena
+        .borrow_mut()
+        .resolve_root(path)
+        .map(|(root, _)| Some(root))
 }
 
 pub(super) fn try_capture_local_entire_tree(
@@ -209,7 +286,6 @@ impl WorkspaceTreeArena {
             dirs: Vec::new(),
             dir_children: Vec::new(),
             file_entries: Vec::new(),
-            raw_names: Vec::new(),
             canonical_requests: Vec::new(),
             handle_limit,
             retained_handles: Vec::new(),
@@ -219,16 +295,13 @@ impl WorkspaceTreeArena {
         }
     }
 
-    fn record_canonical_request(&mut self, requested: &Path, canonical: &Path, dir_id: u32) {
+    fn record_canonical_request(&mut self, requested: &Path, dir_id: u32) {
         if let Err(slot) = self
             .canonical_requests
-            .binary_search_by(|(existing, _, _)| existing.as_path().cmp(requested))
+            .binary_search_by(|(existing, _)| existing.as_os_str().cmp(requested.as_os_str()))
         {
-            insert_sorted(
-                &mut self.canonical_requests,
-                slot,
-                (requested.to_path_buf(), canonical.to_path_buf(), dir_id),
-            );
+            self.canonical_requests
+                .insert(slot, (requested.to_owned(), dir_id));
         }
     }
 
@@ -258,10 +331,10 @@ impl WorkspaceTreeArena {
     ) -> Result<(PathBuf, u32), SourceResolveError> {
         if let Ok(slot) = self
             .canonical_requests
-            .binary_search_by(|(existing, _, _)| existing.as_path().cmp(requested_root))
+            .binary_search_by(|(existing, _)| existing.as_os_str().cmp(requested_root.as_os_str()))
         {
-            let (_, canonical, dir_id) = &self.canonical_requests[slot];
-            return Ok((canonical.clone(), *dir_id));
+            let dir_id = self.canonical_requests[slot].1;
+            return Ok((self.dirs[dir_id as usize].canonical_path.clone(), dir_id));
         }
 
         // A root that sits verbatim beneath a known anchor needs no `canonicalize()`
@@ -269,14 +342,14 @@ impl WorkspaceTreeArena {
         // host spells it.
         if let Some(dir_id) = self.resolve_verbatim_root(requested_root) {
             let canonical = self.dirs[dir_id as usize].canonical_path.clone();
-            self.record_canonical_request(requested_root, &canonical, dir_id);
+            self.record_canonical_request(requested_root, dir_id);
             return Ok((canonical, dir_id));
         }
 
         let canonical = requested_root.canonicalize().at(requested_root)?;
         let dir_id = self.open_canonical_dir_node(&canonical)?;
-        self.record_canonical_request(requested_root, &canonical, dir_id);
-        self.record_canonical_request(&canonical, &canonical, dir_id);
+        self.record_canonical_request(requested_root, dir_id);
+        self.record_canonical_request(&canonical, dir_id);
         Ok((canonical, dir_id))
     }
 
@@ -340,13 +413,11 @@ impl WorkspaceTreeArena {
                     enumerated_depth_zero: false,
                     enumerated_nested: false,
                     included_in_slice: false,
-                    has_non_regular_entry: false,
+
                     child_dirs_start: 0,
                     child_dirs_len: 0,
                     child_files_start: 0,
                     child_files_len: 0,
-                    all_names_start: 0,
-                    all_names_len: 0,
                 });
                 self.record_handle(anchor_id, Arc::new(directory));
                 insert_sorted(&mut self.anchors, slot, (anchor.clone(), anchor_id));
@@ -408,13 +479,11 @@ impl WorkspaceTreeArena {
             enumerated_depth_zero: false,
             enumerated_nested: false,
             included_in_slice: false,
-            has_non_regular_entry: false,
+
             child_dirs_start: 0,
             child_dirs_len: 0,
             child_files_start: 0,
             child_files_len: 0,
-            all_names_start: 0,
-            all_names_len: 0,
         });
         self.record_handle(child_id, Arc::new(child_handle));
         // Only link into `parent.child_dirs` if `parent` is not yet listed; once listed,
@@ -533,63 +602,27 @@ impl WorkspaceTreeArena {
         };
         let mut raw_dirs: Vec<OsString> = Vec::new();
         let mut raw_files: Vec<FileEntry> = Vec::new();
-        let mut raw_names: Vec<OsString> = Vec::new();
-        let mut has_other = false;
 
         for member in handle.entries_with_volume(volume_serial).at(&display)? {
             let entry = member.at(&display)?;
             let name = entry.file_name();
-            let file_type = entry.file_type().ok();
-            let listing_metadata = entry.listing_metadata();
-            match file_type {
-                Some(ft) if ft.is_symlink() => {
-                    has_other = true;
-                    raw_names.push(name.clone());
-                    raw_files.push(FileEntry {
-                        name,
-                        metadata: listing_metadata,
-                        opened_metadata: None,
-                        executable: false,
-                        payload: None,
-                        included_in_slice: false,
-                        is_other: true,
-                    });
-                }
-                Some(ft) if ft.is_dir() => {
-                    raw_names.push(name.clone());
-                    raw_dirs.push(name);
-                }
-                Some(ft) if ft.is_file() => {
-                    raw_names.push(name.clone());
-                    let executable = listing_metadata
-                        .as_ref()
-                        .is_some_and(capability_metadata_is_executable);
-                    raw_files.push(FileEntry {
-                        name,
-                        metadata: listing_metadata,
-                        opened_metadata: None,
-                        executable,
-                        payload: None,
-                        included_in_slice: false,
-                        is_other: false,
-                    });
-                }
-                Some(_) | None => {
-                    has_other = true;
-                    raw_names.push(name.clone());
-                    raw_files.push(FileEntry {
-                        name,
-                        metadata: listing_metadata,
-                        opened_metadata: None,
-                        executable: false,
-                        payload: None,
-                        included_in_slice: false,
-                        is_other: true,
-                    });
-                }
+            let file_type = entry.file_type().at(&display)?;
+            if file_type.is_dir() && !file_type.is_symlink() {
+                raw_dirs.push(name);
+            } else {
+                let is_other = file_type.is_symlink() || !file_type.is_file();
+
+                raw_files.push(FileEntry {
+                    name,
+                    metadata: entry.listing_metadata(),
+                    opened_metadata: None,
+                    executable: false,
+                    payload: None,
+                    included_in_slice: false,
+                    is_other,
+                });
             }
         }
-        raw_names.sort_unstable();
         raw_dirs.sort_unstable();
         raw_files.sort_unstable_by(|left, right| left.name.cmp(&right.name));
 
@@ -613,13 +646,11 @@ impl WorkspaceTreeArena {
                     enumerated_depth_zero: false,
                     enumerated_nested: false,
                     included_in_slice: false,
-                    has_non_regular_entry: false,
+
                     child_dirs_start: 0,
                     child_dirs_len: 0,
                     child_files_start: 0,
                     child_files_len: 0,
-                    all_names_start: 0,
-                    all_names_len: 0,
                 });
                 child_ids.push(child_id);
             }
@@ -635,122 +666,101 @@ impl WorkspaceTreeArena {
         let child_files_len = u32::try_from(raw_files.len()).expect("child_files_len fits u32");
         self.file_entries.extend(raw_files);
 
-        let all_names_start =
-            u32::try_from(self.raw_names.len()).expect("raw_names count fits u32");
-        let all_names_len = u32::try_from(raw_names.len()).expect("all_names_len fits u32");
-        self.raw_names.extend(raw_names);
-
         let node = &mut self.dirs[dir_id as usize];
         node.listed = true;
-        node.has_non_regular_entry = has_other;
+
         node.child_dirs_start = child_dirs_start;
         node.child_dirs_len = child_dirs_len;
         node.child_files_start = child_files_start;
         node.child_files_len = child_files_len;
-        node.all_names_start = all_names_start;
-        node.all_names_len = all_names_len;
         Ok(())
     }
 
-    fn ensure_file_bytes(
-        &mut self,
-        dir_id: u32,
-        file_slot: usize,
-        remaining: u64,
-        limit: u64,
-    ) -> Result<(FileBytes, bool), SourceResolveError> {
-        if let Some(payload) = self.file_entries[file_slot].payload.as_ref()
-            && let Some(shared) = share_file_bytes(payload)
-        {
-            if (shared.len() as u64) > remaining {
-                return Err(too_many_bytes(limit));
+    fn read_files(&mut self, files: &[(u32, usize)], limit: u64) -> Result<(), SourceResolveError> {
+        let mut remaining = limit;
+        let observations = reads::current();
+        // Bound live descriptors even when listing metadata is unavailable.
+        let batch_size = RETAINED_DIRECTORY_HANDLES.min(256);
+        for batch in files.chunks(batch_size) {
+            let mut jobs = Vec::with_capacity(batch.len());
+            for &(dir_id, slot) in batch {
+                if let Some(bytes) = &self.file_entries[slot].payload {
+                    remaining = remaining
+                        .checked_sub(bytes.len() as u64)
+                        .ok_or_else(|| too_many_bytes(limit))?;
+                    continue;
+                }
+                let directory = self.get_or_open_dir_handle(dir_id)?;
+                let entry = &self.file_entries[slot];
+                let display = self.dirs[dir_id as usize].canonical_path.join(&entry.name);
+                let (length, source) = match &entry.metadata {
+                    Some(metadata) if metadata.is_file() && !metadata.is_symlink() => {
+                        (metadata.len(), ReadSource::Listed(directory))
+                    }
+                    Some(_) => {
+                        return Err(SourceResolveError::UnsupportedFileType { path: display });
+                    }
+                    None => {
+                        let (file, metadata) = open_regular_file(&directory, entry, &display)?;
+                        (metadata.len(), ReadSource::Opened(file, metadata))
+                    }
+                };
+                remaining = remaining
+                    .checked_sub(length)
+                    .ok_or_else(|| too_many_bytes(limit))?;
+                jobs.push(FileRead {
+                    slot,
+                    display,
+                    source,
+                });
             }
-            return Ok((shared, self.file_entries[file_slot].executable));
-        }
-
-        let dir_handle = self.get_or_open_dir_handle(dir_id)?;
-        let (name, display, expected_opening) = {
-            let entry = &self.file_entries[file_slot];
-            let display = self.dirs[dir_id as usize].canonical_path.join(&entry.name);
-            (entry.name.clone(), display, entry.metadata.clone())
-        };
-
-        let active_reads = reads::current();
-        if let Some(opening) = expected_opening.as_ref()
-            && !opening.is_symlink()
-            && opening.is_file()
-            && let Some(active) = active_reads.as_ref()
-            && let Some(retained) = active.lookup_file(&display, opening)
-        {
-            if opening.len() > remaining {
-                return Err(too_many_bytes(limit));
+            let entries = &self.file_entries;
+            let reads = observations.as_ref();
+            let run = |jobs: Vec<FileRead>, scratch: &mut Vec<u8>| {
+                jobs.into_iter()
+                    .map(|job| job.read(entries, reads, scratch, limit))
+                    .collect::<Result<Vec<_>, _>>()
+            };
+            let results = if jobs.len() < 16 {
+                run(jobs, &mut self.read_scratch)?
+            } else {
+                let available = std::thread::available_parallelism()
+                    .map_err(|error| io_error(&jobs[0].display, error))?;
+                let workers = available.get().min(8).min(jobs.len().div_ceil(8));
+                let width = jobs.len().div_ceil(workers);
+                std::thread::scope(|scope| {
+                    let mut tasks = Vec::with_capacity(workers);
+                    let mut pending = jobs.into_iter();
+                    while pending.len() > width {
+                        let group = pending.by_ref().take(width).collect();
+                        tasks.push(scope.spawn(move || run(group, &mut Vec::new())));
+                    }
+                    let last = run(pending.collect(), &mut self.read_scratch);
+                    // Join in discovery order, including failures. No worker writes the arena.
+                    let mut results = Vec::with_capacity(batch.len());
+                    for task in tasks {
+                        results.extend(task.join().expect("file reader panicked")?);
+                    }
+                    results.extend(last?);
+                    Ok::<_, SourceResolveError>(results)
+                })?
+            };
+            for (slot, metadata, bytes) in results {
+                let entry = &mut self.file_entries[slot];
+                entry.executable = capability_metadata_is_executable(&metadata);
+                entry.opened_metadata = Some(metadata);
+                entry.payload = Some(bytes);
             }
-            let executable = capability_metadata_is_executable(opening);
-            let cloned = share_file_bytes(&retained);
-            let entry = &mut self.file_entries[file_slot];
-            entry.opened_metadata = Some(opening.clone());
-            entry.executable = executable;
-            entry.payload = cloned;
-            return Ok((retained, executable));
         }
+        Ok(())
+    }
 
-        let mut options = CapabilityOpenOptions::new();
-        options.read(true).follow(FollowSymlinks::No).nonblock(true);
-        let mut file = match dir_handle.open_with(&name, &options) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(local_source_changed(&display));
-            }
-            Err(error) => return Err(io_error(&display, error)),
-        };
-        let metadata = file.metadata().at(&display)?;
-        if let Some(opening) = expected_opening.as_ref() {
-            require_unchanged_source_file(opening, &metadata, &display)?;
-        }
-        if !metadata.is_file() {
-            return Err(SourceResolveError::UnsupportedFileType { path: display });
-        }
-        if metadata.len() > remaining {
-            return Err(too_many_bytes(limit));
-        }
-        let is_omega_source = display.extension().is_some_and(|ext| ext == "omg");
-        let retained = active_reads
+    fn file_bytes(&self, slot: usize) -> FileBytes {
+        self.file_entries[slot]
+            .payload
             .as_ref()
-            .and_then(|active| active.lookup_file(&display, &metadata));
-        let missing = retained.is_none();
-        let bytes = if let Some(retained_bytes) = retained {
-            let completed = file.metadata().at(&display)?;
-            require_unchanged_source_file(&metadata, &completed, &display)?;
-            retained_bytes
-        } else {
-            if self.read_scratch.is_empty() {
-                self.read_scratch.resize(FILE_READ_BUFFER_BYTES, 0);
-            }
-            read_opened_file_bytes(
-                &mut file,
-                &metadata,
-                &display,
-                remaining,
-                limit,
-                &mut self.read_scratch,
-                ReadFileOptions {
-                    share_payload: true,
-                    is_omega_source,
-                    verify_after_read: false,
-                },
-            )?
-        };
-        let bytes = match active_reads.as_ref() {
-            Some(active) if missing => active.retain_file(&display, &metadata, bytes),
-            Some(_) | None => bytes,
-        };
-        let executable = capability_metadata_is_executable(&metadata);
-        let stored = share_file_bytes(&bytes);
-        let entry = &mut self.file_entries[file_slot];
-        entry.opened_metadata = Some(metadata);
-        entry.executable = executable;
-        entry.payload = stored;
-        Ok((bytes, executable))
+            .and_then(share_file_bytes)
+            .expect("successful workspace reads retain shared payloads")
     }
 
     fn capture_entire_tree(
@@ -764,7 +774,8 @@ impl WorkspaceTreeArena {
         let mut entries = Vec::new();
         let mut rows: usize = 1;
         let mut path_bytes: usize = 0;
-        let mut captured_bytes: u64 = 0;
+        let mut files = Vec::new();
+        let mut paths = Vec::new();
         let row_limit = limits.max_entries.saturating_add(1);
         let path_byte_limit = SOURCE_BYTE_ABSOLUTE_LIMIT as usize;
 
@@ -782,41 +793,33 @@ impl WorkspaceTreeArena {
                     self.dirs[dir_id as usize].enumerated_nested = true;
                 }
 
-                let (files_start, files_len, dirs_start, dirs_len, has_other) = {
+                let (files_start, files_len, dirs_start, dirs_len) = {
                     let node = &self.dirs[dir_id as usize];
                     (
                         node.child_files_start as usize,
                         node.child_files_len as usize,
                         node.child_dirs_start as usize,
                         node.child_dirs_len as usize,
-                        node.has_non_regular_entry,
                     )
                 };
 
-                if has_other {
-                    for entry in &self.file_entries[files_start..files_start + files_len] {
-                        if entry.is_other
-                            && !excluded_from_capture(
-                                SourceTreePolicy::LocalPackage,
-                                &rel_path,
-                                &entry.name,
-                            )
-                        {
-                            return Ok(false);
-                        }
-                    }
-                }
-
-                for slot in files_start..files_start + files_len {
-                    if self.file_entries[slot].is_other {
+                for (slot, entry) in self
+                    .file_entries
+                    .iter()
+                    .enumerate()
+                    .skip(files_start)
+                    .take(files_len)
+                {
+                    let name = &entry.name;
+                    if excluded_from_capture(SourceTreePolicy::LocalPackage, &rel_path, name) {
                         continue;
                     }
-                    let name = self.file_entries[slot].name.clone();
-                    if excluded_from_capture(SourceTreePolicy::LocalPackage, &rel_path, &name) {
-                        continue;
+                    if entry.is_other {
+                        // Link targets require the standalone capture's containment checks.
+                        return Ok(false);
                     }
-                    let child_path = rel_path.join(&name);
-                    let child_bytes = join_canonical_child_bytes(&rel_bytes, &child_path, &name);
+                    let child_path = rel_path.join(name);
+                    let child_bytes = join_canonical_child_bytes(&rel_bytes, &child_path, name);
                     if rows >= row_limit {
                         return Err(too_many_files(limits.max_entries));
                     }
@@ -838,38 +841,25 @@ impl WorkspaceTreeArena {
                             }
                             .to_string(),
                         })?;
-                    let remaining = limits.max_bytes.saturating_sub(captured_bytes);
-                    let (bytes, executable) =
-                        self.ensure_file_bytes(dir_id, slot, remaining, limits.max_bytes)?;
-                    captured_bytes = captured_bytes
-                        .checked_add(bytes.len() as u64)
-                        .filter(|total| *total <= limits.max_bytes)
-                        .ok_or(SourceResolveError::TooManyBytes {
-                            limit: limits.max_bytes,
-                        })?;
-                    self.file_entries[slot].included_in_slice = true;
-                    entries.push(CapturedLocalEntry {
-                        relative_path: child_path,
-                        relative_bytes: child_bytes,
-                        kind: CapturedLocalEntryKind::File { bytes, executable },
-                    });
+                    files.push((dir_id, slot));
+                    paths.push((child_path, child_bytes));
                 }
 
                 for child_index in dirs_start..dirs_start + dirs_len {
                     let child_id = self.dir_children[child_index];
-                    let name = self.dirs[child_id as usize].name.clone();
-                    if excluded_from_capture(SourceTreePolicy::LocalPackage, &rel_path, &name) {
+                    let name = &self.dirs[child_id as usize].name;
+                    if excluded_from_capture(SourceTreePolicy::LocalPackage, &rel_path, name) {
                         continue;
                     }
                     let child_depth = depth + 1;
-                    let child_path = rel_path.join(&name);
+                    let child_path = rel_path.join(name);
                     if child_depth > limits.max_depth {
                         return Err(SourceResolveError::TooDeep {
                             path: root_path.join(&child_path),
                             limit: limits.max_depth,
                         });
                     }
-                    let child_bytes = join_canonical_child_bytes(&rel_bytes, &child_path, &name);
+                    let child_bytes = join_canonical_child_bytes(&rel_bytes, &child_path, name);
                     if rows >= row_limit {
                         return Err(too_many_files(limits.max_entries));
                     }
@@ -907,8 +897,18 @@ impl WorkspaceTreeArena {
             return Ok(None);
         }
 
-        if entries.len() > limits.max_entries {
-            return Err(too_many_files(limits.max_entries));
+        self.read_files(&files, limits.max_bytes)?;
+        entries.reserve(files.len());
+        for ((_, slot), (relative_path, relative_bytes)) in files.into_iter().zip(paths) {
+            self.file_entries[slot].included_in_slice = true;
+            entries.push(CapturedLocalEntry {
+                relative_path,
+                relative_bytes,
+                kind: CapturedLocalEntryKind::File {
+                    bytes: self.file_bytes(slot),
+                    executable: self.file_entries[slot].executable,
+                },
+            });
         }
         if !entries.is_sorted_by(|left, right| left.relative_bytes <= right.relative_bytes) {
             entries.sort_unstable_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
@@ -945,32 +945,67 @@ impl WorkspaceTreeArena {
         }))
     }
 
+    // Several package roots may share a deep path. Verify each no-follow edge
+    // once from the volume anchor down, including ancestors outside the capture.
+    // A retained parent is usable only after its live binding has been checked.
+    fn verify_root_bindings(&mut self, roots: &[u32]) -> Result<(), SourceResolveError> {
+        let mut needed = vec![false; self.dirs.len()];
+        for &root in roots {
+            let mut current = root;
+            while current != NO_PARENT && !needed[current as usize] {
+                needed[current as usize] = true;
+                current = self.dirs[current as usize].parent;
+            }
+        }
+        // Parents are allocated before children, including nodes from listings.
+        for (index, needed) in needed.into_iter().enumerate() {
+            if !needed {
+                continue;
+            }
+            let parent = self.dirs[index].parent;
+            let observed = if parent == NO_PARENT {
+                open_canonical_source_root_with_metadata(&self.dirs[index].canonical_path)?.1
+            } else {
+                let directory = self.get_or_open_dir_handle(parent)?;
+                let node = &self.dirs[index];
+                open_captured_directory_with_metadata(&directory, &node.name, &node.canonical_path)
+                    .at(&node.canonical_path)?
+                    .1
+            };
+            let node = &self.dirs[index];
+            let expected = node
+                .metadata
+                .as_ref()
+                .ok_or_else(|| local_source_changed(&node.canonical_path))?;
+            require_same_entry(expected, &observed, &node.canonical_path)?;
+        }
+        Ok(())
+    }
+
     fn verify_all_visited(&mut self) -> Result<(), SourceResolveError> {
-        let dir_count = self.dirs.len();
-        let mut pending: Vec<(u32, bool, Option<Metadata>)> = Vec::new();
-        for dir_id in 0..dir_count {
-            let node = &self.dirs[dir_id];
-            let enumerated = node.enumerated_depth_zero || node.enumerated_nested;
-            if !enumerated {
+        let mut roots = Vec::new();
+        for (index, node) in self.dirs.iter().enumerate() {
+            if !node.enumerated_depth_zero && !node.enumerated_nested {
                 continue;
             }
             let parent_enumerated = node.parent != NO_PARENT
                 && (self.dirs[node.parent as usize].enumerated_depth_zero
                     || self.dirs[node.parent as usize].enumerated_nested);
             if !parent_enumerated {
-                pending.push((dir_id as u32, true, None));
+                roots.push(index as u32);
             }
         }
-        let mut child_batch: Vec<(u32, bool, Option<Metadata>)> = Vec::new();
-        while let Some((dir_id, is_root_listed, known_dir_meta)) = pending.pop() {
+        self.verify_root_bindings(&roots)?;
+        let mut pending: Vec<(u32, Option<Metadata>)> =
+            roots.into_iter().map(|root| (root, None)).collect();
+        let mut child_batch: Vec<(u32, Option<Metadata>)> = Vec::new();
+        while let Some((dir_id, known_dir_meta)) = pending.pop() {
             let dir_index = dir_id as usize;
             let handle = self.get_or_open_dir_handle(dir_id)?;
             let (
                 display,
                 opening_meta,
                 enumerated_nested,
-                names_start,
-                names_len,
                 files_start,
                 files_len,
                 dirs_start,
@@ -981,21 +1016,13 @@ impl WorkspaceTreeArena {
                     node.canonical_path.clone(),
                     node.metadata.clone(),
                     node.enumerated_nested,
-                    node.all_names_start as usize,
-                    node.all_names_len as usize,
                     node.child_files_start as usize,
                     node.child_files_len as usize,
                     node.child_dirs_start as usize,
                     node.child_dirs_len as usize,
                 )
             };
-            let Some(opening_meta) = opening_meta else {
-                continue;
-            };
-            if is_root_listed {
-                let (_, closing_root_meta) = open_canonical_source_root_with_metadata(&display)?;
-                require_same_entry(&opening_meta, &closing_root_meta, &display)?;
-            }
+            let opening_meta = opening_meta.ok_or_else(|| local_source_changed(&display))?;
             let closing_dir_meta = match known_dir_meta {
                 Some(meta) => meta,
                 None => handle.dir_metadata().at(&display)?,
@@ -1003,16 +1030,17 @@ impl WorkspaceTreeArena {
             require_same_entry(&opening_meta, &closing_dir_meta, &display)?;
 
             let mut closed_listings: Vec<(OsString, Option<Metadata>)> =
-                Vec::with_capacity(names_len);
+                Vec::with_capacity(files_len + dirs_len);
             for member in handle
                 .entries_with_volume(closing_dir_meta.volume_serial_number())
                 .at(&display)?
             {
                 let entry = member.at(&display)?;
                 let name = entry.file_name();
-                let known = self.raw_names[names_start..names_start + names_len]
-                    .binary_search(&name)
-                    .is_ok();
+                let known = self.known_child_dir(dir_id, &name).is_some()
+                    || self.file_entries[files_start..files_start + files_len]
+                        .binary_search_by(|file| file.name.cmp(&name))
+                        .is_ok();
                 if !known {
                     if enumerated_nested
                         || !excluded_from_capture(
@@ -1033,9 +1061,10 @@ impl WorkspaceTreeArena {
                 if !entry.included_in_slice {
                     continue;
                 }
-                let Some(expected) = entry.opened_metadata.as_ref() else {
-                    continue;
-                };
+                let expected = entry
+                    .opened_metadata
+                    .as_ref()
+                    .ok_or_else(|| local_source_changed(&display.join(&entry.name)))?;
                 let found_meta = closed_listings
                     .binary_search_by(|(name, _)| name.cmp(&entry.name))
                     .ok()
@@ -1081,16 +1110,11 @@ impl WorkspaceTreeArena {
                 };
                 if !child_included {
                     if child_enumerated {
-                        child_batch.push((child_id, false, None));
+                        child_batch.push((child_id, None));
                     }
                     continue;
                 }
-                let Some(expected) = expected else {
-                    if child_enumerated {
-                        child_batch.push((child_id, false, None));
-                    }
-                    continue;
-                };
+                let expected = expected.ok_or_else(|| local_source_changed(&child_path))?;
                 let found_meta = closed_listings
                     .binary_search_by(|(name, _)| name.cmp(&child_name))
                     .ok()
@@ -1098,7 +1122,7 @@ impl WorkspaceTreeArena {
                 if let Some(meta) = found_meta {
                     require_same_entry(&expected, meta, &child_path)?;
                     if child_enumerated {
-                        child_batch.push((child_id, false, None));
+                        child_batch.push((child_id, None));
                     }
                 } else if !child_has_handle && child_enumerated {
                     let (child_handle, child_meta) =
@@ -1121,7 +1145,7 @@ impl WorkspaceTreeArena {
                     } else {
                         None
                     };
-                    child_batch.push((child_id, false, retained_meta));
+                    child_batch.push((child_id, retained_meta));
                 } else {
                     let fallback_meta = match handle.symlink_metadata(&child_name) {
                         Ok(meta) => meta,
@@ -1136,7 +1160,7 @@ impl WorkspaceTreeArena {
                         let retained_child_meta = Some(fallback_meta);
                         #[cfg(windows)]
                         let retained_child_meta = None;
-                        child_batch.push((child_id, false, retained_child_meta));
+                        child_batch.push((child_id, retained_child_meta));
                     }
                 }
             }
@@ -1147,134 +1171,11 @@ impl WorkspaceTreeArena {
         Ok(())
     }
 
-    fn stream_file_into_hasher(
-        &mut self,
-        dir_id: u32,
-        file_slot: usize,
-        relative_bytes: &[u8],
-        hasher: &mut SourceIdentityHasher,
-        remaining: u64,
-        limit: u64,
-    ) -> Result<u64, SourceResolveError> {
-        if let Some(payload) = self.file_entries[file_slot].payload.as_ref() {
-            let bytes: &[u8] = payload;
-            if (bytes.len() as u64) > remaining {
-                return Err(too_many_bytes(limit));
-            }
-            let executable = self.file_entries[file_slot].executable;
-            hasher.add_file(relative_bytes, executable, bytes)?;
-            return Ok(bytes.len() as u64);
-        }
-
-        let (name, display, expected_opening) = {
-            let entry = &self.file_entries[file_slot];
-            let display = self.dirs[dir_id as usize].canonical_path.join(&entry.name);
-            (entry.name.clone(), display, entry.metadata.clone())
-        };
-        let active_reads = reads::current();
-        if let Some(opening) = expected_opening.as_ref()
-            && !opening.is_symlink()
-            && opening.is_file()
-            && let Some(active) = active_reads.as_ref()
-            && let Some(retained) = active.lookup_file(&display, opening)
-        {
-            if opening.len() > remaining {
-                return Err(too_many_bytes(limit));
-            }
-            let executable = capability_metadata_is_executable(opening);
-            hasher.add_file(relative_bytes, executable, &retained)?;
-            return Ok(retained.len() as u64);
-        }
-
-        let dir_handle = self.get_or_open_dir_handle(dir_id)?;
-        let mut options = CapabilityOpenOptions::new();
-        options.read(true).follow(FollowSymlinks::No).nonblock(true);
-        let mut file = match dir_handle.open_with(&name, &options) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(local_source_changed(&display));
-            }
-            Err(error) => return Err(io_error(&display, error)),
-        };
-        let metadata = file.metadata().at(&display)?;
-        if let Some(opening) = expected_opening.as_ref() {
-            require_unchanged_source_file(opening, &metadata, &display)?;
-        }
-        if !metadata.is_file() {
-            return Err(SourceResolveError::Io {
-                path: display.clone(),
-                message: format!(
-                    "toolchain library contains a symbolic link: {}",
-                    display.display()
-                ),
-            });
-        }
-        let expected_len = metadata.len();
-        if expected_len > remaining {
-            return Err(too_many_bytes(limit));
-        }
-        let executable = capability_metadata_is_executable(&metadata);
-        if let Some(retained) = active_reads
-            .as_ref()
-            .and_then(|active| active.lookup_file(&display, &metadata))
-        {
-            let completed = file.metadata().at(&display)?;
-            require_unchanged_source_file(&metadata, &completed, &display)?;
-            hasher.add_file(relative_bytes, executable, &retained)?;
-            return Ok(retained.len() as u64);
-        }
-        hasher.begin_file(relative_bytes, executable, expected_len)?;
-        if self.read_scratch.is_empty() {
-            self.read_scratch.resize(FILE_READ_BUFFER_BYTES, 0);
-        }
-        let mut total_read = 0u64;
-        if expected_len < self.read_scratch.len() as u64 {
-            let first_count = loop {
-                match file.read(&mut self.read_scratch) {
-                    Ok(count) => break count,
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(error) => return Err(io_error(&display, error)),
-                }
-            };
-            let first_len = first_count as u64;
-            if first_len > remaining || first_len > expected_len {
-                return Err(local_source_changed(&display));
-            }
-            hasher.feed_file_chunk(&self.read_scratch[..first_count]);
-            total_read = first_len;
-        }
-        if total_read != expected_len {
-            loop {
-                let count = match file.read(&mut self.read_scratch) {
-                    Ok(count) => count,
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(error) => return Err(io_error(&display, error)),
-                };
-                if count == 0 {
-                    break;
-                }
-                total_read = total_read
-                    .checked_add(count as u64)
-                    .ok_or_else(|| too_many_bytes(limit))?;
-                if total_read > remaining || total_read > expected_len {
-                    return Err(local_source_changed(&display));
-                }
-                hasher.feed_file_chunk(&self.read_scratch[..count]);
-            }
-        }
-        if total_read != expected_len {
-            return Err(local_source_changed(&display));
-        }
-        let completed = file.metadata().at(&display)?;
-        require_unchanged_source_file(&metadata, &completed, &display)?;
-        Ok(total_read)
-    }
-
     fn read_catalog_text(
         &mut self,
         root_dir_id: u32,
         limits: LocalSourceLimits,
-    ) -> Result<(usize, Arc<str>), String> {
+    ) -> Result<Arc<str>, String> {
         let (files_start, files_len) = {
             let node = &self.dirs[root_dir_id as usize];
             (
@@ -1301,9 +1202,9 @@ impl WorkspaceTreeArena {
                 path.display()
             ));
         }
-        let (bytes, _) = self
-            .ensure_file_bytes(root_dir_id, file_slot, limits.max_bytes, limits.max_bytes)
+        self.read_files(&[(root_dir_id, file_slot)], limits.max_bytes)
             .map_err(|error| error.to_string())?;
+        let bytes = self.file_bytes(file_slot);
         let text = match &bytes {
             FileBytes::Text { text, .. } => Arc::clone(text),
             FileBytes::Shared { bytes, .. } => std::str::from_utf8(bytes)
@@ -1319,14 +1220,18 @@ impl WorkspaceTreeArena {
         let display = self.dirs[root_dir_id as usize]
             .canonical_path
             .join(catalog_name);
-        if let Some(expected) = self.file_entries[file_slot].opened_metadata.as_ref() {
+        {
+            let expected = self.file_entries[file_slot]
+                .opened_metadata
+                .as_ref()
+                .ok_or_else(|| local_source_changed(&display).to_string())?;
             let final_meta = dir_handle
                 .symlink_metadata(catalog_name)
                 .map_err(|error| io_error(&display, error).to_string())?;
             require_unchanged_source_file(expected, &final_meta, &display)
                 .map_err(|error| error.to_string())?;
         }
-        Ok((file_slot, text))
+        Ok(text)
     }
 
     fn capture_bundled_library_inner(
@@ -1339,10 +1244,7 @@ impl WorkspaceTreeArena {
         crate::source_acquisition::local::resolution_observations::BundledLibrarySnapshot,
         String,
     > {
-        use crate::source_acquisition::capture::CapturedSourceNode;
-        use crate::source_acquisition::local::resolution_observations::{
-            BundledLibrarySnapshot, CapturedLocalSource,
-        };
+        use crate::source_acquisition::local::resolution_observations::BundledLibrarySnapshot;
         let (root_path, lib_root_id) = self
             .resolve_root(library_root)
             .map_err(|error| error.to_string())?;
@@ -1350,7 +1252,7 @@ impl WorkspaceTreeArena {
             .map_err(|error| error.to_string())?;
         self.ensure_listed(lib_root_id)
             .map_err(|error| error.to_string())?;
-        let (catalog_slot, catalog_text) = self.read_catalog_text(lib_root_id, limits)?;
+        let catalog_text = self.read_catalog_text(lib_root_id, limits)?;
         let member_dir_rel = initial_package_name
             .and_then(|requested| {
                 catalog_text.lines().find_map(|line| {
@@ -1398,380 +1300,39 @@ impl WorkspaceTreeArena {
             });
         }
 
-        let member_prefix_path = member_dir_rel.as_deref().map(Path::new);
-        let member_prefix_bytes = member_dir_rel.as_deref().map(str::as_bytes);
-        struct MetaEntry {
-            dir_id: u32,
-            file_slot: u32,
-            rel_start: u32,
-            rel_len: u32,
-            member_rel_offset: u32,
-            member_rel_path: Option<PathBuf>,
-            is_dir: bool,
-            is_catalog: bool,
-        }
-
-        let mut meta_rel_bytes: Vec<u8> = Vec::new();
-        let mut meta_entries: Vec<MetaEntry> = Vec::new();
-        let mut rows: usize = 1;
-        let mut path_bytes: usize = 0;
-        let row_limit = limits.max_entries.saturating_add(1);
-        let path_byte_limit = SOURCE_BYTE_ABSOLUTE_LIMIT as usize;
-        let mut member_root_id: Option<u32> = None;
-        let mut member_dir_ids: Vec<(u32, bool)> = Vec::new();
-        let mut stack: Vec<(u32, PathBuf, Vec<u8>, usize)> =
-            vec![(lib_root_id, PathBuf::new(), Vec::new(), 0)];
-
-        while let Some((dir_id, rel_path, rel_bytes, depth)) = stack.pop() {
-            if dir_id != lib_root_id {
-                self.ensure_dir_opened(dir_id)
-                    .map_err(|error| error.to_string())?;
-                self.ensure_listed(dir_id)
-                    .map_err(|error| error.to_string())?;
-            }
-            let (files_start, files_len, dirs_start, dirs_len, has_other) = {
-                let node = &self.dirs[dir_id as usize];
-                (
-                    node.child_files_start as usize,
-                    node.child_files_len as usize,
-                    node.child_dirs_start as usize,
-                    node.child_dirs_len as usize,
-                    node.has_non_regular_entry,
+        // The catalog, whole-library identity and projected member share the same
+        // verified file slots. Later members reuse those payloads as well.
+        let captured = self
+            .capture_entire_tree(&root_path, limits)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| {
+                format!(
+                    "toolchain library contains a symbolic link: {}",
+                    root_path.display()
                 )
-            };
-            if has_other {
-                for entry in &self.file_entries[files_start..files_start + files_len] {
-                    if entry.is_other
-                        && !excluded_from_capture(
-                            SourceTreePolicy::LocalPackage,
-                            &rel_path,
-                            &entry.name,
-                        )
-                    {
-                        let link_path = rel_path.join(&entry.name);
-                        return Err(format!(
-                            "toolchain library contains a symbolic link: {}",
-                            link_path.display()
-                        ));
-                    }
-                }
-            }
-            for (slot, entry) in self
-                .file_entries
-                .iter()
-                .enumerate()
-                .skip(files_start)
-                .take(files_len)
-            {
-                if entry.is_other {
-                    continue;
-                }
-                let name = entry.name.clone();
-                if excluded_from_capture(SourceTreePolicy::LocalPackage, &rel_path, &name) {
-                    continue;
-                }
-                let child_path = rel_path.join(&name);
-                let child_bytes = join_canonical_child_bytes(&rel_bytes, &child_path, &name);
-                if rows >= row_limit {
-                    return Err(too_many_files(limits.max_entries).to_string());
-                }
-                rows += 1;
-                if !native_capture_path_is_canonical(&child_bytes) {
-                    return Err(
-                        SourceSelectionError::NoncanonicalPath { path: child_bytes }.to_string()
-                    );
-                }
-                path_bytes = path_bytes
-                    .checked_add(child_bytes.len())
-                    .filter(|total| *total <= path_byte_limit)
-                    .ok_or_else(|| {
-                        SourceSelectionError::PathByteLimit {
-                            limit: path_byte_limit,
-                        }
-                        .to_string()
-                    })?;
-                let (member_rel_path, member_rel_offset) =
-                    if let (Some(prefix), Some(prefix_bytes)) =
-                        (member_prefix_path, member_prefix_bytes)
-                    {
-                        member_relative_parts(&child_path, &child_bytes, prefix, prefix_bytes)
-                    } else {
-                        (None, u32::MAX)
-                    };
-                let rel_start = u32::try_from(meta_rel_bytes.len())
-                    .expect("bundled library path bytes fit u32");
-                let rel_len =
-                    u32::try_from(child_bytes.len()).expect("bundled entry path fits u32");
-                meta_rel_bytes.extend_from_slice(&child_bytes);
-                meta_entries.push(MetaEntry {
-                    dir_id,
-                    file_slot: slot as u32,
-                    rel_start,
-                    rel_len,
-                    member_rel_offset,
-                    member_rel_path,
-                    is_dir: false,
-                    is_catalog: dir_id == lib_root_id && slot == catalog_slot,
-                });
-            }
-            for child_index in dirs_start..dirs_start + dirs_len {
-                let child_id = self.dir_children[child_index];
-                let name = self.dirs[child_id as usize].name.clone();
-                if excluded_from_capture(SourceTreePolicy::LocalPackage, &rel_path, &name) {
-                    continue;
-                }
-                let child_depth = depth + 1;
-                let child_path = rel_path.join(&name);
-                if child_depth > limits.max_depth {
-                    return Err(SourceResolveError::TooDeep {
-                        path: root_path.join(&child_path),
-                        limit: limits.max_depth,
-                    }
-                    .to_string());
-                }
-                let child_bytes = join_canonical_child_bytes(&rel_bytes, &child_path, &name);
-                if rows >= row_limit {
-                    return Err(too_many_files(limits.max_entries).to_string());
-                }
-                rows += 1;
-                if !native_capture_path_is_canonical(&child_bytes) {
-                    return Err(
-                        SourceSelectionError::NoncanonicalPath { path: child_bytes }.to_string()
-                    );
-                }
-                path_bytes = path_bytes
-                    .checked_add(child_bytes.len())
-                    .filter(|total| *total <= path_byte_limit)
-                    .ok_or_else(|| {
-                        SourceSelectionError::PathByteLimit {
-                            limit: path_byte_limit,
-                        }
-                        .to_string()
-                    })?;
-                if member_prefix_bytes == Some(child_bytes.as_slice()) {
-                    member_root_id = Some(child_id);
-                    member_dir_ids.push((child_id, true));
-                }
-                let (member_rel_path, member_rel_offset) =
-                    if let (Some(prefix), Some(prefix_bytes)) =
-                        (member_prefix_path, member_prefix_bytes)
-                    {
-                        member_relative_parts(&child_path, &child_bytes, prefix, prefix_bytes)
-                    } else {
-                        (None, u32::MAX)
-                    };
-                if member_rel_path.is_some() {
-                    member_dir_ids.push((child_id, false));
-                }
-                let rel_start = u32::try_from(meta_rel_bytes.len())
-                    .expect("bundled library path bytes fit u32");
-                let rel_len =
-                    u32::try_from(child_bytes.len()).expect("bundled entry path fits u32");
-                meta_rel_bytes.extend_from_slice(&child_bytes);
-                meta_entries.push(MetaEntry {
-                    dir_id: child_id,
-                    file_slot: u32::MAX,
-                    rel_start,
-                    rel_len,
-                    member_rel_offset,
-                    member_rel_path,
-                    is_dir: true,
-                    is_catalog: false,
-                });
-                stack.push((child_id, child_path, child_bytes, child_depth));
-            }
-        }
-
-        if meta_entries.len() > limits.max_entries {
-            return Err(too_many_files(limits.max_entries).to_string());
-        }
-        let slice_of = |entry: &MetaEntry| -> &[u8] {
-            let start = entry.rel_start as usize;
-            &meta_rel_bytes[start..start + entry.rel_len as usize]
-        };
-        if !meta_entries.is_sorted_by(|left, right| slice_of(left) <= slice_of(right)) {
-            meta_entries.sort_unstable_by(|left, right| slice_of(left).cmp(slice_of(right)));
-        }
-
-        let member_entry_count = meta_entries
-            .iter()
-            .filter(|entry| entry.member_rel_path.is_some())
-            .count();
-        let mut whole_hasher = SourceIdentityHasher::new(meta_entries.len());
-        let mut member_hasher =
-            member_root_id.map(|_| SourceIdentityHasher::new(member_entry_count));
-        let mut member_observed = Vec::with_capacity(if member_root_id.is_some() {
-            member_entry_count
-        } else {
-            0
-        });
-        let mut total_file_count = 0usize;
-        let mut total_bytes = 0u64;
-        let mut member_file_count = 0usize;
-
-        for entry in meta_entries {
-            let rel_start = entry.rel_start as usize;
-            let rel_bytes = &meta_rel_bytes[rel_start..rel_start + entry.rel_len as usize];
-            if entry.is_dir {
-                whole_hasher.add_directory(rel_bytes, CANONICAL_DIRECTORY_MODE);
-                if let (Some(hasher), Some(member_path)) =
-                    (member_hasher.as_mut(), entry.member_rel_path)
-                {
-                    let member_bytes = &rel_bytes[entry.member_rel_offset as usize..];
-                    hasher.add_directory(member_bytes, CANONICAL_DIRECTORY_MODE);
-                    member_observed.push((member_path, CapturedSourceNode::Directory, None, None));
-                }
-                continue;
-            }
-            let remaining = limits.max_bytes.saturating_sub(total_bytes);
-            if entry.member_rel_path.is_some() || entry.is_catalog {
-                let (file_bytes, executable) = self
-                    .ensure_file_bytes(
-                        entry.dir_id,
-                        entry.file_slot as usize,
-                        remaining,
-                        limits.max_bytes,
-                    )
+            })?;
+        let normalized = captured.normalized.clone();
+        let initial_member = if let Some(directory) = member_dir_rel {
+            let whole = build_local_source_from_tree(root_path, captured)
+                .map_err(|error| error.to_string())?;
+            let member = Path::new(&directory);
+            if whole.tree().is_dir(member) {
+                let source = whole
+                    .workspace_member(member, &SourceCaptureRequest::entire_tree())
                     .map_err(|error| error.to_string())?;
-                whole_hasher
-                    .add_file(rel_bytes, executable, &file_bytes)
-                    .map_err(|error| error.to_string())?;
-                total_bytes = total_bytes
-                    .checked_add(file_bytes.len() as u64)
-                    .filter(|total| *total <= limits.max_bytes)
-                    .ok_or_else(|| too_many_bytes(limits.max_bytes).to_string())?;
-                total_file_count += 1;
-                if let (Some(hasher), Some(member_path)) =
-                    (member_hasher.as_mut(), entry.member_rel_path)
-                {
-                    let member_bytes = &rel_bytes[entry.member_rel_offset as usize..];
-                    hasher
-                        .add_file(member_bytes, executable, &file_bytes)
-                        .map_err(|error| error.to_string())?;
-                    self.file_entries[entry.file_slot as usize].included_in_slice = true;
-                    let (bytes, text_view, shared_digest) = match file_bytes {
-                        FileBytes::Owned(bytes) => (bytes.into(), None, None),
-                        FileBytes::Shared { bytes, digest } => (bytes, None, Some(digest)),
-                        FileBytes::Text { text, digest } => {
-                            let shared_text = Arc::clone(&text);
-                            (text.into(), Some(shared_text), Some(digest))
-                        }
-                    };
-                    member_observed.push((
-                        member_path,
-                        CapturedSourceNode::File { bytes, executable },
-                        text_view,
-                        shared_digest,
-                    ));
-                    member_file_count += 1;
-                }
+                Some((directory, source))
             } else {
-                let read_len = self
-                    .stream_file_into_hasher(
-                        entry.dir_id,
-                        entry.file_slot as usize,
-                        rel_bytes,
-                        &mut whole_hasher,
-                        remaining,
-                        limits.max_bytes,
-                    )
-                    .map_err(|error| error.to_string())?;
-                total_bytes = total_bytes
-                    .checked_add(read_len)
-                    .filter(|total| *total <= limits.max_bytes)
-                    .ok_or_else(|| too_many_bytes(limits.max_bytes).to_string())?;
-                total_file_count += 1;
+                None
             }
-        }
-
-        if let Some(opening_root) = self.dirs[lib_root_id as usize].metadata.clone() {
-            let (_, closing_root) = open_canonical_source_root_with_metadata(&root_path)
-                .map_err(|error| error.to_string())?;
-            require_same_entry(&opening_root, &closing_root, &root_path)
-                .map_err(|error| error.to_string())?;
-        }
-
-        let (byte_count, _whole_digest, content_identity) = whole_hasher.finish_with_digest();
-        let initial_member = if let (Some(directory), Some(_), Some(hasher)) =
-            (member_dir_rel, member_root_id, member_hasher)
-        {
-            for (dir_id, is_member_root) in member_dir_ids {
-                let node = &mut self.dirs[dir_id as usize];
-                if is_member_root {
-                    node.enumerated_depth_zero = true;
-                } else {
-                    node.enumerated_nested = true;
-                    node.included_in_slice = true;
-                }
-            }
-            let (member_byte_count, member_tree_digest, member_identity) =
-                hasher.finish_with_digest();
-            let member_root = root_path.join(&directory);
-            let tree = crate::source_acquisition::capture::CapturedSourceTree::from_observed_entries_with_digest(
-                member_observed,
-                Some(member_tree_digest),
-            )
-            .map_err(|error| io_error(&member_root, error).to_string())?;
-            Some((
-                directory,
-                CapturedLocalSource {
-                    requested_root: member_root.clone(),
-                    normalized: ResolvedLocalSource {
-                        root: member_root,
-                        file_count: member_file_count,
-                        byte_count: member_byte_count,
-                        content_identity: member_identity,
-                    },
-                    tree: Arc::new(tree),
-                    selection_identity:
-                        crate::source_acquisition::local::entire_tree_selection_identity(),
-                },
-            ))
         } else {
             None
         };
-
         Ok(BundledLibrarySnapshot {
-            normalized: ResolvedLocalSource {
-                root: root_path,
-                file_count: total_file_count,
-                byte_count,
-                content_identity,
-            },
+            normalized,
             catalog_text,
             initial_member,
         })
     }
-}
-
-fn member_relative_parts(
-    child_path: &Path,
-    child_bytes: &[u8],
-    member_prefix_path: &Path,
-    member_prefix_bytes: &[u8],
-) -> (Option<PathBuf>, u32) {
-    let Some(rest_bytes) = child_bytes
-        .strip_prefix(member_prefix_bytes)
-        .and_then(|tail| tail.strip_prefix(b"/"))
-    else {
-        return (None, u32::MAX);
-    };
-    let Ok(member_rel) = child_path.strip_prefix(member_prefix_path) else {
-        return (None, u32::MAX);
-    };
-    let Some(first) = member_rel.components().next() else {
-        return (None, u32::MAX);
-    };
-    if excluded_from_capture(
-        SourceTreePolicy::LocalPackage,
-        Path::new(""),
-        first.as_os_str(),
-    ) {
-        return (None, u32::MAX);
-    }
-    let offset = u32::try_from(child_bytes.len() - rest_bytes.len())
-        .expect("bundled member path offset fits u32");
-    (Some(member_rel.to_owned()), offset)
 }
 
 fn build_local_source_from_tree(
@@ -1856,11 +1417,9 @@ pub(crate) fn capture_bundled_library_for_member(
         limits,
         already_verified_identity,
     )?;
-    if snapshot.initial_member.is_some() {
-        local
-            .verify_all_visited()
-            .map_err(|error| error.to_string())?;
-    }
+    local
+        .verify_all_visited()
+        .map_err(|error| error.to_string())?;
     Ok(snapshot)
 }
 
@@ -1978,6 +1537,76 @@ mod tests {
         std::fs::rename(&replaced, fixture.0.join("second").join("moved")).unwrap();
         std::fs::create_dir_all(replaced.join("inner")).unwrap();
         std::fs::write(replaced.join("inner").join("unit.omg"), "// unit 0\n").unwrap();
+        assert!(arena.verify_all_visited().is_err());
+    }
+
+    #[test]
+    fn parallel_workspace_reads_match_standalone_capture_and_charge_reuse() {
+        let fixture = Workspace::with_packages("arena-batch", ["first", "second", "third"]);
+        let package = fixture.0.join("first");
+        for index in 0..40 {
+            let bytes = if index == 0 {
+                vec![0xff; FILE_READ_BUFFER_BYTES + 1]
+            } else {
+                format!("// unit {index}\n").into_bytes()
+            };
+            std::fs::write(package.join(format!("unit_{index}.omg")), bytes).unwrap();
+        }
+        let limits = LocalSourceLimits::default();
+        let expected =
+            super::super::capture_local_source(&package, limits, SourceTreePolicy::LocalPackage)
+                .unwrap();
+        let mut arena = WorkspaceTreeArena::new(RETAINED_DIRECTORY_HANDLES);
+        let observed = arena
+            .capture_entire_tree(&package, limits)
+            .unwrap()
+            .unwrap();
+        assert_eq!(observed.normalized, expected.normalized);
+        assert_eq!(observed.tree_digest, expected.tree_digest);
+        assert_eq!(observed.entries.len(), 40);
+        for (actual, original) in observed.entries.iter().zip(&expected.entries) {
+            assert_eq!(actual.relative_bytes, original.relative_bytes);
+            let CapturedLocalEntryKind::File { bytes, .. } = &actual.kind else {
+                panic!("missing file");
+            };
+            let digest = match bytes {
+                FileBytes::Shared { digest, .. } | FileBytes::Text { digest, .. } => digest,
+                FileBytes::Owned(_) => panic!("unshared workspace file"),
+            };
+            assert_eq!(
+                digest.get(),
+                Some(&crate::source_acquisition::digest_encoder::content_identity(bytes))
+            );
+        }
+        arena.verify_all_visited().unwrap();
+        let too_small = LocalSourceLimits {
+            max_bytes: expected.normalized.byte_count - 1,
+            ..limits
+        };
+        assert!(matches!(
+            arena.capture_entire_tree(&package, too_small),
+            Err(SourceResolveError::TooManyBytes { .. })
+        ));
+        std::fs::write(package.join("unit_17.omg"), "changed").unwrap();
+        assert!(arena.verify_all_visited().is_err());
+    }
+
+    #[test]
+    fn closing_sweep_rejects_replaced_shared_ancestor() {
+        let fixture =
+            Workspace::with_packages("arena-ancestor", ["shared/first", "shared/second", "other"]);
+        let mut arena = WorkspaceTreeArena::new(0);
+        for package in ["shared/first", "shared/second"] {
+            arena
+                .capture_entire_tree(&fixture.0.join(package), LocalSourceLimits::default())
+                .unwrap()
+                .unwrap();
+        }
+        arena.verify_all_visited().unwrap();
+        std::fs::rename(fixture.0.join("shared"), fixture.0.join("other/saved")).unwrap();
+        for package in ["shared/first", "shared/second"] {
+            std::fs::create_dir_all(fixture.0.join(package)).unwrap();
+        }
         assert!(arena.verify_all_visited().is_err());
     }
 
