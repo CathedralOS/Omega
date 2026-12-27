@@ -51,7 +51,10 @@ mod prepared_owner;
 pub(crate) use payload_entry::prove as prove_payload_predicate;
 #[path = "payload/history/history.rs"]
 pub(crate) mod payload_history;
-pub(crate) use payload_history::completed_payload_contract_with;
+pub(crate) use payload_history::{
+    PayloadCutQuery, PayloadMembershipCut, PayloadSchema, PayloadSelection, payload_contract_at,
+    selected_payload_contract,
+};
 #[path = "payload/predicates.rs"]
 pub(crate) mod payload_predicates;
 #[path = "payload/reachability.rs"]
@@ -83,7 +86,6 @@ pub(crate) use contents::{
     contents_membership_path, descriptor_storage_use_source_indexed, inline_selected_index,
 };
 pub use payload_history::PayloadMembershipHistory;
-pub(crate) use payload_history::current_selected_payload_contract;
 mod package_fields;
 mod transfer_sources;
 pub(crate) use payload_predicates::terminal_scalar_snapshots;

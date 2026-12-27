@@ -13,7 +13,6 @@
 //! the result when no prerequisite it is missing has establishment routes,
 //! because only those routes may establish such a prerequisite.
 
-use super::payload_history::selected_payload_contract_in;
 use super::*;
 
 /// Refuses a move or leaf copy whose result claims domains its source no
@@ -60,15 +59,16 @@ pub fn validate_transfer_source_memberships(
         .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [machine.id])
         .map_err(|_| "value transfer source has no descriptor closure")?;
     let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &rows);
-    let mut current = selected_payload_contract_in(
-        types,
-        domains,
+    let mut current = selected_payload_contract(
+        PayloadSchema { types, domains },
         &mut analysis,
         rows.view().find(machine.id),
-        machine.id,
-        position,
-        source,
-        path,
+        PayloadSelection {
+            identity: machine.id,
+            position,
+            root: source,
+            path,
+        },
         &|place| terminal_payload_contract(machine, place),
     )?;
     if leaf_copy {

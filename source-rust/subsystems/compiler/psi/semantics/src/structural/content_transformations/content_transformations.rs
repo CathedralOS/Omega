@@ -233,15 +233,21 @@ pub fn validate_shape(
                 })
         })
         .ok_or("content transformation position is absent")?;
+    let types = &module.types.structural_types;
+    let domains = &module.types.structural_domains;
     let graph = crate::descriptors::descriptor_results::terminal_graph(module);
-    let contract = crate::descriptors::descriptor_results::current_selected_payload_contract(
-        &module.types.structural_types,
-        &module.types.structural_domains,
-        &graph,
-        machine.id,
-        position,
-        source.place,
-        &source.path,
+    let mut analysis =
+        crate::descriptors::descriptor_results::DescriptorAnalysis::new(types, &graph);
+    let contract = crate::descriptors::descriptor_results::selected_payload_contract(
+        crate::descriptors::descriptor_results::PayloadSchema { types, domains },
+        &mut analysis,
+        crate::descriptors::descriptor_results::descriptor_machine(&graph, machine.id),
+        crate::descriptors::descriptor_results::PayloadSelection {
+            identity: machine.id,
+            position,
+            root: source.place,
+            path: &source.path,
+        },
         &|place| crate::descriptors::descriptor_results::terminal_payload_contract(machine, place),
     )?;
     validate_memberships(
