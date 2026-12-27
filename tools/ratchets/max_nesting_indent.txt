@@ -903,10 +903,8 @@
 64 source/subsystems/interpreter/facade/admission_and_funding.omg
 56 source/subsystems/interpreter/facade/dispatch_and_frames.omg
 52 source/subsystems/interpreter/facade/host_boundary.omg
-72 source/subsystems/interpreter/host/descriptor_grants/descriptor_mode_and_grants.omg
 64 source/subsystems/interpreter/host/filesystem/model.omg
 72 source/subsystems/interpreter/host/filesystem/posix/linux.omg
-64 source/subsystems/interpreter/host/guest_descriptors/guest_descriptor_table.omg
 72 source/subsystems/interpreter/host/host-imports/host_imports_dispatch.omg
 88 source/subsystems/interpreter/host/host-imports/io/descriptor_io_and_process.omg
 64 source/subsystems/interpreter/host/host-imports/io/numerics_and_io.omg
@@ -916,7 +914,6 @@
 56 source/subsystems/interpreter/host/host-imports/serial_synchronization.omg
 64 source/subsystems/interpreter/host/host-imports/wasm/clock_and_wasm_host.omg
 72 source/subsystems/interpreter/host/host-imports/wasm/topology_and_wasm_intrinsics.omg
-64 source/subsystems/interpreter/host/linux-arguments/linux_arguments.omg
 52 source/subsystems/interpreter/host/native-worker/filesystem/host_filesystem.omg
 60 source/subsystems/interpreter/host/native-worker/filesystem/mapped_host_filesystem.omg
 56 source/subsystems/interpreter/host/native-worker/filesystem/private_fs_abi.omg
