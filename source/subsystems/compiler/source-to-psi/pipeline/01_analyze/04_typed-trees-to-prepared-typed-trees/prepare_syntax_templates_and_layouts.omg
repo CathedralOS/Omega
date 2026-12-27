@@ -886,7 +886,6 @@ public machine prepare_machine_spec(
                                 symbol_slot,
                                 |ps_cc|::forwarded_callback(tables, resolved, machine_sym, declaration.statements)
                             );
-                            prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_FORWARDED_CALLBACK;
                         },
                         false -> {}
                     };

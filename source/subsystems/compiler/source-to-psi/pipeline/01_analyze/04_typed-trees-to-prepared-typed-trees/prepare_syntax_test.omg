@@ -3065,10 +3065,28 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
                                                 symbol_slot(provider),
                                                 |rside|::ImplementationHead { selected_trait: owner, .. }
                                             );
-                                            init_test_prepared(@mutable prepared);
+                                            |prep|::init_prepared_side_table_for_symbols(@mutable prepared, resolved.symbol_count as u64);
                                             |prep|::register_boundary_contract(@tables, @resolved, registrar, member, @mutable prepared);
                                             |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
                                             require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_BINDER_CONTRACT && prepared.open_count == 0);
+
+                                            // A new declaration can reuse the binder slot for an ordinary constant.
+                                            |prep|::init_prepared_side_table_for_symbols(@mutable prepared, resolved.symbol_count as u64);
+                                            |tside|::sym_types_set(@mutable typed, symbol_slot(parameter), |tside|::TYPE_U64);
+                                            |rside|::static_syms_set(@mutable resolved, 0, 0);
+                                            |exprs|::expr_static_arguments_set(
+                                                @mutable tables.expressions,
+                                                0,
+                                                |exprs|::StaticMachineArgument::ConstLiteral { value: |numbers|::IntegerLiteral { magnitude: 64u64,.. }, .. }
+                                            );
+                                            |prep|::register_boundary_contract(@tables, @resolved, requirement, member, @mutable prepared);
+                                            |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
+                                            require_ok(|prep|::is_ok(@prepared) && prepared.open_count == 0 && prepared.open_argument_count == 1);
+                                            match |pside|::open_arguments_get(@prepared, 0) {
+                                                |pside|::OpenArgument::Constant { value } -> require_ok(value == 64u64),
+                                                _ -> require_ok(false)
+                                            };
+                                            |tside|::sym_types_set(@mutable typed, symbol_slot(parameter), declared);
 
                                             // The native destination cannot supply an omitted static argument.
                                             |exprs|::expr_nodes_set(

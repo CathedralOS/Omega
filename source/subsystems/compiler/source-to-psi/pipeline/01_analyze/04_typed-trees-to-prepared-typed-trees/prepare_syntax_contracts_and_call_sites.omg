@@ -45,6 +45,8 @@ public machine register_boundary_contract(
         // parameters contribute to the runtime arity of the contract.
         !requirement.bodyless || (requirement.invokes.count == 0 && parameters.count == 0) || requirement.generics.lifetime_parameters.count != 0 || requirement.service_reach_is_installation_bound -> {},
         parameters.count > 0 && (parameters.start.arena_index != |rside|::type_parameters_get(resolved, member - 1).start.arena_index || parameters.start.generation != |rside|::type_parameters_get(resolved, member - 1).start.generation || !constant_parameters(tables, parameters, parameters.count)) -> {},
+        requirement.native_callback_parameters.count != 0 && prepared.forwarded_callback.length < (resolved.symbol_count as u64) && !|pside|::ensure_sym_len(prepared, resolved.symbol_count as u64) ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol),
         requirement.native_callback_parameters.count != 0 && !register_callbacks(tables, resolved, symbol, parameters, parameters.count, false, prepared) ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, symbol),
         _ -> {
