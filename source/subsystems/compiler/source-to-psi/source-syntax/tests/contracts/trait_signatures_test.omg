@@ -50,8 +50,8 @@ public machine test_trait_parents_follow_nested_type_arguments()
                 @file.roots.tables.type_references,
                 4
             ).arena_index == 5);
-            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2 && file.roots.qualifiers.rows[0].declaration.start == 22);
-            check(!file.roots.qualifiers.rows[1].in_machine_body && |declarations|::mach_items_get(@file.roots.signatures, 0).boundary);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2 && |parser|::root_qualifiers_get(@file.roots, 0).declaration.start == 22);
+            check(!|parser|::root_qualifiers_get(@file.roots, 1).in_machine_body && |declarations|::mach_items_get(@file.roots.signatures, 0).boundary);
 
             check(|syntax|::parse_text("trait A: X<T> + |p|::Y + {} use p.omg;", @mutable file) in |syntax|::ParseResult::Parse);
             check(file.roots.count == 0 && file.roots.qualifiers.used == 0 && file.roots.tables.type_references.argument_count == 0);

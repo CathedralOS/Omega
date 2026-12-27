@@ -1259,12 +1259,15 @@ public machine payload_case(
                         || ri > program.insts.length {
                     true -> false,
                     false -> {
+                        let direct_left: u32 = immutable_local_of(program, lhs);
+                        let direct_right: u32 = immutable_local_of(program, rhs);
                         let lrow: |ir|::LoweredInst = |ir|::insts_at(program, li - 1u64);
                         let rrow: |ir|::LoweredInst = |ir|::insts_at(program, ri - 1u64);
                         let lloc: u32 = immutable_local_of(program, lrow.arg_a);
                         let rloc: u32 = immutable_local_of(program, rrow.arg_a);
-                        lrow.op == |ir|::OP_FIELD_READ && rrow.op == |ir|::OP_FIELD_READ && lrow.imm_u64 == 0u64 && rrow.imm_u64 == 0u64 && lrow.arg_b == rrow.arg_b
-                            && lrow.type_id == rrow.type_id && lloc != 0u32 && lloc == rloc
+                        (direct_left != 0u32 && direct_left == direct_right) || (lrow.op == |ir|::OP_FIELD_READ && rrow.op == |ir|::OP_FIELD_READ
+                            && lrow.imm_u64 == 0u64 && rrow.imm_u64 == 0u64 && lrow.arg_b == rrow.arg_b && lrow.type_id == rrow.type_id && lloc != 0u32
+                            && lloc == rloc)
                     }
                 }
             }

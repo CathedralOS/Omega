@@ -57,7 +57,7 @@ public machine test_constraint_order_and_qualified_names()
             check(first.name.path.start.arena_index == 2 && first.name.path.count == 1 && first.arguments.count == 0);
             check(second.name.path.start.arena_index == 3 && second.name.path.count == 2 && second.arguments.count == 0);
             check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2 && file.roots.qualifiers.used == 2);
-            check(file.roots.qualifiers.rows[0].offset == 9 && file.roots.qualifiers.rows[1].offset == 30);
+            check(|parser|::root_qualifiers_get(@file.roots, 0).offset == 9 && |parser|::root_qualifiers_get(@file.roots, 1).offset == 30);
             |syntax|::parsed_text_release(move file);
         }
     };

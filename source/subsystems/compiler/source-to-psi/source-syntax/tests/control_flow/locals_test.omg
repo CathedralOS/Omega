@@ -91,9 +91,9 @@ public machine test_local_relevance_and_qualified_initializer()
             check(|values|::expr_nodes_get(@file.roots.tables.expressions, 4) in |values|::ExpressionNode::ArrayLiteral);
             check(|syntax|::parse_text("machine f() { let local: |lib|::T = |lib|::make(); local } use lib.omg;", @mutable file) in |syntax|::ParseResult::Complete);
             check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2);
-            check(file.roots.qualifiers.rows[0].offset == 25 && file.roots.qualifiers.rows[1].offset == 36);
-            check(file.roots.qualifiers.rows[0].in_machine_body && file.roots.qualifiers.rows[1].in_machine_body);
-            check(file.roots.qualifiers.rows[0].declaration.start == 8 && file.roots.qualifiers.rows[1].declaration.end == 9);
+            check(|parser|::root_qualifiers_get(@file.roots, 0).offset == 25 && |parser|::root_qualifiers_get(@file.roots, 1).offset == 36);
+            check(|parser|::root_qualifiers_get(@file.roots, 0).in_machine_body && |parser|::root_qualifiers_get(@file.roots, 1).in_machine_body);
+            check(|parser|::root_qualifiers_get(@file.roots, 0).declaration.start == 8 && |parser|::root_qualifiers_get(@file.roots, 1).declaration.end == 9);
             check(|values|::expr_nodes_get(@file.roots.tables.expressions, 1) in |values|::ExpressionNode::Call);
             |syntax|::parsed_text_release(move file);
         }
