@@ -158,11 +158,7 @@ pub(crate) fn admit_abstract_body(
         take_blocks,
     )?;
     if retain_original {
-        retain_obligation_origins(
-            &mut plan.proved_value_ranges,
-            &unit,
-            lowering_facts.module(),
-        )?;
+        retain_obligation_origins(&mut plan, &unit, lowering_facts.module())?;
     }
     if !selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion) {
         plan.structural_types = plan
@@ -185,7 +181,7 @@ pub(crate) fn admit_abstract_body(
 /// Preserve site identities for independent validators. This is provenance,
 /// never a source of machine-entry assumptions or permission to move a check.
 fn retain_obligation_origins(
-    ranges: &mut operation_evidence::value_ranges::ProvedValueRanges,
+    plan: &mut abstract_operations::AbstractOperationPlan,
     unit: &PsiOptimizationUnit,
     module: &terminal_psi::TerminalModule,
 ) -> Result<(), AbstractInputError> {
@@ -303,13 +299,130 @@ fn retain_obligation_origins(
             retain_call(call.site, call.inputs.requirement_obligations);
         }
     }
+
+    // Callees fully inlined at Stage 00 and pruned from `unit.functions` can
+    // still contribute surviving inlined call sites (e.g. a tail call later
+    // converted to a loop jump) and inlined obligations. Retain their matching
+    // call requirements and guarantees in lockstep with `collect_module_obligations`.
+    let mut lowered_machines: Vec<semantic_vocabulary::MachineId> = unit
+        .functions
+        .iter()
+        .map(|function| function.machine)
+        .collect();
+    lowered_machines.sort_unstable();
+    lowered_machines.dedup();
+
+    let mut inlined_operations: Vec<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::OperationId,
+    )> = Vec::new();
+    let mut inlined_edges: Vec<(semantic_vocabulary::MachineId, semantic_vocabulary::EdgeId)> =
+        Vec::new();
+    let mut inlined_obligations: Vec<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::ObligationId,
+    )> = Vec::new();
+    let mut inlined_machines: Vec<semantic_vocabulary::MachineId> = Vec::new();
+    for function in plan.functions.iter() {
+        if lowered_machines.binary_search(&function.machine).is_err() {
+            continue;
+        }
+        for row in &function.inlined_origins.operations {
+            if lowered_machines.binary_search(&row.origin_machine).is_err() {
+                inlined_operations.push((row.origin_machine, row.origin_operation));
+                inlined_machines.push(row.origin_machine);
+            }
+        }
+        for row in &function.inlined_origins.edges {
+            if lowered_machines.binary_search(&row.origin_machine).is_err() {
+                inlined_edges.push((row.origin_machine, row.origin_edge));
+                inlined_machines.push(row.origin_machine);
+            }
+        }
+        for row in function.inlined_origins.obligations.iter() {
+            if lowered_machines.binary_search(&row.origin_machine).is_err() {
+                inlined_obligations.push((row.origin_machine, row.origin_obligation));
+                inlined_machines.push(row.origin_machine);
+            }
+        }
+    }
+    inlined_operations.sort_unstable();
+    inlined_operations.dedup();
+    inlined_edges.sort_unstable();
+    inlined_edges.dedup();
+    inlined_obligations.sort_unstable();
+    inlined_obligations.dedup();
+    inlined_machines.sort_unstable();
+    inlined_machines.dedup();
+
+    for machine_id in inlined_machines {
+        let machine = module.machine(machine_id).ok_or(
+            AbstractInputError::MissingStructuralCatalogMachine(machine_id),
+        )?;
+        for (clause, guarantee) in machine.contract.ensures.iter().enumerate() {
+            if inlined_obligations
+                .binary_search(&(machine.id, guarantee.obligation))
+                .is_ok()
+            {
+                origins.push(RetainedObligation {
+                    machine: machine.id,
+                    obligation: guarantee.obligation,
+                    origin: ObligationOrigin::Guarantee {
+                        contract: machine.contract.id,
+                        clause,
+                    },
+                });
+            }
+        }
+        let site_inlined = |site: semantic_vocabulary::InvocationSite| match site {
+            semantic_vocabulary::InvocationSite::Operation(op_id) => inlined_operations
+                .binary_search(&(machine.id, op_id))
+                .is_ok(),
+            semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id)
+            | semantic_vocabulary::InvocationSite::ExternalCompletion(edge_id)
+            | semantic_vocabulary::InvocationSite::Cleanup { edge: edge_id, .. } => {
+                inlined_edges.binary_search(&(machine.id, edge_id)).is_ok()
+            }
+        };
+        let mut retain_inlined_call = |site, obligations: &[semantic_vocabulary::ObligationId]| {
+            let inlined = site_inlined(site);
+            for (clause, &obligation) in obligations.iter().enumerate() {
+                if inlined
+                    || inlined_obligations
+                        .binary_search(&(machine.id, obligation))
+                        .is_ok()
+                {
+                    origins.push(RetainedObligation {
+                        machine: machine.id,
+                        obligation,
+                        origin: ObligationOrigin::CallRequirement { site, clause },
+                    });
+                }
+            }
+        };
+        for call in machine.module_invocations() {
+            retain_inlined_call(call.site, call.inputs.requirement_obligations);
+        }
+        for call in machine.boundary_invocations() {
+            retain_inlined_call(call.site, call.requirement_obligations);
+        }
+        for call in machine.callable_invocations() {
+            retain_inlined_call(call.site, call.inputs.requirement_obligations);
+        }
+    }
+
     if !sites.is_empty() || !origins.is_empty() {
-        let table = ranges.fact_transport().cloned().unwrap_or_default();
-        ranges.set_fact_transport(Some(std::sync::Arc::new(
-            table
-                .with_sealed_site_facts(sites)
-                .with_obligation_origins(origins),
-        )));
+        let table = plan
+            .proved_value_ranges
+            .fact_transport()
+            .cloned()
+            .unwrap_or_default();
+        plan.proved_value_ranges
+            .set_fact_transport(Some(std::sync::Arc::new(
+                table
+                    .with_sealed_site_facts(sites)
+                    .with_obligation_origins(origins),
+            )));
     }
     Ok(())
 }
@@ -1152,4 +1265,212 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
         admit(&[stale]),
         Err(AbstractInputError::EvidenceSealMismatch { .. })
     ));
+}
+
+#[test]
+fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_and_guarantees() {
+    use crate::test_support::{
+        block_id, edge, entry, function_with_body, machine, op, plan, u64_type, val,
+    };
+    use abstract_operations::{
+        AbstractOperation, InlinedEdgeOrigin, InlinedObligationOrigin, InlinedOperationOrigin,
+    };
+    use operation_evidence::fact_transport::{ObligationOrigin, RetainedObligation};
+    use semantic_vocabulary::{
+        ContractId, InvocationSite, MachineId, ObligationId, Proposition, ScalarTerm, ScalarType,
+        WorkScheduleIdentity,
+    };
+    use terminal_psi::{
+        Block, ContractClause, MachineContract, Operation, OperationKind, OperationResult,
+        RegisterTargetApplicability, TerminalIdentityTableBuilder, TerminalMachine, TerminalModule,
+        Terminator,
+    };
+
+    let caller_id = machine();
+    let pruned_id = MachineId::new(2).unwrap();
+    let inlined_op_obl = ObligationId::new(8).unwrap();
+    let inlined_edge_obl = ObligationId::new(9).unwrap();
+    let dropped_op_obl = ObligationId::new(10).unwrap();
+    let inlined_ensures_obl = ObligationId::new(11).unwrap();
+    let dropped_ensures_obl = ObligationId::new(12).unwrap();
+    let scalar_type = ScalarType::Integer(u64_type());
+    let sample_prop = Proposition::LessThan(
+        ScalarTerm::value(val(1), scalar_type),
+        ScalarTerm::value(val(2), scalar_type),
+    );
+
+    let caller_machine = TerminalMachine {
+        id: caller_id,
+        call_formations: Default::default(),
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        attachment: None,
+        ranked_scc: None,
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
+        entry: block_id(1),
+        blocks: vec![Block::plain(
+            block_id(1),
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: edge(1),
+                cleanup_actions: Vec::new(),
+            },
+        )]
+        .into(),
+        contract: MachineContract::empty(ContractId::new(1).unwrap()),
+    };
+
+    let mut pruned_contract = MachineContract::empty(ContractId::new(2).unwrap());
+    pruned_contract.ensures.push(ContractClause {
+        obligation: inlined_ensures_obl,
+        proposition: sample_prop.clone(),
+    });
+    pruned_contract.ensures.push(ContractClause {
+        obligation: dropped_ensures_obl,
+        proposition: sample_prop,
+    });
+    let mut pruned_block = Block::plain(
+        block_id(1),
+        Vec::new(),
+        Terminator::InvokeNoNormal {
+            edge: edge(11),
+            static_reach_binding: None,
+            required_contract: None,
+            callee: caller_id,
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            claim_transfers: Vec::new(),
+            requirement_obligations: vec![inlined_edge_obl],
+            crash_continuations: Vec::new(),
+        },
+    );
+    pruned_block.operations.push(Operation::unsuspended(
+        op(10),
+        OperationResult::Unit,
+        OperationKind::CallUnit {
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            arguments: Vec::new(),
+            callee: caller_id,
+            structural_arguments: Vec::new(),
+            claim_transfers: Vec::new(),
+            requirement_obligations: vec![inlined_op_obl],
+            crash_continuations: Vec::new(),
+        },
+    ));
+    pruned_block.operations.push(Operation::unsuspended(
+        op(12),
+        OperationResult::Unit,
+        OperationKind::CallUnit {
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            arguments: Vec::new(),
+            callee: caller_id,
+            structural_arguments: Vec::new(),
+            claim_transfers: Vec::new(),
+            requirement_obligations: vec![dropped_op_obl],
+            crash_continuations: Vec::new(),
+        },
+    ));
+    let pruned_machine = TerminalMachine {
+        id: pruned_id,
+        call_formations: Default::default(),
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        attachment: None,
+        ranked_scc: None,
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
+        entry: block_id(1),
+        blocks: vec![pruned_block].into(),
+        contract: pruned_contract,
+    };
+
+    let mut module = TerminalModule::for_entry(caller_id);
+    module.machines.push(caller_machine);
+    module.machines.push(pruned_machine);
+
+    let mut caller_fn = function_with_body(
+        Vec::new(),
+        vec![entry(
+            1,
+            vec![AbstractOperation::ReturnUnit {
+                psi_edge: edge(1),
+                cleanup_actions: Vec::new(),
+            }],
+        )],
+    );
+    caller_fn
+        .inlined_origins
+        .operations
+        .push(InlinedOperationOrigin {
+            operation: op(100),
+            origin_machine: pruned_id,
+            origin_operation: op(10),
+        });
+    caller_fn.inlined_origins.edges.push(InlinedEdgeOrigin {
+        edge: edge(101),
+        origin_machine: pruned_id,
+        origin_edge: edge(11),
+    });
+    caller_fn.inlined_origins.obligations = vec![InlinedObligationOrigin {
+        operation: op(102),
+        obligation: ObligationId::new(102).unwrap(),
+        origin_machine: pruned_id,
+        origin_operation: op(10),
+        origin_obligation: inlined_ensures_obl,
+    }]
+    .into();
+
+    let mut abstract_plan = plan(
+        TerminalIdentityTableBuilder::default(),
+        Vec::new(),
+        caller_fn,
+    );
+    let unit = optimization_unit::reconstruct_psi_optimization_unit_seed(
+        &abstract_plan,
+        WorkScheduleIdentity::new(1).unwrap(),
+    )
+    .unwrap();
+
+    retain_obligation_origins(&mut abstract_plan, &unit, &module).unwrap();
+    let origins = abstract_plan
+        .proved_value_ranges
+        .fact_transport()
+        .expect("fact transport table populated")
+        .obligation_origins();
+
+    assert!(origins.contains(&RetainedObligation {
+        machine: pruned_id,
+        obligation: inlined_op_obl,
+        origin: ObligationOrigin::CallRequirement {
+            site: InvocationSite::Operation(op(10)),
+            clause: 0,
+        },
+    }));
+    assert!(origins.contains(&RetainedObligation {
+        machine: pruned_id,
+        obligation: inlined_edge_obl,
+        origin: ObligationOrigin::CallRequirement {
+            site: InvocationSite::InvokeNoNormal(edge(11)),
+            clause: 0,
+        },
+    }));
+    assert!(origins.contains(&RetainedObligation {
+        machine: pruned_id,
+        obligation: inlined_ensures_obl,
+        origin: ObligationOrigin::Guarantee {
+            contract: ContractId::new(2).unwrap(),
+            clause: 0,
+        },
+    }));
+    assert!(!origins.iter().any(|row| row.machine == pruned_id
+        && (row.obligation == dropped_op_obl || row.obligation == dropped_ensures_obl)));
 }
