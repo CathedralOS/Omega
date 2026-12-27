@@ -213,30 +213,14 @@ pub(super) fn memory(
                 byte_loop_registers::<3>(physical, alternative, family, operands, 3)?;
             return Ok(mem_spec(
                 vec![
-                    Insn::VmovdquLoad {
-                        destination_xmm: 0,
-                        base: left,
-                        disp: 0,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 1,
-                        base: right,
-                        disp: 0,
-                    },
+                    vmovdqu_load(0, left, 0),
+                    vmovdqu_load(1, right, 0),
                     pack(family, 0, 0, 1),
-                    Insn::VmovdquStore {
-                        base: destination,
-                        disp: 0,
-                        source_xmm: 0,
-                    },
+                    vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
-                &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)],
-                MemEff::PackedBinary16BytesV1 {
-                    left_pointer_operand: 0,
-                    right_pointer_operand: 1,
-                    destination_pointer_operand: 2,
-                },
+                XMM01,
+                BINARY_MEM,
             ));
         }
         _ => return Err(Error::EncodedFormMismatch),
@@ -270,27 +254,13 @@ pub(super) fn memory(
             },
         ),
         Kind::PackedNarrowI32x4ToI16x4Saturating => (
-            Insn::VmovdquLoad {
-                destination_xmm: 0,
-                base: source,
-                disp: 0,
-            },
+            vmovdqu_load(0, source, 0),
             MemEff::PackedUnary16To8BytesV1 {
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
         ),
-        _ => (
-            Insn::VmovdquLoad {
-                destination_xmm: 0,
-                base: source,
-                disp: 0,
-            },
-            MemEff::PackedUnary16To16BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-        ),
+        _ => (vmovdqu_load(0, source, 0), UNARY_16_16),
     };
     let mut ops = Vec::with_capacity(2 + unary_instruction_count(unary_op));
     ops.push(load);
@@ -302,19 +272,15 @@ pub(super) fn memory(
             source_xmm: 0,
         }
     } else {
-        Insn::VmovdquStore {
-            base: destination,
-            disp: 0,
-            source_xmm: 0,
-        }
+        vmovdqu_store(destination, 0, 0)
     });
     Ok(mem_spec(
         ops,
         operands,
         if matches!(unary_op, Unary::Round(_)) {
-            &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)]
+            XMM01
         } else {
-            &[MachineRegister::X86Xmm(0)]
+            XMM0
         },
         eff,
     ))
@@ -408,7 +374,7 @@ pub(super) fn register(
                 count,
             );
             let mut spec = pure_spec(ops, operands, 2);
-            spec.clobbers = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
+            spec.clobbers = XMM01;
             return Ok(spec);
         }
         Kind::PackedPackI32x4PairToI16x8SaturatingReg
@@ -476,7 +442,7 @@ pub(super) fn register(
         1,
     );
     if matches!(unary_op, Unary::Round(_)) {
-        spec.clobbers = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
+        spec.clobbers = XMM01;
     }
     Ok(spec)
 }

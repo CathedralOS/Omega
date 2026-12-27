@@ -1,12 +1,11 @@
-use calling_conventions::MachineRegister;
-
 use super::super::super::request_validation::byte_loop_registers as loop_regs;
 use super::super::{
-    Error, Family, Fast, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey, PackedSpec,
-    RegisterViewId, ValidatedPhysicalRegisterModel, check_alt, fast_shuffle_reg,
-    float_minmax_num_insns, mem_spec, pure_spec, resolve_xmm, width_changes,
+    BINARY_MEM, Error, Family, Fast, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey,
+    PackedSpec, RegisterViewId, ValidatedPhysicalRegisterModel, XMM0_TO_3, XMM01, check_alt,
+    fast_shuffle_reg, float_minmax_num_insns, mem_spec, pure_spec, resolve_xmm, vmovdqu_load,
+    vmovdqu_store, width_changes,
 };
-use super::{BINARY_MEM, pair_to_xmm01_len, push_pair_to_xmm01};
+use super::{pair_to_xmm01_len, push_pair_to_xmm01};
 
 pub(super) fn try_spec(
     physical: &ValidatedPhysicalRegisterModel,
@@ -48,7 +47,7 @@ pub(super) fn try_spec(
                     operands,
                     1,
                 );
-                spec.clobbers = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
+                spec.clobbers = XMM01;
                 Ok(spec)
             }
             Kind::PackedBitSelectF32x4Reg => {
@@ -124,7 +123,7 @@ pub(super) fn try_spec(
                     ]
                 };
                 let mut spec = pure_spec(insns, operands, 3);
-                spec.clobbers = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
+                spec.clobbers = XMM01;
                 Ok(spec)
             }
             Kind::PackedFmaF32x4Reg | Kind::PackedFmaF64x2Reg => {
@@ -255,12 +254,7 @@ pub(super) fn try_spec(
                 }
                 insns.extend(width_changes::saturating_f32x4_to_i32x4_insns(destination));
                 let mut spec = pure_spec(insns, operands, 1);
-                spec.clobbers = &[
-                    MachineRegister::X86Xmm(0),
-                    MachineRegister::X86Xmm(1),
-                    MachineRegister::X86Xmm(2),
-                    MachineRegister::X86Xmm(3),
-                ];
+                spec.clobbers = XMM0_TO_3;
                 Ok(spec)
             }
             Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count } => {
@@ -361,13 +355,6 @@ pub(super) fn try_spec(
     handled.then_some(result)
 }
 
-const XMM0_TO_3: &[MachineRegister] = &[
-    MachineRegister::X86Xmm(0),
-    MachineRegister::X86Xmm(1),
-    MachineRegister::X86Xmm(2),
-    MachineRegister::X86Xmm(3),
-];
-
 fn try_float_minmax_op(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
@@ -392,22 +379,10 @@ fn try_float_minmax_op(
             let [left, right, destination] =
                 loop_regs::<3>(physical, alternative, family, operands, 3)?;
             let mut instructions = Vec::with_capacity(3 + MINMAX_LEN);
-            instructions.push(Insn::VmovdquLoad {
-                destination_xmm: 0,
-                base: left,
-                disp: 0,
-            });
-            instructions.push(Insn::VmovdquLoad {
-                destination_xmm: 1,
-                base: right,
-                disp: 0,
-            });
+            instructions.push(vmovdqu_load(0, left, 0));
+            instructions.push(vmovdqu_load(1, right, 0));
             instructions.extend(float_minmax_num_insns(is_max, lanes, 0));
-            instructions.push(Insn::VmovdquStore {
-                base: destination,
-                disp: 0,
-                source_xmm: 0,
-            });
+            instructions.push(vmovdqu_store(destination, 0, 0));
             return Ok(mem_spec(instructions, operands, XMM0_TO_3, BINARY_MEM));
         }
         check_alt(physical, alternative, family)?;
