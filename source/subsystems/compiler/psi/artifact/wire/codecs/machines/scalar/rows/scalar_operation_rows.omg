@@ -77,7 +77,8 @@ public machine read_operations(
     count: u64,
     op_index: u64
 ) -> bool8
-    requires op_index <= count {
+    requires op_index <= count
+{
     mutable produced: |result_wire|::DecodeOperationResult;
     read_operations_loop(
         qualifications,
@@ -124,7 +125,8 @@ machine read_operations_loop(
     op_index: u64
 ) -> bool8
     requires op_index <= count
-    terminates by count - op_index {
+    terminates by count - op_index
+{
     transition {
         op_index == count -> true,
         op_index >= rows.length -> false,
@@ -1236,7 +1238,8 @@ public machine claim_call_requirements(
         remaining: u64
     ) -> bool8
         requires remaining <= prior.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {

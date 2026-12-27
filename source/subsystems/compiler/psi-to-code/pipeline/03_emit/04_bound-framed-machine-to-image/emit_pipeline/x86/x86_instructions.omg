@@ -2493,7 +2493,8 @@ machine append_x86_shift_cl_reg(
     reg: u8,
     text_len: u64
 ) -> u64
-    requires ext <= 7u8 && reg < 16u8 {
+    requires ext <= 7u8 && reg < 16u8
+{
     match text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {
@@ -2515,7 +2516,8 @@ machine append_x86_push_gpr(
     reg: u8,
     text_len: u64
 ) -> u64
-    requires reg < 16u8 {
+    requires reg < 16u8
+{
     match text_len > |text|::REL32_SPAN {
         true -> text_len,
         false ->
@@ -2537,7 +2539,8 @@ machine append_x86_load_rsp_top(
     dst: u8,
     text_len: u64
 ) -> u64
-    requires dst < 16u8 {
+    requires dst < 16u8
+{
     match text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {

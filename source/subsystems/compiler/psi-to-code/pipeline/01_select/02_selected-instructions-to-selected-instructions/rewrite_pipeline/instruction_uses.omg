@@ -77,7 +77,8 @@ machine reset_used(
     remaining: u64
 )
     requires u_used.length == REGISTERS && u_pend.length == REGISTERS && remaining <= REGISTERS
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining > 0 {
         false -> {},
         true -> {
@@ -99,7 +100,8 @@ machine reset_heads(
     remaining: u64
 )
     requires u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && remaining <= INSTRUCTIONS
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining > 0 {
         false -> {},
         true -> {
@@ -121,7 +123,8 @@ machine mark(
     u_pend: @mutable [u16],
     register: u64
 )
-    requires u_used.length == REGISTERS && u_pend.length == REGISTERS {
+    requires u_used.length == REGISTERS && u_pend.length == REGISTERS
+{
     transition register < REGISTERS {
         false -> {
             trace.invalid = true;
@@ -149,7 +152,8 @@ machine mark_inputs(
     u_pend: @mutable [u16],
     inst: @|selected_ir|::SelectedInstructionEntry
 )
-    requires u_used.length == REGISTERS && u_pend.length == REGISTERS {
+    requires u_used.length == REGISTERS && u_pend.length == REGISTERS
+{
     match opcode_reads_left_operand(inst.opcode) {
         true -> mark(trace, u_used, u_pend, (inst.source_left_vreg as u64)),
         false -> {}
@@ -168,7 +172,8 @@ machine mark_call_arguments(
     index: u64
 )
     requires u_used.length == REGISTERS && u_pend.length == REGISTERS && index <= arguments.length
-    terminates by arguments.length - index {
+    terminates by arguments.length - index
+{
     transition index < arguments.length {
         true -> {
             mark(trace, u_used, u_pend, arguments[index]);
@@ -208,7 +213,8 @@ machine index_instructions(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by end - cursor {
+    terminates by end - cursor
+{
     transition cursor < end {
         false -> {},
         true -> {
@@ -313,7 +319,8 @@ machine index_blocks(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by block_end - block_cursor {
+    terminates by block_end - block_cursor
+{
     transition block_cursor < block_end {
         false -> {},
         true -> {
@@ -388,7 +395,8 @@ machine follow_definitions(
     link: u64
 )
     requires u_used.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS
-    terminates by link {
+    terminates by link
+{
     transition {
         link == 0 -> {},
         link <= INSTRUCTIONS -> {
@@ -430,7 +438,8 @@ machine visit(
     index: u64
 )
     requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && index <= REGISTERS
-    terminates by REGISTERS - index {
+    terminates by REGISTERS - index
+{
     transition index < REGISTERS && index < trace.end && !trace.invalid {
         false -> {},
         true -> {
@@ -478,7 +487,8 @@ public machine trace_uses(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let queued: u64 = trace.end;
     let rows: u64 = trace.count;
     transition queued <= REGISTERS && rows <= INSTRUCTIONS {
