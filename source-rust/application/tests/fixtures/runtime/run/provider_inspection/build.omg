@@ -1,0 +1,12 @@
+use {omega}/build/dependency.omg;
+use {output_api}/main.omg as api;
+use main.omg as supplier;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "provider_export" };
+    let interface: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "interface" }));
+    Build::export_provider::<|api|::Output, |supplier|::Writer>(builder);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |supplier|::main);
+}

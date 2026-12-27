@@ -295,9 +295,12 @@ impl OwnedPsiProvider {
             .text(application)
             .filter(|text| !text.is_empty());
         let inspection = checked.inspect_component();
-        let selected = declaration_text.zip(application_text).and_then(|(declaration, application)| {
-            inspection.unique_export(declaration, application)
-        }).ok_or("image does not export the requested closed provider record")?;
+        let selected = declaration_text
+            .zip(application_text)
+            .and_then(|(declaration, application)| {
+                inspection.unique_export(declaration, application)
+            })
+            .ok_or("image does not export the requested closed provider record")?;
         let export = &right.interfaces.provider_exports[selected.position()];
         let actual = right.service_schema(export.schema_declaration, export.schema_application)?;
         if actual.surface != expected.surface {

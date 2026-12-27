@@ -1,0 +1,30 @@
+use {output_api}/main.omg as api;
+
+machine read_value(
+    reading: @|api|::Reading
+) -> u8 {
+    reading.value
+}
+
+Writer satisfies |api|::Output {
+    machine sample(
+        enabled: bool8,
+        reading: @|api|::Reading,
+        fallback: u8
+    ) -> u8
+        reaches none
+    {
+        transition enabled {
+            true -> read_value(reading),
+            false -> fallback
+        }
+    }
+
+    machine clear()
+        reaches none
+    {
+    }
+}
+
+machine main() {
+}
