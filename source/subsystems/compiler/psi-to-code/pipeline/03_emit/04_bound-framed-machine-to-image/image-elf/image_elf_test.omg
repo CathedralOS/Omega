@@ -2470,3 +2470,111 @@ public machine test_static_elf_entry_instruction_validation(
     );
     require_ok(x86_ok.status == |se|::ELF_OK && x86_ok.sections.text_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT && x86_ok.entry_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT + 1u64);
 }
+
+public machine test_append_elf64_local_symtab_validation(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap {
+    let empty: [u8; 0] = [];
+    let x86_text: [u8; 4] = [0x90u8, 0x90u8, 0x90u8, 0xc3u8];
+    let emitted: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |tp|::ARCH_X86_64,
+        @x86_text[..],
+        @empty[..],
+        0u64,
+        0u64,
+        1u64
+    );
+    require_ok(emitted.status == |se|::ELF_OK && emitted.total_bytes == 65540u64);
+    let base: u64 = 65540u64;
+
+    // 2 symbols: STN_UNDEF (24 zero bytes) + STT_FUNC "main" at text_address.
+    mutable symtab: [u8; 48];
+    symtab[24u64] = 1u8; // st_name = 1 ("main")
+    symtab[28u64] = 2u8; // st_info = STT_FUNC | STB_LOCAL
+    symtab[30u64] = 1u8; // st_shndx = 1 (.text)
+    require_ok(|cb|::write_u64(@mutable symtab[..], 32u64, emitted.sections.text_address).ok);
+    let valid_strtab: [u8; 6] = [0u8, 109u8, 97u8, 105u8, 110u8, 0u8]; // "\0main\0"
+
+    let out_len: u64 = |se|::append_elf64_local_symtab(
+        @mutable bufs.file_buf[..],
+        base,
+        emitted.sections.text_address,
+        emitted.sections.text_offset,
+        4u64,
+        @symtab[..],
+        @valid_strtab[..],
+        2u64
+    );
+    require_ok(out_len > base);
+    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[58u64], bufs.file_buf[59u64]) == 64u16);
+    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[60u64], bufs.file_buf[61u64]) == 5u16);
+    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[62u64], bufs.file_buf[63u64]) == 4u16);
+    let shoff: u64 = |cb|::u64_from_le_bytes(
+        bufs.file_buf[40u64],
+        bufs.file_buf[41u64],
+        bufs.file_buf[42u64],
+        bufs.file_buf[43u64],
+        bufs.file_buf[44u64],
+        bufs.file_buf[45u64],
+        bufs.file_buf[46u64],
+        bufs.file_buf[47u64]
+    );
+    require_ok((shoff & 7u64) == 0u64 && shoff >= base && shoff <= out_len && out_len - shoff == 320u64);
+
+    // Negative twins: all fail closed by returning base unchanged.
+    require_ok(|se|::append_elf64_local_symtab(
+        @mutable bufs.file_buf[..],
+        base,
+        emitted.sections.text_address,
+        65541u64,
+        0u64,
+        @symtab[..],
+        @valid_strtab[..],
+        2u64
+    ) == base);
+    require_ok(|se|::append_elf64_local_symtab(
+        @mutable bufs.file_buf[..],
+        base,
+        emitted.sections.text_address,
+        emitted.sections.text_offset,
+        5u64,
+        @symtab[..],
+        @valid_strtab[..],
+        2u64
+    ) == base);
+    let bad_lead_strtab: [u8; 6] = [109u8, 97u8, 105u8, 110u8, 0u8, 0u8];
+    require_ok(|se|::append_elf64_local_symtab(
+        @mutable bufs.file_buf[..],
+        base,
+        emitted.sections.text_address,
+        emitted.sections.text_offset,
+        4u64,
+        @symtab[..],
+        @bad_lead_strtab[..],
+        2u64
+    ) == base);
+    let bad_tail_strtab: [u8; 6] = [0u8, 109u8, 97u8, 105u8, 110u8, 120u8];
+    require_ok(|se|::append_elf64_local_symtab(
+        @mutable bufs.file_buf[..],
+        base,
+        emitted.sections.text_address,
+        emitted.sections.text_offset,
+        4u64,
+        @symtab[..],
+        @bad_tail_strtab[..],
+        2u64
+    ) == base);
+    require_ok(|se|::append_elf64_local_symtab(
+        @mutable bufs.file_buf[..],
+        base,
+        emitted.sections.text_address,
+        emitted.sections.text_offset,
+        4u64,
+        @symtab[0u64..24u64],
+        @valid_strtab[..],
+        2u64
+    ) == base);
+}

@@ -139,7 +139,7 @@ machine arm64_store_call_args_loop(
             };
             let loaded: u64 = match {
                 arg.preg <= 30 -> position,
-                arg.preg == |bound_ir|::PHYS_REG_NONE && arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (arg.spill_slot as u64) <= spill_slot_count && slot <= 4095 ->
+                arg.preg == |bound_ir|::PHYS_REG_NONE && arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (arg.spill_slot as u64) <= spill_slot_count && slot <= (|bound_ir|::MAX_FRAME_SLOTS as u32) ->
                     |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, register_id, slot as u16, position, workspace),
                 _ -> |text|::INVALID_OFFSET
             };
