@@ -1,3 +1,4 @@
+use publication/providers/provider_surface.omg as surface;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use publication/identities/provider_identities.omg;
@@ -710,4 +711,59 @@ public machine test_process_exit_links_to_its_checked_requirement(
     bufs.input.boundary_machines[1].source.toolchain = true;
     bufs.input.boundary_scalar_params[0].width_bits = 16;
     check(!publish(bufs));
+
+    // In the source publisher IDs are assigned in encounter order. Attach a
+    // package implementation to the already retained core declaration.
+    bufs.input.boundary_scalar_params[0].width_bits = 32;
+    bufs.input.boundary_machines[0].id = 1;
+    bufs.input.boundary_machines[0].source.execution.id = 2;
+    bufs.input.boundary_machines[1].id = 2;
+    mutable declaration: |surface|::Declaration;
+    mutable text: [u8; 128];
+    mutable methods: [|surface|::Method; 1];
+    mutable parameters: [|surface|::TextSpan; 1];
+    mutable indices: [u32; 1];
+    mutable encoded: [u8; 2048];
+    |surface|::reset(@mutable declaration);
+    check(|surface|::begin_method(
+        @mutable declaration,
+        @mutable text[..],
+        @mutable methods[..],
+        "ProcessExit",
+        "exit_process",
+        |surface|::Method { boundary: 2, .. },
+        "Never"
+    ));
+    check(|surface|::append_parameter(@mutable declaration, @mutable text[..], @mutable methods[..], @mutable parameters[..], "i32"));
+    check(|surface|::publish_fused(
+        @mutable bufs.input,
+        "linux_x86_64",
+        "ProcessExit",
+        |program|::sample_digest(42),
+        "NativeProcessExit",
+        @mutable declaration,
+        @text[..],
+        @methods[..],
+        @parameters[..],
+        @mutable indices[..],
+        @mutable encoded[..]
+    ));
+    check(bufs.input.boundary_machines[1].source.toolchain);
+    check(bufs.input.boundary_machines[1].source.requirement.start == member.start);
+    check(bufs.input.boundary_machines[1].source.result.start == output.start);
+    check(bufs.input.boundary_parameter_types[0].start == argument.start);
+    bufs.input.boundary_machines[1].source.path = owner;
+    check(!|surface|::publish_fused(
+        @mutable bufs.input,
+        "linux_x86_64",
+        "ProcessExit",
+        |program|::sample_digest(42),
+        "NativeProcessExit",
+        @mutable declaration,
+        @text[..],
+        @methods[..],
+        @parameters[..],
+        @mutable indices[..],
+        @mutable encoded[..]
+    ));
 }

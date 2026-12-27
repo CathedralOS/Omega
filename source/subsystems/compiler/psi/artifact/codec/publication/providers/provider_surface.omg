@@ -179,8 +179,19 @@ machine retain_sources(
                 let first: u64 = row.first;
                 let count: u64 = row.count;
                 transition {
-                    boundary.id != row.boundary || boundary.source.present || boundary.param_order_count != count -> false,
+                    boundary.id != row.boundary || boundary.param_order_count != count -> false,
                     first > parameters.length || count > parameters.length - first -> false,
+                    // A fused implementation does not own a core requirement.
+                    // Join its method to the declaration without replacing the
+                    // authenticated callable, result or parameter identities.
+                    boundary.source.present ->
+                        boundary.source.toolchain && boundary.has_owning_service && boundary.source.path.len != 0 && boundary.source.may_suspend == row.may_suspend
+                            && boundary.source.may_block == row.may_block && (!row.terminates_guarantee || boundary.unconditional_termination)
+                            && input.name_len <= input.name_pool.length && |canon|::matches_text(
+                            @input.name_pool[..input.name_len],
+                            boundary.source.path,
+                            view(text, row.requirement)
+                        ),
                     !retain_parameters(input, boundary.first_param_order, text, @parameters[first..first + count], 0) -> false,
                     _ -> store_source(input, text, row, slot, boundary.source)
                 }

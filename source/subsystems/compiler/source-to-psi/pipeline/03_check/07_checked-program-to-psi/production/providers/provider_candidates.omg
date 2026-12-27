@@ -289,19 +289,17 @@ machine append(
                                 false -> |storage|::Name { full: true, .. }
                             };
                             let requirement: |storage|::Name = |storage|::push_name(resolved, app.symbol, "::", input);
-                            let path: |storage|::Name = |storage|::push_declaration_path(resolved, owner, input);
-                            let leaf: |storage|::Name = |storage|::push_name(resolved, app.symbol, "::", input);
                             let prefix: @[u8] = "side_table::provider::";
                             let declaration: |storage|::Name = |storage|::push_name(resolved, provider, prefix, input);
                             let method: |storage|::Name = |storage|::push_name(resolved, implementation, "::", input);
                             transition {
-                                boundary == 0u64 || boundary > input.boundary_machines.length || path.len == 0u64 || leaf.len == 0u64 -> false,
+                                boundary == 0u64 || boundary > input.boundary_machines.length -> false,
                                 service.len == 0u64 || requirement.len == 0u64 || declaration.len <= prefix.length || method.len == 0u64 -> false,
                                 !bind_receiver(input, boundary, service) -> false,
+                                !retain_path(resolved, owner, app.symbol, boundary - 1u64, input) -> false,
                                 _ -> {
                                     let start: u64 = declaration.start +| prefix.length;
                                     let length: u64 = declaration.len - prefix.length;
-                                    input.boundary_machines[boundary - 1u64].source.path = |candidates|::name(path.start, path.len +| leaf.len);
                                     input.boundary_machines[boundary - 1u64].selected_provider = |candidates|::Candidate {
                                         boundary: boundary,
                                         candidate: candidate,
@@ -317,6 +315,32 @@ machine append(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// The receiver selects an implementation. It cannot change the source
+// declaration of a requirement already retained by the boundary publisher.
+machine retain_path(
+    resolved: @|symbols|::Publication,
+    owner: u32,
+    member: u32,
+    slot: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool8 {
+    transition {
+        slot >= input.boundary_machines.length -> false,
+        input.boundary_machines[slot].source.present -> true,
+        _ -> {
+            let path: |storage|::Name = |storage|::push_declaration_path(resolved, owner, input);
+            let leaf: |storage|::Name = |storage|::push_name(resolved, member, "::", input);
+            transition path.len != 0 && leaf.len != 0 && slot < input.boundary_machines.length {
+                false -> false,
+                true -> {
+                    input.boundary_machines[slot].source.path = |candidates|::name(path.start, path.len +| leaf.len);
+                    true
                 }
             }
         }

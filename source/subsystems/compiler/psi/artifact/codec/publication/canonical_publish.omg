@@ -1937,7 +1937,7 @@ machine reserved_end(
 // attach_provider_contracts interns one schema per declaration/application
 // and one static provider per (schema, target). Both schema keys name the
 // trait. A provider identity is the suffix of its qualified declaration.
-machine matches_text(
+public machine matches_text(
     pool: @[u8],
     span: |entry_wire|::ByteSpan,
     value: @[u8]
