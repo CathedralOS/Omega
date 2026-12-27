@@ -4,7 +4,7 @@
 // ComponentInstance, Alias, ComponentType, Canonical, Start, Import, Export),
 // LEB128/UTF-8/kebab-name syntax, core and component index-space bounds,
 // canonical ABI options/lift/lower/resource intrinsics, recursive embedded CoreModule
-// validation via `validator_binary.omg`, helper core-module detection, and
+// validation via `validator_body.omg`, helper core-module detection, and
 // zero-ambient-import contract enforcement.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/validate/component_validator.rs`
 // 1:1 with zero heap allocation, zero `crashes?`, and proved totality.
@@ -12,6 +12,7 @@
 use components/component_model.omg as cm;
 use binary/leb128.omg as leb;
 use binary/validator_binary.omg as vb;
+use binary/validator_body.omg as vbody;
 
 public const COMP_VAL_OK: u8 = 0u8;
 public const COMP_VAL_ERR_SHORT_HEADER: u8 = 1u8;
@@ -4371,7 +4372,7 @@ machine validate_one_component_section(
             }
         },
         1u8 -> {
-            let core_scan: |vb|::SectionScanResult = |vb|::scan_wasm_sections(@buffer[payload_start..sec_end], payload_len);
+            let core_scan: |vb|::SectionScanResult = |vbody|::validate_core_wasm_sections_and_bodies(@buffer[payload_start..sec_end], payload_len);
             match core_scan.status != |vb|::VALIDATE_OK {
                 true ->
                     section_adv_err(
