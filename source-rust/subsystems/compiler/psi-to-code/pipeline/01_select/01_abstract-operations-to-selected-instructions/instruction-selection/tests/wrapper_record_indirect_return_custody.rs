@@ -188,12 +188,12 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         machine: machine(),
         attachment: None,
         entry: block_id(1),
-        parameters: Vec::new(),
-        structural_parameters: Vec::new(),
+        parameters: std::sync::Arc::from([]),
+        structural_parameters: std::sync::Arc::from([]),
         result: AbstractFunctionResult::Structural(result_decl),
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks: vec![entry(
             1,
             vec![

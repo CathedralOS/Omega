@@ -120,7 +120,7 @@ pub(super) fn lower_machine(
                 scalar_type: parameter.scalar_type,
             })
             .collect(),
-        structural_parameters: machine.structural_parameters.clone(),
+        structural_parameters: std::sync::Arc::from(machine.structural_parameters.as_slice()),
         result: match &machine.result {
             terminal_psi::TerminalMachineResult::Unit => AbstractFunctionResult::Unit,
             terminal_psi::TerminalMachineResult::Scalar(result) => {
@@ -130,9 +130,11 @@ pub(super) fn lower_machine(
                 AbstractFunctionResult::Structural(result.clone())
             }
         },
-        entry_claims: machine.entry_claims.clone(),
-        block_entry_claims: machine.block_entry_claims.to_vec(),
-        published_service_ceiling: machine.published_service_ceiling.clone(),
+        entry_claims: std::sync::Arc::from(machine.entry_claims.as_slice()),
+        block_entry_claims: std::sync::Arc::from(machine.block_entry_claims.as_ref()),
+        published_service_ceiling: std::sync::Arc::from(
+            machine.published_service_ceiling.as_slice(),
+        ),
         blocks: lowered_blocks,
         place_facts: Vec::new(),
         inlined_origins: abstract_operations::InlinedProvenanceOrigins::default(),

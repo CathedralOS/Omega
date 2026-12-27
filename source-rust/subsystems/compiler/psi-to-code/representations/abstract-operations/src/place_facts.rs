@@ -234,7 +234,7 @@ pub fn compute_function_place_facts(
         }
     };
 
-    for parameter in &function.structural_parameters {
+    for parameter in function.structural_parameters.iter() {
         let escapes = parameter.access != StructuralAccess::Owned;
         register(parameter.place, parameter.structural_type, escapes);
     }
@@ -722,12 +722,12 @@ mod tests {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             entry: entry_block,
-            parameters: Vec::new(),
-            structural_parameters: Vec::new(),
+            parameters: std::sync::Arc::from([]),
+            structural_parameters: std::sync::Arc::from([]),
             result: AbstractFunctionResult::Unit,
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
             place_facts: Vec::new(),
             inlined_origins: Default::default(),
             blocks: vec![AbstractBlock {
@@ -991,12 +991,12 @@ mod tests {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             entry: entry_block,
-            parameters: Vec::new(),
-            structural_parameters: Vec::new(),
+            parameters: std::sync::Arc::from([]),
+            structural_parameters: std::sync::Arc::from([]),
             result: AbstractFunctionResult::Unit,
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
             place_facts: Vec::new(),
             inlined_origins: Default::default(),
             blocks: vec![AbstractBlock {

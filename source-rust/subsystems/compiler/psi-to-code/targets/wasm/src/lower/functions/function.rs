@@ -273,10 +273,10 @@ pub(in crate::wasm::lower) fn compute_function_meta(
             + func.structural_parameters.len()
             + usize::from(matches!(func.result, AbstractFunctionResult::Structural(_))),
     );
-    for p in &func.parameters {
+    for p in func.parameters.iter() {
         params.push(scalar_to_val_type(p.scalar_type, is_memory64));
     }
-    for _ in &func.structural_parameters {
+    for _ in func.structural_parameters.iter() {
         params.push(addr_ty);
     }
 
@@ -970,13 +970,13 @@ pub(in crate::wasm::lower) fn lower_single_function(
     ctx.tmp_addr_b = ctx.alloc_local(addr_ty);
 
     let mut param_cursor = 0u32;
-    for p in &func.parameters {
+    for p in func.parameters.iter() {
         let vt = scalar_to_val_type(p.scalar_type, is_memory64);
         ctx.value_locals.insert(p.value, (param_cursor, vt));
         ctx.value_scalars.insert(p.value, p.scalar_type);
         param_cursor += 1;
     }
-    for sp in &func.structural_parameters {
+    for sp in func.structural_parameters.iter() {
         ctx.place_ptr_locals.insert(sp.place, param_cursor);
         ctx.place_types.insert(sp.place, sp.structural_type);
         param_cursor += 1;

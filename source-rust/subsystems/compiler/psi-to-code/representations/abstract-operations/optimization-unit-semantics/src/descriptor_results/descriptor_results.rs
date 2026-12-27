@@ -570,7 +570,7 @@ fn is_callable_free_function(
     {
         return false;
     }
-    for place in &function.structural_places {
+    for place in function.structural_places.iter() {
         match place.kind {
             StructuralPlaceKind::OperationResult {
                 structural_type, ..
@@ -832,7 +832,7 @@ fn empty_descriptor_machine(
 
 fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<DescriptorMachine> {
     let mut graph = empty_descriptor_machine(function.machine, (function.entry, 0), 0);
-    for parameter in &function.structural_parameters {
+    for parameter in function.structural_parameters.iter() {
         graph
             .place_types
             .insert(parameter.place, parameter.structural_type);
@@ -901,7 +901,7 @@ fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<Des
             );
         }
     }
-    for place in &function.structural_places {
+    for place in function.structural_places.iter() {
         if let StructuralPlaceKind::TrivialAffineLocal {
             structural_type, ..
         } = place.kind
@@ -1143,7 +1143,7 @@ fn adapt<'a>(
     };
     let declaration = |place: PlaceId| -> Option<&terminal_psi::StructuralPlaceDeclaration> {
         if places_sorted {
-            find_unique_place_in_slice(function.structural_places.as_slice(), place)
+            find_unique_place_in_slice(function.structural_places.as_ref(), place)
         } else {
             find_unique_place_in_slice(sorted_places.as_slice(), place)
         }
@@ -1250,7 +1250,7 @@ fn adapt<'a>(
             }
         }
     }
-    for place in &function.structural_places {
+    for place in function.structural_places.iter() {
         if graph.place_types.contains_key(&place.id) {
             continue;
         }

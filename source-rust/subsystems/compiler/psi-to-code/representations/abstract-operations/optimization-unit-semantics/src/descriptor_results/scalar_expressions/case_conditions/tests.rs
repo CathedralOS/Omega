@@ -61,12 +61,12 @@ fn function(
         machine: MachineId::new(machine).unwrap(),
         attachment: None,
         entry: blocks[0].block,
-        parameters: Vec::new(),
-        structural_parameters: parameters,
+        parameters: std::sync::Arc::from([]),
+        structural_parameters: parameters.into(),
         result: AbstractFunctionResult::Unit,
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks,
         place_facts: Vec::new(),
         inlined_origins: Default::default(),
@@ -296,10 +296,10 @@ fn runtime_index_case_dispatch_retains_the_captured_selector() {
         })
         .collect();
     let mut source = function(1, vec![input], blocks);
-    source.parameters.push(AbstractParameter {
+    source.parameters = std::sync::Arc::from([AbstractParameter {
         value: index,
         scalar_type: index_type,
-    });
+    }]);
     let functions =
         vec![optimization_unit::reconstruct_psi_optimization_function_seed(&source).unwrap()];
     let graph = crate::descriptor_results::optimized_reference_catalog_graph(

@@ -53,12 +53,12 @@ fn function(
         machine: machine(value),
         attachment: None,
         entry: blocks[0].block,
-        parameters: Vec::new(),
-        structural_parameters: parameters,
+        parameters: std::sync::Arc::from([]),
+        structural_parameters: parameters.into(),
         result: AbstractFunctionResult::Unit,
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks,
         place_facts: Vec::new(),
         inlined_origins: Default::default(),
@@ -450,8 +450,8 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
         machine: machine(2),
         attachment: None,
         entry: block(1),
-        parameters: Vec::new(),
-        structural_parameters: vec![StructuralParameterDeclaration {
+        parameters: std::sync::Arc::from([]),
+        structural_parameters: std::sync::Arc::from([StructuralParameterDeclaration {
             place: place(1),
             position: 0,
             structural_type: ty(3),
@@ -460,7 +460,7 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
             qualifications: Vec::new(),
             projected_qualifications: Vec::new(),
             additional_input_qualifications: Vec::new(),
-        }],
+        }]),
         result: AbstractFunctionResult::Structural(StructuralResultDeclaration {
             place: place(3),
             structural_type: ty(4),
@@ -469,9 +469,9 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
             projected_qualifications: Vec::new(),
             reference_sources: Vec::new(),
         }),
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks: vec![body(
             1,
             vec![
@@ -506,8 +506,8 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
         machine: machine(1),
         attachment: None,
         entry: block(1),
-        parameters: Vec::new(),
-        structural_parameters: vec![StructuralParameterDeclaration {
+        parameters: std::sync::Arc::from([]),
+        structural_parameters: std::sync::Arc::from([StructuralParameterDeclaration {
             place: place(1),
             position: 0,
             structural_type: ty(3),
@@ -516,11 +516,11 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
             qualifications: Vec::new(),
             projected_qualifications: Vec::new(),
             additional_input_qualifications: Vec::new(),
-        }],
+        }]),
         result: AbstractFunctionResult::Unit,
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks: vec![body(
             1,
             vec![
@@ -683,15 +683,15 @@ fn indexed_module_call_with_complete_contents_preserves_sibling_stored_reference
         machine: machine(2),
         attachment: None,
         entry: block(1),
-        parameters: Vec::new(),
-        structural_parameters: vec![
+        parameters: std::sync::Arc::from([]),
+        structural_parameters: std::sync::Arc::from([
             make_param(1, 0, 1, StructuralAccess::SharedBorrow),
             make_param(2, 1, 4, StructuralAccess::MutableBorrow),
-        ],
+        ]),
         result: AbstractFunctionResult::Unit,
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks: vec![body(
             1,
             vec![O::ReturnUnit {
@@ -713,18 +713,18 @@ fn indexed_module_call_with_complete_contents_preserves_sibling_stored_reference
         machine: machine(1),
         attachment: None,
         entry: block(1),
-        parameters: vec![AbstractParameter {
+        parameters: std::sync::Arc::from([AbstractParameter {
             value: index_value,
             scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
-        }],
-        structural_parameters: vec![
+        }]),
+        structural_parameters: std::sync::Arc::from([
             make_param(1, 0, 2, StructuralAccess::SharedBorrow),
             make_param(2, 1, 4, StructuralAccess::MutableBorrow),
-        ],
+        ]),
         result: AbstractFunctionResult::Unit,
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks: vec![body(
             1,
             vec![

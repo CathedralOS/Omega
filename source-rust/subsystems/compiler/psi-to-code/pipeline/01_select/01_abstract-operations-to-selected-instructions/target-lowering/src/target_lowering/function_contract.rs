@@ -125,13 +125,11 @@ pub(super) fn retain_storage(
         || !source.block_entry_claims.is_empty();
     if has_storage {
         target.structural_contract = Some(TargetStructuralContract {
-            parameters: std::sync::Arc::from(source.structural_parameters.as_slice()),
-            places: std::sync::Arc::from(optimized.structural_places.as_slice()),
-            entry_claims: std::sync::Arc::from(source.entry_claims.as_slice()),
-            block_entry_claims: std::sync::Arc::from(source.block_entry_claims.as_slice()),
-            published_service_ceiling: std::sync::Arc::from(
-                source.published_service_ceiling.as_slice(),
-            ),
+            parameters: std::sync::Arc::clone(&source.structural_parameters),
+            places: std::sync::Arc::clone(&optimized.structural_places),
+            entry_claims: std::sync::Arc::clone(&source.entry_claims),
+            block_entry_claims: std::sync::Arc::clone(&source.block_entry_claims),
+            published_service_ceiling: std::sync::Arc::clone(&source.published_service_ceiling),
             result: source.result.structural().cloned(),
         });
     }

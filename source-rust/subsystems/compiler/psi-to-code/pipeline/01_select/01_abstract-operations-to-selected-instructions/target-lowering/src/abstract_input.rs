@@ -1073,9 +1073,8 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
             ],
         )],
     );
-    function.parameters = [index, length]
-        .map(|value| AbstractParameter { value, scalar_type })
-        .to_vec();
+    function.parameters =
+        std::sync::Arc::from([index, length].map(|value| AbstractParameter { value, scalar_type }));
     let plan = plan(names, vec![bytes], function);
     let unit = optimization_unit::reconstruct_psi_optimization_unit_seed(
         &plan,

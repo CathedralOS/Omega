@@ -719,7 +719,7 @@ fn find_fusable_tail_chain(
         };
 
         let mut f1_scalar_types = FlatMap::new();
-        for parameter in &f1.parameters {
+        for parameter in f1.parameters.iter() {
             f1_scalar_types.insert(parameter.value, parameter.scalar_type);
         }
         for blk in &f1.blocks {
@@ -946,7 +946,7 @@ fn apply_tail_chain_fusion(functions: &mut [AbstractFunction], plan: TailChainFu
 
 fn max_value_id(function: &AbstractFunction) -> u64 {
     let mut max = 0u64;
-    for parameter in &function.parameters {
+    for parameter in function.parameters.iter() {
         max = max.max(parameter.value.get());
     }
     for blk in &function.blocks {

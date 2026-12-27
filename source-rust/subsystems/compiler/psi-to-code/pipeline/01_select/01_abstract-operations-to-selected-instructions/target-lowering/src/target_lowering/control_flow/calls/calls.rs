@@ -96,7 +96,7 @@ pub(crate) fn lower_no_normal(
         .collect::<Result<Vec<_>, _>>()?;
     let arguments = structural_arguments
         .iter()
-        .zip(&declaration.structural_parameters)
+        .zip(declaration.structural_parameters.iter())
         .zip(&signature.parameters)
         .map(|((argument, formal), destination)| {
             structural_argument(
@@ -1172,7 +1172,7 @@ pub(crate) fn lower_cleanup_calls(
             let declaration = types
                 .get(cleanup.structural_type)
                 .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-            let [parameter] = callee.structural_parameters.as_slice() else {
+            let [parameter] = callee.structural_parameters.as_ref() else {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             };
             if declaration

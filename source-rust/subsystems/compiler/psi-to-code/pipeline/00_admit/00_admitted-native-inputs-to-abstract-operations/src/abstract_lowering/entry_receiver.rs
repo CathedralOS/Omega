@@ -64,7 +64,7 @@ pub fn admit_executable_entry(
     let terminal_attachment = terminal_entry.and_then(|machine| machine.attachment);
     let parameters_preserved = match (lowered_entry, terminal_entry) {
         (Some(function), Some(machine)) => {
-            function.structural_parameters == machine.structural_parameters
+            function.structural_parameters.as_ref() == machine.structural_parameters.as_slice()
         }
         _ => false,
     };

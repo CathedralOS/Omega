@@ -17,12 +17,12 @@ pub struct AbstractFunction {
     pub machine: MachineId,
     pub attachment: Option<StructuralTypeId>,
     pub entry: BlockId,
-    pub parameters: Vec<AbstractParameter>, // Runtime values supplied by the caller in declared Terminal Psi order.
-    pub structural_parameters: Vec<ParameterDeclaration>,
+    pub parameters: std::sync::Arc<[AbstractParameter]>, // Runtime values supplied by the caller in declared Terminal Psi order.
+    pub structural_parameters: std::sync::Arc<[ParameterDeclaration]>,
     pub result: AbstractFunctionResult,
-    pub entry_claims: Vec<EntryClaim>, // Generic live claims supplied by the caller/root installation.
-    pub block_entry_claims: Vec<EntryClaim>, // Block-local names that continue owned incoming claims by typed path.
-    pub published_service_ceiling: Vec<ServiceId>, // Verified service ceiling retained for realization and audit.
+    pub entry_claims: std::sync::Arc<[EntryClaim]>, // Generic live claims supplied by the caller/root installation.
+    pub block_entry_claims: std::sync::Arc<[EntryClaim]>, // Block-local names that continue owned incoming claims by typed path.
+    pub published_service_ceiling: std::sync::Arc<[ServiceId]>, // Verified service ceiling retained for realization and audit.
     /// Blocks own their operation sequences; there is no second flat partition to reconstruct.
     /// Canonical order is strictly increasing block identity.
     pub blocks: Vec<AbstractBlock>,
@@ -79,7 +79,7 @@ impl AbstractFunction {
     }
 
     pub fn arrival_parameter(&self, place: PlaceId) -> Option<&ParameterDeclaration> {
-        let entrance = (None, self.structural_parameters.as_slice());
+        let entrance = (None, self.structural_parameters.as_ref());
         let blocks = self
             .blocks
             .iter()
@@ -182,12 +182,12 @@ mod tests {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             entry: BlockId::new(1).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: vec![parameter(10, 0)],
+            parameters: std::sync::Arc::from([]),
+            structural_parameters: std::sync::Arc::from([parameter(10, 0)]),
             result: AbstractFunctionResult::Unit,
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
             blocks: vec![
                 block(1, vec![parameter(20, 0)]),
                 block(2, vec![parameter(30, 0), parameter(40, 1)]),
@@ -209,9 +209,10 @@ mod tests {
         }
         function.blocks[2].structural_parameters[0] = parameter(30, 0);
         assert!(function.arrival_parameter(place(30)).is_none());
-        function.structural_parameters.push(parameter(40, 1));
+        function.structural_parameters = std::sync::Arc::from([parameter(10, 0), parameter(40, 1)]);
         assert!(function.arrival_parameter(place(40)).is_none());
-        function.structural_parameters.push(parameter(10, 2));
+        function.structural_parameters =
+            std::sync::Arc::from([parameter(10, 0), parameter(40, 1), parameter(10, 2)]);
         assert!(function.arrival_parameter(place(10)).is_none());
     }
 }

@@ -226,7 +226,7 @@ pub(crate) fn entry(
     types: &StructuralTypeLookup<'_>,
 ) -> Result<ReferenceStorageMap, LoweringError> {
     let mut references = ReferenceStorageMap::new();
-    for parameter in &function.structural_parameters {
+    for parameter in function.structural_parameters.iter() {
         if !contains_reference(types, parameter.structural_type) {
             continue;
         }

@@ -447,7 +447,7 @@ fn build_two_loop_function(
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         entry: b_entry,
-        parameters: vec![
+        parameters: std::sync::Arc::from([
             AbstractParameter {
                 value: v_n,
                 scalar_type: u64_ty(),
@@ -456,17 +456,17 @@ fn build_two_loop_function(
                 value: v_m,
                 scalar_type: u64_ty(),
             },
-        ],
-        structural_parameters: vec![
+        ]),
+        structural_parameters: std::sync::Arc::from([
             param_decl(p_a, 0, StructuralAccess::SharedBorrow),
             param_decl(p_b, 1, StructuralAccess::SharedBorrow),
             param_decl(p_tmp, 2, StructuralAccess::MutableBorrow),
             param_decl(p_dst, 3, StructuralAccess::MutableBorrow),
-        ],
+        ]),
         result: AbstractFunctionResult::Unit,
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks,
         place_facts: Vec::new(),
         inlined_origins: Default::default(),
@@ -561,7 +561,9 @@ fn element_view_length_leaves_a_self_loop_body_with_its_result_intact() {
 fn mutable_or_rebound_inputs_and_loop_stores_keep_the_length_in_the_header() {
     let base = loop_with_length();
     let mut mutable = base.clone();
-    mutable.structural_parameters[0].access = StructuralAccess::MutableBorrow;
+    let mut mutable_params = mutable.structural_parameters.to_vec();
+    mutable_params[0].access = StructuralAccess::MutableBorrow;
+    mutable.structural_parameters = mutable_params.into();
     let mut rebound = base.clone();
     let AbstractOperation::Jump {
         structural_bindings,
@@ -1166,20 +1168,20 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
         machine: m_entry,
         attachment: None,
         entry: blk(1),
-        parameters: vec![AbstractParameter {
+        parameters: std::sync::Arc::from([AbstractParameter {
             value: val(1),
             scalar_type: u64_ty(),
-        }],
-        structural_parameters: vec![
+        }]),
+        structural_parameters: std::sync::Arc::from([
             param_decl(place(1), 0, StructuralAccess::SharedBorrow),
             param_decl(place(2), 1, StructuralAccess::SharedBorrow),
             param_decl(place(3), 2, StructuralAccess::MutableBorrow),
             param_decl(place(4), 3, StructuralAccess::MutableBorrow),
-        ],
+        ]),
         result: AbstractFunctionResult::Unit,
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks: vec![AbstractBlock {
             block: blk(1),
             structural_parameters: Vec::new(),
@@ -1223,7 +1225,7 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
         machine: m_l1,
         attachment: None,
         entry: blk(1),
-        parameters: vec![
+        parameters: std::sync::Arc::from([
             AbstractParameter {
                 value: val(1),
                 scalar_type: u64_ty(),
@@ -1232,17 +1234,17 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
                 value: val(2),
                 scalar_type: u64_ty(),
             },
-        ],
-        structural_parameters: vec![
+        ]),
+        structural_parameters: std::sync::Arc::from([
             param_decl(place(1), 0, StructuralAccess::SharedBorrow),
             param_decl(place(2), 1, StructuralAccess::SharedBorrow),
             param_decl(place(3), 2, StructuralAccess::MutableBorrow),
             param_decl(place(4), 3, StructuralAccess::MutableBorrow),
-        ],
+        ]),
         result: AbstractFunctionResult::Unit,
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks: vec![
             AbstractBlock {
                 block: blk(1),
@@ -1515,7 +1517,7 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
         machine: m_l2,
         attachment: None,
         entry: blk(1),
-        parameters: vec![
+        parameters: std::sync::Arc::from([
             AbstractParameter {
                 value: val(1),
                 scalar_type: u64_ty(),
@@ -1524,15 +1526,15 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
                 value: val(2),
                 scalar_type: u64_ty(),
             },
-        ],
-        structural_parameters: vec![
+        ]),
+        structural_parameters: std::sync::Arc::from([
             param_decl(place(1), 0, StructuralAccess::MutableBorrow),
             param_decl(place(2), 1, StructuralAccess::MutableBorrow),
-        ],
+        ]),
         result: AbstractFunctionResult::Unit,
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks: vec![
             AbstractBlock {
                 block: blk(1),
@@ -1782,10 +1784,12 @@ fn negative_tail_chain_refuses_passing_l1_exit_counter_as_l2_invariant() {
     // Add a third scalar parameter `extra` to L2, passed L1's exit counter `val(4)`
     // (`l1.iv_header`, which equals `n` on exit, not the loop-body IV `0..n-1`).
     let l2 = &mut functions[2];
-    l2.parameters.push(AbstractParameter {
+    let mut l2_params = l2.parameters.to_vec();
+    l2_params.push(AbstractParameter {
         value: val(50),
         scalar_type: u64_ty(),
     });
+    l2.parameters = l2_params.into();
     if let Some(AbstractOperation::Jump { bindings, .. }) =
         block_mut(l2, blk(1)).operations.last_mut()
     {

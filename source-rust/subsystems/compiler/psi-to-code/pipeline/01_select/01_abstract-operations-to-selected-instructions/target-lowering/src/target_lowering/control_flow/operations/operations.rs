@@ -1201,7 +1201,7 @@ pub(crate) fn lower_operation<'a>(
                         let mut lowered_arguments = Vec::with_capacity(expected_arguments.len());
                         for ((&(actual_position, access), formal), placement) in expected_arguments
                             .iter()
-                            .zip(&callee.structural_parameters)
+                            .zip(callee.structural_parameters.iter())
                             .zip(&signature.parameters)
                         {
                             let mut actual = scope.arguments()[actual_position].clone();

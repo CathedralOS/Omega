@@ -2031,7 +2031,7 @@ fn collect_caller_window_roots(
     caller: &AbstractFunction,
 ) -> DenseIdMap<PlaceId, StructuralWindowRoot> {
     let mut roots = DenseIdMap::new();
-    for param in &caller.structural_parameters {
+    for param in caller.structural_parameters.iter() {
         roots.insert(param.place, StructuralWindowRoot::Parameter(param.clone()));
     }
     for block in &caller.blocks {
