@@ -681,6 +681,122 @@ fn verify_obligation_origins(
             }
         }
     }
+
+    // Callees fully inlined at Stage 00 and pruned from `unit.functions` retain
+    // their surviving inlined call sites and inlined obligations in lockstep
+    // with `collect_module_obligations` and `retain_obligation_origins`.
+    let mut lowered_machines: Vec<semantic_vocabulary::MachineId> = unit
+        .functions
+        .iter()
+        .map(|function| function.machine)
+        .collect();
+    lowered_machines.sort_unstable();
+    lowered_machines.dedup();
+
+    let mut inlined_operations: Vec<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::OperationId,
+    )> = Vec::new();
+    let mut inlined_edges: Vec<(semantic_vocabulary::MachineId, semantic_vocabulary::EdgeId)> =
+        Vec::new();
+    let mut inlined_obligations: Vec<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::ObligationId,
+    )> = Vec::new();
+    let mut inlined_machines: Vec<semantic_vocabulary::MachineId> = Vec::new();
+    for function in target.optimized().plan().functions.iter() {
+        if lowered_machines.binary_search(&function.machine).is_err() {
+            continue;
+        }
+        for row in &function.inlined_origins.operations {
+            if lowered_machines.binary_search(&row.origin_machine).is_err() {
+                inlined_operations.push((row.origin_machine, row.origin_operation));
+                inlined_machines.push(row.origin_machine);
+            }
+        }
+        for row in &function.inlined_origins.edges {
+            if lowered_machines.binary_search(&row.origin_machine).is_err() {
+                inlined_edges.push((row.origin_machine, row.origin_edge));
+                inlined_machines.push(row.origin_machine);
+            }
+        }
+        for row in function.inlined_origins.obligations.iter() {
+            if lowered_machines.binary_search(&row.origin_machine).is_err() {
+                inlined_obligations.push((row.origin_machine, row.origin_obligation));
+                inlined_machines.push(row.origin_machine);
+            }
+        }
+    }
+    inlined_operations.sort_unstable();
+    inlined_operations.dedup();
+    inlined_edges.sort_unstable();
+    inlined_edges.dedup();
+    inlined_obligations.sort_unstable();
+    inlined_obligations.dedup();
+    inlined_machines.sort_unstable();
+    inlined_machines.dedup();
+
+    for machine_id in inlined_machines {
+        let machine = target
+            .lowering_facts()
+            .module()
+            .machine(machine_id)
+            .ok_or_else(missing_originals)?;
+        for (clause, guarantee) in machine.contract.ensures.iter().enumerate() {
+            if inlined_obligations
+                .binary_search(&(machine.id, guarantee.obligation))
+                .is_ok()
+            {
+                require(RetainedObligation {
+                    machine: machine.id,
+                    obligation: guarantee.obligation,
+                    origin: ObligationOrigin::Guarantee {
+                        contract: machine.contract.id,
+                        clause,
+                    },
+                })?;
+            }
+        }
+        let site_inlined = |site: semantic_vocabulary::InvocationSite| match site {
+            semantic_vocabulary::InvocationSite::Operation(op_id) => inlined_operations
+                .binary_search(&(machine.id, op_id))
+                .is_ok(),
+            semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id)
+            | semantic_vocabulary::InvocationSite::ExternalCompletion(edge_id)
+            | semantic_vocabulary::InvocationSite::Cleanup { edge: edge_id, .. } => {
+                inlined_edges.binary_search(&(machine.id, edge_id)).is_ok()
+            }
+        };
+        let calls = machine
+            .module_invocations()
+            .map(|call| (call.site, call.inputs.requirement_obligations))
+            .chain(
+                machine
+                    .boundary_invocations()
+                    .map(|call| (call.site, call.requirement_obligations)),
+            )
+            .chain(
+                machine
+                    .callable_invocations()
+                    .map(|call| (call.site, call.inputs.requirement_obligations)),
+            );
+        for (site, obligations) in calls {
+            let inlined = site_inlined(site);
+            for (clause, &obligation) in obligations.iter().enumerate() {
+                if inlined
+                    || inlined_obligations
+                        .binary_search(&(machine.id, obligation))
+                        .is_ok()
+                {
+                    require(RetainedObligation {
+                        machine: machine.id,
+                        obligation,
+                        origin: ObligationOrigin::CallRequirement { site, clause },
+                    })?;
+                }
+            }
+        }
+    }
     if count != rows.len() {
         return Err(stage_err(
             "unadmitted obligation origins in retained program",
