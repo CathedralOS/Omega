@@ -9689,3 +9689,373 @@ machine branch_peer_or_sub_below_length(
         outcome
     }
 }
+
+// Tighten the collection length of a slice-returning call (`OP_CALL`, e.g.
+// `DynamicBuffer::as_mut_slice(@mutable flow.entries)`) that proves
+// `ResultFieldIdentity { result_is_length: true, source_has_field: true }`
+// (`result.length == receiver.<field>`) when a dominating branch proves a
+// boolean-guarded `EnsuresFieldBound` (`guard_field == GUARD_RESULT_BOOL`, e.g.
+// `ensure_len_zeroed_in_place` `ensures !result || slot.length >= min_length`)
+// on the exact same receiver place with no intervening mutating effect or CFG join.
+public machine call_result_length_from_guarded_ensures(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    current: @|check_workspace|::Dominators,
+    callee: |lpir|::LoweredMachine,
+    callee_slot: u64,
+    inst: |lpir|::LoweredInst,
+    inst_id: u32
+) -> |cverdict|::Interval {
+    let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, inst.type_id as u32);
+    let is_slice: bool8 = |lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_SLICE;
+    let id_limit: u64 = match program.result_field_identity_count <= program.result_field_identities.length {
+        true -> program.result_field_identity_count,
+        false -> program.result_field_identities.length
+    };
+    let efb_limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+        true -> program.ensures_field_bound_count,
+        false -> program.ensures_field_bounds.length
+    };
+    let branches: @[|branch_bounds|::Branch] = |check_workspace|::branches_slice(workspace);
+    transition !is_slice || id_limit == 0u64 || efb_limit == 0u64 || branches.length == 0u64 {
+        true -> |cverdict|::Interval { .. },
+        false ->
+            scan_identities(
+                program,
+                facts,
+                verdict,
+                workspace,
+                current,
+                branches,
+                callee,
+                callee_slot,
+                inst,
+                inst_id,
+                0u64,
+                id_limit,
+                efb_limit,
+                |cverdict|::Interval { .. }
+            )
+    }
+
+    machine peel_place_view(
+        program: @|lpir|::LoweredProgram,
+        value: u32,
+        depth: u64
+    ) -> u32
+        terminates by depth
+    {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value);
+        let slot: u64 = (unwrapped as u64) -| 1u64;
+        let outcome: u32 = match depth == 0u64 || unwrapped == 0u32 || slot >= program.insts.length {
+            true -> unwrapped,
+            false -> {
+                let row: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
+                match row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_DEREF || row.op == |lpir|::OP_UPGRADE_MUTABILITY {
+                    true -> peel_place_view(program, row.arg_a, depth - 1u64),
+                    false -> unwrapped
+                }
+            }
+        };
+        outcome
+    }
+
+    machine same_place_path(
+        program: @|lpir|::LoweredProgram,
+        left_val: u32,
+        right_val: u32,
+        depth: u64
+    ) -> bool8
+        terminates by depth
+    {
+        let left_u: u32 = peel_place_view(program, left_val, 4u64);
+        let right_u: u32 = peel_place_view(program, right_val, 4u64);
+        let left_slot: u64 = (left_u as u64) -| 1u64;
+        let right_slot: u64 = (right_u as u64) -| 1u64;
+        let outcome: bool8 = match {
+            depth == 0u64 || left_u == 0u32 || right_u == 0u32 || left_slot >= program.insts.length || right_slot >= program.insts.length -> false,
+            left_u == right_u -> true,
+            _ -> {
+                let lrow: |lpir|::LoweredInst = |lpir|::insts_at(program, left_slot);
+                let rrow: |lpir|::LoweredInst = |lpir|::insts_at(program, right_slot);
+                match {
+                    (lrow.op == |lpir|::OP_LOAD_LOCAL || lrow.op == |lpir|::OP_PARAM) && (rrow.op == |lpir|::OP_LOAD_LOCAL || rrow.op == |lpir|::OP_PARAM) && lrow.arg_a != 0u32 && lrow.arg_a == rrow.arg_a ->
+                        true,
+                    lrow.op == |lpir|::OP_FIELD_READ && rrow.op == |lpir|::OP_FIELD_READ && lrow.arg_b == rrow.arg_b && lrow.imm_u64 == rrow.imm_u64 && lrow.type_id == rrow.type_id ->
+                        same_place_path(program, lrow.arg_a, rrow.arg_a, depth - 1u64),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    // Walk `workspace.history` backwards from `latest` to `guard_call_id`.
+    // Only pure reference-formation ops (`OP_BORROW`, `OP_UPGRADE_MUTABILITY`,
+    // `OP_COLLECTION_WINDOW`) may intervene; every write, mutable store, mutating
+    // call, atomic, or CFG join (`cur > MAX_LOWERED_INSTS`) fails closed.
+    machine history_unmodified_since_call(
+        program: @|lpir|::LoweredProgram,
+        history: @|projection_bounds|::History,
+        guard_call_id: u32,
+        cur: u32,
+        fuel: u64
+    ) -> bool8
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            cur == guard_call_id -> true,
+            fuel == 0u64 || cur == 0u32 || (cur as u64) > |lpir|::MAX_LOWERED_INSTS || (cur as u64) > program.insts.length -> false,
+            _ -> {
+                let row: |lpir|::LoweredInst = |lpir|::insts_at(program, (cur as u64) - 1u64);
+                match row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_UPGRADE_MUTABILITY || row.op == |lpir|::OP_COLLECTION_WINDOW {
+                    false -> false,
+                    true -> history_unmodified_since_call(program, history, guard_call_id, |projection_bounds|::previous_at(history, cur as u64), fuel - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine merge_lower(
+        acc: |cverdict|::Interval,
+        lower_bound: i128
+    ) -> |cverdict|::Interval {
+        let outcome: |cverdict|::Interval = match lower_bound < 0i128 || lower_bound > 18446744073709551615i128 {
+            true -> acc,
+            false -> {
+                let next_min: i128 = match !acc.known || lower_bound > acc.minimum {
+                    true -> lower_bound,
+                    false -> acc.minimum
+                };
+                |cverdict|::Interval {
+                    known: true,
+                    minimum: next_min,
+                    maximum: 18446744073709551615i128
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_efb(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        col_arg: u32,
+        field_offset: u32,
+        guard_call: |lpir|::LoweredInst,
+        guard_callee: |lpir|::LoweredMachine,
+        guard_callee_slot: u64,
+        index: u64,
+        limit: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index
+    {
+        let outcome: |cverdict|::Interval = match index >= limit {
+            true -> acc,
+            false -> {
+                let row: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
+                let shape_ok: bool8 = row.owner == guard_callee_slot && row.guard_field == |lpir|::GUARD_RESULT_BOOL && row.guard_variant == 0u32
+                    && row.param_local != 0u32 && row.result_peer == 0u32 && !row.has_index && row.suffix_depth == 0u64 && !row.is_length && row.lower
+                    && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field_offset && !row.value_param_is_length && !row.value_param_same_path
+                    && (row.param_local as u64) >(guard_callee.param_start as u64);
+                let place_ok: bool8 = match shape_ok {
+                    false -> false,
+                    true -> {
+                        let p_off: u64 = ((row.param_local as u64) -| (guard_callee.param_start as u64)) -| 1u64;
+                        let p_pos: u64 = (guard_call.arg_b as u64) +| p_off;
+                        p_off < (guard_callee.param_count as u64) && p_off < guard_call.imm_u64 && p_pos < (program.arg_count as u64) && p_pos < program.args.length
+                            && same_place_path(program, |lpir|::args_at(program, p_pos), col_arg, 6u64)
+                    }
+                };
+                let next_acc: |cverdict|::Interval = match place_ok {
+                    false -> acc,
+                    true ->
+                        match row.value_param != 0u32 {
+                            true -> {
+                                let v_off: u64 = ((row.value_param as u64) -| (guard_callee.param_start as u64)) -| 1u64;
+                                let v_pos: u64 = (guard_call.arg_b as u64) +| v_off;
+                                match (row.value_param as u64) >(guard_callee.param_start as u64) && v_off < (guard_callee.param_count as u64)
+                                        && v_off < guard_call.imm_u64 && v_pos < (program.arg_count as u64) && v_pos < program.args.length {
+                                    false -> acc,
+                                    true -> {
+                                        let bound_arg: u32 = |lpir|::args_at(program, v_pos);
+                                        let b_slot: u64 = (bound_arg as u64) -| 1u64;
+                                        match bound_arg > 0u32 && b_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, b_slot) {
+                                            false -> acc,
+                                            true -> {
+                                                let br: |cverdict|::Interval = |cverdict|::value_range_at(verdict, b_slot);
+                                                match br.minimum >= 0i128 && br.minimum <= 18446744073709551615i128 {
+                                                    false -> acc,
+                                                    true ->
+                                                        match row.strict {
+                                                            true ->
+                                                                match br.minimum < 18446744073709551615i128 {
+                                                                    true -> merge_lower(acc, br.minimum + 1i128),
+                                                                    false -> acc
+                                                                },
+                                                            false -> merge_lower(acc, br.minimum)
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            false ->
+                                match row.strict {
+                                    true ->
+                                        match row.endpoint < 18446744073709551615u64 {
+                                            true -> merge_lower(acc, (row.endpoint as i128) + 1i128),
+                                            false -> acc
+                                        },
+                                    false -> merge_lower(acc, row.endpoint as i128)
+                                }
+                        }
+                };
+                scan_efb(program, verdict, col_arg, field_offset, guard_call, guard_callee, guard_callee_slot, index + 1u64, limit, next_acc)
+            }
+        };
+        outcome
+    }
+
+    machine scan_branches(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        current: @|check_workspace|::Dominators,
+        branches: @[|branch_bounds|::Branch],
+        col_arg: u32,
+        field_offset: u32,
+        inst_id: u32,
+        efb_limit: u64,
+        slot: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires slot <= branches.length && efb_limit <= program.ensures_field_bounds.length
+        terminates by branches.length - slot
+    {
+        let outcome: |cverdict|::Interval = match slot >= branches.length || slot >= current.positive.limit {
+            true -> acc,
+            false -> {
+                let yes: bool8 = |branch_bounds|::has_block(@current.positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@current.negative, slot);
+                let br: |branch_bounds|::Branch = branches[slot];
+                let guard_call_id: u32 = match yes && !no {
+                    false -> 0u32,
+                    true ->
+                        match {
+                            br.op == |lpir|::OP_CALL -> br.left_value,
+                            br.op == |lpir|::OP_EQ && br.right.range.known && br.right.range.minimum == 1i128 && br.right.range.maximum == 1i128 ->
+                                |branch_bounds|::unique_immutable_init(program, br.left_value),
+                            _ -> 0u32
+                        }
+                };
+                let g_slot: u64 = (guard_call_id as u64) -| 1u64;
+                let next_acc: |cverdict|::Interval = match guard_call_id > 0u32 && guard_call_id < inst_id && g_slot < program.insts.length && |lpir|::insts_at(
+                        program,
+                        g_slot
+                    ).op == |lpir|::OP_CALL && history_unmodified_since_call(program, @workspace.history, guard_call_id, workspace.history.latest, 16u64) {
+                    false -> acc,
+                    true -> {
+                        let g_inst: |lpir|::LoweredInst = |lpir|::insts_at(program, g_slot);
+                        let g_callee_id: u64 = |lpir|::find_machine_by_spec(program, g_inst.arg_a) as u64;
+                        match g_callee_id > 0u64 && g_callee_id <= (program.machine_count as u64) && g_callee_id <= program.machines.length && g_callee_id <= program.machine_meta.length
+                                && !|lpir|::residual_ensures_at(program, g_callee_id - 1u64) {
+                            false -> acc,
+                            true ->
+                                scan_efb(
+                                    program,
+                                    verdict,
+                                    col_arg,
+                                    field_offset,
+                                    g_inst,
+                                    |lpir|::machines_at(program, g_callee_id - 1u64),
+                                    g_callee_id - 1u64,
+                                    0u64,
+                                    efb_limit,
+                                    acc
+                                )
+                        }
+                    }
+                };
+                scan_branches(program, verdict, workspace, current, branches, col_arg, field_offset, inst_id, efb_limit, slot + 1u64, next_acc)
+            }
+        };
+        outcome
+    }
+
+    machine scan_identities(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        current: @|check_workspace|::Dominators,
+        branches: @[|branch_bounds|::Branch],
+        callee: |lpir|::LoweredMachine,
+        callee_slot: u64,
+        inst: |lpir|::LoweredInst,
+        inst_id: u32,
+        index: u64,
+        id_limit: u64,
+        efb_limit: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires index <= id_limit && id_limit <= program.result_field_identities.length && efb_limit <= program.ensures_field_bounds.length
+        terminates by id_limit - index
+    {
+        let outcome: |cverdict|::Interval = match index >= id_limit {
+            true -> acc,
+            false -> {
+                let entry: |lpir|::ResultFieldIdentity = |lpir|::result_field_identities_at(program, index);
+                let matches_entry: bool8 = entry.owner == callee_slot && entry.result_is_length && entry.source_has_field && entry.position == 0u32
+                    && entry.extra_prefix_depth == 0u8 && (entry.parameter as u64) >(callee.param_start as u64);
+                let next_acc: |cverdict|::Interval = match matches_entry {
+                    false -> acc,
+                    true -> {
+                        let arg_off: u64 = ((entry.parameter as u64) -| (callee.param_start as u64)) -| 1u64;
+                        let arg_pos: u64 = (inst.arg_b as u64) +| arg_off;
+                        match arg_off < (callee.param_count as u64) && arg_off < inst.imm_u64 && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                            false -> acc,
+                            true ->
+                                scan_branches(
+                                    program,
+                                    verdict,
+                                    workspace,
+                                    current,
+                                    branches,
+                                    |lpir|::args_at(program, arg_pos),
+                                    entry.source_position,
+                                    inst_id,
+                                    efb_limit,
+                                    0u64,
+                                    acc
+                                )
+                        }
+                    }
+                };
+                scan_identities(
+                    program,
+                    facts,
+                    verdict,
+                    workspace,
+                    current,
+                    branches,
+                    callee,
+                    callee_slot,
+                    inst,
+                    inst_id,
+                    index + 1u64,
+                    id_limit,
+                    efb_limit,
+                    next_acc
+                )
+            }
+        };
+        outcome
+    }
+}
