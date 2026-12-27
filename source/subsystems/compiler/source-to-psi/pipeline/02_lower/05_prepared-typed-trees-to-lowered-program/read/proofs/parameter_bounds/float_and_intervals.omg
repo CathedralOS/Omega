@@ -1139,6 +1139,7 @@ public machine intersect(
 public data BoundaryFieldPath [copy] {
     valid: bool8;
     is_length: bool8;
+    require_nonneg: bool8;
     param_index: u32;
     offsets: [u32; 16];
     depth: u64;

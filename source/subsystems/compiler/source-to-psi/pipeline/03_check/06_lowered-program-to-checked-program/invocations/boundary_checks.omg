@@ -244,8 +244,8 @@ machine check_boundary_preconditions(
                             false -> false,
                             true -> {
                                 let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
-                                iv.known && (!row.lower || iv.minimum > row.endpoint || (!row.strict && iv.minimum == row.endpoint)) && (!row.upper
-                                    || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))
+                                iv.known && (!row.require_nonneg || iv.minimum >= 0i128) && (!row.lower || iv.minimum > row.endpoint || (!row.strict
+                                    && iv.minimum == row.endpoint)) && (!row.upper || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))
                             }
                         }
                     },
@@ -289,6 +289,54 @@ machine check_boundary_preconditions(
                                 let iv: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, slot);
                                 iv.known && (!row.lower || iv.minimum > row.endpoint || (!row.strict && iv.minimum == row.endpoint)) && (!row.upper
                                     || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))
+                            }
+                        }
+                    },
+                    row.kind == |lpir|::BOUNDARY_REQ_SCALAR_VS_PARAM_LEN -> {
+                        let other_arg_idx: u64 = (inst.arg_b as u64) +| (row.other_param_index as u64);
+                        let has_other: bool8 = (row.other_param_index as u64) < inst.imm_u64 && other_arg_idx < (program.arg_count as u64) && other_arg_idx < program.args.length;
+                        match has_other && row.endpoint > 0i128 && row.endpoint <= 4611686018427387903i128 {
+                            false -> false,
+                            true -> {
+                                let actual: u32 = |lpir|::args_at(program, arg_idx);
+                                let other_actual: u32 = |lpir|::args_at(program, other_arg_idx);
+                                let slot: u64 = match actual == 0u32 {
+                                    true -> |cverdict|::MAX_CHECKED_VALUES,
+                                    false -> (actual - 1u32) as u64
+                                };
+                                let other_slot: u64 = match other_actual == 0u32 {
+                                    true -> |lpir|::MAX_LOWERED_INSTS,
+                                    false -> (other_actual - 1u32) as u64
+                                };
+                                match slot < |cverdict|::MAX_CHECKED_VALUES && other_slot < |lpir|::MAX_LOWERED_INSTS && other_slot < program.insts.length {
+                                    false -> false,
+                                    true -> {
+                                        let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
+                                        let len_iv_ws: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, other_slot);
+                                        let len_iv: |cverdict|::Interval = match len_iv_ws.known {
+                                            true -> len_iv_ws,
+                                            false -> {
+                                                let other_ty: u32 = |lpir|::insts_at(program, other_slot).type_id as u32;
+                                                let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, other_ty);
+                                                match |lowered_types|::array_length(@facts.pool, carrier) {
+                                                    |lowered_types|::FixedArrayLength::Literal { value } ->
+                                                        |cverdict|::Interval { known: true, minimum: value as i128, maximum: value as i128 },
+                                                    _ -> |cverdict|::Interval { .. }
+                                                }
+                                            }
+                                        };
+                                        match iv.known && (!row.require_nonneg || iv.minimum >= 0i128) && len_iv.known && len_iv.minimum >= 0i128
+                                                && len_iv.maximum >= len_iv.minimum && len_iv.maximum <= 18446744073709551615i128 {
+                                            false -> false,
+                                            true -> {
+                                                let target_min: i128 = len_iv.minimum * row.endpoint;
+                                                let target_max: i128 = len_iv.maximum * row.endpoint;
+                                                (!row.lower || iv.minimum > target_max || (!row.strict && iv.minimum >= target_max)) && (!row.upper
+                                                    || iv.maximum < target_min || (!row.strict && iv.maximum <= target_min))
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     },
