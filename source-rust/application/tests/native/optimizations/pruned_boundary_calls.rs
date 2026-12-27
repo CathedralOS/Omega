@@ -82,3 +82,57 @@ machine announce() reaches |process|::StandardOutput {
     );
     run(build, &live, b"x86\n");
 }
+
+#[test]
+fn folding_a_probe_keeps_the_other_test_entry_in_the_same_image() {
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "dispatch" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::Tests::run>();
+}
+"#;
+    let source = r#"use {omega}/language/core/hardware/aarch64.omg as arm;
+
+trait Tests {
+    machine run();
+}
+
+machine first() satisfies Tests::run crashes? Trap {
+    transition |arm|::cpu_supports(|arm|::Feature::Sve) {
+        true -> { crash Trap; },
+        false -> {}
+    }
+}
+
+machine second() satisfies Tests::run {}
+machine main() {}
+"#;
+    let dir = project::stage(
+        "test-entry-roots",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(dir.path())
+        .env("OMEGA_TEST_TIMINGS", "1")
+        .args([
+            "build",
+            "--target",
+            "linux_x86_64",
+            "--compare-tests",
+            "build.omg",
+        ])
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{report}");
+    assert!(
+        report.contains("cohorts=1 cohort_tests=2 single_tests=0"),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches("native/Psi comparison agrees").count(),
+        2,
+        "{report}"
+    );
+}
