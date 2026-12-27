@@ -282,6 +282,7 @@ public data BoundaryCallResultWire [copy] {
 // CheckedBoundaryCallable with no method arguments.
 // The source is also the callable saved in the proof scope.
 public data BoundarySource {
+    service_declaration: [u8; 32];
     present: bool8;
     execution: |execution|::Execution;
     source: |declarations|::CheckedMachineDeclaration;

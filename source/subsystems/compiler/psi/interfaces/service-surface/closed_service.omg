@@ -76,6 +76,79 @@ machine compare(
     }
 }
 
+// Collect a set of qualified service paths at the end of the span pool.
+// Parameter order and prior methods are untouched. A length past the end
+// signals an invalid input. The encoder independently checks wire order.
+public machine canonical_reach(
+    pool: @[u8],
+    spans: @mutable [|commitment|::TextSpan],
+    first: u64
+) -> u64 {
+    transition first <= spans.length {
+        true -> order_paths(pool, spans, first, first),
+        false -> spans.length +| 1
+    }
+
+    machine order_paths(
+        pool: @[u8],
+        spans: @mutable [|commitment|::TextSpan],
+        first: u64,
+        at: u64
+    ) -> u64
+        requires first <= at && at <= spans.length
+        terminates by spans.length - at
+    {
+        transition {
+            at == spans.length -> unique(pool, spans, first, first, first),
+            text(pool, spans[at]).length == 0 -> spans.length +| 1,
+            _ -> {
+                insert(pool, spans, first, at);
+                order_paths(pool, spans, first, at + 1)
+            }
+        }
+    }
+
+    machine insert(
+        pool: @[u8],
+        spans: @mutable [|commitment|::TextSpan],
+        first: u64,
+        pos: u64
+    )
+        requires pos < spans.length
+        terminates by pos
+    {
+        transition pos > first && compare(pool, spans[pos - 1], spans[pos]) == |surface|::ORD_GREATER {
+            false -> {},
+            true -> {
+                let previous: |commitment|::TextSpan = spans[pos - 1];
+                spans[pos - 1] = spans[pos];
+                spans[pos] = previous;
+                insert(pool, spans, first, pos - 1)
+            }
+        }
+    }
+
+    machine unique(
+        pool: @[u8],
+        spans: @mutable [|commitment|::TextSpan],
+        first: u64,
+        end: u64,
+        at: u64
+    ) -> u64
+        requires end <= at && at <= spans.length
+        terminates by spans.length - at
+    {
+        transition {
+            at == spans.length -> end,
+            end > first && compare(pool, spans[end - 1], spans[at]) == |surface|::ORD_EQUAL -> unique(pool, spans, first, end, at + 1),
+            _ -> {
+                spans[end] = spans[at];
+                unique(pool, spans, first, end + 1, at + 1)
+            }
+        }
+    }
+}
+
 // The receiver sorts by requirement identity. The method roster sorts
 // by name, breaking ties by requirement. Reorder the caller's scratch
 // in place, leaving the argument and reach ranges attached to each row.

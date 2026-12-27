@@ -659,3 +659,20 @@ public machine test_closed_service_matches_the_native_console_declaration(
     methods[1] = methods[0];
     require_true(!|closed|::declaration_commitment(receiver, @mutable methods[..], @parameters[..], @paths[..], pool, @mutable bufs.dde).ok);
 }
+
+public machine test_service_reach_is_a_set_after_positional_parameters(
+    bufs: @mutable ServiceSurfaceTestBufs
+)
+    satisfies ServiceSurfaceTests::run
+    crashes? Trap
+{
+    let a: |cmt|::TextSpan = |cmt|::TextSpan { start: 0, len: 1 };
+    let b: |cmt|::TextSpan = |cmt|::TextSpan { start: 1, len: 1 };
+    let c: |cmt|::TextSpan = |cmt|::TextSpan { start: 2, len: 1 };
+    let duplicate: |cmt|::TextSpan = |cmt|::TextSpan { start: 3, len: 1 };
+    mutable spans: [|cmt|::TextSpan; 6] = [b, c, a, b, duplicate, c];
+    let count: u64 = |closed|::canonical_reach("ABCA", @mutable spans[..], 1);
+    require_true(count == 4 && spans[0].start == 1 && spans[1].start == 0 && spans[2].start == 1 && spans[3].start == 2);
+    require_true(|closed|::canonical_reach("", @mutable spans[..], 6) == 6);
+    require_true(|closed|::canonical_reach("", @mutable spans[..], 5) > 6);
+}

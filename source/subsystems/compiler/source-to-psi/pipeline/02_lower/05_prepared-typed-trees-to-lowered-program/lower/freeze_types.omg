@@ -396,13 +396,15 @@ machine symbols_sparse_into(
                 |tside|::DeclaredBoundary::Unsupported -> {
                     _ = |frozen|::set_boundary_method(@mutable output.boundary_types, index, |frozen|::DeclaredBoundary::Unsupported);
                 },
-                |tside|::DeclaredBoundary::Method { first, count as parameters, result, terminates_guarantee } -> {
+                |tside|::DeclaredBoundary::Method { first, count as parameters, reach_count, admitted_same_stack_bytes, result, terminates_guarantee } -> {
                     _ = |frozen|::set_boundary_method(
                         @mutable output.boundary_types,
                         index,
                         |frozen|::DeclaredBoundary::Method {
                             first: first,
                             count: parameters,
+                            reach_count: reach_count,
+                            admitted_same_stack_bytes: admitted_same_stack_bytes,
                             result: extent(result),
                             terminates_guarantee: terminates_guarantee
                         }
@@ -929,7 +931,7 @@ machine freeze_publication(
                 @mutable output.publication,
                 0u64,
                 resolved.imported_file_count
-            ) && freeze_prefixes(resolved, @mutable output.publication, resolved.symbol_count as u64) && freeze_parameters(
+            ) && freeze_prefixes(resolved, @mutable output.publication, resolved.symbol_count as u64) && freeze_boundary_spellings(
                 @input.boundary_types,
                 @mutable output.boundary_types,
                 0u64,
@@ -1088,7 +1090,7 @@ machine offsets(
     }
 }
 
-machine freeze_parameters(
+machine freeze_boundary_spellings(
     source: @|tside|::BoundaryTypes,
     destination: @mutable |frozen|::BoundaryTypes,
     index: u64,
@@ -1099,9 +1101,9 @@ machine freeze_parameters(
     terminates by count - index {
     transition {
         index == count -> true,
-        index >= source.parameters.length -> false,
-        !|frozen|::push_boundary_parameter(destination, extent(|tside|::bnd_parameters_get(source, index))) -> false,
-        _ -> freeze_parameters(source, destination, index + 1u64, count)
+        index >= source.spellings.length -> false,
+        !|frozen|::push_boundary_spelling(destination, extent(|tside|::bnd_spellings_get(source, index))) -> false,
+        _ -> freeze_boundary_spellings(source, destination, index + 1u64, count)
     }
 }
 

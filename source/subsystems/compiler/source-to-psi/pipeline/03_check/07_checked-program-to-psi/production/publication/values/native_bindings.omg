@@ -1,3 +1,6 @@
+use production/providers/native_services.omg;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {compiler_build_model}/native_bindings.omg as build_bindings;
 use {compiler_build_model}/native_bindings/fields.omg as fields;
 use {lowered_program_names}/lowered_types.omg as typed_table;
@@ -8,6 +11,9 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 public machine collect_published_native_bindings(
     program: @|lowered_ir|::LoweredProgram,
     typed: @|typed_table|::LoweredTypes,
+    resolved: @|symbols|::Publication,
+    input: @mutable |codec|::CanonicalPublishInput,
+    text: @mutable [u8],
     applications: @[u32],
     output_rows: @mutable [|build_bindings|::Published],
     output_count: @mutable u64,
@@ -24,6 +30,7 @@ public machine collect_published_native_bindings(
         program.native_binding_count > nb_s.length || length > nb_bytes_s.length || length > bytes.length -> false,
         !collect(@nb_s[..program.native_binding_count], typed, applications, output_rows, @mutable count, length, 0) -> false,
         count == 0 -> true,
+        count > output_rows.length || !|native_services|::attach(resolved, typed, applications, @output_rows[..count], input, text) -> false,
         _ -> {
             copy_names(@nb_bytes_s[..length], bytes, 0);
             $used = length;

@@ -182,7 +182,13 @@ public data PublishedBoundaryDomainReq [copy] {
 
 // A checked method retains its declaration types independently of its
 // lowered parameter lanes. Accessors and compiler primitives omit it.
+public data ServiceDeclaration [copy] {
+    case Standalone;
+    case Native(commitment: [u8; 32]);
+}
+
 public data PublishedBoundarySource [copy] {
+    service: ServiceDeclaration;
     // The digest authenticates either the package or the exact toolchain file.
     toolchain: bool8;
     present: bool8;

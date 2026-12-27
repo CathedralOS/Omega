@@ -458,9 +458,7 @@ machine encode_boundary_declaration(
         _ -> {
             let marker: u8 = |wire|::write_bool(writer, buffer, true);
             let service: u8 = match marker == |codec|::CODEC_OK {
-                // Standalone provider requirements own their checked contract
-                // (declare/boundaries.rs). The module ID has no custody.
-                true -> |wire|::write_bytes(writer, buffer, @declaration.source.contract[..]),
+                true -> |wire|::write_bytes(writer, buffer, @declaration.service_declaration[..]),
                 false -> marker
             };
             transition service == |codec|::CODEC_OK {

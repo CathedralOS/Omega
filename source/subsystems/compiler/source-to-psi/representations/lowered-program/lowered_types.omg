@@ -620,7 +620,9 @@ public data DomainPredicate [copy] {
 public data DeclaredBoundary [copy] {
     case Absent;
     case Unsupported;
-    case Method(first: u32, count: u32, result: |publication|::Range, terminates_guarantee: bool8);
+    // Parameter spellings are followed by the declared reach paths.
+    // Their original qualifiers matter even after name resolution.
+    case Method(first: u32, count: u32, reach_count: u32, admitted_same_stack_bytes: u64, result: |publication|::Range, terminates_guarantee: bool8);
 }
 
 // Growable open-addressing sparse tables for `LoweredTypes` and `BoundaryTypes`.
@@ -1254,7 +1256,7 @@ machine sparse_boundary_method_set(
 
 public data BoundaryTypes [linear] {
     methods: SparseBoundaryMethodTable;
-    parameters: |dyn|::DynamicBuffer<|publication|::Range>;
+    spellings: |dyn|::DynamicBuffer<|publication|::Range>;
     count: u64;
     bytes: |dyn|::DynamicBuffer<u8>;
     used: u64;
@@ -1287,7 +1289,7 @@ public machine boundary_types_create(
                             BoundaryTypesCreateOutcome::Ok {
                                 boundary_types: BoundaryTypes {
                                     methods: move methods,
-                                    parameters: move parameters,
+                                    spellings: move parameters,
                                     count: 0u64,
                                     bytes: move bytes,
                                     used: 0u64
@@ -1304,7 +1306,7 @@ public machine boundary_types_release(
     boundary_types: BoundaryTypes
 )
     reaches |vm|::OsPageMemory {
-    let { methods, parameters, count as _, bytes, used as _ } = move boundary_types;
+    let { methods, spellings as parameters, count as _, bytes, used as _ } = move boundary_types;
     |dyn|::release::<u8>(move bytes);
     |dyn|::release::<|publication|::Range>(move parameters);
     sparse_boundary_method_release(move methods);
@@ -1324,18 +1326,18 @@ public machine boundary_types_clear(
 )
     reaches none {
     clear_boundary_methods(boundary_types);
-    |dyn|::clear::<|publication|::Range>(@mutable boundary_types.parameters);
+    |dyn|::clear::<|publication|::Range>(@mutable boundary_types.spellings);
     boundary_types.count = 0u64;
     |dyn|::clear::<u8>(@mutable boundary_types.bytes);
     boundary_types.used = 0u64;
 }
 
-public machine boundary_parameters_slice(
+public machine boundary_spellings_slice(
     boundary_types: @BoundaryTypes
 ) -> @[|publication|::Range]
     reaches none
-    ensures result.length == boundary_types.parameters.length {
-    |dyn|::as_slice::<|publication|::Range>(@boundary_types.parameters)
+    ensures result.length == boundary_types.spellings.length {
+    |dyn|::as_slice::<|publication|::Range>(@boundary_types.spellings)
 }
 
 public machine boundary_bytes_slice(
@@ -1346,7 +1348,7 @@ public machine boundary_bytes_slice(
     |dyn|::as_slice::<u8>(@boundary_types.bytes)
 }
 
-public machine push_boundary_parameter(
+public machine push_boundary_spelling(
     boundary_types: @mutable BoundaryTypes,
     range: |publication|::Range
 ) -> bool8
@@ -1355,10 +1357,10 @@ public machine push_boundary_parameter(
     transition slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<|publication|::Range>(@mutable boundary_types.parameters, slot + 1u64) {
+            transition |dyn|::ensure_len_zeroed_in_place::<|publication|::Range>(@mutable boundary_types.spellings, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let slice: @mutable [|publication|::Range] = |dyn|::as_mut_slice::<|publication|::Range>(@mutable boundary_types.parameters);
+                    let slice: @mutable [|publication|::Range] = |dyn|::as_mut_slice::<|publication|::Range>(@mutable boundary_types.spellings);
                     slice[slot] = range;
                     boundary_types.count = slot + 1u64;
                     true

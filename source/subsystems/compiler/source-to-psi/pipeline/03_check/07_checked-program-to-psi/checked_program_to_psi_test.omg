@@ -444,13 +444,15 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
             require_ok(!publish_console(@program, @resolved, @typed, @mutable scratch, @mutable input));
             require_ok(!input.exhausted && input.candidate_count == 1 && input.interfaces.provider_count == 0);
             let parameter: |declarations|::Range = |facts|::append_boundary_bytes(@mutable typed.boundary_types, "@[u8]");
-            require_ok(|facts|::push_boundary_parameter(@mutable typed.boundary_types, parameter));
+            require_ok(|facts|::push_boundary_spelling(@mutable typed.boundary_types, parameter));
             require_ok(|facts|::set_boundary_method(
                 @mutable typed.boundary_types,
                 2,
                 |facts|::DeclaredBoundary::Method {
                     first: 0,
                     count: 1,
+                    reach_count: 0,
+                    admitted_same_stack_bytes: 0,
                     result: |declarations|::Range { .. },
                     terminates_guarantee: true
                 }

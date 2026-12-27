@@ -347,17 +347,23 @@ public machine test_imported_provider_keeps_its_declaration_page()
 
 public machine test_boundary_signature_preserves_the_declared_alias_across_files()
     satisfies ImportedApplicationTests::run
-    crashes? Trap {
-    let entry: @[u8] = "machine main() {}";
-    let bytes: @[u8] = "machine main() {}public data Buffer<const N: u64> = [u8; N]; public boundary trait Channel { machine send(value: Buffer<0x04u64>) -> [u8;4] reaches none; }";
+    crashes? Trap
+{
+    let helper: @[u8] = "use main.omg as io; public data Buffer<const N: u64> = [u8; N]; public boundary trait Channel { machine send(value: Buffer<0x04u64>) -> [u8;4] reaches |io|::Output; }";
+    let entry: @[u8] = "public boundary trait Output { machine write() reaches none; } machine main() {}";
+    mutable pool: [u8; 1024];
+    mutable cursor: u64 = 0;
+    mutable files: [|custody|::SourceFile; 2];
+    let user: u8 = |custody|::SOURCE_ORIGIN_USER;
+    files[0] = append_batch_file(@mutable pool[..], @mutable cursor, 0, "app", "app/main.omg", entry, user);
+    files[1] = append_batch_file(@mutable pool[..], @mutable cursor, 1, "app", "app/helper.omg", helper, user);
     match prepared_pair_create() {
         PreparedPairCreateOutcome::Failed -> {
             crash Trap;
         },
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
-            check(entry.length <= bytes.length);
-            prepare_pair(bytes, entry.length, false, @mutable pair);
+            prepare_files(@pool[..], entry, @files[..], @mutable pair);
             let owner: u32 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1);
             let member: u32 = |side|::first_child_symbol(@pair.symbols, owner);
             let slot: u64 = (member as u64) -| 1;
@@ -365,13 +371,19 @@ public machine test_boundary_signature_preserves_the_declared_alias_across_files
             check(slot < pair.typed.boundary_types.methods.length);
             let row: |types|::DeclaredBoundary = |types|::bnd_methods_get(@pair.typed.boundary_types, slot);
             match row {
-                |types|::DeclaredBoundary::Method { first, count, result, terminates_guarantee } -> {
+                |types|::DeclaredBoundary::Method { first, count, reach_count, result, terminates_guarantee,.. } -> {
                     check(terminates_guarantee);
                     let index: u64 = first as u64;
-                    check(count == 1);
-                    check(index < pair.typed.boundary_types.parameters.length);
-                    let start: u64 = |types|::bnd_parameters_get(@pair.typed.boundary_types, index).start as u64;
-                    let end: u64 = |types|::bnd_parameters_get(@pair.typed.boundary_types, index).end as u64;
+                    check(count == 1 && reach_count == 1);
+                    check(index + 1 < pair.typed.boundary_types.spellings.length);
+                    let reach_start: u64 = |types|::bnd_spellings_get(@pair.typed.boundary_types, index + 1).start as u64;
+                    let reach_end: u64 = |types|::bnd_spellings_get(@pair.typed.boundary_types, index + 1).end as u64;
+                    check(reach_start < reach_end);
+                    check(reach_end <= pair.typed.boundary_types.bytes.length);
+                    check(matches(@|types|::bnd_bytes_slice(@pair.typed.boundary_types)[reach_start..reach_end], "|io|::Output"));
+                    check(index < pair.typed.boundary_types.spellings.length);
+                    let start: u64 = |types|::bnd_spellings_get(@pair.typed.boundary_types, index).start as u64;
+                    let end: u64 = |types|::bnd_spellings_get(@pair.typed.boundary_types, index).end as u64;
                     check(start <= end);
                     check(end <= pair.typed.boundary_types.bytes.length);
                     check(result.start <= result.end);
@@ -392,7 +404,8 @@ public machine test_boundary_signature_preserves_the_declared_alias_across_files
         actual: @[u8],
         expected: @[u8]
     ) -> bool8
-        terminates by actual.length {
+        terminates by actual.length
+    {
         transition {
             actual.length != expected.length -> false,
             actual.length == 0 -> true,
