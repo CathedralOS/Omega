@@ -192,6 +192,26 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                 return Ok(());
             }
             target_vocabulary::CompilerBuiltinExecution::CoreResident(
+                CoreResidentOperation::AdoptZeroed | CoreResidentOperation::RetirePlain,
+            ) => {
+                // These transitions change only the erased custody of existing
+                // storage. ZeroInitialize and Relocate have runtime effects.
+                let Some(AbstractBoundaryResult::Structural(proof)) = result else {
+                    return diag_err("resident proof transition requires a structural result");
+                };
+                let Some(layout) = context.layouts.get(proof.structural_type) else {
+                    return diag_err("resident proof transition requires a known layout");
+                };
+                if layout.size != 0 {
+                    return diag_err("resident proof transition must occupy zero runtime bytes");
+                }
+                context
+                    .place_types
+                    .insert(proof.place, proof.structural_type);
+                context.record_place_ptr(proof.place, out);
+                return Ok(());
+            }
+            target_vocabulary::CompilerBuiltinExecution::CoreResident(
                 operation @ (CoreResidentOperation::BorrowSlice
                 | CoreResidentOperation::BorrowSliceMut),
             ) => {

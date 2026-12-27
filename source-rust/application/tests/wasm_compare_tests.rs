@@ -2124,3 +2124,54 @@ machine build(builder: @mutable BuildPlan) {
         assert_compare_passed("byte-words", target, &output, &["check_byte_words"]);
     }
 }
+
+#[test]
+fn wasi_page_buffer_custody_agrees_with_psi() {
+    let _wasmtime = require_wasmtime();
+    let build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as io;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "page_custody" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 2] = [
+        Build::service::<|io|::StandardOutput>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @services[..]);
+    Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::main);
+    Build::bind(builder, wasm64_wasi::ProgramEntry, |app|::main);
+}
+"#;
+    let main = r#"use {omega}/language/core/authority/process_authority.omg as io;
+use {system}/console/console.omg as console;
+use {system}/virtual_memory/pages.omg as pages;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine main() reaches |vm|::OsPageMemory + |io|::StandardOutput {
+    match |pages|::allocate_bytes(8192u64) {
+        |pages|::ZeroedAllocation::<u8>::Failed -> {},
+        |pages|::ZeroedAllocation::<u8>::Ready { storage } -> {
+            mutable buffer: |pages|::PageBuffer<u8> = move storage;
+            let bytes: @mutable [u8] = |pages|::as_mut_slice(@mutable buffer);
+            match bytes.length >= 8192u64 {
+                false -> {},
+                true -> {
+                    bytes[4096] = 83u8;
+                    bytes[8191] = 19u8;
+                }
+            };
+            let view: @[u8] = |pages|::as_slice(@buffer);
+            let ok: bool8 = view.length >= 8192u64 && view[4095] == 0u8 && view[4096] == 83u8 && view[8191] == 19u8;
+            |pages|::release_plain::<u8>(move buffer);
+            match ok { true -> |console|::Console::write("page-ok"), false -> {} };
+        }
+    };
+}
+"#;
+    for target in ["wasm32_wasi", "wasm64_wasi"] {
+        assert_omega_run_agrees_with_wasmtime("page-custody", build, main, target, "page-ok");
+    }
+}
