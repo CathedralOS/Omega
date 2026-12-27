@@ -413,8 +413,14 @@ descriptive data under ordinary constant rules; it may be a library projection
 from TypeSchema rather than a separate primitive. Direct visitation keeps no
 complete runtime table, though names actually used by generated code still
 occupy data. Runtime lookup picks only from already-retained checked
-operations, never arbitrary addresses or new type arguments. Registries and
-adapter inventories are explicit library or build products with ordinary
+operations, never arbitrary addresses or new type arguments. Independently
+compiled tools inspecting saved Psi with no source use the standard verified
+[read-only export inspection](../build/embedding.md#read-only-export-inspection)
+projection (`{psi}/inspect.omg`), which reuses `|reflect|::TypeSchema` only when
+the producer's Build opted in via `Build::retain_export_schemas` and marks
+unretained, private, opaque, erased, or target-dependent schemas explicitly
+unavailable. Typed dispatch adapters, dynamic invocation, registries, UI hints,
+and adapter inventories remain explicit library or build products with ordinary
 storage and lifecycle contracts.
 
 Runtime interfaces expose descriptions, getters, setters, factories,

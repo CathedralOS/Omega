@@ -122,6 +122,22 @@ satisfaction in the library output. Internal selections satisfy its dependencies
 without exporting them, and consumers decide whether their slots are
 replaceable.
 
+To allow independently compiled source-free inspectors to browse field-level
+`TypeSchema` graphs for an export's parameter and result types, Build opts in
+explicitly per exported requirement:
+
+```omega
+// battery/build.omg
+Build::export_provider::<BatteryControl, BatteryModel>(builder);
+Build::retain_export_schemas::<BatteryControl>(builder);
+```
+
+Schema retention is off by default so programs that never serve an external
+inspector pay no artifact size or retention cost. Enabling it retains only
+structurally visible `TypeSchema` graphs for that export's signature; private,
+opaque, erased, and target-dependent types remain explicitly reported as
+unavailable under [read-only export inspection](embedding.md#read-only-export-inspection).
+
 Hosts can load the library as an
 [owned provider](component_publication.md#owned-runtime-providers) without a
 Build row for that variable, still governed by Build and receiver policies for
