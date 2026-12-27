@@ -7,6 +7,7 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
+use {stage01_parameters_and_properties}/requirements.omg;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_machines_and_math_bindings}/clauses/clauses.omg;
@@ -154,25 +155,31 @@ machine header(
                                 |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                                 |refs|::TypeResult::Incomplete -> Result::Incomplete,
                                 |refs|::TypeResult::Parsed { handle, rest as opening } -> {
-                                    match {
-                                        |input|::cursor_code(stream, opening) != |input|::PUNCT_LEFT_BRACE ->
-                                            Result::Refused {
-                                                error: |expected|::conformance_error(stream, opening, |expected|::ConformanceError::MissingMap)
-                                            },
-                                        !close_uses(stream, cursor, opening, first, tables, pending) -> Result::Incomplete,
-                                        _ -> {
-                                            let item: |decl|::ConformanceItem = |decl|::ConformanceItem {
-                                                alias: member,
-                                                is_public: visible,
-                                                generics: binders,
-                                                trait_reference: handle,
-                                                ..
-                                            };
-                                            Result::Parsed {
-                                                declaration: item,
-                                                rest: |input|::cursor_advance(stream, opening)
+                                    match |requirements|::parse_machine_parameter_contracts(source, stream, opening, generation) {
+                                        |requirements|::Result::Identifier { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
+                                        |requirements|::Result::Refused { issue, site } ->
+                                            Result::Refused { error: |expected|::requirement_error(stream, site, issue) },
+                                        |requirements|::Result::Absent ->
+                                            match {
+                                                |input|::cursor_code(stream, opening) != |input|::PUNCT_LEFT_BRACE ->
+                                                    Result::Refused {
+                                                        error: |expected|::conformance_error(stream, opening, |expected|::ConformanceError::MissingMap)
+                                                    },
+                                                !close_uses(stream, cursor, opening, first, tables, pending) -> Result::Incomplete,
+                                                _ -> {
+                                                    let item: |decl|::ConformanceItem = |decl|::ConformanceItem {
+                                                        alias: member,
+                                                        is_public: visible,
+                                                        generics: binders,
+                                                        trait_reference: handle,
+                                                        ..
+                                                    };
+                                                    Result::Parsed {
+                                                        declaration: item,
+                                                        rest: |input|::cursor_advance(stream, opening)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                                 }
                             }

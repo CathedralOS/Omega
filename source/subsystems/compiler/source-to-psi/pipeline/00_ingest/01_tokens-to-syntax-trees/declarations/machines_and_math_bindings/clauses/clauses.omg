@@ -350,6 +350,593 @@ machine continue_with_services_wide(
     outcome
 }
 
+// Allocate the dynamic outcome-history buffer lazily only when a machine
+// actually declares an outcome-specific `ensures Result::Case -> { ... }` group.
+// The `enter` guard keeps acyclic call inlining from hoisting the allocation.
+data OutcomeAdvance [copy] {
+    case Done(result: Result);
+    case Next(cursor: |input|::ParserCursor, next_index: u32, kind: |syntax|::ClauseKind);
+}
+
+machine advance_outcome_taken(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    context: ClauseContext,
+    index: u32,
+    kind: |syntax|::ClauseKind,
+    rest: |input|::ParserCursor,
+    outcomes: @mutable |dyn|::DynamicBuffer<|facts|::OutcomeEntry>
+) -> OutcomeAdvance
+    crashes? Trap
+{
+    let first: u32 = context.first;
+    let refinement: bool8 = context.owner in Owner::Refinement;
+    let assembly: bool8 = context.owner in Owner::Assembly;
+    let outcome: OutcomeAdvance = match rest.pos > cursor.pos && index < 4294967295u32 && (index as u64) < page.items.length {
+        false -> OutcomeAdvance::Done { result: Result::Incomplete },
+        true -> {
+            let base: u32 = page.fact_count;
+            let generation: u32 = declaration.path.start.generation;
+            let label: |input|::OptionalLabel = match (kind in |syntax|::ClauseKind::Requires) || (kind in |syntax|::ClauseKind::Ensures) {
+                true -> |input|::take_optional_label(stream, rest, generation),
+                false -> |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: rest }
+            };
+            mutable conflict: |facts|::OutcomeConflict = |facts|::OutcomeConflict::None;
+            let fact_result: |facts|::Result = |facts|::parse_machine_facts_with_outcomes(
+                source,
+                stream,
+                label,
+                kind,
+                generation,
+                refinement,
+                assembly,
+                page,
+                table,
+                stack,
+                first as u64,
+                index as u64,
+                outcomes,
+                @mutable conflict
+            );
+            match conflict {
+                |facts|::OutcomeConflict::DuplicateGroup { span, site } ->
+                    OutcomeAdvance::Done {
+                        result: Result::Invalid {
+                            issue: Issue::DuplicateSelector { name: span },
+                            site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                        }
+                    },
+                |facts|::OutcomeConflict::DuplicateSelector { span, site } ->
+                    OutcomeAdvance::Done {
+                        result: Result::Invalid {
+                            issue: Issue::DuplicateSelector { name: span },
+                            site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                        }
+                    },
+                |facts|::OutcomeConflict::Incomplete -> OutcomeAdvance::Done { result: Result::Incomplete },
+                |facts|::OutcomeConflict::None ->
+                    match fact_result {
+                        |facts|::Result::Incomplete -> OutcomeAdvance::Done { result: Result::Incomplete },
+                        |facts|::Result::Expected { site, code as required } -> OutcomeAdvance::Done { result: Result::Expected { site: site, code: required } },
+                        |facts|::Result::ExpectedSeparator { site } ->
+                            OutcomeAdvance::Done {
+                                result: Result::Invalid {
+                                    issue: Issue::ExpectedFactSeparator,
+                                    site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                                }
+                            },
+                        |facts|::Result::Expression { error, site } -> OutcomeAdvance::Done { result: Result::Expression { error: error, site: site } },
+                        |facts|::Result::NamedRequires ->
+                            OutcomeAdvance::Done {
+                                result: Result::Invalid {
+                                    issue: Issue::NamedRequires,
+                                    site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                                }
+                            },
+                        |facts|::Result::MissingSeparator { site } ->
+                            OutcomeAdvance::Done {
+                                result: Result::Invalid {
+                                    issue: Issue::MissingFactSeparator,
+                                    site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                                }
+                            },
+                        |facts|::Result::MissingTerminator ->
+                            OutcomeAdvance::Done {
+                                result: Result::Invalid {
+                                    issue: Issue::MissingFactTerminator,
+                                    site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
+                                }
+                            },
+                        |facts|::Result::Parsed { rest as next } -> {
+                            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
+                            let rows: |spans|::PageHandleSpan = match page.fact_count > base && base < 4294967295u32 {
+                                true ->
+                                    |spans|::PageHandleSpan {
+                                        start: |spans|::PageHandle { arena_index: base + 1u32, generation: generation },
+                                        count: page.fact_count - base
+                                    },
+                                false -> |spans|::PageHandleSpan { .. }
+                            };
+                            let named: bool8 = !refinement && |ids|::ident_is_source_backed(label.binding);
+                            let sel_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (rest.pos as u64));
+                            let duplicate_selector: bool8 = named && (kind in |syntax|::ClauseKind::Ensures) && (has_selector(
+                                source,
+                                |syntax|::clause_items_slice(page),
+                                first as u64,
+                                index as u64,
+                                sel_span
+                            ) || |facts|::has_outcome_selector(source, |dyn|::as_slice::<|facts|::OutcomeEntry>(outcomes), sel_span));
+                            match {
+                                named && rows.count != 1 ->
+                                    OutcomeAdvance::Done {
+                                        result: Result::Invalid {
+                                            issue: Issue::NamedFactCount,
+                                            site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
+                                        }
+                                    },
+                                duplicate_selector ->
+                                    OutcomeAdvance::Done {
+                                        result: Result::Invalid {
+                                            issue: Issue::DuplicateSelector { name: sel_span },
+                                            site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
+                                        }
+                                    },
+                                _ -> {
+                                    |syntax|::clause_items_set(
+                                        page,
+                                        index as u64,
+                                        |syntax|::OperationalClause {
+                                            kind: kind,
+                                            binding: label.binding,
+                                            facts: rows,
+                                            keyword: |spans|::SyntaxSourceSpan {
+                                                source_id: cursor.source_id as u32,
+                                                span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                                            }
+                                        }
+                                    );
+                                    page.used = index + 1u32;
+                                    OutcomeAdvance::Next { cursor: next, next_index: index + 1u32, kind: kind }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine continue_with_outcomes(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    context: ClauseContext,
+    index: u32,
+    enter: u8
+) -> Result
+    terminates by 1u8 -| enter
+    crashes? Trap
+{
+    let outcome: Result = match enter > 0u8 {
+        true -> Result::Incomplete,
+        false -> {
+            match !stream.finished {
+                true -> continue_with_outcomes(source, stream, cursor, declaration, page, table, stack, context, index, 1u8),
+                false -> {
+                    match |dyn|::allocate_zeroed::<|facts|::OutcomeEntry>(8u64) {
+                        |dyn|::CreateOutcome::Failed -> Result::Incomplete,
+                        |dyn|::CreateOutcome::Ok { buffer as outcomes_init } -> {
+                            mutable outcomes: |dyn|::DynamicBuffer<|facts|::OutcomeEntry> = move outcomes_init;
+                            |dyn|::clear::<|facts|::OutcomeEntry>(@mutable outcomes);
+                            let result: Result = scan_outcomes_without_services(
+                                source,
+                                stream,
+                                cursor,
+                                declaration,
+                                page,
+                                table,
+                                stack,
+                                context,
+                                index,
+                                @mutable outcomes
+                            );
+                            |dyn|::release::<|facts|::OutcomeEntry>(move outcomes);
+                            result
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine continue_with_outcomes_with_services(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    context: ClauseContext,
+    index: u32,
+    handles: @mutable [|spans|::PageHandle],
+    state: @mutable |services|::ServiceState,
+    enter: u8
+) -> Result
+    terminates by 1u8 -| enter
+    crashes? Trap
+{
+    let outcome: Result = match enter > 0u8 {
+        true -> Result::Incomplete,
+        false -> {
+            match !stream.finished {
+                true -> continue_with_outcomes_with_services(source, stream, cursor, declaration, page, table, stack, context, index, handles, state, 1u8),
+                false -> {
+                    match |dyn|::allocate_zeroed::<|facts|::OutcomeEntry>(8u64) {
+                        |dyn|::CreateOutcome::Failed -> Result::Incomplete,
+                        |dyn|::CreateOutcome::Ok { buffer as outcomes_init } -> {
+                            mutable outcomes: |dyn|::DynamicBuffer<|facts|::OutcomeEntry> = move outcomes_init;
+                            |dyn|::clear::<|facts|::OutcomeEntry>(@mutable outcomes);
+                            let result: Result = scan_outcomes_with_services(
+                                source,
+                                stream,
+                                cursor,
+                                declaration,
+                                page,
+                                table,
+                                stack,
+                                context,
+                                index,
+                                handles,
+                                state,
+                                @mutable outcomes
+                            );
+                            |dyn|::release::<|facts|::OutcomeEntry>(move outcomes);
+                            result
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine continue_services_for_outcomes(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    context: ClauseContext,
+    index: u32,
+    outcomes: @mutable |dyn|::DynamicBuffer<|facts|::OutcomeEntry>,
+    enter: u8
+) -> Result
+    terminates by 1u8 -| enter
+    crashes? Trap
+{
+    let outcome: Result = match enter > 0u8 {
+        true -> Result::Incomplete,
+        false -> {
+            match !stream.finished {
+                true -> continue_services_for_outcomes(source, stream, cursor, declaration, page, table, stack, context, index, outcomes, 1u8),
+                false -> {
+                    let saved_operand: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
+                    let saved_facts: u32 = page.fact_count;
+                    let saved_outcomes: u64 = outcomes.length;
+                    mutable handles: [|spans|::PageHandle; 32];
+                    mutable state: |services|::ServiceState;
+                    let result: Result = scan_outcomes_with_services(
+                        source,
+                        stream,
+                        cursor,
+                        declaration,
+                        page,
+                        table,
+                        stack,
+                        context,
+                        index,
+                        @mutable handles[..],
+                        @mutable state,
+                        outcomes
+                    );
+                    match state.overflow {
+                        false -> result,
+                        true -> {
+                            |trees|::rewind_operand(table, saved_operand);
+                            page.fact_count = saved_facts;
+                            |dyn|::truncate::<|facts|::OutcomeEntry>(outcomes, saved_outcomes);
+                            continue_services_wide_for_outcomes(source, stream, cursor, declaration, page, table, stack, context, index, outcomes, 0u8)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine continue_services_wide_for_outcomes(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    context: ClauseContext,
+    index: u32,
+    outcomes: @mutable |dyn|::DynamicBuffer<|facts|::OutcomeEntry>,
+    enter: u8
+) -> Result
+    terminates by 1u8 -| enter
+    crashes? Trap
+{
+    let outcome: Result = match enter > 0u8 {
+        true -> Result::Incomplete,
+        false -> {
+            match !stream.finished {
+                true -> continue_services_wide_for_outcomes(source, stream, cursor, declaration, page, table, stack, context, index, outcomes, 1u8),
+                false -> {
+                    match |args|::handle_list_create() {
+                        |args|::HandleListCreateOutcome::Failed -> Result::Incomplete,
+                        |args|::HandleListCreateOutcome::Ok { handles as mut_handles_init } -> {
+                            mutable handles: |args|::HandleList = move mut_handles_init;
+                            mutable state: |services|::ServiceState;
+                            match |dyn|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable handles.arguments, |types|::TYPE_NODE_CAPACITY) {
+                                false -> {
+                                    |args|::handle_list_release(move handles);
+                                    Result::Incomplete
+                                },
+                                true -> {
+                                    let res: Result = scan_outcomes_with_services(
+                                        source,
+                                        stream,
+                                        cursor,
+                                        declaration,
+                                        page,
+                                        table,
+                                        stack,
+                                        context,
+                                        index,
+                                        |args|::arguments_mut_slice(@mutable handles),
+                                        @mutable state,
+                                        outcomes
+                                    );
+                                    |args|::handle_list_release(move handles);
+                                    res
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_outcomes_without_services(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    context: ClauseContext,
+    index: u32,
+    outcomes: @mutable |dyn|::DynamicBuffer<|facts|::OutcomeEntry>
+) -> Result
+    terminates by 4294967295u32 - index
+    crashes? Trap
+{
+    let first: u32 = context.first;
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let refinement: bool8 = context.owner in Owner::Refinement;
+    let assembly: bool8 = context.owner in Owner::Assembly;
+    let graph: bool8 = assembly && |facts|::assembly_clause(source, stream, cursor);
+    let end: bool8 = graph || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
+    let outcome: Result = match {
+        first > index || (index as u64) > page.items.length -> Result::Incomplete,
+        refinement && code != |input|::PUNCT_SEMICOLON && (end || cursor.pos == cursor.end || code == |input|::PUNCT_RIGHT_BRACE) ->
+            Result::Expected { site: cursor, code: |input|::PUNCT_SEMICOLON },
+        end && context.saw_delegation && (!declaration.boundary || assembly || refinement || declaration.satisfies_clause.arena_index != 0 || graph || code == |input|::PUNCT_LEFT_BRACE) ->
+            invalid(stream, context.delegation_site, Issue::InvalidCallbackDelegation),
+        end && declaration.admitted_same_stack_bytes != 0 && (context.owner in Owner::Signature) && declaration.bodyless ->
+            invalid(stream, cursor, Issue::StackOnRequirement),
+        ((context.owner in Owner::Machine) || assembly) && declaration.admitted_same_stack_bytes != 0 && (graph || code == |input|::PUNCT_LEFT_BRACE) ->
+            invalid(stream, context.stack_site, Issue::StackOnBody),
+        end -> {
+            mutable item: |syntax|::Machine = declaration;
+            match index > first && first < 4294967295u32 {
+                true -> {
+                    item.clauses = |spans|::PageHandleSpan {
+                        start: |spans|::PageHandle {
+                            arena_index: first + 1u32,
+                            generation: declaration.path.start.generation
+                        },
+                        count: index - first
+                    };
+                },
+                false -> {}
+            };
+            match table.type_references.argument_count <= table.type_references.arguments.length {
+                true -> Result::Parsed { declaration: item, rest: cursor },
+                false -> Result::Incomplete
+            }
+        },
+        !refinement && (cursor.pos == cursor.end || (declaration.satisfies_clause.arena_index != 0 && code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS) || code == |input|::PUNCT_PIPE || code == |input|::PUNCT_RIGHT_BRACE || ((index > first || declaration.satisfies_clause.arena_index != 0) && |tokens|::compact_is_punctuation(code) && code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW)) ->
+            Result::Invalid {
+                issue: Issue::MissingBody { found: code },
+                site: |input|::expected_one_of_here(stream, cursor, 12u8).source_span
+            },
+        (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,
+        _ -> {
+            mutable item: |syntax|::Machine = declaration;
+            let step: Step = take_non_service_clause(source, stream, cursor, @mutable item, page, table, stack, index == first, context, index);
+            match step {
+                Step::NeedsServices -> continue_services_for_outcomes(source, stream, cursor, declaration, page, table, stack, context, index, outcomes, 0u8),
+                Step::Incomplete -> Result::Incomplete,
+                Step::Type { error, site } -> Result::Type { error: error, site: site },
+                Step::Expected { site, code as required } -> Result::Expected { site: site, code: required },
+                Step::Expression { site, error } -> Result::Expression { site: site, error: error },
+                Step::Identifier { refusal } -> Result::Identifier { refusal: refusal },
+                Step::Invalid { issue, at } -> Result::Invalid {
+                        issue: issue,
+                        site: |input|::expected_one_of_here(stream, at, 0u8).source_span
+                    },
+                Step::Delegated { axis, mapped, rest, next_index } -> {
+                    match rest.pos > cursor.pos && next_index > index && next_index < 4294967295u32 {
+                        false -> Result::Incomplete,
+                        true -> {
+                            let following: ClauseContext = after_clause(
+                                context,
+                                |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: mapped },
+                                cursor
+                            );
+                            scan_outcomes_without_services(source, stream, rest, item, page, table, stack, following, next_index, outcomes)
+                        }
+                    }
+                },
+                Step::Taken { kind, rest } -> {
+                    match advance_outcome_taken(source, stream, cursor, item, page, table, stack, context, index, kind, rest, outcomes) {
+                        OutcomeAdvance::Done { result } -> result,
+                        OutcomeAdvance::Next { cursor as next, next_index, kind as taken_kind } ->
+                            match next_index > index {
+                                false -> Result::Incomplete,
+                                true -> {
+                                    let following: ClauseContext = after_clause(context, taken_kind, cursor);
+                                    scan_outcomes_without_services(source, stream, next, item, page, table, stack, following, next_index, outcomes)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_outcomes_with_services(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    context: ClauseContext,
+    index: u32,
+    handles: @mutable [|spans|::PageHandle],
+    state: @mutable |services|::ServiceState,
+    outcomes: @mutable |dyn|::DynamicBuffer<|facts|::OutcomeEntry>
+) -> Result
+    terminates by 4294967295u32 - index
+    crashes? Trap
+{
+    let first: u32 = context.first;
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let refinement: bool8 = context.owner in Owner::Refinement;
+    let assembly: bool8 = context.owner in Owner::Assembly;
+    let graph: bool8 = assembly && |facts|::assembly_clause(source, stream, cursor);
+    let end: bool8 = graph || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
+    let outcome: Result = match {
+        first > index || (index as u64) > page.items.length -> Result::Incomplete,
+        refinement && code != |input|::PUNCT_SEMICOLON && (end || cursor.pos == cursor.end || code == |input|::PUNCT_RIGHT_BRACE) ->
+            Result::Expected { site: cursor, code: |input|::PUNCT_SEMICOLON },
+        end && context.saw_delegation && (!declaration.boundary || assembly || refinement || declaration.satisfies_clause.arena_index != 0 || graph || code == |input|::PUNCT_LEFT_BRACE) ->
+            invalid(stream, context.delegation_site, Issue::InvalidCallbackDelegation),
+        end && declaration.admitted_same_stack_bytes != 0 && (context.owner in Owner::Signature) && declaration.bodyless ->
+            invalid(stream, cursor, Issue::StackOnRequirement),
+        ((context.owner in Owner::Machine) || assembly) && declaration.admitted_same_stack_bytes != 0 && (graph || code == |input|::PUNCT_LEFT_BRACE) ->
+            invalid(stream, context.stack_site, Issue::StackOnBody),
+        end -> {
+            mutable item: |syntax|::Machine = declaration;
+            match index > first && first < 4294967295u32 {
+                true -> {
+                    item.clauses = |spans|::PageHandleSpan {
+                        start: |spans|::PageHandle {
+                            arena_index: first + 1u32,
+                            generation: declaration.path.start.generation
+                        },
+                        count: index - first
+                    };
+                },
+                false -> {}
+            };
+            match |services|::publish_slice(handles, state, @mutable item, table) {
+                true -> Result::Parsed { declaration: item, rest: cursor },
+                false -> Result::Incomplete
+            }
+        },
+        !refinement && (cursor.pos == cursor.end || (declaration.satisfies_clause.arena_index != 0 && code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS) || code == |input|::PUNCT_PIPE || code == |input|::PUNCT_RIGHT_BRACE || ((index > first || declaration.satisfies_clause.arena_index != 0) && |tokens|::compact_is_punctuation(code) && code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW)) ->
+            Result::Invalid {
+                issue: Issue::MissingBody { found: code },
+                site: |input|::expected_one_of_here(stream, cursor, 12u8).source_span
+            },
+        (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,
+        _ -> {
+            mutable item: |syntax|::Machine = declaration;
+            let step: Step = take_clause(source, stream, cursor, @mutable item, page, table, stack, handles, state, index == first, context, index);
+            match step {
+                Step::NeedsServices -> Result::Incomplete,
+                Step::Incomplete -> Result::Incomplete,
+                Step::Type { error, site } -> Result::Type { error: error, site: site },
+                Step::Expected { site, code as required } -> Result::Expected { site: site, code: required },
+                Step::Expression { site, error } -> Result::Expression { site: site, error: error },
+                Step::Identifier { refusal } -> Result::Identifier { refusal: refusal },
+                Step::Invalid { issue, at } -> Result::Invalid {
+                        issue: issue,
+                        site: |input|::expected_one_of_here(stream, at, 0u8).source_span
+                    },
+                Step::Delegated { axis, mapped, rest, next_index } -> {
+                    match rest.pos > cursor.pos && next_index > index && next_index < 4294967295u32 {
+                        false -> Result::Incomplete,
+                        true -> {
+                            let following: ClauseContext = after_clause(
+                                context,
+                                |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: mapped },
+                                cursor
+                            );
+                            scan_outcomes_with_services(source, stream, rest, item, page, table, stack, following, next_index, handles, state, outcomes)
+                        }
+                    }
+                },
+                Step::Taken { kind, rest } -> {
+                    match advance_outcome_taken(source, stream, cursor, item, page, table, stack, context, index, kind, rest, outcomes) {
+                        OutcomeAdvance::Done { result } -> result,
+                        OutcomeAdvance::Next { cursor as next, next_index, kind as taken_kind } ->
+                            match next_index > index {
+                                false -> Result::Incomplete,
+                                true -> {
+                                    let following: ClauseContext = after_clause(context, taken_kind, cursor);
+                                    scan_outcomes_with_services(source, stream, next, item, page, table, stack, following, next_index, handles, state, outcomes)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine scan_without_services(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -442,72 +1029,79 @@ machine scan_without_services(
                                 true -> |input|::take_optional_label(stream, rest, generation),
                                 false -> |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: rest }
                             };
-                            match |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, assembly, page, table, stack) {
-                                |facts|::Result::Incomplete -> Result::Incomplete,
-                                |facts|::Result::Expected { site, code as required } -> Result::Expected { site: site, code: required },
-                                |facts|::Result::ExpectedSeparator { site } ->
-                                    Result::Invalid {
-                                        issue: Issue::ExpectedFactSeparator,
-                                        site: |input|::expected_one_of_here(stream, site, 0u8).source_span
-                                    },
-                                |facts|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
-                                |facts|::Result::NamedRequires ->
-                                    Result::Invalid {
-                                        issue: Issue::NamedRequires,
-                                        site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
-                                    },
-                                |facts|::Result::MissingSeparator { site } ->
-                                    Result::Invalid {
-                                        issue: Issue::MissingFactSeparator,
-                                        site: |input|::expected_one_of_here(stream, site, 0u8).source_span
-                                    },
-                                |facts|::Result::MissingTerminator ->
-                                    Result::Invalid {
-                                        issue: Issue::MissingFactTerminator,
-                                        site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
-                                    },
-                                |facts|::Result::Parsed { rest as next } -> {
-                                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
-                                    let rows: |spans|::PageHandleSpan = match page.fact_count > base && base < 4294967295u32 {
-                                        true ->
-                                            |spans|::PageHandleSpan {
-                                                start: |spans|::PageHandle { arena_index: base + 1u32, generation: generation },
-                                                count: page.fact_count - base
-                                            },
-                                        false -> |spans|::PageHandleSpan { .. }
-                                    };
-                                    let named: bool8 = !refinement && |ids|::ident_is_source_backed(label.binding);
-                                    match {
-                                        named && rows.count != 1 ->
+                            match (kind in |syntax|::ClauseKind::Ensures) && !|ids|::ident_is_source_backed(label.binding) && |facts|::starts_outcome_case_group(
+                                    stream,
+                                    label.rest
+                                ) {
+                                true -> continue_with_outcomes(source, stream, cursor, declaration, page, table, stack, context, index, 0u8),
+                                false ->
+                                    match |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, assembly, page, table, stack) {
+                                        |facts|::Result::Incomplete -> Result::Incomplete,
+                                        |facts|::Result::Expected { site, code as required } -> Result::Expected { site: site, code: required },
+                                        |facts|::Result::ExpectedSeparator { site } ->
                                             Result::Invalid {
-                                                issue: Issue::NamedFactCount,
+                                                issue: Issue::ExpectedFactSeparator,
+                                                site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                                            },
+                                        |facts|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
+                                        |facts|::Result::NamedRequires ->
+                                            Result::Invalid {
+                                                issue: Issue::NamedRequires,
+                                                site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                                            },
+                                        |facts|::Result::MissingSeparator { site } ->
+                                            Result::Invalid {
+                                                issue: Issue::MissingFactSeparator,
+                                                site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                                            },
+                                        |facts|::Result::MissingTerminator ->
+                                            Result::Invalid {
+                                                issue: Issue::MissingFactTerminator,
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
-                                        named && (kind in |syntax|::ClauseKind::Ensures) && has_selector(source, |syntax|::clause_items_slice(page), first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
-                                            Result::Invalid {
-                                                issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, (rest.pos as u64)) },
-                                                site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
-                                            },
-                                        _ -> {
-                                            |syntax|::clause_items_set(
-                                                page,
-                                                index as u64,
-                                                |syntax|::OperationalClause {
-                                                    kind: kind,
-                                                    binding: label.binding,
-                                                    facts: rows,
-                                                    keyword: |spans|::SyntaxSourceSpan {
-                                                        source_id: cursor.source_id as u32,
-                                                        span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
-                                                    }
+                                        |facts|::Result::Parsed { rest as next } -> {
+                                            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
+                                            let rows: |spans|::PageHandleSpan = match page.fact_count > base && base < 4294967295u32 {
+                                                true ->
+                                                    |spans|::PageHandleSpan {
+                                                        start: |spans|::PageHandle { arena_index: base + 1u32, generation: generation },
+                                                        count: page.fact_count - base
+                                                    },
+                                                false -> |spans|::PageHandleSpan { .. }
+                                            };
+                                            let named: bool8 = !refinement && |ids|::ident_is_source_backed(label.binding);
+                                            match {
+                                                named && rows.count != 1 ->
+                                                    Result::Invalid {
+                                                        issue: Issue::NamedFactCount,
+                                                        site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
+                                                    },
+                                                named && (kind in |syntax|::ClauseKind::Ensures) && has_selector(source, |syntax|::clause_items_slice(page), first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
+                                                    Result::Invalid {
+                                                        issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, (rest.pos as u64)) },
+                                                        site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
+                                                    },
+                                                _ -> {
+                                                    |syntax|::clause_items_set(
+                                                        page,
+                                                        index as u64,
+                                                        |syntax|::OperationalClause {
+                                                            kind: kind,
+                                                            binding: label.binding,
+                                                            facts: rows,
+                                                            keyword: |spans|::SyntaxSourceSpan {
+                                                                source_id: cursor.source_id as u32,
+                                                                span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                                                            }
+                                                        }
+                                                    );
+                                                    page.used = index + 1u32;
+                                                    let following: ClauseContext = after_clause(context, kind, cursor);
+                                                    scan_without_services(source, stream, next, item, page, table, stack, following, index + 1u32)
                                                 }
-                                            );
-                                            page.used = index + 1u32;
-                                            let following: ClauseContext = after_clause(context, kind, cursor);
-                                            scan_without_services(source, stream, next, item, page, table, stack, following, index + 1u32)
+                                            }
                                         }
                                     }
-                                }
                             }
                         }
                     }
@@ -626,72 +1220,93 @@ machine scan(
                                 true -> |input|::take_optional_label(stream, rest, generation),
                                 false -> |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: rest }
                             };
-                            match |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, assembly, page, table, stack) {
-                                |facts|::Result::Incomplete -> Result::Incomplete,
-                                |facts|::Result::Expected { site, code as required } -> Result::Expected { site: site, code: required },
-                                |facts|::Result::ExpectedSeparator { site } ->
-                                    Result::Invalid {
-                                        issue: Issue::ExpectedFactSeparator,
-                                        site: |input|::expected_one_of_here(stream, site, 0u8).source_span
-                                    },
-                                |facts|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
-                                |facts|::Result::NamedRequires ->
-                                    Result::Invalid {
-                                        issue: Issue::NamedRequires,
-                                        site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
-                                    },
-                                |facts|::Result::MissingSeparator { site } ->
-                                    Result::Invalid {
-                                        issue: Issue::MissingFactSeparator,
-                                        site: |input|::expected_one_of_here(stream, site, 0u8).source_span
-                                    },
-                                |facts|::Result::MissingTerminator ->
-                                    Result::Invalid {
-                                        issue: Issue::MissingFactTerminator,
-                                        site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
-                                    },
-                                |facts|::Result::Parsed { rest as next } -> {
-                                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
-                                    let rows: |spans|::PageHandleSpan = match page.fact_count > base && base < 4294967295u32 {
-                                        true ->
-                                            |spans|::PageHandleSpan {
-                                                start: |spans|::PageHandle { arena_index: base + 1u32, generation: generation },
-                                                count: page.fact_count - base
-                                            },
-                                        false -> |spans|::PageHandleSpan { .. }
-                                    };
-                                    let named: bool8 = !refinement && |ids|::ident_is_source_backed(label.binding);
-                                    match {
-                                        named && rows.count != 1 ->
+                            match (kind in |syntax|::ClauseKind::Ensures) && !|ids|::ident_is_source_backed(label.binding) && |facts|::starts_outcome_case_group(
+                                    stream,
+                                    label.rest
+                                ) {
+                                true ->
+                                    continue_with_outcomes_with_services(
+                                        source,
+                                        stream,
+                                        cursor,
+                                        declaration,
+                                        page,
+                                        table,
+                                        stack,
+                                        context,
+                                        index,
+                                        handles,
+                                        state,
+                                        0u8
+                                    ),
+                                false ->
+                                    match |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, assembly, page, table, stack) {
+                                        |facts|::Result::Incomplete -> Result::Incomplete,
+                                        |facts|::Result::Expected { site, code as required } -> Result::Expected { site: site, code: required },
+                                        |facts|::Result::ExpectedSeparator { site } ->
                                             Result::Invalid {
-                                                issue: Issue::NamedFactCount,
+                                                issue: Issue::ExpectedFactSeparator,
+                                                site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                                            },
+                                        |facts|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
+                                        |facts|::Result::NamedRequires ->
+                                            Result::Invalid {
+                                                issue: Issue::NamedRequires,
+                                                site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                                            },
+                                        |facts|::Result::MissingSeparator { site } ->
+                                            Result::Invalid {
+                                                issue: Issue::MissingFactSeparator,
+                                                site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                                            },
+                                        |facts|::Result::MissingTerminator ->
+                                            Result::Invalid {
+                                                issue: Issue::MissingFactTerminator,
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
-                                        named && (kind in |syntax|::ClauseKind::Ensures) && has_selector(source, |syntax|::clause_items_slice(page), first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
-                                            Result::Invalid {
-                                                issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, (rest.pos as u64)) },
-                                                site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
-                                            },
-                                        _ -> {
-                                            |syntax|::clause_items_set(
-                                                page,
-                                                index as u64,
-                                                |syntax|::OperationalClause {
-                                                    kind: kind,
-                                                    binding: label.binding,
-                                                    facts: rows,
-                                                    keyword: |spans|::SyntaxSourceSpan {
-                                                        source_id: cursor.source_id as u32,
-                                                        span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
-                                                    }
+                                        |facts|::Result::Parsed { rest as next } -> {
+                                            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
+                                            let rows: |spans|::PageHandleSpan = match page.fact_count > base && base < 4294967295u32 {
+                                                true ->
+                                                    |spans|::PageHandleSpan {
+                                                        start: |spans|::PageHandle { arena_index: base + 1u32, generation: generation },
+                                                        count: page.fact_count - base
+                                                    },
+                                                false -> |spans|::PageHandleSpan { .. }
+                                            };
+                                            let named: bool8 = !refinement && |ids|::ident_is_source_backed(label.binding);
+                                            match {
+                                                named && rows.count != 1 ->
+                                                    Result::Invalid {
+                                                        issue: Issue::NamedFactCount,
+                                                        site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
+                                                    },
+                                                named && (kind in |syntax|::ClauseKind::Ensures) && has_selector(source, |syntax|::clause_items_slice(page), first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
+                                                    Result::Invalid {
+                                                        issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, (rest.pos as u64)) },
+                                                        site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
+                                                    },
+                                                _ -> {
+                                                    |syntax|::clause_items_set(
+                                                        page,
+                                                        index as u64,
+                                                        |syntax|::OperationalClause {
+                                                            kind: kind,
+                                                            binding: label.binding,
+                                                            facts: rows,
+                                                            keyword: |spans|::SyntaxSourceSpan {
+                                                                source_id: cursor.source_id as u32,
+                                                                span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                                                            }
+                                                        }
+                                                    );
+                                                    page.used = index + 1u32;
+                                                    let following: ClauseContext = after_clause(context, kind, cursor);
+                                                    scan(source, stream, next, item, page, table, stack, following, index + 1u32, handles, state)
                                                 }
-                                            );
-                                            page.used = index + 1u32;
-                                            let following: ClauseContext = after_clause(context, kind, cursor);
-                                            scan(source, stream, next, item, page, table, stack, following, index + 1u32, handles, state)
+                                            }
                                         }
                                     }
-                                }
                             }
                         }
                     }
@@ -710,22 +1325,8 @@ machine has_selector(
     index: u64,
     end: u64,
     name: |tokens|::TokenSpan
-) -> bool8
-    terminates by 18446744073709551615u64 - index
-{
-    let outcome: bool8 = match index < end && index < clauses.length {
-        false -> false,
-        true -> {
-            let clause: |syntax|::OperationalClause = clauses[index];
-            let span: |spans|::SyntaxSpan = clause.binding.source_span.span;
-            match (clause.kind in |syntax|::ClauseKind::Ensures) && |ids|::ident_is_source_backed(clause.binding) && span.start < span.end && span.end <= source.length
-                    && |keywords|::lexeme_equals(@source[(span.start as u64)..(span.end as u64)], |text|::spelling(source, name)) {
-                true -> true,
-                false -> has_selector(source, clauses, index + 1, end, name)
-            }
-        }
-    };
-    outcome
+) -> bool8 {
+    |facts|::has_plain_selector(source, clauses, index, end, name)
 }
 
 machine refinement_word(
