@@ -74,15 +74,15 @@ fn disjoint_contract() -> LegalizedStructuralContract {
     LegalizedStructuralContract {
         result: None,
         structural_types: Default::default(),
-        parameters: vec![
+        parameters: std::sync::Arc::from([
             make_structural_param(1, 0, StructuralAccess::MutableBorrow, 1),
             make_structural_param(2, 1, StructuralAccess::SharedBorrow, 2),
             make_structural_param(3, 2, StructuralAccess::SharedBorrow, 2),
-        ],
-        structural_places: Vec::new(),
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        ]),
+        structural_places: std::sync::Arc::from([]),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
     }
 }
 

@@ -104,7 +104,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
     let param_access_by_place = &mut scratch.param_access_by_place;
     let stack_by_value_places = &mut scratch.stack_by_value_places;
     if let Some(structural) = &function.structural {
-        for parameter in &structural.parameters {
+        for parameter in structural.parameters.iter() {
             if !param_access_by_place.contains_key(&parameter.semantic.place) {
                 param_access_by_place.insert(parameter.semantic.place, parameter.semantic.access);
             }

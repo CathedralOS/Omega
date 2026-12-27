@@ -136,17 +136,17 @@ fn fixture(bits: u16) -> LegalizedScalarFunction {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: declarations.into(),
-            parameters: Vec::new(),
-            structural_places: vec![StructuralPlaceDeclaration {
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([StructuralPlaceDeclaration {
                 id: result().place,
                 kind: StructuralPlaceKind::OperationResult {
                     producer: operation,
                     structural_type: result().structural_type,
                 },
-            }],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            }]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         entry_block: BlockId::new(1).unwrap(),
         blocks: vec![LegalizedScalarBlock {
@@ -485,12 +485,12 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
     let parameter_place = PlaceId::new(2).unwrap();
     let structural = function.structural.as_mut().unwrap();
     structural.structural_types = types.into();
-    structural
-        .structural_places
-        .push(StructuralPlaceDeclaration {
-            id: parameter_place,
-            kind: StructuralPlaceKind::Parameter { position: 0 },
-        });
+    let mut places = structural.structural_places.to_vec();
+    places.push(StructuralPlaceDeclaration {
+        id: parameter_place,
+        kind: StructuralPlaceKind::Parameter { position: 0 },
+    });
+    structural.structural_places = places.into();
     let index_segment = StructuralPathSegment::RuntimeIndex {
         index: semantic_vocabulary::ValueId::new(1).unwrap(),
         obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
@@ -512,29 +512,29 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
         },
     )
     .unwrap();
-    structural
-        .parameters
-        .push(target_vocabulary::LegalizedCallUnitParameter {
-            semantic: StructuralParameterDeclaration {
-                position: 0,
-                place: parameter_place,
-                structural_type: view_id,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                access: StructuralAccess::SharedBorrow,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-            },
-            target: target_vocabulary::TargetStructuralParameter {
-                place: parameter_place,
-                structural_type: view_id,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                access: StructuralAccess::SharedBorrow,
-                projected_qualifications: Vec::new().into(),
-                shape: ValueShape::integer(16, 8),
-                placement: param_plan.parameters[0].clone(),
-            },
-        });
+    let mut params = structural.parameters.to_vec();
+    params.push(target_vocabulary::LegalizedCallUnitParameter {
+        semantic: StructuralParameterDeclaration {
+            position: 0,
+            place: parameter_place,
+            structural_type: view_id,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        },
+        target: target_vocabulary::TargetStructuralParameter {
+            place: parameter_place,
+            structural_type: view_id,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            projected_qualifications: Vec::new().into(),
+            shape: ValueShape::integer(16, 8),
+            placement: param_plan.parameters[0].clone(),
+        },
+    });
+    structural.parameters = params.into();
     let geometry = crate::instruction_selection::native_geometry::NativeGeometry::new(
         &function.structural.as_ref().unwrap().structural_types,
         target::NativeTarget::macos_x64(),
@@ -548,7 +548,7 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
     assert_eq!(rebased_coordinate.path, vec![index_segment, field_segment]);
 
     // Negative twin: without a borrowed slice formal, ElementView { access: None } stays refused.
-    function.structural.as_mut().unwrap().parameters.clear();
+    function.structural.as_mut().unwrap().parameters = std::sync::Arc::from([]);
     let geometry = crate::instruction_selection::native_geometry::NativeGeometry::new(
         &function.structural.as_ref().unwrap().structural_types,
         target::NativeTarget::macos_x64(),

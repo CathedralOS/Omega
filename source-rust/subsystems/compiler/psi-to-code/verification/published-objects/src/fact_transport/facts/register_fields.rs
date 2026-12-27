@@ -836,7 +836,7 @@ mod tests {
         let contract = LegalizedStructuralContract {
             result: None,
             structural_types: vec![declaration.clone()].into(),
-            parameters: vec![LegalizedCallUnitParameter {
+            parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
                 semantic: semantic_param,
                 target: TargetStructuralParameter {
                     place,
@@ -850,14 +850,14 @@ mod tests {
                         locations,
                     },
                 },
-            }],
-            structural_places: vec![StructuralPlaceDeclaration {
+            }]),
+            structural_places: std::sync::Arc::from([StructuralPlaceDeclaration {
                 id: place,
                 kind: StructuralPlaceKind::Parameter { position: 0 },
-            }],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            }]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         };
 
         let call_plan = calling_conventions::evaluate_call_plan(

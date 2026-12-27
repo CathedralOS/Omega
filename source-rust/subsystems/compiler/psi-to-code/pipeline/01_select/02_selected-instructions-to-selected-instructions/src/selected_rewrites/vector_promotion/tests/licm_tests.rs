@@ -110,14 +110,14 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
     Arc::make_mut(&mut func.contracts).structural = Some(LegalizedStructuralContract {
         result: None,
         structural_types: Default::default(),
-        parameters: vec![
+        parameters: std::sync::Arc::from([
             mk_param(place_k, 0, StructuralAccess::SharedBorrow),
             mk_param(place_dst, 1, StructuralAccess::MutableBorrow),
-        ],
-        structural_places: vec![],
-        entry_claims: vec![],
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: vec![],
+        ]),
+        structural_places: std::sync::Arc::from([]),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
     });
     func.blocks = SelectedBlocks::from(vec![
         // Block 0: preheader -> Block 1
@@ -448,11 +448,11 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
         Arc::make_mut(&mut func.contracts).structural = Some(LegalizedStructuralContract {
             result: None,
             structural_types: Default::default(),
-            parameters: params,
-            structural_places: vec![],
-            entry_claims: vec![],
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: vec![],
+            parameters: params.into(),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         });
         func.blocks = SelectedBlocks::from(vec![
             blk(0, 1, vec![], mk_jump(1, 1, 2, 1)),
@@ -1485,14 +1485,14 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
             },
         ]
         .into(),
-        parameters: vec![
+        parameters: std::sync::Arc::from([
             mk_param(place_src, 0, ty_src, StructuralAccess::SharedBorrow),
             mk_param(place_dst, 1, ty_dst, StructuralAccess::MutableBorrow),
-        ],
-        structural_places: vec![],
-        entry_claims: vec![],
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: vec![],
+        ]),
+        structural_places: std::sync::Arc::from([]),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
     });
     Arc::make_mut(&mut func.contracts).memory_accesses = vec![
         SelectedMemoryAccess {
@@ -1760,14 +1760,14 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
             }),
         }]
         .into(),
-        parameters: vec![
+        parameters: std::sync::Arc::from([
             mk_param(place_mut, 0, ty_non_view, StructuralAccess::MutableBorrow),
             mk_param(place_view, 1, ty_view, StructuralAccess::MutableBorrow),
-        ],
-        structural_places: vec![],
-        entry_claims: vec![],
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: vec![],
+        ]),
+        structural_places: std::sync::Arc::from([]),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
     });
     Arc::make_mut(&mut func.contracts).memory_accesses = vec![SelectedMemoryAccess {
         instruction: SelectedInstructionId(12),
@@ -2560,16 +2560,16 @@ fn licm_refuses_hoisting_shared_borrow_across_unrostered_external_write() {
     Arc::make_mut(&mut func.contracts).structural = Some(LegalizedStructuralContract {
         result: None,
         structural_types: Default::default(),
-        parameters: vec![legal_param(
+        parameters: std::sync::Arc::from([legal_param(
             place_k,
             0,
             ty_id,
             StructuralAccess::SharedBorrow,
-        )],
-        structural_places: vec![],
-        entry_claims: vec![],
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: vec![],
+        )]),
+        structural_places: std::sync::Arc::from([]),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
     });
 
     let mk_jump = |id: u32, target: u32, src_blk: u64, edge: u64| {
@@ -3206,11 +3206,11 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
         Arc::make_mut(&mut func.contracts).structural = Some(LegalizedStructuralContract {
             result: None,
             structural_types: vec![].into(),
-            parameters: vec![param_mut],
-            structural_places: vec![],
-            entry_claims: vec![],
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: vec![],
+            parameters: std::sync::Arc::from([param_mut]),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         });
         Arc::make_mut(&mut func.contracts).memory_accesses = vec![
             SelectedMemoryAccess {
@@ -3539,11 +3539,11 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
         contracts.structural = Some(LegalizedStructuralContract {
             result: None,
             structural_types: vec![].into(),
-            parameters: vec![param_mut],
-            structural_places: vec![],
-            entry_claims: vec![],
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: vec![],
+            parameters: std::sync::Arc::from([param_mut]),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         });
         contracts.memory_accesses = vec![
             SelectedMemoryAccess {

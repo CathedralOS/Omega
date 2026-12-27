@@ -276,7 +276,7 @@ pub(super) fn collect_hoisted(
     };
     let mut canonical_by_place: Vec<(PlaceId, ValueId)> = Vec::new();
     let entry_block = function.block(function.entry_block);
-    for parameter in &contract.parameters {
+    for parameter in contract.parameters.iter() {
         let place = parameter.semantic.place;
         let Some(shape) = fixed_shape(module, contract, place) else {
             continue;
@@ -510,17 +510,17 @@ mod tests {
         let structural_contract = LegalizedStructuralContract {
             result: None,
             structural_types: vec![view_decl].into(),
-            structural_places: vec![StructuralPlaceDeclaration {
+            structural_places: std::sync::Arc::from([StructuralPlaceDeclaration {
                 id: place,
                 kind: StructuralPlaceKind::Parameter { position: 0 },
-            }],
-            parameters: vec![LegalizedCallUnitParameter {
+            }]),
+            parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
                 semantic: semantic_param,
                 target: target_param,
-            }],
-            entry_claims: vec![],
-            block_entry_claims: vec![],
-            published_service_ceiling: vec![],
+            }]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         };
 
         let entry_id = BlockId::new(1).unwrap();

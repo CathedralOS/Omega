@@ -234,7 +234,7 @@ pub(super) fn collect_borrowed_view_places_into(
     borrowed_types.dedup();
     let is_borrowed_descriptor_type = |ty_id| borrowed_types.binary_search(&ty_id).is_ok();
 
-    for param in &structural.parameters {
+    for param in structural.parameters.iter() {
         if is_borrowed_descriptor_type(param.semantic.structural_type) {
             push_unique_place(places, param.semantic.place);
         }
@@ -246,7 +246,7 @@ pub(super) fn collect_borrowed_view_places_into(
             }
         }
     }
-    for decl in &structural.structural_places {
+    for decl in structural.structural_places.iter() {
         match decl.kind {
             StructuralPlaceKind::OperationResult {
                 structural_type, ..

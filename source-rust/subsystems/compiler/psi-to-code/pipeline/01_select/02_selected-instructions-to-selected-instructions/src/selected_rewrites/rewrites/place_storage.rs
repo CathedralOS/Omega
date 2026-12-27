@@ -13,7 +13,7 @@ pub(crate) fn structural_place_declarations(
     function
         .structural
         .as_ref()
-        .map_or(&[], |contract| contract.structural_places.as_slice())
+        .map_or(&[], |contract| contract.structural_places.as_ref())
 }
 
 pub(crate) fn local_slot_is_place_storage(

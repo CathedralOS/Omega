@@ -258,11 +258,11 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: types.clone().into(),
-            parameters,
-            structural_places: vec![],
-            entry_claims: vec![],
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: vec![],
+            parameters: parameters.into(),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         blocks: vec![
             block(1, instructions, jump),
@@ -437,11 +437,11 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: types.clone().into(),
-            parameters,
-            structural_places: vec![],
-            entry_claims: vec![],
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: vec![],
+            parameters: parameters.into(),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         blocks: vec![LegalizedScalarBlock {
             id: block_id(1),

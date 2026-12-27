@@ -35,8 +35,10 @@ impl Fixture {
         };
         let (mut function, mut structural, constraints, catalog) =
             build_loop_fixture(NativeTarget::macos_arm64(), map);
-        structural.parameters[0].semantic.access = StructuralAccess::SharedBorrow;
-        structural.parameters[0].target.access = StructuralAccess::SharedBorrow;
+        let mut params = structural.parameters.to_vec();
+        params[0].semantic.access = StructuralAccess::SharedBorrow;
+        params[0].target.access = StructuralAccess::SharedBorrow;
+        structural.parameters = params.into();
         function.structural = Some(structural);
         function
             .memory_accesses

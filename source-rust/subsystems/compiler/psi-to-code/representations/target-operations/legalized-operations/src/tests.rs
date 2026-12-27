@@ -209,8 +209,8 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                     },
                 }]
                 .into(),
-                parameters,
-                structural_places: vec![
+                parameters: parameters.into(),
+                structural_places: std::sync::Arc::from([
                     StructuralPlaceDeclaration {
                         id: image_place,
                         kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -219,8 +219,8 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                         id: storage_place,
                         kind: StructuralPlaceKind::Parameter { position: 1 },
                     },
-                ],
-                entry_claims: vec![
+                ]),
+                entry_claims: std::sync::Arc::from([
                     EntryClaim {
                         claim: id(1),
                         input: image_place,
@@ -231,9 +231,9 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                         input: storage_place,
                         path: Vec::new(),
                     },
-                ],
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: Vec::new(),
+                ]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             entry_block: id(1),
             blocks: vec![LegalizedScalarBlock {

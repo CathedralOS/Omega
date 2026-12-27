@@ -139,7 +139,7 @@ impl PlaceAliasingFacts {
         //    immutable, and unrestricted/affine non-descriptor `Owned` parameters
         //    are immutable unless mutated or mutably borrowed in the body.
         if let Some(structural) = source.structural.as_ref() {
-            for parameter in &structural.parameters {
+            for parameter in structural.parameters.iter() {
                 match parameter.semantic.access {
                     StructuralAccess::SharedBorrow => {
                         pointer_backed

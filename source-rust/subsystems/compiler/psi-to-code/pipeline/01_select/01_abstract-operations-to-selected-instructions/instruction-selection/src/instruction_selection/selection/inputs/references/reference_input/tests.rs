@@ -308,7 +308,7 @@ fn storage_view_function(
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: types.into(),
-            parameters: vec![LegalizedCallUnitParameter {
+            parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
                 semantic: parameter,
                 target: target_vocabulary::TargetStructuralParameter {
                     place: source_place,
@@ -319,8 +319,8 @@ fn storage_view_function(
                     shape,
                     placement: call_plan.parameters[0].clone(),
                 },
-            }],
-            structural_places: vec![
+            }]),
+            structural_places: std::sync::Arc::from([
                 StructuralPlaceDeclaration {
                     id: source_place,
                     kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -332,10 +332,10 @@ fn storage_view_function(
                         structural_type: type_id(9),
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         call_plan,
         entry_block: BlockId::new(1).unwrap(),
@@ -608,8 +608,10 @@ fn opened_call_addresses_the_two_words_of_its_exact_array_member() {
     let mut function = storage_view_function(32, false);
     let signature = function.structural.as_mut().unwrap();
     signature.structural_types = types.clone().into();
-    signature.parameters[0].semantic.access = StructuralAccess::MutableBorrow;
-    signature.parameters[0].target.access = StructuralAccess::MutableBorrow;
+    let mut params = signature.parameters.to_vec();
+    params[0].semantic.access = StructuralAccess::MutableBorrow;
+    params[0].target.access = StructuralAccess::MutableBorrow;
+    signature.parameters = params.into();
     let indirect = |byte_offset| {
         target_vocabulary::StructuralArgumentDerivation::IndirectLoan(
             [super::PointerSlot {
@@ -815,13 +817,15 @@ fn read_product_checks_the_joined_reference_against_its_source_and_call_plan() {
     contract.structural_types = types.into();
     let joined = parameter_at(3, ty(12));
     let owner = block_id(2);
-    contract.structural_places.push(StructuralPlaceDeclaration {
+    let mut places = contract.structural_places.to_vec();
+    places.push(StructuralPlaceDeclaration {
         id: joined.place,
         kind: StructuralPlaceKind::BlockParameter {
             block: owner,
             position: joined.position,
         },
     });
+    contract.structural_places = places.into();
     let types = contract.structural_types.clone();
     let mut body = function.blocks[0].clone();
     body.id = owner;

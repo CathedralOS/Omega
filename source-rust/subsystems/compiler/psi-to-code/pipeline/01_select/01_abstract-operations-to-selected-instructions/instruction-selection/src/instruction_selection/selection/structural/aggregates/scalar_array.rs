@@ -176,7 +176,7 @@ impl ByteSliceArrayAliasPlan {
         // (O(params)) so functions without shared byte slices bail immediately
         // without scanning `function.blocks`.
         let mut immutable_byte_seqs = ImmutableByteSeqSet::default();
-        for param in &structural.parameters {
+        for param in structural.parameters.iter() {
             let is_shared_byte_slice = structural
                 .structural_type(param.semantic.structural_type)
                 .is_some_and(|decl| {
@@ -1401,11 +1401,11 @@ mod tests {
                 structural: Some(LegalizedStructuralContract {
                     result: None,
                     structural_types: types.into(),
-                    parameters: Vec::new(),
-                    structural_places: Vec::new(),
-                    entry_claims: Vec::new(),
-                    block_entry_claims: Vec::new(),
-                    published_service_ceiling: Vec::new(),
+                    parameters: std::sync::Arc::from([]),
+                    structural_places: std::sync::Arc::from([]),
+                    entry_claims: std::sync::Arc::from([]),
+                    block_entry_claims: std::sync::Arc::from([]),
+                    published_service_ceiling: std::sync::Arc::from([]),
                 }),
                 blocks: vec![LegalizedScalarBlock {
                     id: block_id,
@@ -1690,31 +1690,33 @@ mod tests {
                 structural: Some(LegalizedStructuralContract {
                     result: None,
                     structural_types: types.into(),
-                    parameters: vec![legalized_operations::LegalizedCallUnitParameter {
-                        semantic: StructuralParameterDeclaration {
-                            position: 0,
-                            place: src_place,
-                            structural_type: slice_ty,
-                            access: StructuralAccess::Owned,
-                            multiplicity: StructuralMultiplicity::Unrestricted,
-                            qualifications: Vec::new(),
-                            projected_qualifications: Vec::new(),
-                            additional_input_qualifications: Vec::new(),
+                    parameters: std::sync::Arc::from([
+                        legalized_operations::LegalizedCallUnitParameter {
+                            semantic: StructuralParameterDeclaration {
+                                position: 0,
+                                place: src_place,
+                                structural_type: slice_ty,
+                                access: StructuralAccess::Owned,
+                                multiplicity: StructuralMultiplicity::Unrestricted,
+                                qualifications: Vec::new(),
+                                projected_qualifications: Vec::new(),
+                                additional_input_qualifications: Vec::new(),
+                            },
+                            target: target_vocabulary::TargetStructuralParameter {
+                                place: src_place,
+                                structural_type: slice_ty,
+                                multiplicity: StructuralMultiplicity::Unrestricted,
+                                access: StructuralAccess::Owned,
+                                projected_qualifications: Vec::new().into(),
+                                shape: slice_shape,
+                                placement: call_plan.parameters[0].clone(),
+                            },
                         },
-                        target: target_vocabulary::TargetStructuralParameter {
-                            place: src_place,
-                            structural_type: slice_ty,
-                            multiplicity: StructuralMultiplicity::Unrestricted,
-                            access: StructuralAccess::Owned,
-                            projected_qualifications: Vec::new().into(),
-                            shape: slice_shape,
-                            placement: call_plan.parameters[0].clone(),
-                        },
-                    }],
-                    structural_places: Vec::new(),
-                    entry_claims: Vec::new(),
-                    block_entry_claims: Vec::new(),
-                    published_service_ceiling: Vec::new(),
+                    ]),
+                    structural_places: std::sync::Arc::from([]),
+                    entry_claims: std::sync::Arc::from([]),
+                    block_entry_claims: std::sync::Arc::from([]),
+                    published_service_ceiling: std::sync::Arc::from([]),
                 }),
                 blocks: vec![LegalizedScalarBlock {
                     id: block_id,
@@ -1944,13 +1946,13 @@ mod tests {
                 entry_block: block_id,
                 parameters: Vec::new(),
                 structural: Some(LegalizedStructuralContract {
-                    parameters: Vec::new(),
+                    parameters: std::sync::Arc::from([]),
                     result: None,
                     structural_types: types.into(),
-                    structural_places: Vec::new(),
-                    entry_claims: Vec::new(),
-                    block_entry_claims: Vec::new(),
-                    published_service_ceiling: Vec::new(),
+                    structural_places: std::sync::Arc::from([]),
+                    entry_claims: std::sync::Arc::from([]),
+                    block_entry_claims: std::sync::Arc::from([]),
+                    published_service_ceiling: std::sync::Arc::from([]),
                 }),
                 blocks: vec![LegalizedScalarBlock {
                     id: block_id,

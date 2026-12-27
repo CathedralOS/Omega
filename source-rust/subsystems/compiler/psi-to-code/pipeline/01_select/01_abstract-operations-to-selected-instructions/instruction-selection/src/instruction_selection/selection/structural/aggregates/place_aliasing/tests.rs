@@ -133,11 +133,11 @@ fn analyze_blocks(
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: test_types(elem_ty, arr_ty).into(),
-            parameters: Vec::new(),
-            structural_places: Vec::new(),
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         blocks,
     };
@@ -587,8 +587,8 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: types.into(),
-            parameters: Vec::new(),
-            structural_places: vec![
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([
                 terminal_psi::StructuralPlaceDeclaration {
                     id: frag_place,
                     kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
@@ -603,10 +603,10 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
                         structural_type: rec_ty,
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         blocks: vec![LegalizedScalarBlock {
             id: b1,
@@ -833,8 +833,8 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: types.into(),
-            parameters: Vec::new(),
-            structural_places: vec![
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([
                 terminal_psi::StructuralPlaceDeclaration {
                     id: src_place,
                     kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
@@ -856,10 +856,10 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
                         structural_type: rec_ty,
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         blocks: vec![LegalizedScalarBlock {
             id: b1,
@@ -1050,11 +1050,11 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: test_types(elem_ty, arr_ty).into(),
-                parameters: Vec::new(),
-                structural_places,
-                entry_claims: Vec::new(),
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: Vec::new(),
+                parameters: std::sync::Arc::from([]),
+                structural_places: structural_places.into(),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             blocks: vec![LegalizedScalarBlock {
                 id: b1,
@@ -1220,8 +1220,8 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: test_types(elem_ty, arr_ty).into(),
-                parameters: Vec::new(),
-                structural_places: vec![
+                parameters: std::sync::Arc::from([]),
+                structural_places: std::sync::Arc::from([
                     terminal_psi::StructuralPlaceDeclaration {
                         id: prod_tmp,
                         kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
@@ -1243,10 +1243,10 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
                             structural_type: arr_ty,
                         },
                     },
-                ],
-                entry_claims: Vec::new(),
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: Vec::new(),
+                ]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             blocks: vec![
                 LegalizedScalarBlock {
@@ -1507,11 +1507,11 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
                     reference_sources: Vec::new(),
                 }),
                 structural_types: big_types.clone().into(),
-                parameters: Vec::new(),
-                structural_places: Vec::new(),
-                entry_claims: Vec::new(),
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: Vec::new(),
+                parameters: std::sync::Arc::from([]),
+                structural_places: std::sync::Arc::from([]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             blocks: vec![LegalizedScalarBlock {
                 id: b1,
@@ -1865,11 +1865,11 @@ fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: types.clone().into(),
-                parameters: Vec::new(),
-                structural_places: Vec::new(),
-                entry_claims: Vec::new(),
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: Vec::new(),
+                parameters: std::sync::Arc::from([]),
+                structural_places: std::sync::Arc::from([]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             blocks: vec![LegalizedScalarBlock {
                 id: b1,
@@ -2048,22 +2048,24 @@ fn entry_vector128_parameter_retains_mention_index_without_packed_ops() {
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: types.clone().into(),
-                parameters: vec![legalized_operations::LegalizedCallUnitParameter {
-                    semantic,
-                    target: target_vocabulary::TargetStructuralParameter {
-                        place: param_place,
-                        structural_type: arr_ty,
-                        multiplicity: StructuralMultiplicity::Unrestricted,
-                        access: StructuralAccess::Owned,
-                        projected_qualifications: Vec::new().into(),
-                        shape,
-                        placement: call_plan.parameters[0].clone(),
+                parameters: std::sync::Arc::from([
+                    legalized_operations::LegalizedCallUnitParameter {
+                        semantic,
+                        target: target_vocabulary::TargetStructuralParameter {
+                            place: param_place,
+                            structural_type: arr_ty,
+                            multiplicity: StructuralMultiplicity::Unrestricted,
+                            access: StructuralAccess::Owned,
+                            projected_qualifications: Vec::new().into(),
+                            shape,
+                            placement: call_plan.parameters[0].clone(),
+                        },
                     },
-                }],
-                structural_places: Vec::new(),
-                entry_claims: Vec::new(),
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: Vec::new(),
+                ]),
+                structural_places: std::sync::Arc::from([]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             blocks: vec![LegalizedScalarBlock {
                 id: b1,
@@ -2235,11 +2237,11 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: test_types(element_type, array_type).into(),
-            parameters: Vec::new(),
-            structural_places: Vec::new(),
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         blocks: vec![LegalizedScalarBlock {
             id: block_id,

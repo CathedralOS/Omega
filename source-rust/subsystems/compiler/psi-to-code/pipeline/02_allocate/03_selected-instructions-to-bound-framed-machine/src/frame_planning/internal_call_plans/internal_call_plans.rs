@@ -92,7 +92,7 @@ fn prepare(
         let parameters = &mut publication.parameters;
         parameters.reserve(contract.parameters.len());
         let homes = &mut publication.homes;
-        for parameter in &contract.parameters {
+        for parameter in contract.parameters.iter() {
             let target = &parameter.target;
             parameters.push(UnitParameterRecord {
                 place: target.place,

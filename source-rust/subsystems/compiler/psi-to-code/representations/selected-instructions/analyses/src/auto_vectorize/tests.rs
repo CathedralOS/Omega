@@ -260,11 +260,11 @@ fn counted_loop(
     let structural = LegalizedStructuralContract {
         result: None,
         structural_types: Default::default(),
-        parameters,
-        structural_places: Vec::new(),
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        parameters: parameters.into(),
+        structural_places: std::sync::Arc::from([]),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
     };
     let mut contracts = SelectedFunctionContracts {
         machine: MachineId::new(1).unwrap(),
@@ -649,9 +649,11 @@ fn rejects_negative_twins_on_macos_arm64_and_linux_x86_64() {
         // Exclusive-parameter precheck: a shared-only structural contract exits early.
         let (mut func, mut shared_only, constraints, catalog) =
             build_loop_fixture(target, TestLoopKind::U8Add);
-        for parameter in &mut shared_only.parameters {
+        let mut params = shared_only.parameters.to_vec();
+        for parameter in &mut params {
             parameter.semantic.access = StructuralAccess::SharedBorrow;
         }
+        shared_only.parameters = params.into();
         assert!(!has_exclusive_structural_parameter(Some(&shared_only)));
         let before = func.clone();
         vectorize_scalar_loops_with_policy(

@@ -127,17 +127,17 @@ pub(super) fn make_view_function(
                     }),
                 }]
                 .into(),
-                parameters: Vec::new(),
-                structural_places: vec![StructuralPlaceDeclaration {
+                parameters: std::sync::Arc::from([]),
+                structural_places: std::sync::Arc::from([StructuralPlaceDeclaration {
                     id: place,
                     kind: StructuralPlaceKind::OperationResult {
                         producer: OperationId::new(1).unwrap(),
                         structural_type: view_ty,
                     },
-                }],
-                entry_claims: Vec::new(),
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: Vec::new(),
+                }]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             local_storage_slots: Vec::new(),
             outgoing_arguments: Vec::new(),
@@ -1517,18 +1517,16 @@ fn hoists_and_reuses_aliased_view_descriptor_and_respects_alias_write() {
         }
         let mut function = make_view_function(entry_instructions, vregs, accesses, 4);
         let contracts = Arc::make_mut(&mut function.contracts);
-        contracts
-            .structural
-            .as_mut()
-            .expect("structural contract")
-            .structural_places
-            .push(StructuralPlaceDeclaration {
-                id: alias_place,
-                kind: StructuralPlaceKind::OperationResult {
-                    producer: OperationId::new(10).unwrap(),
-                    structural_type: StructuralTypeId::new(1).unwrap(),
-                },
-            });
+        let structural = contracts.structural.as_mut().expect("structural contract");
+        let mut places = structural.structural_places.to_vec();
+        places.push(StructuralPlaceDeclaration {
+            id: alias_place,
+            kind: StructuralPlaceKind::OperationResult {
+                producer: OperationId::new(10).unwrap(),
+                structural_type: StructuralTypeId::new(1).unwrap(),
+            },
+        });
+        structural.structural_places = places.into();
         let loop_block = SelectedBlockId(1);
         let exit_block = SelectedBlockId(2);
         let ret_term = function.blocks[0].terminator.clone();

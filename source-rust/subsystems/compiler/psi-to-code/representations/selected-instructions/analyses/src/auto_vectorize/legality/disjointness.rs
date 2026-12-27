@@ -293,7 +293,7 @@ pub(in crate::auto_vectorize) fn has_inlined_loop_storage(
     structural.is_some_and(|contract| {
         let mut has_block_param = false;
         let mut has_owned_local = false;
-        for place in &contract.structural_places {
+        for place in contract.structural_places.iter() {
             match place.kind {
                 semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. } => {
                     has_block_param = true;
@@ -962,8 +962,8 @@ mod tests {
                 },
             ]
             .into(),
-            parameters: Vec::new(),
-            structural_places: vec![
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([
                 StructuralPlaceDeclaration {
                     id: root_place,
                     kind: StructuralPlaceKind::OperationResult {
@@ -985,10 +985,10 @@ mod tests {
                         position: 1,
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         };
 
         let make_edge =

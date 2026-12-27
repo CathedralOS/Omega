@@ -256,7 +256,7 @@ impl SelectedFunctionContracts {
     pub fn block_entry_claims(&self) -> &[terminal_psi::EntryClaim] {
         self.structural
             .as_ref()
-            .map_or(&[], |structural| structural.block_entry_claims.as_slice())
+            .map_or(&[], |structural| structural.block_entry_claims.as_ref())
     }
 }
 
@@ -645,14 +645,14 @@ mod tests {
         let empty_structural = target_vocabulary::LegalizedStructuralContract {
             result: None,
             structural_types: Default::default(),
-            parameters: Vec::new(),
-            structural_places: Vec::new(),
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         };
         let mut with_claim_structural = empty_structural.clone();
-        with_claim_structural.block_entry_claims.push(claim.clone());
+        with_claim_structural.block_entry_claims = std::sync::Arc::from([claim.clone()]);
 
         assert_ne!(
             empty_structural.canonical_bytes(),

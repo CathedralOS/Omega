@@ -914,7 +914,7 @@ fn fill_borrowed_view_places(
         borrowed_descriptor_types.sort_unstable();
     }
 
-    for param in &structural.parameters {
+    for param in structural.parameters.iter() {
         if terminal_semantics::descriptor_parameter_access(&param.semantic, type_lookup).is_some() {
             places.push(param.semantic.place);
         }
@@ -927,7 +927,7 @@ fn fill_borrowed_view_places(
         }
     }
     if !borrowed_descriptor_types.is_empty() {
-        for decl in &structural.structural_places {
+        for decl in structural.structural_places.iter() {
             match decl.kind {
                 StructuralPlaceKind::OperationResult {
                     structural_type, ..

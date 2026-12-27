@@ -59,10 +59,10 @@ pub(crate) fn structural_contract(
                 },
             )
             .collect(),
-        structural_places: contract.places.to_vec(),
-        entry_claims: contract.entry_claims.to_vec(),
-        block_entry_claims: contract.block_entry_claims.to_vec(),
-        published_service_ceiling: contract.published_service_ceiling.to_vec(),
+        structural_places: std::sync::Arc::clone(&contract.places),
+        entry_claims: std::sync::Arc::clone(&contract.entry_claims),
+        block_entry_claims: std::sync::Arc::clone(&contract.block_entry_claims),
+        published_service_ceiling: std::sync::Arc::clone(&contract.published_service_ceiling),
         result: contract.result.clone(),
     }))
 }

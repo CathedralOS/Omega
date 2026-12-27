@@ -229,7 +229,7 @@ impl<'a> Selector<'a> {
 
         // 1. Structural function parameters (owned & borrowed).
         if let Some(contract) = &function.structural {
-            for param in &contract.parameters {
+            for param in contract.parameters.iter() {
                 let shape = param.target.placement.shape;
                 let is_indirect = matches!(
                     param.target.placement.locations.as_slice(),
@@ -561,7 +561,7 @@ impl<'a> Selector<'a> {
             selector.parameter(parameter)?;
         }
         if let Some(contract) = &function.structural {
-            for parameter in &contract.parameters {
+            for parameter in contract.parameters.iter() {
                 selector.structural_parameter(parameter)?;
             }
         }

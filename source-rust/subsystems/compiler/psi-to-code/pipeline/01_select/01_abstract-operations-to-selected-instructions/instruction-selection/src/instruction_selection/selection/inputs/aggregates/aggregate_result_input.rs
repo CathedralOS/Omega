@@ -789,11 +789,11 @@ fn a_private_call_returns_a_worker_only_with_its_declared_home() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: types.to_vec().into(),
-            parameters: vec![],
-            structural_places: vec![],
-            entry_claims: vec![],
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: vec![],
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
     };
     let mut result = structural_result(place(1), ty(1));

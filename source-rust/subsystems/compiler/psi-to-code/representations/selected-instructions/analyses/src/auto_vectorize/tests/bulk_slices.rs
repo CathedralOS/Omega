@@ -116,7 +116,11 @@ fn fill_refuses_nonuniform_values_nonexclusive_storage_and_obligations() {
             let body = &mut function.blocks[1].instructions;
             match hazard {
                 0 => body[0].operands[2].virtual_register = VirtualRegisterId(4),
-                1 => structural.parameters[0].semantic.access = StructuralAccess::SharedBorrow,
+                1 => {
+                    let mut params = structural.parameters.to_vec();
+                    params[0].semantic.access = StructuralAccess::SharedBorrow;
+                    structural.parameters = params.into();
+                }
                 2 => body[1].kind = Kind::WrappingAddI64Immediate { offset: 2 },
                 3 => body[0].provenance.push_inlined_obligation(
                     MachineId::new(1).unwrap(),
