@@ -55,4 +55,5 @@ machine build(
     _ = builder.tests.group::<|lower_tests|::ConstStringLowerTests::run>();
     _ = builder.tests.group::<|lower_tests|::CallbackAndMathBindingTests::run>();
     _ = builder.tests.group::<|lower_tests|::AtomicLoweringTests::run>();
+    _ = builder.tests.group::<|lower_tests|::StaticConstLiteralLowerTests::run>();
 }

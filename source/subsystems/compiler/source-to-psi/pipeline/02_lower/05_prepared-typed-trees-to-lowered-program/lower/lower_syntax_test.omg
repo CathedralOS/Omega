@@ -19718,3 +19718,83 @@ public machine test_service_closure_and_propagation_above_inline_width()
         };
     }
 }
+
+public trait StaticConstLiteralLowerTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_static_const_literal_lowering()
+    satisfies StaticConstLiteralLowerTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable = test_typed();
+    init_test_typed(@mutable typed);
+    let unbounded_unsigned: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 0u32, 1u32);
+    let unbounded_signed: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 0u32, 1u32);
+    mutable program: |lpir|::LoweredProgram = test_make_program();
+    let block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, block);
+
+    let negative_five: |numbers|::IntegerLiteral = |numbers|::int_lit_from_value(-5i64);
+    let signed_min: |numbers|::IntegerLiteral = |numbers|::int_lit_from_value(-9223372036854775808i64);
+    let positive_eight: |numbers|::IntegerLiteral = |numbers|::int_lit_from_value(8i64);
+    let negative_one: |numbers|::IntegerLiteral = |numbers|::int_lit_from_value(-1i64);
+    let large_positive: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        is_large: true,
+        magnitude: 0u64,
+        radix: |numbers|::RADIX_DECIMAL,
+        negative: false,
+        has_landing: false,
+        ..
+    };
+    let below_i64_min: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        is_large: false,
+        magnitude: 9223372036854775809u64,
+        radix: |numbers|::RADIX_DECIMAL,
+        negative: true,
+        has_landing: false,
+        ..
+    };
+
+    check_emitted(@typed, |tside|::TYPE_I32, negative_five, block, @mutable program, |lpir|::OP_CONST_INT, 18446744073709551611u64);
+    check_emitted(@typed, |tside|::TYPE_I64, signed_min, block, @mutable program, |lpir|::OP_CONST_INT, 9223372036854775808u64);
+    check_emitted(@typed, unbounded_signed, negative_five, block, @mutable program, |lpir|::OP_CONST_INT, 18446744073709551611u64);
+    check_emitted(@typed, |tside|::TYPE_U64, positive_eight, block, @mutable program, |lpir|::OP_CONST_UINT, 8u64);
+    check_emitted(@typed, |tside|::TYPE_ADDRESS, positive_eight, block, @mutable program, |lpir|::OP_CONST_UINT, 8u64);
+    check_emitted(@typed, unbounded_unsigned, positive_eight, block, @mutable program, |lpir|::OP_CONST_UINT, 8u64);
+
+    let count_before_refusals: u32 = program.inst_count;
+    require_ok(|lowerer|::append_static_const_literal(@typed, |tside|::TYPE_U64, negative_one, block, @mutable program) == 0u32);
+    require_ok(|lowerer|::append_static_const_literal(@typed, |tside|::TYPE_ADDRESS, negative_one, block, @mutable program) == 0u32);
+    require_ok(|lowerer|::append_static_const_literal(@typed, unbounded_unsigned, negative_one, block, @mutable program) == 0u32);
+    require_ok(|lowerer|::append_static_const_literal(@typed, |tside|::TYPE_U64, large_positive, block, @mutable program) == 0u32);
+    require_ok(|lowerer|::append_static_const_literal(@typed, |tside|::TYPE_I64, large_positive, block, @mutable program) == 0u32);
+    require_ok(|lowerer|::append_static_const_literal(@typed, |tside|::TYPE_I64, below_i64_min, block, @mutable program) == 0u32);
+    require_ok(|lowerer|::append_static_const_literal(@typed, |tside|::TYPE_BOOL, positive_eight, block, @mutable program) == 0u32);
+    require_ok(|lowerer|::append_static_const_literal(@typed, |tside|::TYPE_NONE, positive_eight, block, @mutable program) == 0u32);
+    require_ok(program.inst_count == count_before_refusals);
+
+    |lpir|::lowered_program_release(move program);
+    |tside|::typed_syntax_side_table_release(move typed);
+
+    machine check_emitted(
+        typed: @|tside|::TypedSyntaxSideTable,
+        carrier: u32,
+        literal: |numbers|::IntegerLiteral,
+        target_block: u32,
+        program: @mutable |lpir|::LoweredProgram,
+        expected_op: u8,
+        expected_imm: u64
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        let inst_id: u32 = |lowerer|::append_static_const_literal(typed, carrier, literal, target_block, program);
+        require_ok(inst_id != 0u32);
+        let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, (inst_id - 1u32) as u64);
+        require_ok(inst.op == expected_op && inst.type_id == carrier && inst.imm_u64 == expected_imm);
+    }
+}

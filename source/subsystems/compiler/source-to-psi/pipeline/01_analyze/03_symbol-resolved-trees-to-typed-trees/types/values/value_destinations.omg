@@ -338,12 +338,11 @@ machine array_destination_type(
             |tside|::TYPE_NONE
         },
         _ -> {
-            let integer: |carrier|::FixedInteger = integer_carrier(@typed.pool, element);
             let base: u64 = first - 1;
-            walk(tables, resolved, base, count, 0, element, integer, false, typed);
+            walk(tables, resolved, base, count, 0, element, false, typed);
             match |tside|::is_ok(typed) {
                 true -> {
-                    walk(tables, resolved, base, count, 0, element, integer, true, typed);
+                    walk(tables, resolved, base, count, 0, element, true, typed);
                     |tside|::expr_types_set(typed, slot, expected);
                     expected
                 },
@@ -360,7 +359,6 @@ machine array_destination_type(
         count: u64,
         offset: u64,
         element: u32,
-        integer: |carrier|::FixedInteger,
         publish: bool8,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
@@ -393,8 +391,8 @@ machine array_destination_type(
                                 let valid: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, row) {
                                     |exprs|::ExpressionNode::Integer { slot as int_slot } -> {
                                         let literal: |numbers|::IntegerLiteral = |exprs|::integer_at(@tables.expressions, int_slot).value;
-                                        |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT && integer.width > 0 && (actual == element
-                                            || (actual == |tside|::TYPE_UNTYPED_INT && !literal.has_landing)) && integer_fits(literal, integer)
+                                        |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT && (actual == element || (actual == |tside|::TYPE_UNTYPED_INT
+                                            && !literal.has_landing)) && landed_admits_literal(carrier_type_to_landed(@typed.pool, element), literal)
                                     },
                                     _ ->
                                         actual == element || |tside|::is_never_type(typed, actual) || |compatibility|::types_compatible_with_generic(
@@ -421,7 +419,7 @@ machine array_destination_type(
                         };
                     }
                 };
-                walk(tables, resolved, base, count, offset + 1, element, integer, publish, typed)
+                walk(tables, resolved, base, count, offset + 1, element, publish, typed)
             }
         };
     }
@@ -455,10 +453,43 @@ machine integer_fits(
     outcome
 }
 
-machine literal_admits_landing(
+machine carrier_type_to_landed(
+    pool: @|tside|::TypePool,
+    carrier_ty: u32
+) -> |numbers|::LandedIntegerType {
+    let sign: u32 = |tside|::type_data_a(pool, carrier_ty);
+    let width: u32 = |tside|::type_data_b(pool, carrier_ty);
+    let unbounded: u32 = |tside|::type_data_c(pool, carrier_ty);
+    let outcome: |numbers|::LandedIntegerType = match |tside|::type_kind(pool, carrier_ty) != |tside|::TY_KIND_INT {
+        true -> |numbers|::landed_none(),
+        false ->
+            match width == 0u32 {
+                true ->
+                    match {
+                        sign == 0u32 && unbounded == 0u32 -> |numbers|::landed_addr(),
+                        sign == 0u32 && unbounded != 0u32 -> |numbers|::landed_unbounded(false),
+                        sign == 1u32 && unbounded != 0u32 -> |numbers|::landed_unbounded(true),
+                        _ -> |numbers|::landed_none()
+                    },
+                false ->
+                    match unbounded != 0u32 {
+                        true -> |numbers|::landed_none(),
+                        false ->
+                            match sign {
+                                0u32 -> |numbers|::landed_fixed(|carrier|::FixedInteger { sign: |carrier|::SIGN_UNSIGNED, width: width as u64 }),
+                                1u32 -> |numbers|::landed_fixed(|carrier|::FixedInteger { sign: |carrier|::SIGN_SIGNED, width: width as u64 }),
+                                _ -> |numbers|::landed_none()
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine landed_admits_literal(
+    landed: |numbers|::LandedIntegerType,
     literal: |numbers|::IntegerLiteral
 ) -> bool8 {
-    let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
     let outcome: bool8 = match literal.is_large {
         true ->
             match {
@@ -479,6 +510,12 @@ machine literal_admits_landing(
         }
     };
     outcome
+}
+
+machine literal_admits_landing(
+    literal: |numbers|::IntegerLiteral
+) -> bool8 {
+    landed_admits_literal(literal.landing.landed_type, literal)
 }
 
 machine integer_literal_type(

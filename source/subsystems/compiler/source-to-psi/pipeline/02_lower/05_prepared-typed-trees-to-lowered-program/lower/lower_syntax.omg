@@ -1545,13 +1545,7 @@ machine append_mixed_value_arguments(
         program: @mutable |lpir|::LoweredProgram
     ) -> u32 {
         let outcome: u32 = match argument {
-            |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
-                let operation: u8 = match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier) == 1u32 {
-                    true -> |lpir|::OP_CONST_INT,
-                    false -> |lpir|::OP_CONST_UINT
-                };
-                |lpir|::append_inst(program, block, operation, carrier, 0u32, 0u32, value.magnitude)
-            },
+            |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> append_static_const_literal(typed, carrier, value, block, program),
             |exprs|::StaticMachineArgument::Name { .. } -> load_mixed(resolved, typed, prepared, slot, false, carrier, block, local_start, program),
             |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> load_mixed(resolved, typed, prepared, slot, true, carrier, block, local_start, program),
             _ -> 0u32
@@ -1597,6 +1591,37 @@ machine append_mixed_value_arguments(
         };
         outcome
     }
+}
+
+// Encode a static ConstLiteral operand using two's-complement raw u64 bits for
+// signed integer carriers and fail closed on large, non-integer, out-of-range,
+// or negative unsigned operands.
+machine append_static_const_literal(
+    typed: @|tside|::TypedSyntaxSideTable,
+    carrier: u32,
+    value: |numbers|::IntegerLiteral,
+    block: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let outcome: u32 = match |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || value.is_large {
+        true -> 0u32,
+        false ->
+            match |tside|::type_data_a(@typed.pool, carrier) == 1u32 {
+                true -> {
+                    let parsed: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
+                    match parsed.some {
+                        true -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_INT, carrier, 0u32, 0u32, |bits|::i64_to_raw_u64(parsed.value)),
+                        false -> 0u32
+                    }
+                },
+                false ->
+                    match value.negative {
+                        true -> 0u32,
+                        false -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_UINT, carrier, 0u32, 0u32, value.magnitude)
+                    }
+            }
+    };
+    outcome
 }
 
 machine append_value_arguments(
@@ -1661,13 +1686,7 @@ machine append_value_arguments(
                 let slot: u64 = base +| offset;
                 let argument: |exprs|::StaticMachineArgument = arguments[offset];
                 let operand: u32 = match argument {
-                    |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
-                        let operation: u8 = match |tside|::type_data_a(@typed.pool, carrier) == 1 {
-                            true -> |lpir|::OP_CONST_INT,
-                            false -> |lpir|::OP_CONST_UINT
-                        };
-                        |lpir|::append_inst(program, block, operation, carrier, 0, 0, value.magnitude)
-                    },
+                    |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> append_static_const_literal(typed, carrier, value, block, program),
                     |exprs|::StaticMachineArgument::Name { .. } -> load(resolved, typed, prepared, slot, false, carrier, block, local_start, program),
                     |exprs|::StaticMachineArgument::EvidenceProjection { .. } ->
                         load(resolved, typed, prepared, slot, true, carrier, block, local_start, program),

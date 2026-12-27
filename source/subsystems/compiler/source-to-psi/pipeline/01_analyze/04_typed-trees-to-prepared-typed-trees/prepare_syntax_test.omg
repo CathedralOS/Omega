@@ -9720,16 +9720,71 @@ public machine test_const_literal_value_arguments_enforce_exact_carrier()
         check_case(tables, resolved, typed, prepared, target_sym, lit_8_addr, true);
         check_case(tables, resolved, typed, prepared, target_sym, lit_8_u64, false);
         check_case(tables, resolved, typed, prepared, target_sym, lit_8_u, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg1_plain, false);
 
         // Binder type u (width 0, unsigned, unbounded).
         |tside|::sym_types_set(typed, binder_slot, unbounded_u_ty);
         check_case(tables, resolved, typed, prepared, target_sym, lit_8_u, true);
         check_case(tables, resolved, typed, prepared, target_sym, lit_8_addr, false);
         check_case(tables, resolved, typed, prepared, target_sym, lit_8_u64, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg1_plain, false);
 
         // Binder type i (width 0, signed, unbounded).
+        let lit_neg5_plain: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+            magnitude: 5u64,
+            negative: true,
+            is_large: false,
+            has_landing: false,
+            ..
+        };
+        let lit_neg5_i: |numbers|::IntegerLiteral = make_landed(
+            5u64,
+            true,
+            |numbers|::LANDED_UNBOUNDED_SIGNED,
+            |carrier|::SIGN_SIGNED,
+            0u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_neg5_i32: |numbers|::IntegerLiteral = make_landed(5u64, true, |numbers|::LANDED_FIXED, |carrier|::SIGN_SIGNED, 32u64, |numeric|::ARITH_EXACT);
+        let lit_neg_min_i32: |numbers|::IntegerLiteral = make_landed(
+            2147483648u64,
+            true,
+            |numbers|::LANDED_FIXED,
+            |carrier|::SIGN_SIGNED,
+            32u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_neg_over_i32: |numbers|::IntegerLiteral = make_landed(
+            2147483649u64,
+            true,
+            |numbers|::LANDED_FIXED,
+            |carrier|::SIGN_SIGNED,
+            32u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_neg5_i32_wrap: |numbers|::IntegerLiteral = make_landed(
+            5u64,
+            true,
+            |numbers|::LANDED_FIXED,
+            |carrier|::SIGN_SIGNED,
+            32u64,
+            |numeric|::ARITH_WRAPPING
+        );
+        let lit_neg5_i64: |numbers|::IntegerLiteral = make_landed(5u64, true, |numbers|::LANDED_FIXED, |carrier|::SIGN_SIGNED, 64u64, |numeric|::ARITH_EXACT);
         |tside|::sym_types_set(typed, binder_slot, unbounded_i_ty);
         check_case(tables, resolved, typed, prepared, target_sym, lit_8_i, true);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg5_plain, true);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg5_i, true);
         check_case(tables, resolved, typed, prepared, target_sym, lit_8_u, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg5_i32, false);
+
+        // Binder type i32 (fixed-width signed).
+        |tside|::sym_types_set(typed, binder_slot, |tside|::TYPE_I32);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg5_plain, true);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg5_i32, true);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg_min_i32, true);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg_over_i32, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg5_i32_wrap, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg5_i64, false);
     }
 }

@@ -2348,6 +2348,8 @@ public machine test_proof_application_and_width_zero_carrier_twins()
             |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                 mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                 |declarations|::init_typed_side_table(resolved, @mutable typed);
+                check(|types|::ensure_expr_len(@mutable typed, 4u64));
+                check(|expressions|::ensure_expression_slot(@mutable tables.expressions, 1u64));
                 let unbounded_u_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 0u32, 0u32, 1u32);
                 let unbounded_i_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 1u32, 0u32, 1u32);
                 let u128_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 0u32, 128u32, 0u32);
@@ -2370,8 +2372,66 @@ public machine test_proof_application_and_width_zero_carrier_twins()
                 run_literal_case(@mutable typed, lit_large_u64, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
                 run_literal_case(@mutable typed, lit_large_addr, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
                 run_literal_case(@mutable typed, lit_large_i65_pos, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+
+                // Live `value_destinations::array_destination_type` width-0 and large-literal twins.
+                let one_elem: |types|::FixedArrayLength = |types|::FixedArrayLength::Literal { value: 1u64 };
+                let arr_addr: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_ADDRESS, one_elem);
+                let arr_u: u32 = |types|::intern_array(@mutable typed.pool, unbounded_u_ty, one_elem);
+                let arr_i: u32 = |types|::intern_array(@mutable typed.pool, unbounded_i_ty, one_elem);
+                let arr_u8: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, one_elem);
+                let arr_u128: u32 = |types|::intern_array(@mutable typed.pool, u128_ty, one_elem);
+                let arr_i65: u32 = |types|::intern_array(@mutable typed.pool, i65_ty, one_elem);
+                let lit_255_plain: |numbers|::IntegerLiteral = plain_literal(255u64, false);
+                let lit_256_plain: |numbers|::IntegerLiteral = plain_literal(256u64, false);
+                let lit_neg1_i_plain: |numbers|::IntegerLiteral = plain_literal(1u64, true);
+
+                run_array_elem_case(tables, resolved, @mutable typed, arr_addr, |types|::TYPE_UNTYPED_INT, lit_8_plain, true);
+                run_array_elem_case(tables, resolved, @mutable typed, arr_addr, |types|::TYPE_ADDRESS, lit_8_addr, true);
+                run_array_elem_case(tables, resolved, @mutable typed, arr_addr, |types|::TYPE_UNTYPED_INT, lit_neg1_i_plain, false);
+                run_array_elem_case(tables, resolved, @mutable typed, arr_addr, |types|::TYPE_ADDRESS, lit_large_addr, false);
+
+                run_array_elem_case(tables, resolved, @mutable typed, arr_u, |types|::TYPE_UNTYPED_INT, lit_8_plain, true);
+                run_array_elem_case(tables, resolved, @mutable typed, arr_u, unbounded_u_ty, lit_8_u, true);
+                run_array_elem_case(tables, resolved, @mutable typed, arr_u, |types|::TYPE_UNTYPED_INT, lit_neg1_i_plain, false);
+
+                run_array_elem_case(tables, resolved, @mutable typed, arr_i, |types|::TYPE_UNTYPED_INT, lit_neg1_i_plain, true);
+                run_array_elem_case(tables, resolved, @mutable typed, arr_i, unbounded_i_ty, lit_neg8_i, true);
+
+                run_array_elem_case(tables, resolved, @mutable typed, arr_u8, |types|::TYPE_UNTYPED_INT, lit_255_plain, true);
+                run_array_elem_case(tables, resolved, @mutable typed, arr_u8, |types|::TYPE_UNTYPED_INT, lit_256_plain, false);
+
+                run_array_elem_case(tables, resolved, @mutable typed, arr_u128, u128_ty, lit_large_u128, true);
+                run_array_elem_case(tables, resolved, @mutable typed, arr_i65, i65_ty, lit_large_i65_neg, true);
+                run_array_elem_case(tables, resolved, @mutable typed, arr_i65, i65_ty, lit_large_i65_pos, false);
                 |types|::typed_syntax_side_table_release(move typed);
             }
+        };
+    }
+
+    machine run_array_elem_case(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        expected_array: u32,
+        actual_elem_ty: u32,
+        literal: |numbers|::IntegerLiteral,
+        expect_ok: bool8
+    )
+        crashes? Trap
+    {
+        typed.refusal = |types|::TypeRefusal { .. };
+        set_int_expr(tables, 0u64, literal);
+        |expressions|::expr_expression_handles_set(@mutable tables.expressions, 0u64, handle(1u32));
+        tables.expressions.handle_count = 1u32;
+        tables.expressions.count = 2u64;
+        |types|::expr_types_set(typed, 0u64, actual_elem_ty);
+        |types|::expr_types_set(typed, 1u64, |types|::TYPE_NONE);
+        let span: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: handle(1u32), count: 1u32 };
+        check(1u64 < typed.expr_types.length);
+        let result_ty: u32 = |destinations|::array_destination_type(tables, resolved, span, 1u64, expected_array, typed);
+        match expect_ok {
+            true -> check(|types|::is_ok(typed) && result_ty == expected_array),
+            false -> check(result_ty == |types|::TYPE_NONE && typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH)
         };
     }
 
