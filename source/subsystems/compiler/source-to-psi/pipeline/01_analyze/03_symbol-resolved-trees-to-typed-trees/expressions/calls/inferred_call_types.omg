@@ -196,7 +196,7 @@ machine infer_const_from_array_equation(
         transition {
             pid == 0 || aid == 0 || pid > tables.expressions.count || aid > tables.expressions.count || pid > resolved.expr_syms.length || aid > typed.expr_types.length ->
                 |types|::FixedArrayLength::Missing,
-            !(|exprs|::expr_nodes_get(@tables.expressions, pid - 1) in |exprs|::ExpressionNode::Name) || !(|exprs|::expr_nodes_get(@tables.expressions, aid - 1) in |exprs|::ExpressionNode::TypeExpression) ->
+            !(|exprs|::expr_kind(@tables.expressions, pid - 1) == |exprs|::EXPR_NAME) || !(|exprs|::expr_kind(@tables.expressions, aid - 1) == |exprs|::EXPR_TYPE_EXPRESSION) ->
                 |types|::FixedArrayLength::Missing,
             _ -> {
                 let array_ty: u32 = |types|::expr_types_get(typed, aid - 1);
@@ -510,7 +510,7 @@ machine argument_type(
             transition {
                 index >= typed.expr_types.length || index >= tables.expressions.count || index >= tables.expressions.nodes.length -> |types|::TYPE_NONE,
                 |types|::expr_types_get(typed, index) != |types|::TYPE_UNTYPED_INT -> |types|::expr_types_get(typed, index),
-                |exprs|::expr_nodes_get(@tables.expressions, index) in |exprs|::ExpressionNode::Integer -> |types|::TYPE_UNTYPED_INT,
+                |exprs|::expr_kind(@tables.expressions, index) == |exprs|::EXPR_INTEGER -> |types|::TYPE_UNTYPED_INT,
                 _ -> |types|::TYPE_NONE
             }
         }

@@ -71,7 +71,8 @@ public machine parse_assembly_body(
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> Result::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack } -> {
@@ -91,7 +92,8 @@ public machine parse_assembly_body_with_stack(
     table: @mutable |trees|::SyntaxTreeTables,
     ref_stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let first: u32 = table.statements.handle_count;
     let row: u32 = table.statements.count;
     transition (first as u64) < table.statements.handles.length && first < 4294967295u32 {
@@ -130,7 +132,8 @@ public machine parse_statements(
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition sequence_stack_create() {
         SequenceStackCreateOutcome::Failed -> Result::Incomplete,
         SequenceStackCreateOutcome::Ok { stack as created_stack } -> {
@@ -152,7 +155,8 @@ public machine parse_statements_with_stack(
     stack: @mutable SequenceStack,
     _ref_stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     parse_statements_reusing(source, stream, cursor, generation, requires_result, table, stack)
 }
 
@@ -165,7 +169,8 @@ public machine parse_statements_reusing(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let first: u32 = table.statements.count;
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@table.type_references);
     let expressions_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table.expressions);
@@ -253,7 +258,8 @@ public data SequenceStackCreateOutcome {
 
 public machine sequence_stack_create(
 ) -> SequenceStackCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |blocks|::pending_create() {
         |blocks|::PendingCreateOutcome::Failed -> SequenceStackCreateOutcome::Failed,
         |blocks|::PendingCreateOutcome::Ok { pending } -> {
@@ -310,7 +316,8 @@ public machine sequence_stack_create(
 public machine sequence_stack_release(
     stack: SequenceStack
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         requires_result as _,
         pending,
@@ -334,7 +341,8 @@ public machine sequence_stack_release(
 public machine sequence_stack_clear(
     stack: @mutable SequenceStack
 )
-    reaches none {
+    reaches none
+{
     |blocks|::pending_clear(@mutable stack.pending);
     stack.depth = 0u64;
     stack.published = 0u32;
@@ -347,7 +355,8 @@ machine ensure_block_slot(
 ) -> bool8
     reaches |vm|::OsPageMemory
     ensures !result || stack.
-    blocks.length > slot {
+    blocks.length > slot
+{
     transition slot == 18446744073709551615u64 {
         true -> false,
         false -> |dyn|::ensure_len_zeroed_in_place::<Block>(@mutable stack.blocks, slot + 1u64)
@@ -427,7 +436,8 @@ machine sequence(
     remaining: u64
 ) -> u8
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     transition remaining == 0u64 {
         true -> {
             stack.result = Result::Incomplete;
@@ -567,7 +577,8 @@ machine read_operand(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let start: |input|::ParserCursor = match stack.step_operand.form {
         Assignment::Statement -> stack.step_operand.site,
         Assignment::Target { .. } -> stack.step_operand.site,
@@ -652,7 +663,8 @@ machine finish_fast_operand(
     goal: |expr_state|::Goal,
     status: u8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     transition status == |expr_state|::FAST_PARSED && stack.parser.depth == 0u64 {
         true -> {
             stack.parser.expressions.goal = goal;
@@ -673,7 +685,8 @@ machine dispatch_parsed_operand(
     handle: |spans|::PageHandle,
     rest: |input|::ParserCursor
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let site: |input|::ParserCursor = stack.step_operand.site;
     transition stack.step_operand.form {
         Assignment::Header { frame, header } ->
@@ -700,7 +713,8 @@ machine handle_non_parsed_operand_with_goal(
     goal: |expr_state|::Goal,
     status: u8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     transition status {
         |expr_state|::FAST_EXPECTED -> {
             stack.parser.expressions.goal = goal;
@@ -732,7 +746,8 @@ machine handle_operand_handoff(
     goal: |expr_state|::Goal,
     status: u8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     transition status == |expr_state|::FAST_HANDOFF && stack.parser.depth == 0u64 && (stack.parser.expressions.handoff in |expr_state|::Step::Block) {
         true -> {
             stack.parser.expressions.goal = goal;
@@ -766,7 +781,8 @@ machine loop_match_block_arms(
     remaining: u64
 ) -> u8
     crashes? Trap
-    terminates by remaining {
+    terminates by remaining
+{
     stack.parser.expressions.base = depth;
     let fast_blk: SingleExprBlock = try_fast_single_expr_block(source, stream, opening, generation, table, stack);
     transition fast_blk.ok {
@@ -853,7 +869,8 @@ machine handle_non_block_handoff(
     goal: |expr_state|::Goal,
     status: u8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let progress: |refs|::Progress = match status == |expr_state|::FAST_HANDOFF {
         true -> |refs|::statement_operand_handoff(source, stream, generation, table, @mutable stack.parser),
         false -> {
@@ -966,18 +983,21 @@ machine try_fast_single_expr_block(
         generation: u32,
         table: @mutable |trees|::SyntaxTreeTables
     ) -> SingleExprBlock
-        requires open_pos < limit && close_pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit < starts.length {
+        requires open_pos < limit && close_pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit < starts.length
+    {
         let e_slot: u64 = table.expressions.count;
-        transition e_slot < table.expressions.nodes.length && e_slot < table.expressions.spans.length && e_slot < 4294967295u64 {
+        transition e_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(@mutable table.expressions, e_slot) && e_slot < 4294967295u64 {
             false -> SingleExprBlock { .. },
             true -> {
-                let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.expressions.nodes);
-                let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable table.expressions.spans);
-                nd_view[e_slot] = |values|::ExpressionNode::Block { value: |values|::TableBlockExpression { .. } };
-                sp_view[e_slot] = |spans|::SyntaxSourceSpan {
-                    source_id: opening.source_id,
-                    span: |spans|::SyntaxSpan { start: starts[open_pos], end: starts[close_pos + 1u64] }
-                };
+                |values|::expr_nodes_set(@mutable table.expressions, e_slot, |values|::ExpressionNode::Block { value: |values|::TableBlockExpression { .. } });
+                |values|::expr_spans_set(
+                    @mutable table.expressions,
+                    e_slot,
+                    |spans|::SyntaxSourceSpan {
+                        source_id: opening.source_id,
+                        span: |spans|::SyntaxSpan { start: starts[open_pos], end: starts[close_pos + 1u64] }
+                    }
+                );
                 table.expressions.count = e_slot + 1u64;
                 mutable close_cur: |input|::ParserCursor = opening;
                 close_cur.pos = close_pos as u32;
@@ -1004,7 +1024,8 @@ machine try_fast_single_expr_block(
         table: @mutable |trees|::SyntaxTreeTables,
         stack: @mutable SequenceStack
     ) -> SingleExprBlock
-        requires open_pos < limit && tok_pos < limit && close_pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit < starts.length {
+        requires open_pos < limit && tok_pos < limit && close_pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit < starts.length
+    {
         let tok_start: u32 = starts[tok_pos];
         let tok_end: u32 = starts[tok_pos + 1u64];
         let tok_len: u32 = match tok_end >= tok_start {
@@ -1018,17 +1039,17 @@ machine try_fast_single_expr_block(
         let tr_idx: u32 = table.statements.transition_count;
         transition (is_bool || (tok_len < 4u32 || tok_len > 8u32)) && row == stack.published && (row as u64) < table.statements.statements.length
                 && row < 4294967295u32 && (t_idx as u64) < table.statements.targets.length && t_idx < 4294967295u32 && (tr_idx as u64) < table.statements.transitions.length
-                && tr_idx < 4294967295u32 && e_slot < 4294967294u64 && e_slot + 1u64 < table.expressions.nodes.length && e_slot + 1u64 < table.expressions.spans.length
-                && (is_bool || (path_slot < 4294967295u32 && (path_slot as u64) < table.expressions.path_members.length)) {
+                && tr_idx < 4294967295u32 && e_slot < 4294967294u64 && e_slot + 1u64 < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(
+                @mutable table.expressions,
+                e_slot + 1u64
+            ) && (is_bool || (path_slot < 4294967295u32 && (path_slot as u64) < table.expressions.path_members.length)) {
             false -> SingleExprBlock { .. },
             true -> {
                 let expr_span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                     source_id: opening.source_id,
                     span: |spans|::SyntaxSpan { start: tok_start, end: tok_end }
                 };
-                let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.expressions.nodes);
-                let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable table.expressions.spans);
-                nd_view[e_slot] = match is_bool {
+                let operand: |values|::ExpressionNode = match is_bool {
                     true -> |values|::ExpressionNode::Boolean {
                             value: tok_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
                         },
@@ -1050,16 +1071,25 @@ machine try_fast_single_expr_block(
                         }
                     }
                 };
-                sp_view[e_slot] = expr_span;
+                |values|::expr_nodes_set(@mutable table.expressions, e_slot, operand);
+                |values|::expr_spans_set(@mutable table.expressions, e_slot, expr_span);
                 let expr_handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: (e_slot + 1u64) as u32, generation: generation };
                 let blk_slot: u64 = e_slot + 1u64;
-                nd_view[blk_slot] = |values|::ExpressionNode::Block {
-                    value: |values|::TableBlockExpression { tail: expr_handle, .. }
-                };
-                sp_view[blk_slot] = |spans|::SyntaxSourceSpan {
-                    source_id: opening.source_id,
-                    span: |spans|::SyntaxSpan { start: starts[open_pos], end: starts[close_pos + 1u64] }
-                };
+                |values|::expr_nodes_set(
+                    @mutable table.expressions,
+                    blk_slot,
+                    |values|::ExpressionNode::Block {
+                        value: |values|::TableBlockExpression { tail: expr_handle, .. }
+                    }
+                );
+                |values|::expr_spans_set(
+                    @mutable table.expressions,
+                    blk_slot,
+                    |spans|::SyntaxSourceSpan {
+                        source_id: opening.source_id,
+                        span: |spans|::SyntaxSpan { start: starts[open_pos], end: starts[close_pos + 1u64] }
+                    }
+                );
                 table.expressions.count = blk_slot + 1u64;
                 let tgt_view: @mutable [|flow|::TransitionTargetNode] = |dyn|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable table.statements.targets);
                 let tr_view: @mutable [|flow|::TableTransition] = |dyn|::as_mut_slice::<|flow|::TableTransition>(@mutable table.statements.transitions);
@@ -1145,7 +1175,8 @@ machine continue_operand(
     operand: Operand,
     progress: |refs|::Progress
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     transition progress {
         |refs|::Progress::Block { opening, depth } -> {
             let resume: Continuation = Continuation::Match { operand: operand, root: stack.parser.expressions.base };
@@ -1326,7 +1357,8 @@ machine close_scope(
     first: u32,
     cursor: |input|::ParserCursor
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let end: u32 = table.statements.handle_count;
     let depth: u64 = stack.depth;
     transition {
@@ -1379,7 +1411,8 @@ machine resume_match_block(
     handle: |spans|::PageHandle,
     rest: |input|::ParserCursor
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let goal: |expr_state|::Goal = stack.parser.expressions.goal;
     stack.parser.expressions.goal = operand_goal(operand.form, goal);
     let status: u8 = |expressions|::resume_match_fast(
@@ -1433,13 +1466,12 @@ machine finish_block(
                             table.statements.block_count = used + block.statements.count;
                             table.statements.handle_count = frame.first;
                             let e_slot: u64 = table.expressions.count;
-                            transition e_slot < table.expressions.nodes.length && e_slot < table.expressions.spans.length && e_slot < 4294967295u64 {
+                            transition e_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(@mutable table.expressions, e_slot)
+                                    && e_slot < 4294967295u64 {
                                 false -> |spans|::PageHandle { .. },
                                 true -> {
-                                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.expressions.nodes);
-                                    let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable table.expressions.spans);
-                                    nd_view[e_slot] = |values|::ExpressionNode::Block { value: block };
-                                    sp_view[e_slot] = span;
+                                    |values|::expr_nodes_set(@mutable table.expressions, e_slot, |values|::ExpressionNode::Block { value: block });
+                                    |values|::expr_spans_set(@mutable table.expressions, e_slot, span);
                                     table.expressions.count = e_slot + 1u64;
                                     |spans|::PageHandle { arena_index: (e_slot + 1u64) as u32, generation: generation }
                                 }
@@ -1462,7 +1494,8 @@ machine statement_with_code(
     stack: @mutable SequenceStack,
     in_block: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     transition {
         cursor.pos == cursor.end -> set_refused(stack, Issue::Expression { error: |expr_state|::ExpressionError::ExpectedExpression }, cursor),
         !in_block && code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> set_refused(stack, Issue::BareArrow, cursor),
@@ -1550,7 +1583,8 @@ machine parse_expression_statement_fast(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let status: u8 = |expressions|::parse_expr_fast(
         source,
         stream,
@@ -1588,10 +1622,11 @@ machine finish_fast_expression_statement(
     handle: |spans|::PageHandle,
     rest: |input|::ParserCursor
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let next_code: u8 = |input|::cursor_code(stream, rest);
     let id: u64 = handle.arena_index as u64;
-    let is_call: bool8 = id > 0u64 && id <= table.expressions.nodes.length && (|dyn|::as_slice::<|values|::ExpressionNode>(@table.expressions.nodes)[id - 1u64] in |values|::ExpressionNode::Call);
+    let is_call: bool8 = id > 0u64 && id <= table.expressions.nodes.length && (|values|::expr_kind(@table.expressions, id - 1u64) == |values|::EXPR_CALL);
     let retired: |spans|::SyntaxSpan = match is_call {
         true -> retired_root_receiver(source, @table.expressions, id),
         false -> |spans|::SyntaxSpan { .. }
@@ -1656,7 +1691,8 @@ machine fast_emit_assign_statement(
     stack: @mutable SequenceStack,
     target: |spans|::PageHandle
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let rhs_start: |input|::ParserCursor = |input|::cursor_advance(stream, equal_site);
     let rhs_status: u8 = |expressions|::parse_expr_fast(
         source,
@@ -1713,7 +1749,8 @@ machine fast_emit_tail_statement(
     id: u64,
     rest: |input|::ParserCursor
 ) -> u8
-    requires id > 0u64 && id <= table.expressions.spans.length {
+    requires id > 0u64 && id <= table.expressions.spans.length
+{
     let row: u32 = table.statements.count;
     let t_idx: u32 = table.statements.target_count;
     let tr_idx: u32 = table.statements.transition_count;
@@ -1771,7 +1808,8 @@ machine local_or_expression_fast(
     stack: @mutable SequenceStack,
     writable: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let name: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let name_code: u8 = |input|::cursor_code(stream, name);
     let after_name: |input|::ParserCursor = match name_code == |tokens|::KIND_IDENTIFIER {
@@ -1844,7 +1882,8 @@ machine fast_init_local(
     type_handle: |spans|::PageHandle,
     writable: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let init_start: |input|::ParserCursor = |input|::cursor_advance(stream, equal_site);
     let init_status: u8 = |expressions|::parse_expr_fast(
         source,
@@ -1929,7 +1968,8 @@ machine crash_statement(
     stack: @mutable SequenceStack,
     span: |tokens|::TokenSpan
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     transition parse_crash(source, stream, cursor, generation) {
         CrashStep::Invalid { issue, site } -> set_refused(stack, issue, site),
         CrashStep::Parsed { cause, rest } -> {
@@ -2276,7 +2316,8 @@ machine assignment(
     handle: |spans|::PageHandle,
     rest: |input|::ParserCursor
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, equal);
     transition form {
         Assignment::Pattern { first, end, head } -> {
@@ -2484,7 +2525,7 @@ machine expression_or_call(
 ) -> u8 {
     let id: u64 = handle.arena_index as u64;
     transition {
-        id > 0 && id <= table.expressions.nodes.length && (|values|::expr_nodes_get(@table.expressions, id - 1) in |values|::ExpressionNode::Call) -> {
+        id > 0 && id <= table.expressions.nodes.length && (|values|::expr_kind(@table.expressions, id - 1) == |values|::EXPR_CALL) -> {
             let call: |flow|::TableCall = |flow|::TableCall { expression: handle, discards_result: discard };
             terminated(stream, rest, @mutable table.statements, stack, |flow|::StatementNode::Call { value: call })
         },

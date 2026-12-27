@@ -277,7 +277,8 @@ machine check_predicate_work_checked(
     fuel: u64
 ) -> PredicateWorkOutcome
     requires top <= work.length
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         top == 0u64 -> PredicateWorkOutcome::Accepted,
         fuel == 0u64 -> PredicateWorkOutcome::Rejected,
@@ -376,7 +377,8 @@ machine check_predicate_work(
     fuel: u64
 ) -> bool8
     requires top <= work.length
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         top == 0u64 -> true,
         fuel == 0u64 -> false,
@@ -482,7 +484,8 @@ machine check_predicate_call(
         typed: @mutable |side|::TypedSyntaxSideTable
     ) -> bool8
         requires offset <= args.count
-        terminates by args.count - offset {
+        terminates by args.count - offset
+    {
         let formal: u32 = |symbols|::find_child_by_decl_and_kind(resolved, callee, offset, |symbols|::KIND_PARAMETER);
         let at: u64 = (args.start.arena_index as u64) + (offset as u64);
         let slot: u64 = match at > 0 {
@@ -606,7 +609,8 @@ machine walk_checked(
     fuel: u64
 ) -> PredicateWorkOutcome
     requires top <= work.length
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         top == 0u64 -> PredicateWorkOutcome::Accepted,
         fuel == 0u64 -> PredicateWorkOutcome::Rejected,
@@ -695,7 +699,8 @@ machine walk(
     fuel: u64
 ) -> bool8
     requires top <= work.length
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         top == 0 -> true,
         fuel == 0 -> false,
@@ -740,7 +745,8 @@ machine visit_integer(
     work: @mutable [u32],
     top: u64
 ) -> u64
-    requires top > 0 && top <= work.length {
+    requires top > 0 && top <= work.length
+{
     transition node {
         |exprs|::ExpressionNode::Integer { .. } -> top - 1,
         |exprs|::ExpressionNode::Name { extra,.. } -> {
@@ -893,7 +899,8 @@ public machine check_identity_term(
         requires static_slot < tables.expressions.static_arguments.length
             && static_slot < resolved.static_syms.length
             && static_slot < typed.static_types.length
-        requires arg_first < 18446744073709551615u64 && arg_first + 1u64 < tables.expressions.expression_handles.length {
+        requires arg_first < 18446744073709551615u64 && arg_first + 1u64 < tables.expressions.expression_handles.length
+    {
         let carrier: u32 = plain_identity_carrier(tables, resolved, static_slot, typed);
         transition carrier == |side|::TYPE_NONE {
             true -> false,
@@ -935,7 +942,8 @@ public machine check_identity_term(
         static_slot: u64,
         typed: @|side|::TypedSyntaxSideTable
     ) -> u32
-        requires static_slot < tables.expressions.static_arguments.length && static_slot < resolved.static_syms.length {
+        requires static_slot < tables.expressions.static_arguments.length && static_slot < resolved.static_syms.length
+    {
         let carrier_sym: u32 = |symbols|::static_syms_get(resolved, static_slot);
         let sym_slot: u64 = slot_of(carrier_sym);
         transition {
@@ -1004,7 +1012,8 @@ public machine check_identity_term(
         top: u64
     ) -> u64
         requires offset <= args.count && top <= work.length && work.length < 4294967295u64
-        terminates by args.count - offset {
+        terminates by args.count - offset
+    {
         transition offset == args.count {
             true -> top,
             false -> {
@@ -1037,7 +1046,8 @@ public machine check_identity_term(
         top: u64
     ) -> u64
         requires offset <= fields.count && top <= work.length && work.length < 4294967295u64
-        terminates by fields.count - offset {
+        terminates by fields.count - offset
+    {
         transition offset == fields.count {
             true -> top,
             false -> {
@@ -1116,7 +1126,8 @@ public machine check_identity_term(
         expected: u32,
         fuel: u64
     ) -> bool8
-        requires work.length > 0 && work.length < 4294967295 {
+        requires work.length > 0 && work.length < 4294967295
+    {
         work[0] = ValueWorkItem { handle: expr_handle, expected: expected };
         check_value_work(source, tables, resolved, owner, typed, work, 1u64, fuel)
     }
@@ -1131,7 +1142,8 @@ public machine check_identity_term(
         extra: u32,
         typed: @mutable |side|::TypedSyntaxSideTable
     ) -> bool8
-        requires slot < resolved.expr_syms.length && slot < typed.expr_types.length {
+        requires slot < resolved.expr_syms.length && slot < typed.expr_types.length
+    {
         let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
         let sym: u32 = |symbols|::expr_syms_get(resolved, slot);
         let sym_slot: u64 = slot_of(sym);
@@ -1175,7 +1187,8 @@ public machine check_identity_term(
         member_slot: u32,
         typed: @mutable |side|::TypedSyntaxSideTable
     ) -> bool8
-        requires slot < typed.expr_types.length && slot < typed.member_fields.length {
+        requires slot < typed.expr_types.length && slot < typed.member_fields.length
+    {
         let value: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
         let recv_slot: u64 = slot_of(value.receiver.arena_index);
         transition recv_slot >= tables.expressions.count || recv_slot >= tables.expressions.nodes.length || recv_slot >= resolved.expr_syms.length
@@ -1236,14 +1249,15 @@ public machine check_identity_term(
     ) -> ValueWorkStep
         requires slot < resolved.expr_syms.length && slot < typed.expr_types.length && slot < typed.call_targets.length
         requires base_top <= work.length && work.length < 4294967295u64
-        ensures result.next_top <= work.length {
+        ensures result.next_top <= work.length
+    {
         let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
         // A unique free machine can be bound on its name. Overload groups
         // stay on the call and require ordinary overload selection.
         let head: u64 = slot_of(value.callee.arena_index);
         let callee: u32 = match {
             |symbols|::expr_syms_get(resolved, slot) != 0 -> |symbols|::expr_syms_get(resolved, slot),
-            value.callee.generation == item.handle.generation && head < tables.expressions.count && head < tables.expressions.nodes.length && head < resolved.expr_syms.length && |exprs|::expr_nodes_get(@tables.expressions, head) in |exprs|::ExpressionNode::Name ->
+            value.callee.generation == item.handle.generation && head < tables.expressions.count && head < tables.expressions.nodes.length && head < resolved.expr_syms.length && |exprs|::expr_kind(@tables.expressions, head) == |exprs|::EXPR_NAME ->
                 |symbols|::expr_syms_get(resolved, head),
             _ -> 0
         };
@@ -1292,7 +1306,8 @@ public machine check_identity_term(
     ) -> ValueWorkStep
         requires slot < resolved.expr_syms.length && slot < typed.expr_types.length
         requires base_top <= work.length && work.length < 4294967295u64
-        ensures result.next_top <= work.length {
+        ensures result.next_top <= work.length
+    {
         let value: |exprs|::TableStructLiteral = |exprs|::struct_literal_at(@tables.expressions, lit_slot);
         let ctor_sym: u32 = |symbols|::expr_syms_get(resolved, slot);
         let ctor_slot: u64 = slot_of(ctor_sym);
@@ -1341,7 +1356,8 @@ public machine check_identity_term(
         fuel: u64
     ) -> bool8
         requires top <= work.length && work.length < 4294967295u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             top == 0u64 -> true,
             fuel == 0u64 -> false,

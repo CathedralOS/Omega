@@ -192,7 +192,8 @@ public machine prepare_generic_specialization(
             && param_count == type_arguments.length
             && base_slot <= tables.generics.types.length
             && param_count <= tables.generics.types.length - base_slot
-        terminates by param_count - offset {
+        terminates by param_count - offset
+    {
         transition offset < param_count && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
@@ -254,7 +255,8 @@ public machine prepare_bound_arguments_check(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |spec_app|::RemainingTrimResult
     requires original_binders.length <= 4294967295u64
-    requires copied_binders.length <= out_positions.length {
+    requires copied_binders.length <= out_positions.length
+{
     let bound_result: |spec_app|::BoundCheckResult = |spec_app|::match_bound_arguments(param_symbols, source_param_symbols, requested, selected);
     match bound_result.status != |spec_app|::BOUND_OK {
         true -> {
@@ -399,7 +401,8 @@ public machine prepare_callable_binder_contract(
         correspondences: @mutable [|callable_binder|::SymbolPair],
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> u8
-        requires required_parameters.length <= supplied_parameters.length {
+        requires required_parameters.length <= supplied_parameters.length
+    {
         let partitioned: |callable_binder|::PartitionedBindings = |callable_binder|::partition_bound_entries(
             bound_entries,
             bound_entries.length,
@@ -529,7 +532,8 @@ public machine prepare_conformance_defaults_refinement_and_transport(
     transport_spec: |app_conf|::SameFamilyTransportSpec,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool8
-    requires inherited_default_count <= inherited_defaults.length {
+    requires inherited_default_count <= inherited_defaults.length
+{
     transition !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
         true -> false,
         false -> {
@@ -746,7 +750,8 @@ machine prepare_proof_subjects(
     value: |rel|::PageHandle,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool8
-    terminates by value.arena_index {
+    terminates by value.arena_index
+{
     let index: u64 = value.arena_index as u64;
     let first: u64 = resolved.first_fixed_core as u64;
     transition {
@@ -755,7 +760,7 @@ machine prepare_proof_subjects(
             false,
         // Stage 03 assigns Strict to each logical negation. Only the inner
         // proof call owns a target and the subjects to prepare.
-        |exprs|::expr_nodes_get(@tables.expressions, index - 1) in |exprs|::ExpressionNode::Unary -> {
+        |exprs|::expr_kind(@tables.expressions, index - 1) == |exprs|::EXPR_UNARY -> {
             let sort: u32 = |tside|::expr_types_get(typed, index - 1);
             transition |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                 |exprs|::ExpressionNode::Unary { expression } -> {
@@ -786,8 +791,8 @@ machine prepare_proof_subjects(
                 !definition(resolved, typed, target, sort, is_strict || is_type_alias) || |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
                     false,
                 _ ->
-                    match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
-                        |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                    match |exprs|::call_slot(@tables.expressions, index - 1) {
+                        |exprs|::CallLookup::Found { slot as call_slot } -> {
                             let call: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
                             let used: u64 = tables.expressions.handle_count as u64;
                             transition {
@@ -802,7 +807,7 @@ machine prepare_proof_subjects(
                                 _ -> false
                             }
                         },
-                        _ -> false
+                        |exprs|::CallLookup::Missing -> false
                     }
             }
         }
@@ -823,8 +828,7 @@ machine prepare_proof_subjects(
         transition {
             call.callee.generation != generation || head == 0 || head > resolved.expr_syms.length || head > tables.expressions.count || head > tables.expressions.nodes.length ->
                 false,
-            (|rside|::expr_syms_get(resolved, head - 1) as u64) != target || !(|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name) ->
-                false,
+            (|rside|::expr_syms_get(resolved, head - 1) as u64) != target || !(|exprs|::expr_kind(@tables.expressions, head - 1) == |exprs|::EXPR_NAME) -> false,
             call.machine_arguments.start.generation != generation || carrier == 0 || carrier > typed.static_types.length || carrier >(tables.expressions.static_count as u64) ->
                 false,
             |tside|::static_types_get(typed, carrier - 1) == |tside|::TYPE_NONE -> false,
@@ -900,7 +904,8 @@ public machine prepare_predicates(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires slot <= limit && limit <= typed.fact_values.length && limit <= typed.fact_indices.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot < limit && |pside|::is_ok(prepared) {
             false -> {},
             true -> {

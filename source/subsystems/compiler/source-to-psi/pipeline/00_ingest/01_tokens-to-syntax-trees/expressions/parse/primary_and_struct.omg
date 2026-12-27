@@ -31,7 +31,12 @@ public machine begin_primary(
     depth: u64
 ) -> |st|::Step {
     let head: u32 = match cursor.pos < cursor.end && cursor.end <= |tokens|::stream_kinds_len(stream) {
-        true -> |lookahead|::classify_primary_head(|tokens|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)), true, |st|::allows_logical_subject(stack.goal)),
+        true ->
+            |lookahead|::classify_primary_head(
+                |tokens|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)),
+                true,
+                |st|::allows_logical_subject(stack.goal)
+            ),
         false -> |lookahead|::PRIMARY_DISPATCH_ERR
     };
     transition head {
@@ -231,7 +236,8 @@ machine append_utf16(
     remaining: u8
 ) -> bool8
     requires index <= bytes.length
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     transition index == bytes.length {
         true -> remaining == 0u8,
         false -> {
@@ -316,7 +322,7 @@ machine single_name(
     member: |identifiers|::Identifier
 ) -> |st|::Step {
     let slot: u32 = table.path_count;
-    transition slot < 4294967295u32 && (slot as u64) < table.path_members.length {
+    transition slot < 4294967295u32 && |values|::ensure_path_slot(table, slot) {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
             |values|::expr_path_members_set(table, slot as u64, member);
@@ -358,7 +364,8 @@ public machine equality_operand(
     depth: u64,
     rest: |input|::ParserCursor
 ) -> bool8
-    terminates by depth {
+    terminates by depth
+{
     let code: u8 = |input|::cursor_code(stream, rest);
     let frames: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
     transition {
@@ -479,7 +486,8 @@ machine in_domain_may_have_type_args(
         less_code: u8,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let code: u8 = |input|::cursor_code(stream, cursor);
         transition {
             code == less_code -> true,
@@ -609,7 +617,11 @@ public machine at_pattern_head(
                             let state: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
                             transition state.phase {
                                 |arms|::Phase::Condition ->
-                                    state.subjects.count == 1 && |records|::is_head(table, handle, |tokens|::stream_span(stream, state.arm_start_token).start as u64),
+                                    state.subjects.count == 1 && |records|::is_head(
+                                        table,
+                                        handle,
+                                        |tokens|::stream_span(stream, state.arm_start_token).start as u64
+                                    ),
                                 |arms|::Phase::TuplePattern { start_token,.. } ->
                                     |records|::is_head(table, handle, |tokens|::stream_span(stream, start_token as u64).start as u64),
                                 _ -> false
@@ -633,7 +645,8 @@ public machine begin_named_pattern(
     depth: u64,
     handle: |rel|::PageHandle
 ) -> |st|::Step
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let is_match: bool8 = match depth > stack.base && depth <= |dyn|::len::<|st|::Frame>(@stack.frames) {
         false -> false,
         true -> |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1] in |st|::Frame::Match
@@ -803,7 +816,8 @@ public machine allows_constructor(
     stack: @|st|::ExpressionStack,
     depth: u64
 ) -> bool8
-    terminates by depth {
+    terminates by depth
+{
     transition depth > stack.base && depth <= |dyn|::len::<|st|::Frame>(@stack.frames) {
         false -> !before_body(stack.goal),
         true -> {
@@ -813,7 +827,8 @@ public machine allows_constructor(
                 |st|::Frame::Prefix -> allows_constructor(stack, depth - 1),
                 |st|::Frame::SimplePrefix { .. } -> allows_constructor(stack, depth - 1),
                 |st|::Frame::FieldValue -> false,
-                |st|::Frame::Match -> depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1].phase in |arms|::Phase::Value,
+                |st|::Frame::Match ->
+                    depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1].phase in |arms|::Phase::Value,
                 |st|::Frame::Arguments -> true,
                 |st|::Frame::SimpleCall -> true,
                 |st|::Frame::StructLiteral -> true,

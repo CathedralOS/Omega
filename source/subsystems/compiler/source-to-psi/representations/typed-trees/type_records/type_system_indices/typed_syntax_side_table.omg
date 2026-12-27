@@ -51,7 +51,7 @@ public const COLD_SYM_STORAGE_USAGE: u32 = 1u32 << 22u32;
 public const MAX_TYPED_SYMBOLS: u64 = |symbols|::MAX_SYMBOLS;
 // Syntax-page defaults used by existing page clients. Typed columns can
 // extend beyond them up to the one-based page handle representation.
-public const PAGE_ROW_LIMIT: u64 = 4294967294u64;
+public const PAGE_ROW_LIMIT: u64 = |values|::EXPRESSION_SLOT_LIMIT;
 public const MAX_TYPE_REF_TYPES: u64 = |types|::TYPE_NODE_CAPACITY;
 public const MAX_EXPR_TYPES: u64 = |values|::EXPRESSION_CAPACITY;
 

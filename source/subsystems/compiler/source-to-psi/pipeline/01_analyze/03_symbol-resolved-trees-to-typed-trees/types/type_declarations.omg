@@ -2280,7 +2280,7 @@ machine array_alias_offset(
         typed: @|tside|::TypedSyntaxSideTable
     ) -> bool8 {
         transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length
-                && |exprs|::expr_nodes_get(@tables.expressions, index - 1) in |exprs|::ExpressionNode::Name {
+                && |exprs|::expr_kind(@tables.expressions, index - 1) == |exprs|::EXPR_NAME {
             false -> false,
             true -> {
                 let binder: u32 = |rside|::expr_syms_get(resolved, index - 1);
@@ -4535,7 +4535,7 @@ machine constant_extent(
     ) -> |tside|::IndexValue {
         let slot: u64 = (handle.arena_index as u64) -| 1;
         transition handle.arena_index > 0 && slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length
-                && |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name {
+                && |exprs|::expr_kind(@tables.expressions, slot) == |exprs|::EXPR_NAME {
             false -> |tside|::IndexValue::Unknown,
             true -> {
                 let target: u32 = |rside|::expr_syms_get(resolved, slot);

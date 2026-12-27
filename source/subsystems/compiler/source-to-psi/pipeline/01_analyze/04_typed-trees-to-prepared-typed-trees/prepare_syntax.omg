@@ -50,7 +50,7 @@ use prepare_syntax_conformance_and_binders.omg as ps_cb;
 use prepare_syntax_body_and_closing.omg as ps_body;
 
 // Expand and finish each expression, and visit each statement and dispatch arm once.
-public const WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 2u64 + |flow|::STATEMENT_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY;
+public const WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_SLOT_LIMIT * 2u64 + |flow|::STATEMENT_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY;
 
 public const MAX_U64: u64 = 18446744073709551615u64;
 
@@ -200,6 +200,24 @@ public machine ensure_build_prelude_spec(
     }
 }
 
+// Packed clients may start with only the original page allocation. Ensure
+// both result columns before publishing any facts from a grown syntax page.
+public machine ensure_page(
+    expressions: @|exprs|::ExpressionTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool8 {
+    let count: u64 = expressions.count;
+    transition {
+        count > expressions.nodes.length || count > |tside|::PAGE_ROW_LIMIT -> false,
+        count <= prepared.calls.length && count <= prepared.expr_const.length -> true,
+        |pside|::ensure_expr_len(prepared, count) -> true,
+        _ -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0);
+            false
+        }
+    }
+}
+
 public machine finish_prep_expr(
     caller: u32,
     tables: @|trees|::SyntaxTreeTables,
@@ -216,7 +234,7 @@ public machine finish_prep_expr(
         false -> {
             let expr_slot: u64 = (arena_index - 1u32) as u64;
             transition expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length && expr_slot < tables.expressions.spans.length
-                    && expr_slot < typed.expr_types.length && expr_slot < |pside|::MAX_PREPARED_EXPRS && expr_slot < |tside|::MAX_EXPR_TYPES {
+                    && expr_slot < typed.expr_types.length && expr_slot < |tside|::PAGE_ROW_LIMIT && ensure_page(@tables.expressions, prepared) {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
                     let evaluated: |pside|::ConstValue = match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
@@ -706,8 +724,8 @@ public machine push_fast_body_expr_status(
         true -> 0u8,
         false -> {
             let expr_slot: u64 = (handle.arena_index - 1u32) as u64;
-            match expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length && expr_slot < resolved.expr_syms.length
-                    && expr_slot < tables.expressions.spans.length && expr_slot < |pside|::MAX_PREPARED_EXPRS {
+            transition ensure_page(@tables.expressions, prepared) && expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length
+                    && expr_slot < resolved.expr_syms.length && expr_slot < tables.expressions.spans.length && expr_slot < |tside|::PAGE_ROW_LIMIT {
                 false -> {
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
                     0u8
@@ -884,7 +902,8 @@ public machine prepare_const_projection_substitution(
     array_elements: @[u64],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |const_sub|::ValueSubstitutionSummary
-    requires expression_start <= expression_count && expression_count <= expressions.length && operand_count <= operands.length {
+    requires expression_start <= expression_count && expression_count <= expressions.length && operand_count <= operands.length
+{
     |ps_wc|::prepare_const_projection_substitution(
         expressions,
         expression_start,
@@ -944,7 +963,8 @@ public machine prepare_bound_arguments_check(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |spec_app|::RemainingTrimResult
     requires original_binders.length <= 4294967295u64
-    requires copied_binders.length <= out_positions.length {
+    requires copied_binders.length <= out_positions.length
+{
     |ps_cb|::prepare_bound_arguments_check(
         related_symbol,
         param_symbols,
@@ -1019,7 +1039,8 @@ public machine prepare_conformance_defaults_refinement_and_transport(
     transport_spec: |app_conf|::SameFamilyTransportSpec,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool8
-    requires inherited_default_count <= inherited_defaults.length {
+    requires inherited_default_count <= inherited_defaults.length
+{
     |ps_cb|::prepare_conformance_defaults_refinement_and_transport(
         conformance_sym,
         inherited_defaults,
