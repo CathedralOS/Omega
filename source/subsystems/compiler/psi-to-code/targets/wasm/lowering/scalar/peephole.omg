@@ -549,25 +549,12 @@ machine optimize_locals_step(
         && op_count <= dead_mask.length
     ensures result.ops_count <= op_count {
     let prop: LocalPassOutcome = propagate_constant_locals_in_place(ops, op_count, param_count, total_locals, slots, scope_stack, dead_mask);
-    transition prop.ops_count > op_count {
-        true -> LocalPassOutcome { changed: false, ops_count: op_count },
-        false -> {
-            let after_compact: u64 = compact_step_loop(ops, prop.ops_count, total_locals as u32, 0u64, 0u64);
-            transition after_compact > op_count {
-                true -> LocalPassOutcome { changed: false, ops_count: op_count },
-                false -> {
-                    zero_read_counts_loop(slots, total_locals, 0u64);
-                    count_local_reads_loop(@ops[..], after_compact, total_locals, slots, 0u64);
-                    let dead: LocalPassOutcome = eliminate_dead_writes_loop(ops, after_compact, param_count, total_locals, @slots[..], 0u64, 0u64, false);
-                    let any_change: bool8 = prop.changed || after_compact != prop.ops_count || dead.changed;
-                    transition dead.ops_count > op_count {
-                        true -> LocalPassOutcome { changed: false, ops_count: op_count },
-                        false -> LocalPassOutcome { changed: any_change, ops_count: dead.ops_count }
-                    }
-                }
-            }
-        }
-    }
+    let after_compact: u64 = compact_step_loop(ops, prop.ops_count, total_locals as u32, 0u64, 0u64);
+    zero_read_counts_loop(slots, total_locals, 0u64);
+    count_local_reads_loop(@ops[..], after_compact, total_locals, slots, 0u64);
+    let dead: LocalPassOutcome = eliminate_dead_writes_loop(ops, after_compact, param_count, total_locals, @slots[..], 0u64, 0u64, false);
+    let any_change: bool8 = prop.changed || after_compact != prop.ops_count || dead.changed;
+    LocalPassOutcome { changed: any_change, ops_count: dead.ops_count }
 }
 
 machine reset_used_remap_loop(

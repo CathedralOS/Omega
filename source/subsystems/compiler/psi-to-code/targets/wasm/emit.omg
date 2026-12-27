@@ -667,10 +667,7 @@ machine accumulate_frame_slot(
         true -> MAX_WASM_FRAME_BYTES + 1u64,
         false -> {
             let sum: u64 = current + size;
-            transition sum > MAX_WASM_FRAME_BYTES {
-                true -> MAX_WASM_FRAME_BYTES + 1u64,
-                false -> |arena|::align_up_u64(sum, |arena|::SHADOW_STACK_ALIGN)
-            }
+            |arena|::align_up_u64(sum, |arena|::SHADOW_STACK_ALIGN)
         }
     }
 }
@@ -5616,29 +5613,24 @@ machine verify_program_shadow_stack_wcsu(
                         LinearMemory::Absent -> false,
                         LinearMemory::Private { layout } -> layout.is_memory64
                     };
-                    let status: u8 = match frame_sizes.length >= count && adjacency.length >= adj_len {
-                        false -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                        true -> {
-                            collect_shadow_stack_edges(
-                                summary,
-                                ab_functions,
-                                ab_blocks,
-                                ab_terminators,
-                                ab_operations,
-                                ab_bindings,
-                                ab_arguments,
-                                ab_types,
-                                workspace,
-                                machine_func_entries,
-                                count,
-                                0u64,
-                                is_mem64,
-                                frame_sizes,
-                                adjacency
-                            );
-                            verify_shadow_stack_wcsu(@frame_sizes[..], @adjacency[..], count, root_index, supply_bytes)
-                        }
-                    };
+                    collect_shadow_stack_edges(
+                        summary,
+                        ab_functions,
+                        ab_blocks,
+                        ab_terminators,
+                        ab_operations,
+                        ab_bindings,
+                        ab_arguments,
+                        ab_types,
+                        workspace,
+                        machine_func_entries,
+                        count,
+                        0u64,
+                        is_mem64,
+                        frame_sizes,
+                        adjacency
+                    );
+                    let status: u8 = verify_shadow_stack_wcsu(@frame_sizes[..], @adjacency[..], count, root_index, supply_bytes);
                     |dyn|::release::<u8>(move adj_buf);
                     |dyn|::release::<u64>(move frame_buf);
                     status
