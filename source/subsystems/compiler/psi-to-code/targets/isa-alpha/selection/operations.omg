@@ -3,6 +3,7 @@ use {native_machine_forms}/opcodes.omg as machine_forms;
 use {native_machine_forms}/arithmetic.omg;
 use lowering/frame.omg;
 use selection/byte_sequences.omg as byte_seq;
+use selection/float.omg as alpha_float;
 use tape.omg;
 
 // Values stay sign- or zero-extended between instructions. Alpha's signed
@@ -2594,6 +2595,76 @@ machine scan_byte_sequence(
     }
 }
 
+machine scalar_float_compare_rel(
+    sub_op: u8
+) -> u8 {
+    match {
+        sub_op == |machine_forms|::FLOAT_OP_CMP_EQ_F32 || sub_op == |machine_forms|::FLOAT_OP_CMP_EQ_F64 -> |alpha_float|::ALPHA_FLOAT_CMP_EQ,
+        sub_op == |machine_forms|::FLOAT_OP_CMP_NE_F32 || sub_op == |machine_forms|::FLOAT_OP_CMP_NE_F64 -> |alpha_float|::ALPHA_FLOAT_CMP_NE,
+        sub_op == |machine_forms|::FLOAT_OP_CMP_LT_F32 || sub_op == |machine_forms|::FLOAT_OP_CMP_LT_F64 -> |alpha_float|::ALPHA_FLOAT_CMP_LT,
+        sub_op == |machine_forms|::FLOAT_OP_CMP_LE_F32 || sub_op == |machine_forms|::FLOAT_OP_CMP_LE_F64 -> |alpha_float|::ALPHA_FLOAT_CMP_LE,
+        sub_op == |machine_forms|::FLOAT_OP_CMP_GT_F32 || sub_op == |machine_forms|::FLOAT_OP_CMP_GT_F64 -> |alpha_float|::ALPHA_FLOAT_CMP_GT,
+        sub_op == |machine_forms|::FLOAT_OP_CMP_GE_F32 || sub_op == |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |alpha_float|::ALPHA_FLOAT_CMP_GE,
+        _ -> 255u8
+    }
+}
+
+machine emit_scalar_float_op(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    sub_op: u8
+) -> bool8 {
+    let format: u8 = match (sub_op & 1u8) != 0u8 {
+        true -> |alpha_float|::ALPHA_FLOAT_F64,
+        false -> |alpha_float|::ALPHA_FLOAT_F32
+    };
+    transition {
+        sub_op == |machine_forms|::FLOAT_OP_ADD_F32 || sub_op == |machine_forms|::FLOAT_OP_ADD_F64 ->
+            |alpha_float|::emit_ieee_float_add_sub(table, out, 7u8, 6u8, 7u8, format, false),
+        sub_op == |machine_forms|::FLOAT_OP_SUB_F32 || sub_op == |machine_forms|::FLOAT_OP_SUB_F64 ->
+            |alpha_float|::emit_ieee_float_add_sub(table, out, 7u8, 6u8, 7u8, format, true),
+        sub_op == |machine_forms|::FLOAT_OP_MUL_F32 || sub_op == |machine_forms|::FLOAT_OP_MUL_F64 ->
+            |alpha_float|::emit_ieee_float_multiply(table, out, 7u8, 6u8, 7u8, format),
+        sub_op == |machine_forms|::FLOAT_OP_DIV_F32 || sub_op == |machine_forms|::FLOAT_OP_DIV_F64 ->
+            |alpha_float|::emit_ieee_float_divide(table, out, 7u8, 6u8, 7u8, format),
+        sub_op >= |machine_forms|::FLOAT_OP_CMP_EQ_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_GE_F64 ->
+            |alpha_float|::emit_ieee_float_compare(table, out, 7u8, 6u8, 7u8, format, scalar_float_compare_rel(sub_op)),
+        sub_op == |machine_forms|::FLOAT_OP_FROM_I32_F32 || sub_op == |machine_forms|::FLOAT_OP_FROM_I32_F64 ->
+            |alpha_float|::emit_ieee_float_from_integer(table, out, 7u8, 6u8, format, true, 32u8),
+        sub_op == |machine_forms|::FLOAT_OP_FROM_I64_F32 || sub_op == |machine_forms|::FLOAT_OP_FROM_I64_F64 ->
+            |alpha_float|::emit_ieee_float_from_integer(table, out, 7u8, 6u8, format, true, 64u8),
+        sub_op == |machine_forms|::FLOAT_OP_TO_I32_SAT_F32 || sub_op == |machine_forms|::FLOAT_OP_TO_I32_SAT_F64 ->
+            |alpha_float|::emit_ieee_float_truncate_to_integer(table, out, 7u8, 6u8, format, true, 32u8, |alpha_float|::ALPHA_FLOAT_TRUNC_SATURATING),
+        sub_op == |machine_forms|::FLOAT_OP_TO_I64_SAT_F32 || sub_op == |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 ->
+            |alpha_float|::emit_ieee_float_truncate_to_integer(table, out, 7u8, 6u8, format, true, 64u8, |alpha_float|::ALPHA_FLOAT_TRUNC_SATURATING),
+        sub_op == |machine_forms|::FLOAT_OP_F32_TO_F64 -> |alpha_float|::emit_ieee_float_convert_format(table, out, 7u8, 6u8, |alpha_float|::ALPHA_FLOAT_F64),
+        sub_op == |machine_forms|::FLOAT_OP_F64_TO_F32 -> |alpha_float|::emit_ieee_float_convert_format(table, out, 7u8, 6u8, |alpha_float|::ALPHA_FLOAT_F32),
+        _ -> false
+    }
+}
+
+machine scalar_float(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    operation: @|bound|::BoundInstructionEntry
+) -> bool8 {
+    let sub_op: u8 = operation.auxiliary_kind;
+    transition sub_op >= |machine_forms|::FLOAT_OP_COUNT {
+        true -> false,
+        false -> {
+            let binary: bool8 = |machine_forms|::float_op_is_binary(sub_op);
+            transition {
+                !binary && (operation.source_right_preg != |bound|::PHYS_REG_NONE || operation.source_right_spill_slot != |bound|::SPILL_SLOT_NONE) -> false,
+                !|frame|::read_home(table, out, func, operation.source_left_preg, operation.source_left_spill_slot, 6u8) -> false,
+                binary && !|frame|::read_home(table, out, func, operation.source_right_preg, operation.source_right_spill_slot, 7u8) -> false,
+                !emit_scalar_float_op(table, out, sub_op) -> false,
+                _ -> |frame|::write_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 7u8)
+            }
+        }
+    }
+}
+
 public machine emit(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -2643,6 +2714,17 @@ public machine emit(
             let saved_tracking: bool8 = table.const_tracking;
             table.const_tracking = false;
             let ok: bool8 = scan_byte_sequence(table, out, func, operation);
+            table.const_tracking = saved_tracking;
+            match saved_tracking {
+                true -> |tape|::reset_const_cache(table),
+                false -> {}
+            };
+            ok
+        },
+        operation.opcode == |machine_forms|::OP_SCALAR_FLOAT -> {
+            let saved_tracking: bool8 = table.const_tracking;
+            table.const_tracking = false;
+            let ok: bool8 = scalar_float(table, out, func, operation);
             table.const_tracking = saved_tracking;
             match saved_tracking {
                 true -> |tape|::reset_const_cache(table),
