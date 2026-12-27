@@ -2797,9 +2797,6 @@ machine load_group_4(
     reaches |vm|::OsPageMemory
 {
     let outcome: bool8 = match {
-        entry.expr_nodes.len > 0 && !|values|::ensure_expression_slot(@mutable page.roots.tables.expressions, entry.expr_nodes.len - 1u64) -> false,
-        entry.expr_nodes.len > 0 && !|slice|::copy_range::<|values|::ExpressionNode>(|dyn|::as_slice::<|values|::ExpressionNode>(@block.expr_nodes), |values|::expr_nodes_mut_slice(@mutable page.roots.tables.expressions), entry.expr_nodes.start, 0u64, entry.expr_nodes.len) ->
-            false,
         entry.expr_spans.len > 0 && !|page_growth|::ensure_len::<|rel|::SyntaxSourceSpan>(@mutable page.roots.tables.expressions.spans, entry.expr_spans.len) ->
             false,
         entry.expr_spans.len > 0 && !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(|dyn|::as_slice::<|rel|::SyntaxSourceSpan>(@block.expr_spans), |values|::expr_spans_mut_slice(@mutable page.roots.tables.expressions), entry.expr_spans.start, 0u64, entry.expr_spans.len) ->
@@ -2823,6 +2820,9 @@ machine load_group_4(
         entry.expr_static_argument_ends.len > 0 && !|page_growth|::ensure_len::<u32>(@mutable page.roots.tables.expressions.static_argument_ends, entry.expr_static_argument_ends.len) ->
             false,
         entry.expr_static_argument_ends.len > 0 && !|slice|::copy_range::<u32>(|dyn|::as_slice::<u32>(@block.expr_static_argument_ends), |values|::expr_static_argument_ends_mut_slice(@mutable page.roots.tables.expressions), entry.expr_static_argument_ends.start, 0u64, entry.expr_static_argument_ends.len) ->
+            false,
+        entry.expr_nodes.len > 0 && !|values|::ensure_expression_slot(@mutable page.roots.tables.expressions, entry.expr_nodes.len - 1u64) -> false,
+        entry.expr_nodes.len > 0 && !|slice|::copy_range::<|values|::ExpressionNode>(|dyn|::as_slice::<|values|::ExpressionNode>(@block.expr_nodes), |values|::expr_nodes_mut_slice(@mutable page.roots.tables.expressions), entry.expr_nodes.start, 0u64, entry.expr_nodes.len) ->
             false,
         _ -> {
             true
