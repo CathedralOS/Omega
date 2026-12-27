@@ -776,6 +776,60 @@ public machine called_names(
     }
 }
 
+public machine nested_machine_names(
+    body: @[u8],
+    out_names: |dyn|::StringList
+) -> |dyn|::StringList
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm_api|::OsPageMemory {
+    match |byte_helpers|::find_byte_from(body, 123u8, 0u64) {
+        |byte_helpers|::FindOutcome::NotFound -> move out_names,
+        |byte_helpers|::FindOutcome::Found { index as open_brace } ->
+            scan_nested(body, open_brace +| 1u64, move out_names)
+    }
+
+    machine prefix_is_machine_keyword(
+        prefix: @[u8]
+    ) -> bool8
+        reaches none {
+        let trimmed: @[u8] = trim_end_whitespace(prefix);
+        transition |byte_helpers|::ends_with(trimmed, "machine") {
+            false -> false,
+            true -> {
+                let before_length: u64 = trimmed.length - 7;
+                before_length == 0 || |byte_helpers|::is_ascii_whitespace(trimmed[before_length - 1])
+            }
+        }
+    }
+
+    machine scan_nested(
+        body: @[u8],
+        offset: u64,
+        out_names: |dyn|::StringList
+    ) -> |dyn|::StringList
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        let token: |facts_mod|::WordToken = |facts_mod|::next_word(body, offset);
+        transition token.found {
+            false -> move out_names,
+            true -> {
+                let word: @[u8] = @body[token.start..token.end];
+                let after: @[u8] = @body[token.end..body.length];
+                let prefix: @[u8] = @body[0..token.start];
+                let next_names: |dyn|::StringList = match |facts_mod|::is_lower_ident(word) && prefix_is_machine_keyword(prefix) && |facts_mod|::opens_call(after) {
+                    true -> push_string_safe(move out_names, word),
+                    false -> move out_names
+                };
+                scan_nested(body, token.next_offset, move next_names)
+            }
+        }
+    }
+}
+
 machine insert_machine_global(
     family: Family,
     key: @[u8],
@@ -2719,10 +2773,12 @@ public machine family_member_facts(
 
                 let next_facts: |dyn|::StringMap = |facts_mod|::facts(body_text, move facts_map);
                 let gen_params: |dyn|::StringList = generic_const_params(body_text, new_string_list_checked());
+                let nested_locals: |dyn|::StringList = nested_machine_names(body_text, new_string_list_checked());
                 let calls: |dyn|::StringList = called_names(body_text, new_string_list_checked());
 
-                let step: CallWalkOutcome = process_calls(family, body_file, body_file_id, @gen_params, @calls, 0, move seen, move popped_pending);
+                let step: CallWalkOutcome = process_calls(family, body_file, body_file_id, @gen_params, @nested_locals, @calls, 0, move seen, move popped_pending);
                 |dyn|::string_list_release(move gen_params);
+                |dyn|::string_list_release(move nested_locals);
                 |dyn|::string_list_release(move calls);
 
                 let CallWalkOutcome {
@@ -2809,6 +2865,7 @@ public machine family_member_facts(
         body_file: @[u8],
         body_file_id: u64,
         gen_params: @|dyn|::StringList,
+        nested_locals: @|dyn|::StringList,
         calls: @|dyn|::StringList,
         position: u64,
         seen: |dyn|::U64List,
@@ -2830,7 +2887,7 @@ public machine family_member_facts(
                 let call_name_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(calls, position, ca_text_view.length);
                 let call_name: @[u8] = @ca_text_view[call_name_span.start..call_name_span.end_offset];
                 match is_translation(call_name) {
-                    true -> process_calls(family, body_file, body_file_id, gen_params, calls, position + 1, move seen, move pending),
+                    true -> process_calls(family, body_file, body_file_id, gen_params, nested_locals, calls, position + 1, move seen, move pending),
                     false -> {
                         let aliased_sep: |byte_helpers|::FindOutcome = match call_name.length > 0 && call_name[0] == 124 {
                             true -> |byte_helpers|::find_subslice_from(call_name, "|::", 1),
@@ -2839,7 +2896,7 @@ public machine family_member_facts(
                         match aliased_sep {
                             |byte_helpers|::FindOutcome::Found { index as sep_at } ->
                                 match call_name.length >= 3 && sep_at >= 1 && sep_at <= call_name.length - 3 {
-                                    false -> process_calls(family, body_file, body_file_id, gen_params, calls, position + 1, move seen, move pending),
+                                    false -> process_calls(family, body_file, body_file_id, gen_params, nested_locals, calls, position + 1, move seen, move pending),
                                     true -> {
                                         let alias: @[u8] = @call_name[1..sep_at];
                                         let machine_start: u64 = sep_at +| 3;
@@ -2857,7 +2914,7 @@ public machine family_member_facts(
                                         |byte_helpers|::buffer_release(move alias_key);
                                         match alias_lookup {
                                             |dyn|::MapLookupOutcome::NotFound ->
-                                                process_calls(family, body_file, body_file_id, gen_params, calls, position + 1, move seen, move pending),
+                                                process_calls(family, body_file, body_file_id, gen_params, nested_locals, calls, position + 1, move seen, move pending),
                                             |dyn|::MapLookupOutcome::Found { entry_index as _, value as target_slot_index } -> {
                                                 let fat_text_view: @[u8] = |pages|::as_slice::<u8>(@family.file_alias_targets.text.run);
                                                 let file_alias_target_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(
@@ -2868,7 +2925,7 @@ public machine family_member_facts(
                                                 let target_path: @[u8] = @fat_text_view[file_alias_target_span.start..file_alias_target_span.end_offset];
                                                 match |dyn|::string_map_lookup(@family.file_map, target_path) {
                                                     |dyn|::MapLookupOutcome::NotFound ->
-                                                        process_calls(family, body_file, body_file_id, gen_params, calls, position + 1, move seen, move pending),
+                                                        process_calls(family, body_file, body_file_id, gen_params, nested_locals, calls, position + 1, move seen, move pending),
                                                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as target_file_id } -> {
                                                         let fm_key: |byte_helpers|::DynamicBytes = append_u64_tab_key(target_file_id, machine_name);
                                                         let fmk_pc_view: @[u8] = |pages|::as_slice::<u8>(@fm_key.run);
@@ -2885,6 +2942,7 @@ public machine family_member_facts(
                                                                     body_file,
                                                                     body_file_id,
                                                                     gen_params,
+                                                                    nested_locals,
                                                                     calls,
                                                                     position + 1,
                                                                     move seen,
@@ -2898,6 +2956,7 @@ public machine family_member_facts(
                                                                     body_file,
                                                                     body_file_id,
                                                                     gen_params,
+                                                                    nested_locals,
                                                                     calls,
                                                                     position + 1,
                                                                     move next_seen,
@@ -2966,6 +3025,7 @@ public machine family_member_facts(
                                                             body_file,
                                                             body_file_id,
                                                             gen_params,
+                                                            nested_locals,
                                                             calls,
                                                             position + 1,
                                                             move next_seen,
@@ -2980,26 +3040,45 @@ public machine family_member_facts(
                                                     body_file,
                                                     body_file_id,
                                                     gen_params,
+                                                    nested_locals,
                                                     calls,
                                                     position,
                                                     call_name,
+                                                    true,
                                                     move seen,
                                                     move pending
                                                 )
                                         }
                                     },
                                     |byte_helpers|::FindOutcome::NotFound ->
-                                        continue_local_or_global_call(
-                                            family,
-                                            body_file,
-                                            body_file_id,
-                                            gen_params,
-                                            calls,
-                                            position,
-                                            call_name,
-                                            move seen,
-                                            move pending
-                                        )
+                                        match list_contains(nested_locals, call_name, 0) {
+                                            true ->
+                                                process_calls(
+                                                    family,
+                                                    body_file,
+                                                    body_file_id,
+                                                    gen_params,
+                                                    nested_locals,
+                                                    calls,
+                                                    position + 1,
+                                                    move seen,
+                                                    move pending
+                                                ),
+                                            false ->
+                                                continue_local_or_global_call(
+                                                    family,
+                                                    body_file,
+                                                    body_file_id,
+                                                    gen_params,
+                                                    nested_locals,
+                                                    calls,
+                                                    position,
+                                                    call_name,
+                                                    false,
+                                                    move seen,
+                                                    move pending
+                                                )
+                                        }
                                 }
                             }
                         }
@@ -3014,9 +3093,11 @@ public machine family_member_facts(
         body_file: @[u8],
         body_file_id: u64,
         gen_params: @|dyn|::StringList,
+        nested_locals: @|dyn|::StringList,
         calls: @|dyn|::StringList,
         position: u64,
         call_name: @[u8],
+        allow_global: bool8,
         seen: |dyn|::U64List,
         pending: |dyn|::U64List
     ) -> CallWalkOutcome
@@ -3033,17 +3114,22 @@ public machine family_member_facts(
             |dyn|::MapLookupOutcome::Found { entry_index as _, value as callee_id } -> {
                 let pushed: SeenPendingPair = push_if_unseen(move seen, move pending, callee_id);
                 let SeenPendingPair { seen as next_seen, pending as next_pending } = move pushed;
-                process_calls(family, body_file, body_file_id, gen_params, calls, position +| 1, move next_seen, move next_pending)
+                process_calls(family, body_file, body_file_id, gen_params, nested_locals, calls, position +| 1, move next_seen, move next_pending)
             },
             |dyn|::MapLookupOutcome::NotFound ->
-                match |dyn|::string_map_lookup(@family.machine_list_heads, call_name) {
-                    |dyn|::MapLookupOutcome::NotFound ->
-                        process_calls(family, body_file, body_file_id, gen_params, calls, position +| 1, move seen, move pending),
-                    |dyn|::MapLookupOutcome::Found { entry_index as _, value as head_node } -> {
-                        let pushed: SeenPendingPair = push_machine_list(family, head_node, move seen, move pending);
-                        let SeenPendingPair { seen as next_seen, pending as next_pending } = move pushed;
-                        process_calls(family, body_file, body_file_id, gen_params, calls, position +| 1, move next_seen, move next_pending)
-                    }
+                match allow_global {
+                    false ->
+                        process_calls(family, body_file, body_file_id, gen_params, nested_locals, calls, position +| 1, move seen, move pending),
+                    true ->
+                        match |dyn|::string_map_lookup(@family.machine_list_heads, call_name) {
+                            |dyn|::MapLookupOutcome::NotFound ->
+                                process_calls(family, body_file, body_file_id, gen_params, nested_locals, calls, position +| 1, move seen, move pending),
+                            |dyn|::MapLookupOutcome::Found { entry_index as _, value as head_node } -> {
+                                let pushed: SeenPendingPair = push_machine_list(family, head_node, move seen, move pending);
+                                let SeenPendingPair { seen as next_seen, pending as next_pending } = move pushed;
+                                process_calls(family, body_file, body_file_id, gen_params, nested_locals, calls, position +| 1, move next_seen, move next_pending)
+                            }
+                        }
                 }
         }
     }
