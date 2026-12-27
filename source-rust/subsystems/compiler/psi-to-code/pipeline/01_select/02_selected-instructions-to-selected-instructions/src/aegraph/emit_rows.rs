@@ -608,7 +608,7 @@ impl<'env> EmitRows<'env> {
         destination: VirtualRegisterId,
         id: SelectedInstructionId,
         provenance: SelectedInstructionProvenance,
-        resolve: impl Fn(EClassId) -> Option<VirtualRegisterId>,
+        mut resolve: impl FnMut(EClassId) -> Option<VirtualRegisterId>,
     ) -> Option<SelectedInstruction> {
         let make = |kind: SelectedInstructionKind,
                     key: RegisterConstraintKey,

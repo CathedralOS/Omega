@@ -299,6 +299,14 @@ pub(super) fn review_type(
     )
 }
 
+pub(super) fn authenticated_layout_subject(
+    program: &TypedSyntaxProgram,
+    files: &SourceMap,
+    carrier: typed_trees::side_table::TypeId,
+) -> Option<typed_trees::side_table::TypeId> {
+    member_types::authenticated_layout_subject(program, files, carrier)
+}
+
 // Unlike `declaration_identity`, opaque representation commitments can also
 // describe unnamed user-package declarations, so we fall back to `"user::..."`
 // instead of refusing when `package_identity` is `None`.

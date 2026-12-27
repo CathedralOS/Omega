@@ -76,6 +76,14 @@ impl PackageDeclarations {
         member_identities::review_type(&self.syntax, files, reference)
     }
 
+    pub fn authenticated_layout_subject(
+        &self,
+        files: &crate::source_inputs::SourceMap,
+        carrier: typed_trees::side_table::TypeId,
+    ) -> Option<typed_trees::side_table::TypeId> {
+        member_identities::authenticated_layout_subject(&self.syntax, files, carrier)
+    }
+
     pub fn builtin_generic_constructor(
         &self,
         reference: syntax_trees::types::TypeReferenceHandle,

@@ -665,3 +665,283 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
         }))
     );
 }
+
+#[test]
+fn vector_ssa_retains_block_parameter_with_multiple_staged_lane_reads() {
+    use super::super::aggregates::place_aliasing::PlaceAliasingFacts;
+    use super::super::aggregates::scalar_array::ByteSliceArrayAliasPlan;
+    use super::{VectorResidencyDecision, VectorSsaPlan, VectorSsaSpec};
+    use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometries};
+    use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+    use legalized_operations::{
+        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
+        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
+        LegalizedScalarTerminator, LegalizedStructuralBinding, LegalizedStructuralContract,
+        LegalizedValueDefinition,
+    };
+    use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+    use operation_operands::place_facts::{PlaceFact, PlaceRegisterClass};
+    use operation_operands::values::AbstractStructuralBinding;
+    use register_environment::baseline_target_register_environment;
+    use semantic_vocabulary::{
+        BlockId, ClosedIntegerType, ClosedScalarType, EdgeId, IntegerSign, IntegerType, MachineId,
+        OperationId, ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+    use target::{NativeTarget, X86FeatureSet};
+    use terminal_psi::{
+        ArrayExtent, StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityTableBuilder,
+    };
+
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let constraints = environment.selected_keys();
+    let entry_block = BlockId::new(1).unwrap();
+    let loop_block = BlockId::new(2).unwrap();
+    let element_type = StructuralTypeId::new(1).unwrap();
+    let array_type = StructuralTypeId::new(2).unwrap();
+    let input_place = PlaceId::new(1).unwrap();
+    let init_place = PlaceId::new(2).unwrap();
+    let loop_param_place = PlaceId::new(3).unwrap();
+    let mut names = TerminalIdentityTableBuilder::default();
+    let byte_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let closed_u8 =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let structural_types = vec![
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: element_type,
+            identity: names.intern("u8"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(byte_scalar),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: array_type,
+            identity: names.intern("[u8; 16]"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::FixedArray {
+                element: element_type,
+                length: ArrayExtent::Literal(16),
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+    ];
+    let init_result = StructuralOperationResult {
+        place: init_place,
+        structural_type: array_type,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        claims: Vec::new(),
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+        qualification_establishments: Vec::new(),
+    };
+    let input_arg = StructuralArgument {
+        place: input_place,
+        access: StructuralAccess::SharedBorrow,
+        path: Vec::new(),
+    };
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(target),
+        &CallSignature {
+            parameters: Vec::new(),
+            result: None,
+        },
+    )
+    .unwrap();
+    let function = LegalizedScalarFunction {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan,
+        parameters: Vec::new(),
+        entry_block,
+        structural: Some(LegalizedStructuralContract {
+            result: None,
+            structural_types: structural_types.into(),
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([
+                terminal_psi::StructuralPlaceDeclaration {
+                    id: init_place,
+                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        producer: OperationId::new(1).unwrap(),
+                        structural_type: array_type,
+                    },
+                },
+                terminal_psi::StructuralPlaceDeclaration {
+                    id: loop_param_place,
+                    kind: semantic_vocabulary::StructuralPlaceKind::BlockParameter {
+                        block: loop_block,
+                        position: 0,
+                    },
+                },
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
+        }),
+        blocks: vec![
+            LegalizedScalarBlock {
+                id: entry_block,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![LegalizedScalarInstruction {
+                    operation: OperationId::new(1).unwrap(),
+                    result: None,
+                    kind: LegalizedScalarInstructionKind::PackedIntegerBinary {
+                        result: init_result,
+                        operation: IntBinary::WrappingAddU8x16,
+                        left: input_arg.clone(),
+                        right: input_arg,
+                    },
+                    work: Vec::new().into(),
+                    effect: EffectLink {
+                        input: 1,
+                        output: 2,
+                    },
+                    ownership: Vec::new().into(),
+                }],
+                terminator: LegalizedScalarTerminator::Jump {
+                    successor: LegalizedScalarSuccessor {
+                        edge: EdgeId::new(1).unwrap(),
+                        target: loop_block,
+                        bindings: Vec::new(),
+                        structural_bindings: vec![LegalizedStructuralBinding {
+                            semantic: AbstractStructuralBinding {
+                                parameter: loop_param_place,
+                                argument: StructuralArgument {
+                                    place: init_place,
+                                    access: StructuralAccess::Owned,
+                                    path: Vec::new(),
+                                },
+                            },
+                            indices: Vec::new().into(),
+                        }],
+                        cleanup_calls: Vec::new().into(),
+                        work: Vec::new().into(),
+                    },
+                    effect: EffectLink {
+                        input: 2,
+                        output: 3,
+                    },
+                    ownership: Vec::new().into(),
+                },
+            },
+            LegalizedScalarBlock {
+                id: loop_block,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([terminal_psi::StructuralParameterDeclaration {
+                    place: loop_param_place,
+                    position: 0,
+                    structural_type: array_type,
+                    access: StructuralAccess::Owned,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                }]),
+                instructions: (0..2usize)
+                    .map(|lane| {
+                        let op_raw = (lane + 10) as u64;
+                        LegalizedScalarInstruction {
+                            operation: OperationId::new(op_raw).unwrap(),
+                            result: Some(LegalizedValueDefinition {
+                                value: ValueId::new(op_raw).unwrap(),
+                                scalar_type: closed_u8,
+                                definition_site: ValueDefinitionSite::Node {
+                                    block: loop_block,
+                                    node: lane as u32,
+                                },
+                            }),
+                            kind: LegalizedScalarInstructionKind::PrimitiveScalarRead {
+                                storage_scalar: byte_scalar,
+                                source: loop_param_place,
+                                path: vec![StructuralPathSegment::FixedIndex(lane as u64)].into(),
+                                indices: Vec::new().into(),
+                            },
+                            work: Vec::new().into(),
+                            effect: EffectLink {
+                                input: op_raw,
+                                output: op_raw + 1,
+                            },
+                            ownership: Vec::new().into(),
+                        }
+                    })
+                    .collect(),
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(2).unwrap(),
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: Vec::new().into(),
+                    effect: EffectLink {
+                        input: 100,
+                        output: 101,
+                    },
+                    ownership: Vec::new().into(),
+                }),
+            },
+        ],
+    };
+    let geometries =
+        NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target).unwrap();
+    let (decl, inputs) = function.native_layout_inputs();
+    let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+    let place_facts = vec![
+        PlaceFact {
+            place: init_place,
+            structural_type: array_type,
+            byte_size: 16,
+            alignment: 16,
+            reg_class: PlaceRegisterClass::Vector128,
+            escapes_address: false,
+        },
+        PlaceFact {
+            place: loop_param_place,
+            structural_type: array_type,
+            byte_size: 16,
+            alignment: 16,
+            reg_class: PlaceRegisterClass::Vector128,
+            escapes_address: false,
+        },
+    ];
+    let aliasing = PlaceAliasingFacts::analyze(&source, true);
+    let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
+    let plan = VectorSsaPlan::analyze(
+        &source,
+        super::VectorSsaAnalysisInputs {
+            place_facts: &place_facts,
+            selected_positions: &[0, 1],
+            wide_features: None,
+            deployment_features: X86FeatureSet::EMPTY,
+            target_env: target,
+            constraints: &constraints,
+            allow_vector128_copy: true,
+            place_aliasing: &aliasing,
+            publication: None,
+            byte_slice_aliases: &byte_slice_aliases,
+        },
+    );
+    assert_eq!(
+        plan.decision(loop_param_place),
+        Some(VectorResidencyDecision::RegisterSsa(VectorSsaSpec {
+            total_bytes: 16,
+            chunk_bytes: 16,
+        }))
+    );
+}

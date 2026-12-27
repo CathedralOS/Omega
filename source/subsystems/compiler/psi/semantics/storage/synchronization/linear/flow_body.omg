@@ -967,6 +967,27 @@ public machine emit_boundary_call(
         has_handlers: @mutable bool8,
         status: @mutable u8
     ) {
+        match b.has_trap_crash {
+            true ->
+                emit_snapshot_site(
+                    caller_machine_id,
+                    caller_op_id,
+                    |fs|::ACTION_CRASH,
+                    |tw|::TARGET_ROLE_ANY,
+                    |fs|::unknown_path(),
+                    caller_live,
+                    caller_live_len,
+                    false,
+                    out_live,
+                    out_live_used,
+                    out_sites,
+                    site_start,
+                    site_len,
+                    @proj_pool[..],
+                    status
+                ),
+            false -> {}
+        };
         match b.may_block {
             true -> {
                 let blk_action: u8 = match b.reaches_wait_wake {
@@ -1034,27 +1055,6 @@ public machine emit_boundary_call(
                         ),
                     false -> {}
                 }
-        };
-        match b.has_trap_crash {
-            true ->
-                emit_snapshot_site(
-                    caller_machine_id,
-                    caller_op_id,
-                    |fs|::ACTION_CRASH,
-                    |tw|::TARGET_ROLE_ANY,
-                    |fs|::unknown_path(),
-                    caller_live,
-                    caller_live_len,
-                    false,
-                    out_live,
-                    out_live_used,
-                    out_sites,
-                    site_start,
-                    site_len,
-                    @proj_pool[..],
-                    status
-                ),
-            false -> {}
         };
         match b.pending_body_len > 0u64 {
             true ->

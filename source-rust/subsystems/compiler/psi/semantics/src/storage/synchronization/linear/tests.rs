@@ -247,3 +247,105 @@ fn an_ambiguous_import_fails_at_the_receiving_operation() {
     assert_eq!(failure.operation.get(), 9);
     assert_eq!(failure.cause, ProgressFailure::UnprovedImport);
 }
+
+#[test]
+fn fallible_wait_wake_boundary_reports_recoverable_crash_before_unchecked_wait_wake() {
+    use semantic_vocabulary::{BoundaryCompletion, BoundaryRequirementKind, CrashCause, ServiceId};
+    use terminal_psi::{
+        BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+        CheckedBoundaryCallable, CheckedBoundaryExecution, CheckedMachineDeclaration,
+        CrashRouteBucket, CrashRouteGuard, NominalDeclarationIdentity, TerminalIdentityIndex,
+    };
+
+    let run_case = |has_trap_crash: bool| {
+        let mut module = module_with_token("toolchain::Guard");
+        let boundary_id = BoundaryMachineId::new(1).unwrap();
+        let identity = TerminalIdentityIndex::ABSENT;
+        let declaration = CheckedBoundaryCallable {
+            service_declaration: [1; 32],
+            source: CheckedMachineDeclaration {
+                crypto_round: None,
+                machine: NominalDeclarationIdentity::new(identity),
+                state: NominalDeclarationIdentity::new(identity),
+                semantic_declaration: identity,
+                parameter_types: Vec::new(),
+                callable: identity,
+                result_type: identity,
+                contract: [2; 32],
+                published_may_suspend: false,
+                published_may_block: true,
+                specialization: None,
+            },
+            execution: CheckedBoundaryExecution::Provider,
+            method_arguments: Vec::new(),
+            operational_dependencies: None,
+        };
+        let boundary = BoundaryMachineDeclaration {
+            id: boundary_id,
+            declaration: Some(declaration),
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Machine,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: false,
+            identity,
+            owner: NominalDeclarationIdentity::new(identity),
+            attachment: None,
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            crash_routes: if has_trap_crash {
+                vec![CrashRouteBucket {
+                    cause: CrashCause::Trap,
+                    alternatives: vec![CrashRouteGuard::Truth],
+                }]
+            } else {
+                Vec::new()
+            },
+            structural_parameters: Vec::new(),
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: vec![ServiceId::new(1).unwrap()],
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        };
+        module.interfaces.boundary_machines.push(boundary);
+        module.machines[0].blocks[0]
+            .operations
+            .push(Operation::unsuspended(
+                OperationId::new(12).unwrap(),
+                OperationResult::Unit,
+                OperationKind::BoundaryCall {
+                    boundary: boundary_id,
+                    arguments: vec![],
+                    structural_arguments: vec![],
+                    completion_receipts: vec![],
+                    requirement_obligations: vec![],
+                },
+            ));
+        token_wait_failure(
+            &module,
+            Some(module.machines[0].id.into()),
+            ProgressScope::Executable,
+            |_| Some(TokenCall::PendingProvider),
+        )
+        .map(|failure| failure.cause)
+    };
+
+    // Recoverable trap on a blocking WaitWake boundary reports TokenCrash first.
+    assert_eq!(run_case(true), Some(ProgressFailure::TokenCrash));
+    // Without a trap route, holding a guard across unchecked WaitWake reports UnprovedExternal.
+    assert_eq!(run_case(false), Some(ProgressFailure::UnprovedExternal));
+}
