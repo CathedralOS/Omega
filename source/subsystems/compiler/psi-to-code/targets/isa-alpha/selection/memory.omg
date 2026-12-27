@@ -87,6 +87,37 @@ public machine load_le_into_r11(
     }
 }
 
+// Assign both scratch registers from their original inputs. Move the
+// second input first when the first move would overwrite it. Only a
+// two-register cycle needs a temporary. R4 is scratch for every caller
+// and neither destination can be R4.
+machine stage_memory_pair(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    first_destination: u8,
+    first_source: u8,
+    second_destination: u8,
+    second_source: u8
+)
+    requires first_destination != second_destination && first_destination != 4u8 && second_destination != 4u8
+{
+    match {
+        first_destination != second_source -> {
+            |tape|::pair(table, out, |tape|::MOV, first_destination, first_source);
+            |tape|::pair(table, out, |tape|::MOV, second_destination, second_source);
+        },
+        second_destination != first_source -> {
+            |tape|::pair(table, out, |tape|::MOV, second_destination, second_source);
+            |tape|::pair(table, out, |tape|::MOV, first_destination, first_source);
+        },
+        _ -> {
+            |tape|::pair(table, out, |tape|::MOV, 4u8, first_source);
+            |tape|::pair(table, out, |tape|::MOV, second_destination, second_source);
+            |tape|::pair(table, out, |tape|::MOV, first_destination, 4u8);
+        }
+    };
+}
+
 // Stores `width_bytes` (1/2/4/8) little-endian bytes from `val_reg` to address
 // in `addr_reg`. Clobbers only `R3..R6`.
 public machine store_le_from_reg(
@@ -96,8 +127,7 @@ public machine store_le_from_reg(
     val_reg: u8,
     width_bytes: u8
 ) -> bool8 {
-    |tape|::pair(table, out, |tape|::MOV, 5u8, addr_reg);
-    |tape|::pair(table, out, |tape|::MOV, 6u8, val_reg);
+    stage_memory_pair(table, out, 5u8, addr_reg, 6u8, val_reg);
     match width_bytes {
         8u8 -> {
             |tape|::pair(table, out, |tape|::STORE, 5u8, 6u8);
@@ -181,7 +211,7 @@ public machine emit_atomic_fence(
 
 // Mirrors `#20051` `Operation::AtomicAccess` across 1/2/4/8-byte signed and
 // unsigned cells on single-threaded Alpha. Preserves cell address in `R12`,
-// old value in `R11`, operand/expected in `R13`, and CAS replacement in `R14`.
+// old value in `R11`, operand/expected in `R13`, and CAS replacement in `R32`.
 public machine emit_atomic_access(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -199,9 +229,13 @@ public machine emit_atomic_access(
             && is_write_only_borrow) {
         true -> false,
         false -> {
-            |tape|::pair(table, out, |tape|::MOV, 12u8, addr_reg);
-            |tape|::pair(table, out, |tape|::MOV, 13u8, operand_reg);
-            |tape|::pair(table, out, |tape|::MOV, 14u8, replacement_reg);
+            // Save the third input outside the operand bank before either
+            // move can overwrite it, including a cycle through R12 and R13.
+            match kind == ALPHA_ATOMIC_CAS {
+                true -> |tape|::pair(table, out, |tape|::MOV, 32u8, replacement_reg),
+                false -> {}
+            };
+            stage_memory_pair(table, out, 12u8, addr_reg, 13u8, operand_reg);
             match kind {
                 0u8 ->
                     match load_le_into_r11(table, out, 12u8, width_bytes, signed) {
@@ -300,7 +334,7 @@ public machine emit_atomic_access(
                     },
                 _ ->
                     // ALPHA_ATOMIC_CAS: compare old value in R11 with expected in R13;
-                    // if equal, store replacement R14; always return old value in dst_reg.
+                    // if equal, store replacement R32. Always return the old value.
                     match load_le_into_r11(table, out, 12u8, width_bytes, signed) {
                         false -> false,
                         true -> {
@@ -309,7 +343,7 @@ public machine emit_atomic_access(
                             |tape|::byte(table, out, |tape|::JMP);
                             let done_patch: u64 = |tape|::forward(table, out);
                             |tape|::resolve(table, out, write_patch);
-                            match store_le_from_reg(table, out, 12u8, 14u8, width_bytes) {
+                            match store_le_from_reg(table, out, 12u8, 32u8, width_bytes) {
                                 false -> false,
                                 true -> {
                                     |tape|::resolve(table, out, done_patch);
@@ -336,7 +370,8 @@ machine emit_zero_words_unrolled_step(
     words: u64
 )
     requires word_index <= words
-    terminates by words - word_index {
+    terminates by words - word_index
+{
     match word_index < words {
         false -> {},
         true -> {
@@ -415,7 +450,8 @@ machine emit_copy_words_unrolled_step(
     full_words: u64
 )
     requires word_index <= full_words
-    terminates by full_words - word_index {
+    terminates by full_words - word_index
+{
     match word_index < full_words {
         false -> {},
         true -> {
@@ -440,7 +476,8 @@ machine emit_copy_tail_bytes_step(
     tail_bytes: u64
 )
     requires byte_index <= tail_bytes
-    terminates by tail_bytes - byte_index {
+    terminates by tail_bytes - byte_index
+{
     match byte_index < tail_bytes {
         false -> {},
         true -> {
@@ -472,20 +509,7 @@ public machine emit_copy_ptr_bytes(
     match dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 {
         true -> false,
         false -> {
-            // Save an incoming source in R11 before assigning the destination.
-            let source_reg: u8 = match src_ptr_reg == 11u8 && dst_ptr_reg != 11u8 {
-                true -> {
-                    let saved: u8 = match dst_ptr_reg == 3u8 {
-                        true -> 4u8,
-                        false -> 3u8
-                    };
-                    |tape|::pair(table, out, |tape|::MOV, saved, src_ptr_reg);
-                    saved
-                },
-                false -> src_ptr_reg
-            };
-            |tape|::pair(table, out, |tape|::MOV, 11u8, dst_ptr_reg);
-            |tape|::pair(table, out, |tape|::MOV, 12u8, source_reg);
+            stage_memory_pair(table, out, 11u8, dst_ptr_reg, 12u8, src_ptr_reg);
             let full_words: u64 = byte_size / 8u64;
             let tail_bytes: u64 = byte_size % 8u64;
             match full_words > 0u64 {
@@ -617,8 +641,7 @@ public machine emit_store_encoded_scalar(
     match desc_ptr_reg >= 32u8 || src_reg >= 32u8 {
         true -> false,
         false -> {
-            |tape|::pair(table, out, |tape|::MOV, 9u8, src_reg);
-            |tape|::pair(table, out, |tape|::MOV, 11u8, desc_ptr_reg);
+            stage_memory_pair(table, out, 9u8, src_reg, 11u8, desc_ptr_reg);
             |tape|::pair(table, out, |tape|::LOAD, 5u8, 11u8);
             |tape|::immediate(table, out, 4u8, 8u64);
             |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
@@ -673,7 +696,8 @@ machine emit_load_packed_bytes_step(
     byte_size: u8
 )
     requires lane <= byte_size && byte_size <= 8u8
-    terminates by byte_size - lane {
+    terminates by byte_size - lane
+{
     transition lane == byte_size {
         true -> {},
         false -> {
@@ -753,7 +777,8 @@ machine emit_store_packed_bytes_step(
     byte_size: u8
 )
     requires lane <= byte_size && byte_size <= 8u8
-    terminates by byte_size - lane {
+    terminates by byte_size - lane
+{
     transition lane == byte_size {
         true -> {},
         false -> {
@@ -795,8 +820,7 @@ public machine emit_store_packed_bytes(
                     true
                 },
                 _ -> {
-                    |tape|::pair(table, out, |tape|::MOV, 11u8, dst_ptr_reg);
-                    |tape|::pair(table, out, |tape|::MOV, 12u8, value_reg);
+                    stage_memory_pair(table, out, 11u8, dst_ptr_reg, 12u8, value_reg);
                     |tape|::immediate(table, out, 4u8, 1u64);
                     |tape|::immediate(table, out, 5u8, 256u64);
                     |tape|::immediate(table, out, 6u8, 0u64);
