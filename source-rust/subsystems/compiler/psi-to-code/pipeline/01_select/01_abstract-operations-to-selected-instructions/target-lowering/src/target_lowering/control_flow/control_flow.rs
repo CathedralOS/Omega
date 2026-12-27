@@ -72,7 +72,10 @@ fn binding_indices(
     types: &StructuralTypeLookup<'_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &LiveDefinitions<'_>,
-) -> Result<Vec<Vec<target_operations::TargetStructuralRuntimeIndex>>, LoweringError> {
+) -> Result<
+    std::sync::Arc<[std::sync::Arc<[target_operations::TargetStructuralRuntimeIndex]>]>,
+    LoweringError,
+> {
     bindings
         .iter()
         .map(|binding| {
@@ -83,11 +86,13 @@ fn binding_indices(
                 .any(|segment| segment.runtime_index().is_some())
             {
                 primitive_storage::field_indices(function, types, prepared, live, &binding.argument)
+                    .map(Into::into)
             } else {
-                Ok(Vec::new())
+                Ok(std::sync::Arc::from([]))
             }
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()
+        .map(Into::into)
 }
 
 #[path = "blocks/dominance/dominance.rs"]
@@ -1661,13 +1666,13 @@ pub(crate) fn lower(
             .nodes
             .last()
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-        let retain_work = |target: &mut Vec<optimization_unit::WorkSettlement>,
+        let retain_work = |target: &mut std::sync::Arc<[optimization_unit::WorkSettlement]>,
                            identity,
                            source: &optimization_unit::OptimizationEdge| {
             if identity != source.psi_edge {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
-            *target = source.work.to_vec();
+            *target = std::sync::Arc::from(source.work.as_slice());
             Ok(())
         };
         match &mut pending.terminator {
@@ -1692,6 +1697,8 @@ pub(crate) fn lower(
                 if cases.len() != source_terminal.successors.len() {
                     return Err(LoweringError::unsupported_control_flow(function.machine));
                 }
+                let cases = std::sync::Arc::get_mut(cases)
+                    .expect("freshly constructed StructuralCase cases are uniquely owned");
                 for (case, source) in cases.iter_mut().zip(&source_terminal.successors) {
                     retain_work(&mut case.work, case.psi_edge, source)?;
                 }
@@ -1707,18 +1714,19 @@ pub(crate) fn lower(
         }
         blocks.push(TargetControlBlock {
             block: pending.block,
-            parameters: pending.parameters,
-            structural_parameters: pending.structural_parameters,
+            parameters: pending.parameters.into(),
+            structural_parameters: pending.structural_parameters.into(),
             operations: super::function_contract::instructions(
                 function.machine,
                 source,
                 pending.operations,
-            )?,
+            )?
+            .into(),
             terminator: pending.terminator,
             terminator_metadata: target_operations::TargetOperationMetadata {
-                work: source_terminal.work.to_vec(),
+                work: std::sync::Arc::from(source_terminal.work.as_slice()),
                 effect: source_terminal.effect,
-                ownership: source_terminal.ownership.to_vec(),
+                ownership: std::sync::Arc::from(source_terminal.ownership.as_slice()),
             },
         });
     }
@@ -1737,7 +1745,7 @@ pub(crate) fn lower(
     }
     Ok(TargetFunction {
         assembly_return: None,
-        assembly_register_versions: Vec::new(),
+        assembly_register_versions: std::sync::Arc::from([]),
         assembly_hardware_entry: None,
         machine: function.machine,
         attachment: function.attachment,
@@ -1748,10 +1756,10 @@ pub(crate) fn lower(
         graph: TargetControlGraph {
             structural_types: structural_types.catalog().clone(),
             call_plan: prepared.call_plan.into_call_plan(),
-            scalar_parameters: prepared.scalar_parameters,
-            parameters: prepared.parameters,
+            scalar_parameters: prepared.scalar_parameters.into(),
+            parameters: prepared.parameters.into(),
             entry: function.entry,
-            blocks,
+            blocks: blocks.into(),
         },
     })
 }

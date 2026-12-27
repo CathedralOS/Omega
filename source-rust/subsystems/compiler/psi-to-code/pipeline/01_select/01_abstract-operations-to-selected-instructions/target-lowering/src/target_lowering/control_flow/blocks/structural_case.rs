@@ -311,7 +311,7 @@ pub(crate) fn lower(
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
         let structural_indices = if case.structural_bindings.is_empty() {
-            Vec::new()
+            std::sync::Arc::from([])
         } else {
             super::binding_indices(
                 &case.structural_bindings,
@@ -414,11 +414,11 @@ pub(crate) fn lower(
                 .case_selector(case_ordinal)
                 .ok_or(LoweringError::unsupported_control_flow(function.machine))?,
             target: case.target,
-            payloads,
-            structural_bindings: case.structural_bindings.clone(),
+            payloads: payloads.into(),
+            structural_bindings: std::sync::Arc::from(case.structural_bindings.as_slice()),
             structural_indices,
-            work: Vec::new(),
-            cleanup_actions: case.cleanup_actions.clone(),
+            work: std::sync::Arc::from([]),
+            cleanup_actions: std::sync::Arc::from(case.cleanup_actions.as_slice()),
         });
     }
     if !all_cases_trivial {
@@ -430,12 +430,12 @@ pub(crate) fn lower(
     Ok(TargetControlTerminator::StructuralCase {
         psi_block: *psi_block,
         source: home,
-        path: path.clone(),
-        indices,
+        path: std::sync::Arc::from(path.as_slice()),
+        indices: indices.into(),
         byte_offset,
         layout,
-        pointer_slots,
+        pointer_slots: pointer_slots.into(),
         region_byte_size,
-        cases: lowered,
+        cases: lowered.into(),
     })
 }

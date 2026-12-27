@@ -529,9 +529,9 @@ fn establish(names: TerminalIdentityTableBuilder, sum: StructuralTypeDeclaration
     });
     let terminator = TargetControlTerminator::StructuralCase {
         psi_block: block_id(1),
-        indices: Vec::new(),
+        indices: std::sync::Arc::from([]),
         source: TargetStructuralCaseSource::Home(result_home),
-        path: Vec::new(),
+        path: std::sync::Arc::from([]),
         byte_offset: 0,
         region_byte_size: layout.shape.byte_size,
         cases: arms
@@ -542,15 +542,15 @@ fn establish(names: TerminalIdentityTableBuilder, sum: StructuralTypeDeclaration
                 case: arm.case,
                 case_tag: layout.case_selector(ordinal).unwrap(),
                 target: arm.target,
-                payloads: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_indices: Vec::new(),
-                work: Vec::new(),
-                cleanup_actions: Vec::new(),
+                payloads: std::sync::Arc::from([]),
+                structural_bindings: std::sync::Arc::from([]),
+                structural_indices: std::sync::Arc::from([]),
+                work: std::sync::Arc::from([]),
+                cleanup_actions: std::sync::Arc::from([]),
             })
             .collect(),
         layout,
-        pointer_slots: Vec::new(),
+        pointer_slots: std::sync::Arc::from([]),
     };
     let target = target_plan(
         &plan,
@@ -719,12 +719,12 @@ fn dispatch(
     };
     let terminator = TargetControlTerminator::StructuralCase {
         psi_block: block_id(1),
-        indices: Vec::new(),
+        indices: std::sync::Arc::from([]),
         source,
-        path: path.clone(),
+        path: path.clone().into(),
         byte_offset: geometry.byte_offset,
         layout: selected.clone(),
-        pointer_slots: carried_slots(&geometry),
+        pointer_slots: carried_slots(&geometry).into(),
         region_byte_size: carried_region_size(&plan, &geometry, selected.shape.byte_size),
         cases: arms
             .iter()
@@ -734,11 +734,11 @@ fn dispatch(
                 case: arm.case,
                 case_tag: selected.case_selector(ordinal).unwrap(),
                 target: arm.target,
-                payloads: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_indices: Vec::new(),
-                work: Vec::new(),
-                cleanup_actions: Vec::new(),
+                payloads: std::sync::Arc::from([]),
+                structural_bindings: std::sync::Arc::from([]),
+                structural_indices: std::sync::Arc::from([]),
+                work: std::sync::Arc::from([]),
+                cleanup_actions: std::sync::Arc::from([]),
             })
             .collect(),
     };

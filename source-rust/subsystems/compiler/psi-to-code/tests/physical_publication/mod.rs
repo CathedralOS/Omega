@@ -296,25 +296,31 @@ fn reject_changed_entry_literal(
         .find(|function| function.machine == entry)
         .expect("compiled entry has a target function");
     let operation = OperationId::new(1).unwrap();
-    let value = function
-        .graph
-        .blocks
-        .iter_mut()
-        .flat_map(|block| &mut block.operations)
-        .find_map(|instruction| {
-            let target_operations::TargetUnitOperation::IntegerConstant {
+    let mut blocks = function.graph.blocks.to_vec();
+    let mut found = false;
+    for block in &mut blocks {
+        let mut operations = block.operations.to_vec();
+        for instruction in &mut operations {
+            if let target_operations::TargetUnitOperation::IntegerConstant {
                 psi_operation,
                 value,
                 ..
             } = &mut instruction.kind
-            else {
-                return None;
-            };
-            (*psi_operation == operation).then_some(value)
-        })
-        .expect("compiled entry retained its original literal");
-    assert_eq!(*value, IntegerValue::Unsigned(7));
-    *value = IntegerValue::Unsigned(8);
+                && *psi_operation == operation
+            {
+                assert_eq!(*value, IntegerValue::Unsigned(7));
+                *value = IntegerValue::Unsigned(8);
+                found = true;
+                break;
+            }
+        }
+        if found {
+            block.operations = operations.into();
+            break;
+        }
+    }
+    assert!(found, "compiled entry retained its original literal");
+    function.graph.blocks = blocks.into();
 
     let optimized = target.optimized();
     let error = target_lowering::test_support::verify_target_operation_plan_with_closed_module(
@@ -353,30 +359,39 @@ fn reject_substituted_provider_record(
         .iter_mut()
         .find(|function| function.machine == entry)
         .expect("compiled entry has a target function");
-    let (origin, call_target) = function
-        .graph
-        .blocks
-        .iter_mut()
-        .flat_map(|block| &mut block.operations)
-        .find_map(|instruction| {
-            let target_operations::TargetUnitOperation::Call {
+    let mut blocks = function.graph.blocks.to_vec();
+    let mut substitute_candidate = None;
+    for block in &mut blocks {
+        let mut operations = block.operations.to_vec();
+        for instruction in &mut operations {
+            if let target_operations::TargetUnitOperation::Call {
                 psi_operation,
                 origin,
                 target,
                 ..
             } = &mut instruction.kind
-            else {
-                return None;
-            };
-            (*psi_operation == operation).then_some((origin, target))
-        })
-        .expect("compiled entry retained its installed provider call");
-    let target_operations::NativeCallOrigin::InstalledProvider { provider, .. } = origin else {
-        panic!("expected InstalledProvider origin, got {origin:?}");
-    };
-    let substitute_candidate = MachineId::new(provider.candidate.get() + 1).unwrap();
-    provider.candidate = substitute_candidate;
-    *call_target = target_operations::NativeCallTarget::Machine(substitute_candidate);
+                && *psi_operation == operation
+            {
+                let target_operations::NativeCallOrigin::InstalledProvider { provider, .. } =
+                    origin
+                else {
+                    panic!("expected InstalledProvider origin, got {origin:?}");
+                };
+                let candidate = MachineId::new(provider.candidate.get() + 1).unwrap();
+                provider.candidate = candidate;
+                *target = target_operations::NativeCallTarget::Machine(candidate);
+                substitute_candidate = Some(candidate);
+                break;
+            }
+        }
+        if substitute_candidate.is_some() {
+            block.operations = operations.into();
+            break;
+        }
+    }
+    let substitute_candidate =
+        substitute_candidate.expect("compiled entry retained its installed provider call");
+    function.graph.blocks = blocks.into();
 
     let error = target_lowering::test_support::verify_target_operation_plan_with_closed_module(
         &substituted_target,

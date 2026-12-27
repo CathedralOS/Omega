@@ -274,7 +274,7 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
             TargetControlTerminator::ReturnStructural {
                 psi_edge: edge(1),
                 source: TargetStructuralReturnSource::Home(wrapper_home),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: std::sync::Arc::from([]),
             },
         )],
     );

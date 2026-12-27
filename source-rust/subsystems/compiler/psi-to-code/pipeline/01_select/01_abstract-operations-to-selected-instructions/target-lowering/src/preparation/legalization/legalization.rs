@@ -154,13 +154,13 @@ fn function_abis(
         let mut abi = legalized_operations::LegalizedFunctionAbi {
             ordinary_entry,
             assembly_return: function.assembly_return,
-            assembly_register_versions: function.assembly_register_versions.clone(),
+            assembly_register_versions: function.assembly_register_versions.to_vec(),
             assembly_hardware_entry: function.assembly_hardware_entry,
             machine: function.machine,
             call_plan: function.graph.call_plan.clone(),
             entry_scalar_codecs: entry_scalar_codecs(function, types)?,
-            scalar_parameters: function.graph.scalar_parameters.clone(),
-            structural_parameters: function.graph.parameters.clone(),
+            scalar_parameters: function.graph.scalar_parameters.to_vec(),
+            structural_parameters: function.graph.parameters.to_vec(),
             scalar: function.scalar_abi.clone(),
             mixed_structural_scalar: function.mixed_structural_scalar_abi.clone(),
         };
@@ -709,10 +709,11 @@ fn verify_target_source_correspondence(
         match &target_fn.structural_contract {
             Some(contract) => {
                 if !has_storage
-                    || contract.parameters != abstract_fn.structural_parameters
-                    || contract.places != unit_fn.structural_places
-                    || contract.entry_claims != abstract_fn.entry_claims
-                    || contract.published_service_ceiling != abstract_fn.published_service_ceiling
+                    || contract.parameters.as_ref() != abstract_fn.structural_parameters.as_slice()
+                    || contract.places.as_ref() != unit_fn.structural_places.as_slice()
+                    || contract.entry_claims.as_ref() != abstract_fn.entry_claims.as_slice()
+                    || contract.published_service_ceiling.as_ref()
+                        != abstract_fn.published_service_ceiling.as_slice()
                     || contract.result.as_ref() != abstract_fn.result.structural()
                 {
                     return Err(LegalizationError::custody().attributed(machine, None));
@@ -730,9 +731,10 @@ fn verify_target_source_correspondence(
             let Some((source_terminal, body)) = unit_block.nodes.split_last() else {
                 return Err(LegalizationError::custody().attributed(machine, None));
             };
-            if target_block.terminator_metadata.work != source_terminal.work
+            if target_block.terminator_metadata.work.as_ref() != source_terminal.work.as_slice()
                 || target_block.terminator_metadata.effect != source_terminal.effect
-                || target_block.terminator_metadata.ownership != source_terminal.ownership
+                || target_block.terminator_metadata.ownership.as_ref()
+                    != source_terminal.ownership.as_slice()
             {
                 return Err(LegalizationError::custody().attributed(machine, None));
             }
@@ -847,8 +849,8 @@ fn verify_target_source_correspondence(
                         frontier_lower_bound: source_frontier,
                     } if source_edge == psi_edge
                         && source_cause == cause
-                        && source_guard == site_guard
-                        && source_frontier == frontier_lower_bound
+                        && source_guard.as_slice() == site_guard.as_ref()
+                        && source_frontier.as_slice() == frontier_lower_bound.as_ref()
                 ),
                 TargetControlTerminator::PrivilegeExit {
                     psi_edge,
@@ -879,7 +881,9 @@ fn verify_target_source_correspondence(
                         psi_edge: source_edge,
                         source: source_place,
                         path: source_path,
-                    } if source_edge == psi_edge && source_place == source && source_path == path
+                    } if source_edge == psi_edge
+                        && source_place == source
+                        && source_path.as_slice() == path.as_ref()
                 ),
                 TargetControlTerminator::InvokeNoNormal {
                     psi_edge, callee, ..
@@ -942,9 +946,9 @@ fn verify_target_source_correspondence(
                 };
                 if source.operation != expected_op
                     || source.result != expected_result
-                    || source.metadata.work != node.work
+                    || source.metadata.work.as_ref() != node.work.as_slice()
                     || source.metadata.effect != node.effect
-                    || source.metadata.ownership != node.ownership
+                    || source.metadata.ownership.as_ref() != node.ownership.as_slice()
                 {
                     return Err(LegalizationError::custody().attributed(machine, Some(expected_op)));
                 }
