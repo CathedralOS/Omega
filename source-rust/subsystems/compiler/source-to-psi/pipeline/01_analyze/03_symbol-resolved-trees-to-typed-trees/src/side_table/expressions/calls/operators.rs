@@ -164,21 +164,35 @@ impl<'input> SideTableTyper<'input> {
         left: ExpressionHandle,
         right: ExpressionHandle,
     ) -> bool {
-        if [left, right].iter().any(|&operand| {
-            self.known_supplied_domains(operand)
-                .is_some_and(|domains| !domains.is_empty())
+        let left_domains = self.known_supplied_domains(left);
+        let right_domains = self.known_supplied_domains(right);
+        if [&left_domains, &right_domains].into_iter().any(|domains| {
+            domains
+                .as_ref()
+                .is_some_and(|domains| domains.iter().any(|&d| !self.is_policy_domain(d)))
         }) {
             return true;
         }
+        let left_policy = left_domains
+            .as_ref()
+            .and_then(|domains| domains.iter().copied().find(|&d| self.is_policy_domain(d)))
+            .or_else(|| {
+                self.supplied_domain(left)
+                    .filter(|&d| self.is_policy_domain(d))
+            });
+        let right_policy = right_domains
+            .as_ref()
+            .and_then(|domains| domains.iter().copied().find(|&d| self.is_policy_domain(d)))
+            .or_else(|| {
+                self.supplied_domain(right)
+                    .filter(|&d| self.is_policy_domain(d))
+            });
         !matches!(
             operator,
             BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
-        ) && self
-            .supplied_domain(left)
-            .zip(self.supplied_domain(right))
-            .is_some_and(|(first, second)| {
-                first != second && self.is_policy_domain(first) && self.is_policy_domain(second)
-            })
+        ) && left_policy
+            .zip(right_policy)
+            .is_some_and(|(first, second)| first != second)
     }
 
     pub(super) fn comparison_argument(

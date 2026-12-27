@@ -445,3 +445,138 @@ machine main() crashes? Trap {
         );
     }
 }
+
+#[test]
+fn policy_domain_destinations_require_explicit_casts_without_internal_errors() {
+    // Positive twin: explicit casts match plain and policy-qualified destinations.
+    let (valid, report) = invoke_source(
+        r"
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+machine accept(value: i32 in |numeric_policy|::Wrapping) -> i32 {
+    value as - |numeric_policy|::Wrapping
+}
+
+machine main() crashes? Trap {
+    let wrapped: i32 in |numeric_policy|::Wrapping = 0i32 as + |numeric_policy|::Wrapping;
+    let plain: i32 = wrapped as - |numeric_policy|::Wrapping;
+    let a: i32 = accept((0 - 1) as + |numeric_policy|::Wrapping);
+    let b: i32 = accept((0i32 - 1i32) as + |numeric_policy|::Wrapping);
+    transition plain == 0i32 && a == -1i32 && b == -1i32 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+",
+        &["--check"],
+    );
+    assert!(valid.status.success(), "{report}");
+
+    // Negative twins: literals, plain expressions, and policy-qualified values
+    // must match destination domain sets exactly without reaching an internal error.
+    let cases = [
+        (
+            "qualified_literal_to_plain_local",
+            r"
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine main() {
+    let value: i32 = 0i32 as + |numeric_policy|::Wrapping;
+}
+",
+            "carries `Wrapping`",
+            "declares no domain",
+        ),
+        (
+            "plain_suffixed_literal_to_policy_local",
+            r"
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine main() {
+    let value: i32 in |numeric_policy|::Wrapping = 0i32;
+}
+",
+            "carries no domain",
+            "declares `Wrapping`",
+        ),
+        (
+            "plain_untyped_literal_to_policy_local",
+            r"
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine main() {
+    let value: i32 in |numeric_policy|::Wrapping = 0;
+}
+",
+            "carries no domain",
+            "declares `Wrapping`",
+        ),
+        (
+            "plain_binary_expr_to_policy_parameter",
+            r"
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine accept(value: i32 in |numeric_policy|::Wrapping) -> i32 {
+    value as - |numeric_policy|::Wrapping
+}
+machine main() {
+    let _x: i32 = accept(0 - 1);
+}
+",
+            "carries no domain",
+            "declares `Wrapping`",
+        ),
+        (
+            "plain_suffixed_literal_to_policy_parameter",
+            r"
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine accept(value: i32 in |numeric_policy|::Wrapping) -> i32 {
+    value as - |numeric_policy|::Wrapping
+}
+machine main() {
+    let _x: i32 = accept(0i32);
+}
+",
+            "carries no domain",
+            "declares `Wrapping`",
+        ),
+        (
+            "policy_binary_expr_to_plain_return",
+            r"
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine bad(a: u32) -> u32 {
+    let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    aw + 1u32
+}
+machine main() {
+    let _x: u32 = bad(1u32);
+}
+",
+            "carries `Wrapping`",
+            "declares no domain",
+        ),
+        (
+            "mismatched_policy_local_binding",
+            r"
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine main() {
+    let a: i32 in |numeric_policy|::Wrapping = 0i32 as + |numeric_policy|::Wrapping;
+    let b: i32 in |numeric_policy|::Saturating = a;
+}
+",
+            "carries `Wrapping`",
+            "declares `Saturating`",
+        ),
+    ];
+
+    for (label, source, expected_actual, expected_required) in cases {
+        let (out, report) = invoke_source(source, &["--check"]);
+        assert!(!out.status.success(), "{label} must be refused: {report}");
+        assert!(
+            !report.contains("internal compiler error"),
+            "{label} hit internal compiler error: {report}"
+        );
+        assert!(
+            report.contains(expected_actual) && report.contains(expected_required),
+            "{label} missing expected diagnostic ({expected_actual} / {expected_required}): {report}"
+        );
+    }
+}

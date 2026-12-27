@@ -509,7 +509,8 @@ impl<'input> SideTableTyper<'input> {
         Some(domains)
     }
 
-    // A domain Stage 03 can account for exactly: a declared, non-policy, non-const-indexed domain.
+    // A domain Stage 03 can account for exactly: a declared, non-const-indexed,
+    // access-policy-free domain (including arithmetic policy domains).
     pub(super) fn is_tracked_domain(&self, sym: SymbolId) -> bool {
         self.domain_definition(sym).is_some_and(|domain| {
             self.ast
@@ -519,7 +520,7 @@ impl<'input> SideTableTyper<'input> {
                 .all(|param| matches!(param.kind, TypeParameterKind::Type))
                 && domain.index_arguments.is_empty()
                 && domain.access_policy.is_none()
-        }) && !self.is_policy_domain(sym)
+        })
     }
 
     pub(super) fn known_policy_domain(&self, value: ExpressionHandle) -> Option<SymbolId> {
@@ -548,17 +549,28 @@ impl<'input> SideTableTyper<'input> {
         None
     }
 
-    pub(super) fn known_supplied_domains(
+    pub(super) fn known_supplied_domains(&self, value: ExpressionHandle) -> Option<Vec<SymbolId>> {
+        self.known_supplied_domains_with_depth(value, 0)
+    }
+
+    fn known_supplied_domains_with_depth(
         &self,
         mut value: ExpressionHandle,
+        depth: u8,
     ) -> Option<Vec<SymbolId>> {
         use language_core::cast_form::{CastEntryKind, CastForm};
 
-        let mut visited = self.domain_visits.borrow_mut();
-        visited.clear_and_resize(self.const_values_by_symbol.len());
+        if depth >= 16 {
+            return None;
+        }
         let mut entries = Vec::new();
         let mut domains = loop {
-            value = match self.domain_operand(value, &mut visited)? {
+            let operand = {
+                let mut visited = self.domain_visits.borrow_mut();
+                visited.clear_and_resize(self.const_values_by_symbol.len());
+                self.domain_operand(value, &mut visited)?
+            };
+            value = match operand {
                 DomainOperand::Binding(binding) => {
                     let reference = self.unwrap_transparent_alias_ref(binding.type_reference);
                     if !reference.is_valid() {
@@ -593,13 +605,78 @@ impl<'input> SideTableTyper<'input> {
                         CastForm::Recast(_) | CastForm::Entry(_) => return None,
                     }
                 }
+                ExpressionNode::Binary(binary) => {
+                    if self
+                        .dense_index
+                        .expression_slot(value)
+                        .and_then(|slot| self.read_call_target(slot))
+                        .is_some()
+                    {
+                        return None;
+                    }
+                    match binary.operator {
+                        BinaryOperator::And
+                        | BinaryOperator::Or
+                        | BinaryOperator::Equal
+                        | BinaryOperator::NotEqual
+                        | BinaryOperator::Less
+                        | BinaryOperator::LessOrEqual
+                        | BinaryOperator::Greater
+                        | BinaryOperator::GreaterOrEqual => break Vec::new(),
+                        BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight => {
+                            let left =
+                                self.known_supplied_domains_with_depth(binary.left, depth + 1)?;
+                            if left.len() <= 1 && left.iter().all(|&d| self.is_policy_domain(d)) {
+                                break left;
+                            }
+                            return None;
+                        }
+                        BinaryOperator::Add
+                        | BinaryOperator::Subtract
+                        | BinaryOperator::Multiply
+                        | BinaryOperator::Divide
+                        | BinaryOperator::Modulo
+                        | BinaryOperator::BitwiseAnd
+                        | BinaryOperator::BitwiseOr
+                        | BinaryOperator::BitwiseXor => {
+                            let left =
+                                self.known_supplied_domains_with_depth(binary.left, depth + 1)?;
+                            let right =
+                                self.known_supplied_domains_with_depth(binary.right, depth + 1)?;
+                            let left_ok =
+                                left.len() <= 1 && left.iter().all(|&d| self.is_policy_domain(d));
+                            let right_ok =
+                                right.len() <= 1 && right.iter().all(|&d| self.is_policy_domain(d));
+                            if !left_ok || !right_ok {
+                                return None;
+                            }
+                            match (left.first().copied(), right.first().copied()) {
+                                (None, None) => break Vec::new(),
+                                (Some(policy), None) | (None, Some(policy)) => break vec![policy],
+                                (Some(lp), Some(rp)) if lp == rp => break vec![lp],
+                                (Some(_), Some(_)) => return None,
+                            }
+                        }
+                    }
+                }
+                ExpressionNode::Unary(unary) => match unary.operator {
+                    UnaryOperator::LogicalNot => break Vec::new(),
+                    UnaryOperator::BitwiseNot => {
+                        let operand =
+                            self.known_supplied_domains_with_depth(unary.operand, depth + 1)?;
+                        if operand.len() <= 1 && operand.iter().all(|&d| self.is_policy_domain(d)) {
+                            break operand;
+                        }
+                        return None;
+                    }
+                    UnaryOperator::Dereference => return None,
+                },
                 ExpressionNode::Name { .. }
                 | ExpressionNode::Match(_)
                 | ExpressionNode::Block(_)
                 | ExpressionNode::SavedSubject(_)
                 | ExpressionNode::ArrayLiteral(_)
                 | ExpressionNode::Atomic(_)
-                | ExpressionNode::Binary(_)
                 | ExpressionNode::Call(_)
                 | ExpressionNode::UndeterminedNaN(_)
                 | ExpressionNode::Indexed(_)
@@ -608,7 +685,6 @@ impl<'input> SideTableTyper<'input> {
                 | ExpressionNode::Range(_)
                 | ExpressionNode::RequirementBinding(_)
                 | ExpressionNode::String(_)
-                | ExpressionNode::Unary(_)
                 | ExpressionNode::TypeExpression(_)
                 | ExpressionNode::ZeroValue(_) => return None,
             }
