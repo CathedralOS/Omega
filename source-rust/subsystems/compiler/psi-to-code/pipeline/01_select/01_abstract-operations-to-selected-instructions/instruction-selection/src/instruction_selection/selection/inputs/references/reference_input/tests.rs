@@ -895,16 +895,17 @@ fn read_product_checks_the_joined_reference_against_its_source_and_call_plan() {
             arguments: vec![LegalizedScalarArgument::Structural {
                 semantic: semantic.clone(),
                 target: argument,
-                indices: Vec::new(),
-            }],
+                indices: std::sync::Arc::from([]),
+            }]
+            .into(),
             suspension_crossing: None,
             result_placement: None,
             structural_result: None,
-            descriptor_origins: Vec::new(),
-            access_bindings: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            descriptor_origins: std::sync::Arc::from([]),
+            access_bindings: std::sync::Arc::from([]),
+            claim_transfers: std::sync::Arc::from([]),
+            requirement_obligations: std::sync::Arc::from([]),
+            crash_continuations: std::sync::Arc::from([]),
         };
         assert!(call.stored_plan_placements(policy).is_some());
         let key = unit_key_indexed(&call, &environment, &key_index).unwrap();

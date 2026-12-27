@@ -85,7 +85,7 @@ pub(crate) mod optimized {
                     call,
                 ) = &instruction.kind
                 {
-                    Some(&call.callbacks)
+                    Some(call.callbacks.as_ref())
                 } else {
                     None
                 }

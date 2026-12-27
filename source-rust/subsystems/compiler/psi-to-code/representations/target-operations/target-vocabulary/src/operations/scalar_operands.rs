@@ -27,17 +27,17 @@ pub struct LegalizedRuntimeIndexOperand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegalizedScalarCall {
     pub suspension_crossing: Option<semantic_vocabulary::SuspensionCrossingId>,
-    pub descriptor_origins: Vec<LegalizedDescriptorOrigin>, // Conservative backing union for returned descriptors.
-    pub access_bindings: Vec<crate::TargetAccessCallBinding>,
+    pub descriptor_origins: std::sync::Arc<[LegalizedDescriptorOrigin]>, // Conservative backing union for returned descriptors.
+    pub access_bindings: std::sync::Arc<[crate::TargetAccessCallBinding]>,
     pub source: crate::NativeCallOrigin,
     pub target: crate::NativeCallTarget,
     pub call_plan: CallPlan,
-    pub arguments: Vec<LegalizedScalarArgument>,
+    pub arguments: std::sync::Arc<[LegalizedScalarArgument]>,
     pub result_placement: Option<ValuePlacement>,
     pub structural_result: Option<terminal_psi::StructuralOperationResult>,
-    pub claim_transfers: Vec<terminal_psi::ClaimTransfer>,
-    pub requirement_obligations: Vec<ObligationId>,
-    pub crash_continuations: Vec<CrashRouteBucket>,
+    pub claim_transfers: std::sync::Arc<[terminal_psi::ClaimTransfer]>,
+    pub requirement_obligations: std::sync::Arc<[ObligationId]>,
+    pub crash_continuations: std::sync::Arc<[CrashRouteBucket]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +49,7 @@ pub enum LegalizedScalarArgument {
     Structural {
         semantic: terminal_psi::StructuralArgument,
         target: crate::TargetStructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>, // One joined row per `RuntimeIndex` segment in `semantic.path`, in path order.
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>, // One joined row per `RuntimeIndex` segment in `semantic.path`, in path order.
     },
 }
 
@@ -59,11 +59,11 @@ pub struct LegalizedNormalizedForeignCall {
     pub boundary: BoundaryMachineId,
     pub provider_execution: crate::ExternalExecutionBinding,
     pub binding: crate::NormalizedForeignCallBinding,
-    pub scalar_arguments: Vec<crate::NormalizedForeignScalarArgument>,
-    pub structural_arguments: Vec<crate::NormalizedForeignStructuralArgument>,
-    pub structural_indices: Vec<Vec<LegalizedRuntimeIndexOperand>>, // Exact bound operands, in structural argument order and then path order.
+    pub scalar_arguments: std::sync::Arc<[crate::NormalizedForeignScalarArgument]>,
+    pub structural_arguments: std::sync::Arc<[crate::NormalizedForeignStructuralArgument]>,
+    pub structural_indices: std::sync::Arc<[std::sync::Arc<[LegalizedRuntimeIndexOperand]>]>, // Exact bound operands, in structural argument order and then path order.
     pub result: crate::TargetBoundaryResult,
-    pub callbacks: Vec<crate::TargetNativeCallbackArgument>,
+    pub callbacks: std::sync::Arc<[crate::TargetNativeCallbackArgument]>,
     pub descriptor_input: Option<crate::DescriptorInputGuard>, // Target producer's count guard for a descriptor-reading import.
 }
 

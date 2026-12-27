@@ -22,7 +22,7 @@ fn audit_call_places(
     resolved: &DenseIdMap<PlaceId, StructuralRoot>,
     rejected: &mut DenseIdSet<PlaceId>,
 ) {
-    for origin in &call.descriptor_origins {
+    for origin in call.descriptor_origins.iter() {
         match origin {
             LegalizedDescriptorOrigin::Argument { source, .. } => {
                 if resolved.contains_key(&source.place) {
@@ -38,7 +38,7 @@ fn audit_call_places(
         }
     }
     if !call.access_bindings.is_empty() {
-        for arg in &call.arguments {
+        for arg in call.arguments.iter() {
             if let LegalizedScalarArgument::Structural {
                 semantic, target, ..
             } = arg
@@ -52,7 +52,7 @@ fn audit_call_places(
             }
         }
     }
-    for arg in &call.arguments {
+    for arg in call.arguments.iter() {
         let LegalizedScalarArgument::Structural {
             semantic, target, ..
         } = arg
@@ -285,7 +285,7 @@ pub(super) fn audit_instruction_places(
                 reject_if_candidate(arg.place, rejected);
             }
             for call in calls.iter() {
-                for arg in &call.arguments {
+                for arg in call.arguments.iter() {
                     if let LegalizedScalarArgument::Structural {
                         semantic, target, ..
                     } = arg
@@ -378,7 +378,7 @@ pub(super) fn audit_instruction_places(
         }
         Kind::AtomicAccess { location, .. } => reject_if_candidate(location.place, rejected),
         Kind::NormalizedForeignCall(call) => {
-            for arg in &call.structural_arguments {
+            for arg in call.structural_arguments.iter() {
                 reject_if_candidate(arg.place, rejected);
             }
         }
@@ -493,12 +493,12 @@ pub(super) fn audit_terminator_places(
                 }
             }
             for case in cases.iter() {
-                for action in &case.cleanup_actions {
+                for action in case.cleanup_actions.iter() {
                     if resolved.contains_key(&action.place()) {
                         rejected.insert(action.place());
                     }
                 }
-                for (_, call) in &case.cleanup_calls {
+                for (_, call) in case.cleanup_calls.iter() {
                     audit_call_places(
                         call,
                         use_block_idx,
@@ -508,7 +508,7 @@ pub(super) fn audit_terminator_places(
                         rejected,
                     );
                 }
-                for binding in &case.structural_bindings {
+                for binding in case.structural_bindings.iter() {
                     if !resolved.contains_key(&binding.semantic.parameter)
                         && let Some(root) = resolved.get(&binding.semantic.argument.place)
                         && !dominance
@@ -631,19 +631,21 @@ fn rewrite_call_places(
     call: &mut LegalizedScalarCall,
     resolved: &DenseIdMap<PlaceId, StructuralRoot>,
 ) {
-    for arg in &mut call.arguments {
-        let LegalizedScalarArgument::Structural {
-            semantic, target, ..
-        } = arg
-        else {
-            continue;
-        };
-        if let Some(root) = resolved.get(&semantic.place) {
-            semantic.place = root.place();
-            target.place = root.place();
-            target.source = root.call_source();
+    mutate_arc_slice(&mut call.arguments, |arguments| {
+        for arg in arguments {
+            let LegalizedScalarArgument::Structural {
+                semantic, target, ..
+            } = arg
+            else {
+                continue;
+            };
+            if let Some(root) = resolved.get(&semantic.place) {
+                semantic.place = root.place();
+                target.place = root.place();
+                target.source = root.call_source();
+            }
         }
-    }
+    });
 }
 
 pub(super) fn rewrite_instruction_places(
@@ -895,10 +897,16 @@ pub(super) fn rewrite_terminator_places(
             if !cases.is_empty() {
                 mutate_arc_slice(cases, |cases| {
                     for case in cases {
-                        for (_, call) in &mut case.cleanup_calls {
-                            rewrite_call_places(call, resolved);
+                        mutate_arc_slice(&mut case.cleanup_calls, |cleanup_calls| {
+                            for (_, call) in cleanup_calls {
+                                rewrite_call_places(call, resolved);
+                            }
+                        });
+                        if !case.structural_bindings.is_empty() {
+                            let mut structural_bindings = case.structural_bindings.to_vec();
+                            rewrite_structural_bindings(&mut structural_bindings, resolved);
+                            case.structural_bindings = structural_bindings.into();
                         }
-                        rewrite_structural_bindings(&mut case.structural_bindings, resolved);
                     }
                 });
             }

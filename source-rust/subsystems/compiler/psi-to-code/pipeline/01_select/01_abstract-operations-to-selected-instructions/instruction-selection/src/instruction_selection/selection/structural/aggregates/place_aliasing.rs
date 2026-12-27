@@ -189,7 +189,7 @@ impl PlaceAliasingFacts {
                          mutated: &mut Vec<PlaceId>,
                          other_mutated: &mut Vec<PlaceId>,
                          needs_memory_home: &mut Vec<PlaceId>| {
-            for arg in &call.arguments {
+            for arg in call.arguments.iter() {
                 if let LegalizedScalarArgument::Structural {
                     semantic,
                     target,
@@ -213,7 +213,7 @@ impl PlaceAliasingFacts {
                     }
                 }
             }
-            for binding in &call.access_bindings {
+            for binding in call.access_bindings.iter() {
                 if let Some(LegalizedScalarArgument::Structural { semantic, .. }) =
                     call.arguments.get(binding.argument_index as usize)
                 {
@@ -689,7 +689,7 @@ impl PlaceAliasingFacts {
                         if let Some(home) = call.result.structural_home() {
                             needs_memory_home.push(home.place());
                         }
-                        for arg in &call.structural_arguments {
+                        for arg in call.structural_arguments.iter() {
                             mutated.push(arg.place);
                             other_mutated.push(arg.place);
                         }
@@ -927,7 +927,7 @@ impl PlaceAliasingFacts {
                     }
                     for case in cases.iter() {
                         mark_bindings(&case.structural_bindings, &mut mutated, &mut other_mutated);
-                        for (_, call) in &case.cleanup_calls {
+                        for (_, call) in case.cleanup_calls.iter() {
                             mark_call(
                                 call,
                                 false,

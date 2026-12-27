@@ -7176,8 +7176,8 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
             owner: target_vocabulary::CallSiteOwner::Operation(op7),
             call: std::sync::Arc::new(target_vocabulary::LegalizedScalarCall {
                 suspension_crossing: None,
-                descriptor_origins: Vec::new(),
-                access_bindings: Vec::new(),
+                descriptor_origins: std::sync::Arc::from([]),
+                access_bindings: std::sync::Arc::from([]),
                 source: target_vocabulary::NativeCallOrigin::Authored,
                 target: target_vocabulary::NativeCallTarget::Machine(
                     MachineId::new(callee).unwrap(),
@@ -7192,12 +7192,12 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
                     shadow_bytes: 0,
                     entry_control: calling_conventions::EntryControl::CallReturn,
                 },
-                arguments: Vec::new(),
+                arguments: std::sync::Arc::from([]),
                 result_placement: None,
                 structural_result: None,
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                claim_transfers: std::sync::Arc::from([]),
+                requirement_obligations: std::sync::Arc::from([]),
+                crash_continuations: std::sync::Arc::from([]),
             }),
             effect: operation_evidence::provenance::EffectLink {
                 input: 0,

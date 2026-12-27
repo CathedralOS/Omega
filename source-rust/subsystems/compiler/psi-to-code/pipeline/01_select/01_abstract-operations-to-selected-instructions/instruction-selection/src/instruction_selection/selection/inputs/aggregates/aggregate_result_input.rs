@@ -141,7 +141,7 @@ pub(crate) fn parameter_homes(
             tracker.record(place, None);
         }
         for (_, call) in block.terminator.cleanup_calls() {
-            for argument in &call.arguments {
+            for argument in call.arguments.iter() {
                 if let legalized_operations::LegalizedScalarArgument::Structural {
                     semantic,
                     target,
@@ -413,7 +413,7 @@ pub(crate) fn parameter_homes(
                     });
                 }
                 LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
-                    for argument in &call.structural_arguments {
+                    for argument in call.structural_arguments.iter() {
                         tracker.record(argument.place, Some(argument));
                     }
                 }
@@ -550,7 +550,7 @@ fn call_arguments_requiring_home(
     call: &legalized_operations::LegalizedScalarCall,
     record: &mut impl FnMut(PlaceId, Option<&target_vocabulary::TargetStructuralArgument>),
 ) {
-    for argument in &call.arguments {
+    for argument in call.arguments.iter() {
         if let legalized_operations::LegalizedScalarArgument::Structural {
             semantic, target, ..
         } = argument
@@ -800,17 +800,17 @@ fn a_private_call_returns_a_worker_only_with_its_declared_home() {
     result.multiplicity = StructuralMultiplicity::Linear;
     let mut call = LegalizedScalarCall {
         suspension_crossing: None,
-        arguments: vec![],
+        arguments: std::sync::Arc::from([]),
         source: NativeCallOrigin::Authored,
         target: NativeCallTarget::Machine(machine()),
         result_placement: plan.result.clone(),
         call_plan: plan,
         structural_result: Some(result),
-        claim_transfers: vec![],
-        requirement_obligations: vec![],
-        crash_continuations: vec![],
-        descriptor_origins: vec![],
-        access_bindings: vec![],
+        claim_transfers: std::sync::Arc::from([]),
+        requirement_obligations: std::sync::Arc::from([]),
+        crash_continuations: std::sync::Arc::from([]),
+        descriptor_origins: std::sync::Arc::from([]),
+        access_bindings: std::sync::Arc::from([]),
     };
     let accepts = |homes: &[runtime_abi::ExecutionOwnerHome], call: &LegalizedScalarCall| {
         let geometry = NativeGeometry::with_storage_inputs(

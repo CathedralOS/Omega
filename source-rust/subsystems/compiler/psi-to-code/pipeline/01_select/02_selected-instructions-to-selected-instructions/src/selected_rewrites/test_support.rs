@@ -103,7 +103,7 @@ pub(crate) fn caller_and_callee(
                     suspension_crossing: None,
                     source: NativeCallOrigin::Authored,
                     target: NativeCallTarget::Machine(callee_machine),
-                    arguments: Vec::new(),
+                    arguments: std::sync::Arc::from([]),
                     result_placement: None,
                     structural_result: None,
                     call_plan: evaluate_call_plan(
@@ -114,11 +114,11 @@ pub(crate) fn caller_and_callee(
                         },
                     )
                     .unwrap(),
-                    descriptor_origins: Vec::new(),
-                    access_bindings: Vec::new(),
-                    claim_transfers: Vec::new(),
-                    requirement_obligations: Vec::new(),
-                    crash_continuations: Vec::new(),
+                    descriptor_origins: std::sync::Arc::from([]),
+                    access_bindings: std::sync::Arc::from([]),
+                    claim_transfers: std::sync::Arc::from([]),
+                    requirement_obligations: std::sync::Arc::from([]),
+                    crash_continuations: std::sync::Arc::from([]),
                 }),
                 effect: EffectLink {
                     input: 0,

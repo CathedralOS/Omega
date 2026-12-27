@@ -382,7 +382,7 @@ mod tests {
                 target: b1,
                 case: StructuralCaseId::new(1).unwrap(),
                 case_tag: 0,
-                payloads: Vec::new(),
+                payloads: std::sync::Arc::from([]),
                 structural_bindings: vec![LegalizedStructuralBinding {
                     semantic: operation_operands::values::AbstractStructuralBinding {
                         parameter: p_other,
@@ -393,10 +393,11 @@ mod tests {
                         },
                     },
                     indices: Vec::new().into(),
-                }],
-                cleanup_actions: Vec::new(),
-                cleanup_calls: Vec::new(),
-                work: Vec::new(),
+                }]
+                .into(),
+                cleanup_actions: std::sync::Arc::from([]),
+                cleanup_calls: std::sync::Arc::from([]),
+                work: std::sync::Arc::from([]),
             }]
             .into(),
             effect,

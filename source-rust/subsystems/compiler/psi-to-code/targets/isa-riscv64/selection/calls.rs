@@ -459,7 +459,7 @@ impl Selector<'_> {
 
         // Compute total outgoing stack area needed (stack args + indirect copy slots).
         let mut max_end = 0i64;
-        for argument in &call.arguments {
+        for argument in call.arguments.iter() {
             for location in &argument.placement().locations {
                 max_end = max_end.max(outgoing_stack_end(location));
             }
@@ -485,7 +485,7 @@ impl Selector<'_> {
         }
 
         // Marshal all arguments into their LP64D registers and outgoing stack slots.
-        for argument in &call.arguments {
+        for argument in call.arguments.iter() {
             match argument {
                 LegalizedScalarArgument::Scalar {
                     source,
@@ -835,7 +835,7 @@ impl Selector<'_> {
             return Err("incomplete linux_riscv64 syscall arguments".into());
         }
         let mut assigned = 0u8;
-        for argument in &call.scalar_arguments {
+        for argument in call.scalar_arguments.iter() {
             let ScalarLocation::IntRegister(number) = scalar_location(&argument.placement)? else {
                 return Err("stack argument to ecall".into());
             };
@@ -862,7 +862,7 @@ impl Selector<'_> {
             let arg_indices = call
                 .structural_indices
                 .get(arg_idx)
-                .map(Vec::as_slice)
+                .map(AsRef::as_ref)
                 .unwrap_or(&[]);
             let slot = self.local_slot(argument.place)?;
             let is_view = self.is_view_or_byte_sequence_place(slot);

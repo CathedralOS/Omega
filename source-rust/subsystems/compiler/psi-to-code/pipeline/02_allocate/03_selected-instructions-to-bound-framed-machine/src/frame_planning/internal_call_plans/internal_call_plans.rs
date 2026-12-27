@@ -337,7 +337,7 @@ fn prepare(
             semantic_result,
             scalar_arguments,
             arguments,
-            claim_transfers: call.claim_transfers.clone(),
+            claim_transfers: call.claim_transfers.to_vec(),
         });
     }
     Ok(publication)

@@ -1070,7 +1070,7 @@ fn visit_terminator_required_values(
                 visit(index.operand.value);
             }
             for case in cases.iter() {
-                for binding in &case.structural_bindings {
+                for binding in case.structural_bindings.iter() {
                     super::super::arithmetic::integer_arithmetic::visit_path_runtime_indices(
                         &binding.semantic.argument.path,
                         &mut visit,

@@ -42,7 +42,8 @@ pub(crate) fn project_call<'facts>(
                 machine,
                 *psi_operation,
                 &argument.indices,
-            )?,
+            )?
+            .into(),
             semantic: terminal_psi::StructuralArgument {
                 place: argument.place,
                 path: argument.path.clone(),
@@ -89,17 +90,17 @@ pub(crate) fn project_call<'facts>(
     }
     Ok(LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
         suspension_crossing: *suspension_crossing,
-        descriptor_origins,
-        access_bindings: access_bindings.to_vec(),
+        descriptor_origins: descriptor_origins.into(),
+        access_bindings: std::sync::Arc::clone(access_bindings),
         target: *target,
-        arguments: lowered,
+        arguments: lowered.into(),
         structural_result,
         result_placement: call_plan.result.clone(),
         call_plan: call_plan.clone(),
         source: origin.clone(),
-        claim_transfers: claim_transfers.to_vec(),
-        requirement_obligations: requirement_obligations.to_vec(),
-        crash_continuations: crash_continuations.to_vec(),
+        claim_transfers: std::sync::Arc::clone(claim_transfers),
+        requirement_obligations: std::sync::Arc::clone(requirement_obligations),
+        crash_continuations: std::sync::Arc::clone(crash_continuations),
     }))
 }
 
@@ -131,14 +132,14 @@ pub(crate) fn project_normalized_foreign_call<'facts>(
     let callbacks = native_callbacks_at(native, machine, operation, &binding.boundary_entry_plan)?
         .into_iter()
         .cloned()
-        .collect();
+        .collect::<Vec<_>>();
     Ok(LegalizedScalarInstructionKind::NormalizedForeignCall(
         legalized_operations::LegalizedNormalizedForeignCall {
             suspension_crossing: *suspension_crossing,
             boundary: *boundary,
             provider_execution: *provider_execution,
             binding: binding.clone(),
-            scalar_arguments: scalar_arguments.to_vec(),
+            scalar_arguments: std::sync::Arc::clone(scalar_arguments),
             structural_indices: structural_arguments
                 .iter()
                 .map(|argument| {
@@ -148,11 +149,13 @@ pub(crate) fn project_normalized_foreign_call<'facts>(
                         operation,
                         &argument.indices,
                     )
+                    .map(Into::into)
                 })
-                .collect::<Result<Vec<_>, _>>()?,
-            structural_arguments: structural_arguments.to_vec(),
+                .collect::<Result<Vec<_>, _>>()?
+                .into(),
+            structural_arguments: std::sync::Arc::clone(structural_arguments),
             result: result.clone(),
-            callbacks,
+            callbacks: callbacks.into(),
             descriptor_input: *descriptor_input,
         },
     ))

@@ -625,7 +625,7 @@ pub(crate) fn select_with_descriptors(
     };
     let count_call_copy_words = |call: &LegalizedScalarCall| -> Result<usize, String> {
         let mut total = 0usize;
-        for arg in &call.arguments {
+        for arg in call.arguments.iter() {
             match arg {
                 Argument::Structural { target, .. } if target.access == StructuralAccess::Owned => {
                     if let Ok(OwnedArgPassing::IndirectCopy { byte_size, .. }) =
@@ -1542,7 +1542,7 @@ pub(crate) fn select_with_descriptors(
             }
             Terminator::StructuralCase { cases, .. } => {
                 for case in cases.iter() {
-                    for (_, cleanup) in &case.cleanup_calls {
+                    for (_, cleanup) in case.cleanup_calls.iter() {
                         max_call_descriptors =
                             max_call_descriptors.max(count_call_descriptors(cleanup));
                         max_call_copy_words =

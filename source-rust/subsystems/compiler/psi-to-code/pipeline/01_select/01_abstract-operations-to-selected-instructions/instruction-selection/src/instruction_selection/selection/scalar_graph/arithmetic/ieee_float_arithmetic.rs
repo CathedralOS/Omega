@@ -364,7 +364,7 @@ pub(super) fn call_uses_value_only_as_register_float_arg(
         return false;
     }
     let mut saw_value = false;
-    for arg in &call.arguments {
+    for arg in call.arguments.iter() {
         if let LegalizedScalarArgument::Scalar { placement, .. } = arg
             && arg.scalar_source() == Some(value)
         {

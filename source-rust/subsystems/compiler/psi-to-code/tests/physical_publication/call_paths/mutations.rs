@@ -159,9 +159,10 @@ impl Expected {
             Err("invocation path")
         );
         wrong[first] = rows[first].clone();
-        std::sync::Arc::make_mut(&mut wrong[first].call)
-            .arguments
-            .swap(0, 1);
+        let call = std::sync::Arc::make_mut(&mut wrong[first].call);
+        let mut args = call.arguments.to_vec();
+        args.swap(0, 1);
+        call.arguments = args.into();
         assert_eq!(
             self.verify_object(entry, inlined_origins, selected, sites, &wrong),
             Err("local arguments")

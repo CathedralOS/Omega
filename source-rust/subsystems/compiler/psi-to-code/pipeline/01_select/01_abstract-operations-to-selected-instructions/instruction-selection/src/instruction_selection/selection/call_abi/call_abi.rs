@@ -587,7 +587,7 @@ pub(crate) fn validate_with_resolved_key(
         }
         let mut has_owned_structural = false;
         let mut has_borrowed_structural = false;
-        for argument in &call.arguments {
+        for argument in call.arguments.iter() {
             if let LegalizedScalarArgument::Structural { semantic, .. } = argument {
                 if semantic.access == StructuralAccess::Owned {
                     has_owned_structural = true;
@@ -607,7 +607,7 @@ pub(crate) fn validate_with_resolved_key(
                         "borrowed call argument does not match its retained source geometry and ABI",
                     )
                 })?;
-            for argument in &call.arguments {
+            for argument in call.arguments.iter() {
                 if let LegalizedScalarArgument::Scalar {
                     source: value,
                     placement,

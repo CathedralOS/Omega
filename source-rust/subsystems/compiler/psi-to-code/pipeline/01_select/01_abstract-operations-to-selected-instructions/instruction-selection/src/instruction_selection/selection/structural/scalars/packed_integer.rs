@@ -106,7 +106,7 @@ pub(crate) fn emit_checked_crypto_round(
         &[legalized_operations::LegalizedRuntimeIndexOperand],
     )>; 3] = [None; 3];
     let mut input_len = 0usize;
-    for argument in &call.arguments {
+    for argument in call.arguments.iter() {
         let legalized_operations::LegalizedScalarArgument::Structural {
             semantic,
             target,
@@ -126,7 +126,7 @@ pub(crate) fn emit_checked_crypto_round(
         {
             return Ok(false);
         }
-        inputs[input_len] = Some((semantic, indices.as_slice()));
+        inputs[input_len] = Some((semantic, indices.as_ref()));
         input_len += 1;
     }
     let key = key.ok_or_else(invalid)?;

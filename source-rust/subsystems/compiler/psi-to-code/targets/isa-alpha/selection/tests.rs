@@ -1304,17 +1304,17 @@ fn sorted_local_address_and_return_cleanup_and_invoke_no_normal_select_cleanly()
     let call_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_sig).unwrap();
     let mk_call = || LegalizedScalarCall {
         suspension_crossing: None,
-        descriptor_origins: vec![],
-        access_bindings: vec![],
+        descriptor_origins: std::sync::Arc::from([]),
+        access_bindings: std::sync::Arc::from([]),
         source: NativeCallOrigin::Authored,
         target: NativeCallTarget::Machine(callee),
         call_plan: call_plan.clone(),
-        arguments: vec![],
+        arguments: std::sync::Arc::from([]),
         result_placement: None,
         structural_result: None,
-        claim_transfers: vec![],
-        requirement_obligations: vec![],
-        crash_continuations: vec![],
+        claim_transfers: std::sync::Arc::from([]),
+        requirement_obligations: std::sync::Arc::from([]),
+        crash_continuations: std::sync::Arc::from([]),
     };
 
     // InvokeNoNormal emits direct Call followed by Trap.
@@ -1592,17 +1592,17 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
     let call_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_sig).unwrap();
     let cleanup_call = LegalizedScalarCall {
         suspension_crossing: None,
-        descriptor_origins: vec![],
-        access_bindings: vec![],
+        descriptor_origins: std::sync::Arc::from([]),
+        access_bindings: std::sync::Arc::from([]),
         source: NativeCallOrigin::Authored,
         target: NativeCallTarget::Machine(callee),
         call_plan,
-        arguments: vec![],
+        arguments: std::sync::Arc::from([]),
         result_placement: None,
         structural_result: None,
-        claim_transfers: vec![],
-        requirement_obligations: vec![],
-        crash_continuations: vec![],
+        claim_transfers: std::sync::Arc::from([]),
+        requirement_obligations: std::sync::Arc::from([]),
+        crash_continuations: std::sync::Arc::from([]),
     };
     let target_block = BlockId::new(4).unwrap();
     let succ = LegalizedScalarSuccessor {
@@ -9441,20 +9441,21 @@ fn abort_call_continuation_selects_and_non_alpha_plan_fails_closed() {
     let alpha_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_sig).unwrap();
     let abort_call = LegalizedScalarCall {
         suspension_crossing: None,
-        descriptor_origins: vec![],
-        access_bindings: vec![],
+        descriptor_origins: std::sync::Arc::from([]),
+        access_bindings: std::sync::Arc::from([]),
         source: NativeCallOrigin::Authored,
         target: NativeCallTarget::Machine(callee),
         call_plan: alpha_plan,
-        arguments: vec![],
+        arguments: std::sync::Arc::from([]),
         result_placement: None,
         structural_result: None,
-        claim_transfers: vec![],
-        requirement_obligations: vec![],
+        claim_transfers: std::sync::Arc::from([]),
+        requirement_obligations: std::sync::Arc::from([]),
         crash_continuations: vec![CrashRouteBucket {
             cause: CrashCause::Abort,
             alternatives: vec![CrashRouteGuard::Truth],
-        }],
+        }]
+        .into(),
     };
 
     // Calls carrying `crashes? Abort` continuations lower cleanly on Alpha.

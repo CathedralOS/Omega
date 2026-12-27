@@ -161,7 +161,7 @@ fn validate_call_source(
                 if claims.len() == call.claim_transfers.len()
                     && claims
                         .iter()
-                        .zip(&call.claim_transfers)
+                        .zip(call.claim_transfers.iter())
                         .all(|(claim, transfer)| *claim == transfer.claim) =>
             {
                 Ok(())
@@ -252,7 +252,7 @@ fn validate_completion(
     let transfers_match = receipts.len() == call.claim_transfers.len()
         && receipts
             .iter()
-            .zip(&call.claim_transfers)
+            .zip(call.claim_transfers.iter())
             .all(|(receipt, transfer)| {
                 receipt.claim == transfer.claim
                     && receipt.argument_index == transfer.argument_index

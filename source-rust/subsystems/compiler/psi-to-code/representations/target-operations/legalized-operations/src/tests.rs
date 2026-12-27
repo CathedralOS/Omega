@@ -103,7 +103,7 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
         .enumerate()
         .map(
             |(position, parameter)| LegalizedScalarArgument::Structural {
-                indices: Vec::new(),
+                indices: std::sync::Arc::from([]),
                 semantic: StructuralArgument {
                     place: parameter.semantic.place,
                     path: Vec::new(),
@@ -245,14 +245,14 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                     result: None,
                     kind: LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
                         suspension_crossing: None,
-                        descriptor_origins: Vec::new(),
-                        access_bindings: Vec::new(),
+                        descriptor_origins: std::sync::Arc::from([]),
+                        access_bindings: std::sync::Arc::from([]),
                         structural_result: None,
                         call_plan,
                         result_placement: None,
                         source: NativeCallOrigin::Authored,
                         target: target_vocabulary::NativeCallTarget::Machine(id(2)),
-                        arguments,
+                        arguments: arguments.into(),
                         claim_transfers: vec![
                             ClaimTransfer {
                                 claim: id(1),
@@ -264,14 +264,17 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                                 argument_index: 1,
                                 path: Vec::new(),
                             },
-                        ],
+                        ]
+                        .into(),
                         requirement_obligations: vec![
                             semantic_vocabulary::ObligationId::new(1).unwrap(),
-                        ],
+                        ]
+                        .into(),
                         crash_continuations: vec![terminal_psi::CrashRouteBucket {
                             cause: terminal_psi::CrashCause::Trap,
                             alternatives: vec![terminal_psi::CrashRouteGuard::Truth],
-                        }],
+                        }]
+                        .into(),
                     }),
                     work: vec![WorkSettlement {
                         site: PsiProvenance::Operation(call),
@@ -437,11 +440,11 @@ pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
     let call = |sources: [ValueId; 2]| {
         LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
             suspension_crossing: None,
-            descriptor_origins: Vec::new(),
-            access_bindings: Vec::new(),
+            descriptor_origins: std::sync::Arc::from([]),
+            access_bindings: std::sync::Arc::from([]),
             structural_result: None,
             source: NativeCallOrigin::Authored,
-            claim_transfers: Vec::new(),
+            claim_transfers: std::sync::Arc::from([]),
             target: target_vocabulary::NativeCallTarget::Machine(callee),
             call_plan: call_plan.clone(),
             result_placement: call_plan.result.clone(),
@@ -456,8 +459,8 @@ pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
                     placement: placement.clone(),
                 })
                 .collect(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            requirement_obligations: std::sync::Arc::from([]),
+            crash_continuations: std::sync::Arc::from([]),
         })
     };
     plan.scalar_functions.push(LegalizedScalarFunction {
@@ -530,7 +533,7 @@ fn completion_receipts() -> Vec<terminal_psi::CompletionReceipt> {
 fn empty_call_ownership_events_remain_bound_to_the_original_call_origin() {
     let mut installed = installed_provider_plan();
     let call = structural_call_mut(&mut installed);
-    call.claim_transfers.clear();
+    call.claim_transfers = std::sync::Arc::from([]);
     let NativeCallOrigin::InstalledProvider {
         completion_claim_sources,
         completion_receipts,
@@ -566,9 +569,10 @@ fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordin
     let path = vec![terminal_psi::StructuralPathSegment::Field(
         terminal_psi::TerminalIdentityIndex(1),
     )];
+    let mut arguments = call.arguments.to_vec();
     let LegalizedScalarArgument::Structural {
         semantic, target, ..
-    } = &mut call.arguments[0]
+    } = &mut arguments[0]
     else {
         panic!("structural fixture argument");
     };
@@ -583,7 +587,7 @@ fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordin
     };
     completion_claim_sources[0].entry.as_mut().unwrap().path = path;
     let placement = call.call_plan.parameters[0].clone();
-    call.arguments.insert(
+    arguments.insert(
         0,
         LegalizedScalarArgument::Scalar {
             source: operation_operands::values::AbstractResult {
@@ -593,16 +597,18 @@ fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordin
             placement,
         },
     );
+    call.arguments = arguments.into();
     let ownership = [OwnershipEvent::ClaimCompletion(completion_receipts())];
     call.validate_source(&ownership)
         .expect("projected structural receipt survives a scalar prefix");
 
     let mut wrong_projection = call.clone();
-    let LegalizedScalarArgument::Structural { target, .. } = &mut wrong_projection.arguments[1]
-    else {
+    let mut wrong_args = wrong_projection.arguments.to_vec();
+    let LegalizedScalarArgument::Structural { target, .. } = &mut wrong_args[1] else {
         panic!("structural fixture argument");
     };
     target.path.clear();
+    wrong_projection.arguments = wrong_args.into();
     assert_eq!(
         wrong_projection.validate_source(&ownership),
         Err(LegalizedCallSourceError::ArgumentSignatureMismatch)
@@ -620,7 +626,9 @@ fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordin
     assert!(wrong_receipt.validate_source(&ownership).is_err());
 
     let mut interleaved = call.clone();
-    interleaved.arguments.swap(0, 1);
+    let mut interleaved_args = interleaved.arguments.to_vec();
+    interleaved_args.swap(0, 1);
+    interleaved.arguments = interleaved_args.into();
     assert_eq!(
         interleaved.validate_source(&ownership),
         Err(LegalizedCallSourceError::ArgumentSignatureMismatch)
@@ -703,7 +711,7 @@ fn empty_aggregate_result_shape_retains_some_and_rejects_fake_storage() {
     ] {
         let mut plan = scalar_call_unit_plan();
         let call = call(&mut plan);
-        call.arguments.clear();
+        call.arguments = std::sync::Arc::from([]);
         call.call_plan = evaluate_call_plan(
             policy,
             &CallSignature {
@@ -824,13 +832,14 @@ fn register_call_shape_admits_actual_arity_and_rejects_roster_corruption() {
             corrupt.result_placement.as_mut().unwrap().locations.clear();
             assert!(corrupt.validate_shape().is_err());
             let mut corrupt = call.clone();
-            corrupt.arguments.pop();
+            let mut args = corrupt.arguments.to_vec();
+            args.pop();
+            corrupt.arguments = args.into();
             assert!(corrupt.validate_shape().is_err());
             let mut corrupt = call.clone();
-            scalar_argument_mut(&mut corrupt.arguments[0])
-                .1
-                .locations
-                .clear();
+            let mut args = corrupt.arguments.to_vec();
+            scalar_argument_mut(&mut args[0]).1.locations.clear();
+            corrupt.arguments = args.into();
             assert!(corrupt.validate_shape().is_err());
         }
     }
@@ -869,7 +878,8 @@ fn fixed_scalar_argument_widths_require_exact_register_geometry() {
                     ),
                 },
                 placement: call.call_plan.parameters[0].clone(),
-            }];
+            }]
+            .into();
             assert_eq!(call.validate_shape(), Ok(()));
             for mutation in 0..5 {
                 let mut changed = call.clone();
@@ -896,7 +906,9 @@ fn fixed_scalar_argument_widths_require_exact_register_geometry() {
                     }
                     _ => placement.locations.push(placement.locations[0]),
                 }
-                *scalar_argument_mut(&mut changed.arguments[0]).1 = placement.clone();
+                let mut args = changed.arguments.to_vec();
+                *scalar_argument_mut(&mut args[0]).1 = placement.clone();
+                changed.arguments = args.into();
                 assert!(
                     changed.validate_shape().is_err(),
                     "width {width}, mutation {mutation}"
@@ -984,7 +996,9 @@ fn narrow_scalar_stack_arguments_require_exact_payload_geometry() {
                     10 => placement.locations.clear(),
                     _ => placement.locations.push(placement.locations[0]),
                 }
-                *scalar_argument_mut(&mut changed.arguments[8]).1 = placement.clone();
+                let mut args = changed.arguments.to_vec();
+                *scalar_argument_mut(&mut args[8]).1 = placement.clone();
+                changed.arguments = args.into();
                 assert!(
                     changed.validate_shape().is_err(),
                     "policy {policy:?}, width {width}, mutation {mutation}"
@@ -1015,7 +1029,8 @@ fn boolean_argument_shape_preserves_width_and_unit_result_absence() {
                 scalar_type: ScalarType::Boolean,
             },
             placement: call.call_plan.parameters[0].clone(),
-        }];
+        }]
+        .into();
         assert_eq!(call.validate_shape(), Ok(()));
         let mut changed = call.clone();
         changed.result_placement = Some(changed.call_plan.parameters[0].clone());
@@ -1027,7 +1042,9 @@ fn boolean_argument_shape_preserves_width_and_unit_result_absence() {
             unreachable!()
         };
         *byte_size = 8;
-        *scalar_argument_mut(&mut changed.arguments[0]).1 = changed.call_plan.parameters[0].clone();
+        let mut args = changed.arguments.to_vec();
+        *scalar_argument_mut(&mut args[0]).1 = changed.call_plan.parameters[0].clone();
+        changed.arguments = args.into();
         assert!(changed.validate_shape().is_err());
         let mut changed = call.clone();
         changed.call_plan.result = Some(changed.call_plan.parameters[0].clone());
@@ -1044,7 +1061,7 @@ fn fixed_integer_result_widths_reject_coherent_fragment_corruption() {
     for width in [1, 2, 4, 8] {
         let mut plan = scalar_call_unit_plan();
         let call = call(&mut plan);
-        call.arguments.clear();
+        call.arguments = std::sync::Arc::from([]);
         call.call_plan = evaluate_call_plan(
             CallingPolicy::SystemVAMD64,
             &CallSignature {

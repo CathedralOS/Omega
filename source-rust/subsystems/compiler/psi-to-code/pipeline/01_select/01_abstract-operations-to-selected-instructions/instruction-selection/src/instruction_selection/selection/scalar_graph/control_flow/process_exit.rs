@@ -95,7 +95,7 @@ pub(crate) fn build(
                 selected_instructions::SelectedInstructionProvenanceData {
                     edges: vec![*psi_edge],
                     values: vec![source],
-                    obligations: call.requirement_obligations.clone(),
+                    obligations: call.requirement_obligations.to_vec(),
                     work: work.to_vec(),
                     ..Default::default()
                 },
@@ -129,11 +129,11 @@ pub(crate) fn build(
             boundary: *boundary,
             provider_execution,
             binding: foreign.clone(),
-            scalar_arguments: arguments.to_vec(),
-            structural_arguments: Vec::new(),
-            structural_indices: Vec::new(),
+            scalar_arguments: arguments.to_vec().into(),
+            structural_arguments: std::sync::Arc::from([]),
+            structural_indices: std::sync::Arc::from([]),
             result: target_vocabulary::TargetBoundaryResult::Unit,
-            callbacks: Vec::new(),
+            callbacks: std::sync::Arc::from([]),
             descriptor_input: None,
         };
         super::super::normalized_foreign::emit_invocation(

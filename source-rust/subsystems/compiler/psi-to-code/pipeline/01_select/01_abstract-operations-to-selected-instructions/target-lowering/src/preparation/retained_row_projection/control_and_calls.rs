@@ -615,15 +615,19 @@ fn selection_honors_the_stored_call_plan_without_recomputing_it() {
     // An argument placed somewhere the stored plan does not put it is refused,
     // even where that placement is what a recomputed plan would choose.
     let mut moved = call.clone();
+    let mut moved_args = moved.arguments.to_vec();
     let legalized_operations::LegalizedScalarArgument::Scalar { placement, .. } =
-        &mut moved.arguments[0]
+        &mut moved_args[0]
     else {
         panic!("scalar argument");
     };
     *placement = evaluated.parameters[0].clone();
+    moved.arguments = moved_args.into();
     assert!(moved.stored_plan_placements(policy).is_none());
     let mut missing = call.clone();
-    missing.arguments.pop();
+    let mut missing_args = missing.arguments.to_vec();
+    missing_args.pop();
+    missing.arguments = missing_args.into();
     assert!(missing.stored_plan_placements(policy).is_none());
     let foreign = CallingPolicy::native_for_target(NativeTarget::linux_arm64());
     assert!(call.stored_plan_placements(foreign).is_none());
@@ -686,7 +690,7 @@ fn cleanup_passes_its_owned_claim_to_the_selected_call() {
     let mut calls = exit.cleanup_calls();
     let (actual_owner, call) = calls.next().expect("selected cleanup call");
     assert_eq!(*actual_owner, owner);
-    assert_eq!(call.claim_transfers, [transfer]);
+    assert_eq!(call.claim_transfers.as_ref(), [transfer]);
     assert!(calls.next().is_none());
 }
 
@@ -850,9 +854,9 @@ fn retained_call_descriptor_origins_do_not_need_old_bodies_but_audit_does() {
             &[],
             &row,
         )
-        .expect("construction consumes target origins without source history");
+        .unwrap();
     let legalized_operations::LegalizedScalarInstructionKind::Call(lowered) = lowered else {
         panic!("legalized call")
     };
-    assert_eq!(lowered.descriptor_origins, expected);
+    assert_eq!(lowered.descriptor_origins.as_ref(), expected.as_slice());
 }

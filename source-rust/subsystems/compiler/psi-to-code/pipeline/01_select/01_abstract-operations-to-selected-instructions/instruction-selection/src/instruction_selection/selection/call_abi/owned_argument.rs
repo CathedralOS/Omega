@@ -15,7 +15,7 @@ pub(crate) fn validate_owned_arguments(
     site: semantic_vocabulary::InvocationSite,
 ) -> Option<()> {
     let used = super::input_site::use_cut(source, site)?;
-    for argument in &call.arguments {
+    for argument in call.arguments.iter() {
         let LegalizedScalarArgument::Structural {
             semantic,
             target,
@@ -46,7 +46,7 @@ pub(crate) fn validate_owned_arguments(
             || target
                 .indices
                 .iter()
-                .zip(indices)
+                .zip(indices.iter())
                 .any(|(target, selected)| !selected.matches_target(target))
             || target.fixed_array_length.is_some()
             || target.element_stride.is_some()

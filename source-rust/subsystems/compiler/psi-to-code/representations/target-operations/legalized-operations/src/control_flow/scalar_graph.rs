@@ -270,7 +270,7 @@ impl LegalizedScalarFunction {
                 }
                 LegalizedScalarTerminator::StructuralCase { cases, .. } => cases
                     .iter()
-                    .flat_map(|case| &case.payloads)
+                    .flat_map(|case| case.payloads.iter())
                     .for_each(|payload| visit(payload.parameter.scalar_type)),
                 LegalizedScalarTerminator::EliminateEmpty { .. }
                 | LegalizedScalarTerminator::InvokeNoNormal { .. }
@@ -374,11 +374,11 @@ impl LegalizedScalarInstruction {
         if let Some(selector) = call.target.selector() {
             visit(selector)?;
         }
-        for argument in &call.arguments {
+        for argument in call.arguments.iter() {
             match argument {
                 LegalizedScalarArgument::Scalar { source, .. } => visit(source.value)?,
                 LegalizedScalarArgument::Structural { indices, .. } => {
-                    for index in indices {
+                    for index in indices.iter() {
                         visit(index.operand.value)?;
                     }
                 }
@@ -805,7 +805,7 @@ impl LegalizedScalarInstruction {
                 }
             }
             LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
-                for argument in &call.scalar_arguments {
+                for argument in call.scalar_arguments.iter() {
                     visit(argument.source.source_value())?;
                 }
                 for index in call
@@ -1842,8 +1842,8 @@ impl LegalizedScalarTerminator {
         };
         Some(LegalizedScalarCall {
             suspension_crossing: None,
-            descriptor_origins: Vec::new(),
-            access_bindings: Vec::new(),
+            descriptor_origins: std::sync::Arc::from([]),
+            access_bindings: std::sync::Arc::from([]),
             source: origin.clone(),
             target: target_vocabulary::NativeCallTarget::Machine(*callee),
             call_plan: call_plan.clone(),
@@ -1853,9 +1853,9 @@ impl LegalizedScalarTerminator {
                 .collect(),
             result_placement: None,
             structural_result: None,
-            claim_transfers: Vec::new(),
-            requirement_obligations: requirement_obligations.to_vec(),
-            crash_continuations: Vec::new(),
+            claim_transfers: std::sync::Arc::from([]),
+            requirement_obligations: requirement_obligations.to_vec().into(),
+            crash_continuations: std::sync::Arc::from([]),
         })
     }
 
@@ -1885,7 +1885,7 @@ impl LegalizedScalarTerminator {
         direct
             .iter()
             .chain(alternative)
-            .chain(cases.iter().flat_map(|case| &case.cleanup_calls))
+            .chain(cases.iter().flat_map(|case| case.cleanup_calls.iter()))
     }
 
     pub fn references_value(&self, value: ValueId) -> bool {
@@ -1957,7 +1957,7 @@ impl LegalizedScalarTerminator {
                 indices.iter().any(|index| index.operand.value == value)
                     || cases
                         .iter()
-                        .flat_map(|case| &case.structural_bindings)
+                        .flat_map(|case| case.structural_bindings.iter())
                         .any(|binding| {
                             binding
                                 .indices
@@ -2049,8 +2049,8 @@ mod operand_visitor_tests {
         let placement = call_plan.parameters.first().cloned();
         LegalizedScalarCall {
             suspension_crossing: None,
-            descriptor_origins: Vec::new(),
-            access_bindings: Vec::new(),
+            descriptor_origins: std::sync::Arc::from([]),
+            access_bindings: std::sync::Arc::from([]),
             source: target_vocabulary::NativeCallOrigin::Authored,
             target,
             call_plan,
@@ -2066,9 +2066,9 @@ mod operand_visitor_tests {
                 .collect(),
             result_placement: None,
             structural_result: None,
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            claim_transfers: std::sync::Arc::from([]),
+            requirement_obligations: std::sync::Arc::from([]),
+            crash_continuations: std::sync::Arc::from([]),
         }
     }
 

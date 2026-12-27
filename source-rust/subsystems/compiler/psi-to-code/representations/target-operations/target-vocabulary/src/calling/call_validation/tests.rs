@@ -21,19 +21,19 @@ fn scalar_float_call_result_retains_exact_direct_width() {
             .unwrap();
             let mut call = LegalizedScalarCall {
                 suspension_crossing: None,
-                descriptor_origins: Vec::new(),
-                access_bindings: Vec::new(),
+                descriptor_origins: std::sync::Arc::from([]),
+                access_bindings: std::sync::Arc::from([]),
                 structural_result: None,
                 source: crate::NativeCallOrigin::Authored,
-                claim_transfers: Vec::new(),
+                claim_transfers: std::sync::Arc::from([]),
                 target: crate::NativeCallTarget::Machine(
                     semantic_vocabulary::MachineId::new(1).unwrap(),
                 ),
-                arguments: Vec::new(),
+                arguments: std::sync::Arc::from([]),
                 result_placement: call_plan.result.clone(),
                 call_plan,
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                requirement_obligations: std::sync::Arc::from([]),
+                crash_continuations: std::sync::Arc::from([]),
             };
             call.validate_shape().unwrap();
             let result = call.result_placement.as_mut().unwrap();

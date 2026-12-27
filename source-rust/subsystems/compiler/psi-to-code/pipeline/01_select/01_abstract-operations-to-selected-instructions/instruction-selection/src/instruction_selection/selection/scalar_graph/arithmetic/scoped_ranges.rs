@@ -209,7 +209,7 @@ impl ScopedValueRanges {
             }
             if let LegalizedScalarTerminator::StructuralCase { cases, .. } = &block.terminator {
                 for case in cases.iter() {
-                    for payload in &case.payloads {
+                    for payload in case.payloads.iter() {
                         if let Some(carrier) = carrier_range(payload.parameter.scalar_type) {
                             value_entries
                                 .push(ValueSlotEntry::new(payload.parameter.value, carrier));
@@ -269,7 +269,7 @@ impl ScopedValueRanges {
                 &source.blocks[b_u32 as usize].terminator
             {
                 for case in cases.iter() {
-                    for payload in &case.payloads {
+                    for payload in case.payloads.iter() {
                         if let Some(slot) =
                             value_slots.slot_of(value_entries, payload.parameter.value)
                         {

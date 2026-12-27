@@ -27,7 +27,7 @@ pub(crate) fn emit(
         edge,
         action_ordinal,
     };
-    let [LegalizedScalarArgument::Structural { semantic, .. }] = call.arguments.as_slice() else {
+    let [LegalizedScalarArgument::Structural { semantic, .. }] = call.arguments.as_ref() else {
         return Err(SelectedInstructionError::custody());
     };
     if call.source != NativeCallOrigin::Authored

@@ -155,7 +155,8 @@ pub(crate) fn project<'a>(
                                 machine,
                                 operation,
                                 &target_arg.indices,
-                            )?,
+                            )?
+                            .into(),
                         },
                     );
                 }
@@ -164,14 +165,14 @@ pub(crate) fn project<'a>(
                     source: target_operations::NativeCallOrigin::Authored,
                     target: target_operations::NativeCallTarget::Machine(call.callee),
                     call_plan: call.call_plan.clone(),
-                    arguments: call_arguments,
+                    arguments: call_arguments.into(),
                     result_placement: call.call_plan.result.clone(),
                     structural_result: None,
-                    descriptor_origins: Vec::new(),
-                    access_bindings: Vec::new(),
-                    claim_transfers: Vec::new(),
-                    requirement_obligations: Vec::new(),
-                    crash_continuations: Vec::new(),
+                    descriptor_origins: std::sync::Arc::from([]),
+                    access_bindings: std::sync::Arc::from([]),
+                    claim_transfers: std::sync::Arc::from([]),
+                    requirement_obligations: std::sync::Arc::from([]),
+                    crash_continuations: std::sync::Arc::from([]),
                 })
             };
             let calls = std::sync::Arc::new([call(0)?, call(1)?]);

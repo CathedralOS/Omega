@@ -2455,12 +2455,13 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
                         },
                     ),
                     placement,
-                }],
-                structural_arguments: Vec::new(),
-                structural_indices: Vec::new(),
+                }]
+                .into(),
+                structural_arguments: std::sync::Arc::from([]),
+                structural_indices: std::sync::Arc::from([]),
                 descriptor_input: None,
                 result: target_vocabulary::TargetBoundaryResult::Unit,
-                callbacks: Vec::new(),
+                callbacks: std::sync::Arc::from([]),
             },
             effect: EffectLink {
                 input: 1,
@@ -2979,9 +2980,9 @@ fn dce_does_not_attach_dead_obligations_to_foreign_call_result_normalization() {
                         requirement_identity: "XGetImage".into(),
                     },
                 },
-                scalar_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                structural_indices: Vec::new(),
+                scalar_arguments: std::sync::Arc::from([]),
+                structural_arguments: std::sync::Arc::from([]),
+                structural_indices: std::sync::Arc::from([]),
                 descriptor_input: None,
                 result: target_vocabulary::TargetBoundaryResult::Scalar(
                     target_vocabulary::TargetUnitScalarHomeRequirement {
@@ -2991,7 +2992,7 @@ fn dce_does_not_attach_dead_obligations_to_foreign_call_result_normalization() {
                         shape,
                     },
                 ),
-                callbacks: Vec::new(),
+                callbacks: std::sync::Arc::from([]),
             },
             effect: EffectLink {
                 input: 1,
