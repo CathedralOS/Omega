@@ -20,6 +20,7 @@ pub(in crate::lower) struct BeforeArms {
     roots: usize,
     values: usize,
     writes: usize,
+    pub(in crate::lower) owner_changes: usize,
 }
 
 impl BeforeArms {
@@ -28,6 +29,7 @@ impl BeforeArms {
             roots: lowering.roots.len(),
             values: lowering.tables.values.len(),
             writes: lowering.writes.len(),
+            owner_changes: lowering.owner_changes.len(),
         }
     }
 }

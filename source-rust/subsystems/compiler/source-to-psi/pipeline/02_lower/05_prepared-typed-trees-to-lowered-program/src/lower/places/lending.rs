@@ -243,6 +243,7 @@ impl<'a> Lowering<'a> {
             Content::Overwritten,
         )?;
         if moving {
+            self.owner_changes.push(OwnerChange::Consumed(at.root));
             self.write(
                 at.place,
                 ProgramPoint::AfterOperation(operation),

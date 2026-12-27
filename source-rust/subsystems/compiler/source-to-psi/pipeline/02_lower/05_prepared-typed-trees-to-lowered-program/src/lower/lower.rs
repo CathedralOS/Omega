@@ -497,6 +497,7 @@ impl<'a> Lowering<'a> {
             tables: MachineTables::default(),
             pending_collection_contracts: Vec::new(),
             writes: Vec::new(),
+            owner_changes: Vec::new(),
             sources: MachineSources::default(),
             outputs: LoweredOutputs::default(),
             packages: Default::default(),
@@ -895,6 +896,7 @@ struct Lowering<'a> {
     pending_collection_contracts: Vec<crate::body::CollectionContract>,
     /// Lowering-only log of storage writes in program order.
     writes: Vec<places::WriteRow>,
+    owner_changes: Vec<places::OwnerChange>,
     sources: MachineSources,
     outputs: LoweredOutputs,
     packages: terminal_psi::TerminalPackageCatalog,
