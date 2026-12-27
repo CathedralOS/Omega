@@ -1,6 +1,7 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use engine_test.omg as etest;
+use contained_test.omg as contained;
 use spec_compliance_test.omg as spec_tests;
 use installed_providers_test.omg as installed;
 use callable_dispatch_test.omg as computed;
@@ -53,6 +54,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "memory/memory-references" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "embedding/boundary-effects" }));
     _ = builder.tests.group::<|vtest|::ValueTests::run>();
+    let contained_tests: TestGroup = builder.tests.group::<|contained|::ContainedTests::run>();
+    TestGroup::tag(contained_tests, "contained");
     // Storage-only fixtures do not reach the numeric host operations used by
     // engine execution. Give them a separate test product and binding set.
     _ = builder.tests.group::<|installed|::InstalledProviderTests::run, |etest|::with_engine_bufs>();

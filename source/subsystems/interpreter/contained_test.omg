@@ -1,0 +1,43 @@
+use contained.omg;
+use engine.omg;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+
+public trait ContainedTests {
+    machine run()
+        reaches |memory|::OsPageMemory
+        terminates?
+        crashes? Trap;
+}
+
+public machine test_contained_launch_rejects_an_unfunded_call_before_decoding()
+    satisfies ContainedTests::run
+    reaches |memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+    let denied: |contained|::Outcome = |contained|::run("", "linux_x86_64", limits, 0);
+    transition denied {
+        |contained|::Outcome::Stopped { event, machine_id, block_id } if event in |engine|::RunEvent::SynchronizationRefused && machine_id == 0 && block_id == 0 -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_contained_launch_has_no_guest_location_for_truncated_input()
+    satisfies ContainedTests::run
+    reaches |memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+    let truncated: |contained|::Outcome = |contained|::run("PSI", "linux_x86_64", limits, 1);
+    transition truncated {
+        |contained|::Outcome::Stopped { event, machine_id, block_id } if event in |engine|::RunEvent::InvalidArtifact && machine_id == 0 && block_id == 0 -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
