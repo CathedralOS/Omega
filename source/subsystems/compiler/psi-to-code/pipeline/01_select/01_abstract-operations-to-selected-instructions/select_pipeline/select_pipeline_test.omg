@@ -3529,6 +3529,9 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_COPY_I64, 0u64, 0u64) == 0u64);
     require_ok(bufs.selected_program.block_count == 6u64);
     require_ok(count_selected_term(@bufs.selected_program, @bufs.si_terminators[..], |selected_ir|::SEL_TERM_JUMP, 0u64, 0u64) == 3u64);
+    require_ok(count_selected_term(@bufs.selected_program, @bufs.si_terminators[..], |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH, 0u64, 0u64) == 2u64);
+    require_ok(count_selected_term(@bufs.selected_program, @bufs.si_terminators[..], |selected_ir|::SEL_TERM_COND_BRANCH, 0u64, 0u64) == 0u64);
+    require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_MAT_BOOL, 0u64, 0u64) == 0u64);
 
     // Negative 1: backward/cyclic branch in store_member (B1 -> B0) fails closed (stays outlined).
     bufs.ab_terminators[2u64] = |abstract_ir|::AbstractTerminatorEntry {
@@ -3557,6 +3560,25 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_operations[7u64].psi_operation = 0u64;
     require_ok(select_functions(bufs, inline_on, 0u64, 1u64) == |selected_ir|::SELECT_OK);
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 1u64);
+
+    // Negative 4: guard boolean v5 read again in B1 (expr_member_expressions_set arg slot=5) stays materialized.
+    bufs.ab_operations[7u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_operation: 17u64,
+        result_value_id: 8u64,
+        has_immediate: true,
+        immediate_magnitude: 4294967295u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_arguments[3u64] = 5u32;
+    require_ok(select_functions(bufs, inline_on, 0u64, 1u64) == |selected_ir|::SELECT_OK);
+    require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 0u64);
+    require_ok(bufs.selected_program.instruction_count == 13u64);
+    require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_MAT_BOOL, 0u64, 0u64) == 1u64);
+    require_ok(count_selected_term(@bufs.selected_program, @bufs.si_terminators[..], |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH, 0u64, 0u64) == 1u64);
+    require_ok(count_selected_term(@bufs.selected_program, @bufs.si_terminators[..], |selected_ir|::SEL_TERM_COND_BRANCH, 0u64, 0u64) == 1u64);
 }
 
 public machine test_inline_alias_conflict_fails_closed(
