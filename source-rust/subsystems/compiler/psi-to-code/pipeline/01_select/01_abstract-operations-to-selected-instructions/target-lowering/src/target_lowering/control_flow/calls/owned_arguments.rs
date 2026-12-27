@@ -138,6 +138,7 @@ pub(crate) fn argument(
             )
         };
     Ok(TargetStructuralArgument {
+        derivation: target_operations::StructuralArgumentDerivation::Owned,
         opened_referent: None,
         place: argument.place,
         access: argument.access,

@@ -496,6 +496,11 @@ pub(crate) fn structural_argument(
     {
         return Err(SelectedInstructionError::custody());
     }
+    if (semantic.access == StructuralAccess::Owned)
+        != (target.derivation == target_vocabulary::StructuralArgumentDerivation::Owned)
+    {
+        return Err(SelectedInstructionError::custody());
+    }
     if semantic.access == StructuralAccess::Owned {
         for register in super::super::aggregate_argument::argument(
             source,
@@ -631,17 +636,21 @@ fn referent_pointer(
     target: &target_vocabulary::TargetStructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
 ) -> Result<structural::PresentedDescriptor, SelectedInstructionError> {
-    let reference = crate::instruction_selection::selection::reference_input::borrowed_argument(
-        source, semantic, target, indices,
-    );
-    let explicit_reference = semantic
-        .path
-        .iter()
-        .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::Referent));
-    if explicit_reference && reference.is_none() {
-        return Err(SelectedInstructionError::custody());
-    }
-    let referent = reference.is_some();
+    use crate::instruction_selection::selection::reference_input::BorrowedReferenceAddress;
+    use target_vocabulary::StructuralArgumentDerivation as Derivation;
+    let reference = match &target.derivation {
+        Derivation::Owned => return Err(SelectedInstructionError::custody()),
+        Derivation::IndirectLoan(slots) => Some(
+            BorrowedReferenceAddress::new(target, slots, indices)
+                .ok_or_else(SelectedInstructionError::custody)?,
+        ),
+        Derivation::WholeBorrow
+        | Derivation::PrimitiveLocal
+        | Derivation::InlineLoan
+        | Derivation::FixedByteView
+        | Derivation::FixedElementView
+        | Derivation::ByteOwnerView => None,
+    };
     let thin_scalar = if target.shape.class == calling_conventions::ValueClass::BorrowedReference {
         if reference
             .as_ref()
@@ -653,7 +662,7 @@ fn referent_pointer(
                 .ok_or_else(|| SelectedInstructionError::custody())?;
             let declarations = source.geometry();
             scalar_storage_type(target.structural_type, declarations)
-        } else if !referent && semantic.path.is_empty() {
+        } else if target.derivation == Derivation::WholeBorrow {
             crate::instruction_selection::selection::reference_input::borrowed_scalar_source(
                 source,
                 semantic.place,
@@ -673,7 +682,7 @@ fn referent_pointer(
             target.shape.byte_size,
         )?;
     }
-    if semantic.path.is_empty() && target.shape != target.destination.shape {
+    if target.derivation == Derivation::WholeBorrow && target.shape != target.destination.shape {
         if let Some(words) = builder.transport.slice_words(semantic.place) {
             return Ok(structural::PresentedDescriptor::Words(words));
         }
@@ -688,18 +697,19 @@ fn referent_pointer(
     }
     let pointer_place = semantic.place;
     let pointer = if let Some(address) = &reference {
-        structural::reference::borrowed_argument(builder, operation, semantic.place, address)?
-    } else if (!semantic.path.is_empty() || target.fixed_array_length.is_some())
-        && (crate::instruction_selection::selection::established_view_input::element_view_type(
+        structural::reference::borrowed_argument(
+            source,
+            builder,
+            operation,
+            semantic.place,
+            address,
+        )?
+    } else if target.derivation == Derivation::FixedByteView
+        && crate::instruction_selection::selection::established_view_input::view_type(
             source,
             pointer_place,
         )
         .is_some()
-            || crate::instruction_selection::selection::established_view_input::view_type(
-                source,
-                pointer_place,
-            )
-            .is_some())
     {
         structural::view_element_pointer(
             source,
@@ -787,7 +797,13 @@ fn referent_pointer(
         };
         return Ok(structural::PresentedDescriptor::Address(pointer));
     }
-    let presentation = if let Some(length) = target.fixed_array_length {
+    let presentation = if matches!(
+        target.derivation,
+        Derivation::FixedByteView | Derivation::FixedElementView
+    ) {
+        let length = target
+            .fixed_array_length
+            .ok_or_else(SelectedInstructionError::custody)?;
         Some(structural::fixed_array_argument(
             builder,
             operation,
@@ -799,19 +815,8 @@ fn referent_pointer(
             length,
             target.shape.byte_size,
         )?)
-    } else if !referent
-        && let Some((field_offset, _)) =
-            crate::instruction_selection::selection::byte_owner_input::view_argument_at(
-                source,
-                operation.invocation_site(),
-                semantic,
-                target,
-                indices,
-            )
-    {
-        if field_offset != target.source_byte_offset {
-            return Err(SelectedInstructionError::custody());
-        }
+    } else if target.derivation == Derivation::ByteOwnerView {
+        let field_offset = target.source_byte_offset;
         Some(structural::byte_field_argument(
             builder,
             operation,

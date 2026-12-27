@@ -786,6 +786,7 @@ mod coordinate_bucket_tests {
                 arguments: vec![LegalizedScalarArgument::Structural {
                     semantic: StructuralArgument::whole(arg_place, StructuralAccess::SharedBorrow),
                     target: TargetStructuralArgument {
+                        derivation: target_vocabulary::StructuralArgumentDerivation::WholeBorrow,
                         opened_referent: None,
                         place: arg_place,
                         access: StructuralAccess::SharedBorrow,

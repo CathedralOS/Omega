@@ -409,20 +409,29 @@ pub(crate) fn load_scalar_referent(
 }
 
 pub(crate) fn borrowed_argument(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
     row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
     place: semantic_vocabulary::PlaceId,
     address: &crate::instruction_selection::selection::reference_input::BorrowedReferenceAddress,
 ) -> Result<selected_instructions::VirtualRegisterId, SelectedInstructionError> {
-    let pointer = super::super::place_pointer(builder, row, place, 0)?;
-    let (slots, descriptor_slot) = match address.pointer_slots.split_last() {
+    let (pointer, slots) = projection_origin(
+        source,
+        builder,
+        row,
+        place,
+        address.referent_offset,
+        address.pointer_slots,
+    )?;
+    let pointer = pointer.ok_or_else(invalid)?;
+    let (slots, descriptor_slot) = match slots.split_last() {
         Some((last, preceding)) if last.scalar_descriptor || address.opened_package => {
             (preceding, Some(last))
         }
-        _ => (address.pointer_slots.as_slice(), None),
+        Some(_) | None => (slots, None),
     };
     let (pointer, leaf_index) =
-        cross_references(builder, row, place, pointer, &address.indices, slots)?;
+        cross_references(builder, row, place, pointer, address.indices, slots)?;
     let (pointer, offset) = if let Some(slot) = descriptor_slot {
         if address.referent_offset != 0 || slot.indices.end != address.indices.len() {
             return Err(invalid());

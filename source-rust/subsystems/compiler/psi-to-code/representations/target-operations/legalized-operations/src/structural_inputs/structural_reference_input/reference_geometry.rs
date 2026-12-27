@@ -2,12 +2,7 @@
 
 use super::*;
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct PointerSlot {
-    pub byte_offset: u32, // Offset of the pointer/descriptor within the current storage region.
-    pub indices: std::ops::Range<usize>, // Slice of `elements` consumed to reach this pointer slot.
-    pub scalar_descriptor: bool, // True when the slot stores a `ScalarReferenceLayout` descriptor rather than a plain 8-byte pointer.
-}
+pub use target_vocabulary::PointerSlot;
 
 pub struct ReferenceSourceGeometry<Endpoint = StructuralTypeId> {
     pub region_root: StructuralTypeId, // Type of the storage region after the last pointer dereference.

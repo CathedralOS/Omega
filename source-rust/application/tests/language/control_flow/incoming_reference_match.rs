@@ -41,3 +41,46 @@ fn a_match_dereferencing_borrowed_parameters_returns_plain_values() {
 fn case_dispatch_reads_payloads_inside_borrowed_slice_windows() {
     assert_runs("source-rust/application/tests/fixtures/ownership/run/borrowed_slice_case");
 }
+
+#[test]
+fn slice_field_arguments_load_the_pointer_before_scaling_the_index() {
+    let fixture = support::repository_root()
+        .join("source-rust/application/tests/fixtures/control_flow/run/product_view");
+    program::assert_fixture_silent_return(&fixture);
+    for target in [
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "macos_x86_64",
+        "windows_x86_64",
+        "windows_arm64",
+    ] {
+        let scratch = program::project::stage(
+            "product-view",
+            &[
+                (
+                    "build.omg",
+                    &std::fs::read_to_string(fixture.join("build.omg")).unwrap(),
+                ),
+                (
+                    "main.omg",
+                    &std::fs::read_to_string(fixture.join("main.omg")).unwrap(),
+                ),
+            ],
+        );
+        let output = program::project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-input",
+                "build.omg",
+                "--build-input",
+                "main.omg",
+                "build.omg",
+            ],
+        );
+        assert!(output.status.success(), "{target}: {output:?}");
+    }
+}

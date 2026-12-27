@@ -5,8 +5,7 @@ use super::super::super::control_flow::scalar_sources::{
 };
 use super::super::super::scalar_abi::fixed_native_scalar_shape;
 use super::super::super::structural_layout::{
-    ReferenceEndpoint, reference_referent_projection, resolve_structural_projection_path,
-    structural_shape,
+    resolve_structural_projection_path, structural_shape,
 };
 use super::{
     BoundaryMachineId, CallSignature, LoweringError, NativeTarget, OperationId,
@@ -14,7 +13,10 @@ use super::{
 };
 use calling_conventions::ValueClass;
 use calling_conventions::{byte_size_at_offset_zero, validate_boundary_entry_plan};
-use target_operations::{TargetStructuralArgument, TargetUnitScalarArgumentSource};
+use target_operations::{
+    StructuralArgumentDerivation as Derivation, TargetStructuralArgument,
+    TargetUnitScalarArgumentSource,
+};
 use terminal_psi::{StructuralAccess, StructuralPathSegment, StructuralTypeShape};
 
 pub(crate) fn lower_normalized_foreign_structural_arguments(
@@ -243,6 +245,7 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
                             return Err(LoweringError::BoundaryRealizationMismatch(boundary));
                         }
                         return Ok(TargetStructuralArgument {
+                            derivation: Derivation::ByteOwnerView,
                             opened_referent: None,
                             place: argument.place,
                             access: argument.access,
@@ -260,6 +263,7 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
                     }
                 }
                 let mut index_runs = Vec::new();
+                let mut derivation = Derivation::whole(argument.access);
                 let (projected_type, projected_shape, source_byte_offset) = if parameter.access
                     == StructuralAccess::Owned
                 {
@@ -291,27 +295,20 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
                     }
                 } else if argument.path.is_empty()
                     && source_structural_type == parameter.structural_type
-                    && structural_types.get(source_structural_type).is_some_and(|row| {
-                        calling_conventions::terminal_layout::borrowed_slice_element(
-                            &row.shape,
-                            source_access,
-                        ).is_some()
-                    })
                 {
-                    // The incoming formal already transports a descriptor. Its
-                    // element type has no inline storage geometry to project.
+                    // Whole arguments already carry their source storage geometry.
                     (source_structural_type, source_shape, 0)
                 } else {
-                    let (selected, shape, offset, indices) = reference_referent_projection(
-                        source_structural_type,
-                        &argument.path,
-                        argument.access,
-                        ReferenceEndpoint::Storage(Some(parameter.structural_type)),
-                        structural_types,
-                    )
-                    .map_err(|_| LoweringError::BoundaryRealizationMismatch(boundary))?;
-                    index_runs = indices;
-                    (selected, shape, offset)
+                    use crate::target_lowering::control_flow::borrowed_calls::{loan_derivation, projected_loan};
+                    let invalid = || LoweringError::BoundaryRealizationMismatch(boundary);
+                    let geometry = projected_loan(
+                        stored_root.as_ref().ok_or_else(invalid)?,
+                        argument, parameter.structural_type, structural_types,
+                    ).ok_or_else(invalid)?;
+                    index_runs = geometry.elements;
+                    derivation = loan_derivation(argument, geometry.pointer_slots);
+                    let shape = structural_shape(geometry.selected, structural_types).map_err(|_| invalid())?;
+                    (geometry.selected, shape, geometry.byte_offset)
                 };
                 let multiplicity_matches = if argument.access != StructuralAccess::Owned {
                     parameter.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
@@ -320,14 +317,6 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
                 } else {
                     parameter.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
                 };
-                let projects_view_backing = argument.access != StructuralAccess::Owned
-                    && !argument.path.is_empty()
-                    && structural_types
-                        .get(source_structural_type)
-                        .is_some_and(|row| {
-                            row.shape.is_borrowed_byte_carrier()
-                                || matches!(row.shape, StructuralTypeShape::ElementView { .. })
-                        });
                 let unchanged_presentation = argument.access != StructuralAccess::Owned
                     && terminal_semantics::borrowed_referent_presentation(
                         structural_types.declarations(),
@@ -337,8 +326,7 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
                 if (projected_type != parameter.structural_type && !unchanged_presentation)
                     || argument.access != parameter.access
                     || !multiplicity_matches
-                    || (!projects_view_backing
-                        && !argument.path.contains(&StructuralPathSegment::Referent)
+                    || (!matches!(derivation, Derivation::IndirectLoan(_))
                         && projected_shape
                             .byte_size
                             .checked_add(source_byte_offset)
@@ -411,6 +399,7 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
                     }
                 }
                 Ok(TargetStructuralArgument {
+                    derivation,
                     opened_referent: None,
                     place: argument.place,
                     access: argument.access,

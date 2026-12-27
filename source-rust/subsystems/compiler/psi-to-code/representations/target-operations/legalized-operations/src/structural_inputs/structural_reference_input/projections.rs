@@ -429,9 +429,31 @@ pub fn runtime_borrowed_projection_at(
     expected: Option<StructuralTypeId>,
     declarations: &NativeGeometry<'_>,
 ) -> Option<(StructuralTypeId, u32, Vec<RuntimeElement>)> {
+    let geometry =
+        borrowed_projection_geometry_at(root, formal, path, access, expected, declarations)?;
+    Some((geometry.selected, geometry.byte_offset, geometry.elements))
+}
+
+/// Retain pointer boundaries for calls. A byte offset only has meaning
+/// relative to the last backing reached by this projection.
+pub fn borrowed_projection_geometry_at(
+    root: StructuralTypeId,
+    formal: Option<&terminal_psi::StructuralParameterDeclaration>,
+    path: &[StructuralPathSegment],
+    access: terminal_psi::StructuralAccess,
+    expected: Option<StructuralTypeId>,
+    declarations: &NativeGeometry<'_>,
+) -> Option<ReferenceSourceGeometry> {
     let expected = expected.and_then(|expected| find_structural_type(declarations, expected));
-    let geometry = projection_at(root, formal, path, declarations, Some, |root, path| {
+    let mut geometry = projection_at(root, formal, path, declarations, Some, |root, path| {
         reference_geometry(root, path, declarations, |root, path| {
+            if path.is_empty()
+                && expected.is_some_and(|expected| {
+                    expected.id == root && matches!(expected.shape, StructuralTypeShape::Opaque)
+                })
+            {
+                return Some((root, 0, Vec::new()));
+            }
             runtime_projection_with_leaf_type(
                 root,
                 path,
@@ -449,7 +471,8 @@ pub fn runtime_borrowed_projection_at(
             ) == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
         })
         .map_or(geometry.selected, |expected| expected.id);
-    Some((selected, geometry.byte_offset, geometry.elements))
+    geometry.selected = selected;
+    Some(geometry)
 }
 
 pub fn runtime_borrowed_projection(

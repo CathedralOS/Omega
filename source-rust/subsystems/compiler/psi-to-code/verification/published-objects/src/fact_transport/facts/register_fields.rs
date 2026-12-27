@@ -1271,6 +1271,7 @@ mod tests {
                         access,
                     },
                     target: target_operations::TargetStructuralArgument {
+                        derivation: target_operations::StructuralArgumentDerivation::whole(access),
                         opened_referent: None,
                         place: target_place,
                         access,

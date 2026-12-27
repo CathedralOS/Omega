@@ -23,7 +23,42 @@ pub struct TargetStructuralParameter {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PointerSlot {
+    pub byte_offset: u32, // Offset of the pointer/descriptor within the current storage region.
+    pub indices: std::ops::Range<usize>, // Slice of `elements` consumed to reach this pointer slot.
+    pub scalar_descriptor: bool, // True when the slot stores a `ScalarReferenceLayout` descriptor rather than a plain 8-byte pointer.
+}
+
+/// How the call obtains the argument from its retained source. The source
+/// separately identifies the arrival, join, or producer that owns the bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StructuralArgumentDerivation {
+    Owned,
+    WholeBorrow,
+    PrimitiveLocal,
+    InlineLoan,
+    /// Load each pointer in order before applying the final source byte offset.
+    /// Each slot consumes its own range of selectors. The rest index the leaf.
+    IndirectLoan(std::sync::Arc<[PointerSlot]>),
+    FixedByteView,
+    FixedElementView,
+    ByteOwnerView,
+}
+
+impl StructuralArgumentDerivation {
+    pub const fn whole(access: terminal_psi::StructuralAccess) -> Self {
+        match access {
+            terminal_psi::StructuralAccess::Owned => Self::Owned,
+            terminal_psi::StructuralAccess::SharedBorrow
+            | terminal_psi::StructuralAccess::MutableBorrow
+            | terminal_psi::StructuralAccess::WriteOnlyBorrow => Self::WholeBorrow,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetStructuralArgument {
+    pub derivation: StructuralArgumentDerivation,
     /// Opened callable parameter receiving the stored package witness at this invocation.
     pub opened_referent: Option<StructuralTypeId>,
     pub place: PlaceId,

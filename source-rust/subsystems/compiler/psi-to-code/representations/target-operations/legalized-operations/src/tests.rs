@@ -110,6 +110,7 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                     access: StructuralAccess::Owned,
                 },
                 target: target_vocabulary::TargetStructuralArgument {
+                    derivation: target_vocabulary::StructuralArgumentDerivation::Owned,
                     opened_referent: None,
                     place: parameter.semantic.place,
                     access: StructuralAccess::Owned,

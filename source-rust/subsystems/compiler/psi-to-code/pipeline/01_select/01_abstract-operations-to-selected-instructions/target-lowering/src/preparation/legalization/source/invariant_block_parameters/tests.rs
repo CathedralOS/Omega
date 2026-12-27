@@ -267,6 +267,7 @@ fn make_structural_call(
                     access,
                 },
                 target: TargetStructuralArgument {
+                    derivation: target_vocabulary::StructuralArgumentDerivation::whole(access),
                     opened_referent: None,
                     place,
                     access,

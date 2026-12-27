@@ -10,6 +10,7 @@ use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use calling_conventions::{ValuePlacement, ValueShape};
 use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralTypeId};
+use target_operations::StructuralArgumentDerivation as Derivation;
 use target_operations::{
     TargetStructuralArgument, TargetStructuralArgumentSource, TargetStructuralHomeRequirement,
     TargetStructuralParameter, TargetUnitOperation,
@@ -63,6 +64,7 @@ pub(crate) fn lower_structural_argument(
             return Err(argument_type_mismatch(callee, argument.place));
         }
         return Ok(TargetStructuralArgument {
+            derivation: Derivation::WholeBorrow,
             opened_referent: None,
             place: argument.place,
             access: argument.access,
@@ -101,6 +103,7 @@ pub(crate) fn lower_structural_argument(
             return Err(argument_type_mismatch(callee, argument.place));
         }
         return Ok(TargetStructuralArgument {
+            derivation: Derivation::WholeBorrow,
             opened_referent: None,
             place: argument.place,
             access: argument.access,
@@ -211,7 +214,8 @@ pub(crate) fn lower_structural_argument(
             selected_shape,
         ),
     };
-    let projected_argument = move || TargetStructuralArgument {
+    let projected_argument = move |derivation| TargetStructuralArgument {
+        derivation,
         opened_referent: None,
         place: argument.place,
         access: argument.access,
@@ -294,7 +298,11 @@ pub(crate) fn lower_structural_argument(
         {
             return Err(argument_type_mismatch(callee, argument.place));
         }
-        return Ok(projected_argument());
+        return Ok(projected_argument(if presented_is_owner {
+            Derivation::InlineLoan
+        } else {
+            Derivation::ByteOwnerView
+        }));
     }
     let projected_parameter_shape =
         crate::target_lowering::structural_signature::StructuralCallSignature::parameter_shape(
@@ -326,7 +334,13 @@ pub(crate) fn lower_structural_argument(
     {
         return Err(argument_type_mismatch(callee, argument.place));
     }
-    Ok(projected_argument())
+    Ok(projected_argument(
+        if argument.access == StructuralAccess::Owned || argument.path.is_empty() {
+            Derivation::whole(argument.access)
+        } else {
+            Derivation::InlineLoan
+        },
+    ))
 }
 
 fn owned_owner_home(
@@ -429,7 +443,7 @@ pub(crate) fn fixed_array_view_argument(
         return Ok(None);
     }
     let too_large = || LoweringError::StructuralTypeTooLarge(root.structural_type);
-    let (source_byte_offset, length, stride, backing_end) = if let Some(window) =
+    let (source_byte_offset, length, stride, backing_end, derivation) = if let Some(window) =
         terminal_semantics::fixed_byte_array_window(
             structural_types.declarations(),
             root,
@@ -464,7 +478,7 @@ pub(crate) fn fixed_array_view_argument(
             window.backing_length
         };
         let end = u64::from(backing_offset).checked_add(stored_extent);
-        (offset, window.length, 1, end)
+        (offset, window.length, 1, end, Derivation::FixedByteView)
     } else if let Some(length) = terminal_semantics::fixed_element_array_extent(
         structural_types.declarations(),
         root,
@@ -494,7 +508,13 @@ pub(crate) fn fixed_array_view_argument(
         let end = u64::from(stride)
             .checked_mul(length)
             .and_then(|extent| u64::from(backing_offset).checked_add(extent));
-        (backing_offset, length, stride, end)
+        (
+            backing_offset,
+            length,
+            stride,
+            end,
+            Derivation::FixedElementView,
+        )
     } else {
         return Ok(None);
     };
@@ -511,6 +531,11 @@ pub(crate) fn fixed_array_view_argument(
             callee_parameter.structural_type,
         ) == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged);
     Ok(Some(TargetStructuralArgument {
+        derivation: if unchanged {
+            Derivation::WholeBorrow
+        } else {
+            derivation
+        },
         opened_referent: None,
         place: argument.place,
         access: argument.access,

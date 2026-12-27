@@ -4,9 +4,12 @@ use super::LiveDefinitions;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::function_signature::PreparedFunctionSignature;
 use crate::target_lowering::scalar::element_views::is_element_view_parameter;
-use crate::target_lowering::structural_layout::reference_projection_regions;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use calling_conventions::ValueShape;
+use legalized_operations::structural_inputs::structural_reference_input::{
+    ReferenceSourceGeometry, borrowed_projection_geometry_at, internal_borrow_shape,
+};
+use target_operations::StructuralArgumentDerivation as Derivation;
 use target_operations::{
     TargetStructuralArgument, TargetStructuralArgumentSource, TargetStructuralParameter,
 };
@@ -23,6 +26,14 @@ pub(super) fn direct_referent(
 ) -> Option<TargetStructuralArgument> {
     borrowed_referent_matches(types.declarations(), identity, declaration.structural_type).then(
         || TargetStructuralArgument {
+            derivation: if matches!(
+                source,
+                TargetStructuralArgumentSource::EstablishedPrimitiveLocal { .. }
+            ) {
+                Derivation::PrimitiveLocal
+            } else {
+                Derivation::whole(argument.access)
+            },
             opened_referent: None,
             place: argument.place,
             access: argument.access,
@@ -89,90 +100,18 @@ pub(crate) fn argument(
             .is_some_and(|home| home.primitive_local);
     let primitive = super::primitive_storage::is_primitive_reference(declaration, types)
         || primitive_local && super::primitive_storage::is_primitive_referent(declaration, types);
-    if let Some(home) = live.structural_homes.get(&argument.place)
+    if live.structural_homes.contains_key(&argument.place)
         && (!argument.path.is_empty() || !primitive)
     {
-        let source = crate::target_lowering::unit::argument_roots::resolve(
-            argument.place,
+        return storage_argument(
+            argument,
+            declaration,
+            destination,
             function,
-            prepared.parameters.iter(),
+            prepared,
             live,
             types,
-        )?
-        .source;
-        let (projected_type, projected_shape, source_byte_offset, runs) =
-            if argument.path.is_empty() {
-                (
-                    home.structural_type(),
-                    crate::target_lowering::structural_layout::structural_shape(
-                        home.structural_type(),
-                        types,
-                    )?,
-                    0,
-                    Vec::new(),
-                )
-            } else {
-                crate::target_lowering::structural_layout::runtime_borrowed_projection(
-                    home.structural_type(),
-                    &argument.path,
-                    argument.access,
-                    Some(declaration.structural_type),
-                    types,
-                )?
-            };
-        let inline = reference_projection_regions(home.structural_type(), &argument.path, types)
-            .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
-            .pointer_slots
-            .is_empty();
-        if argument.access != declaration.access
-            || !matches!(
-                argument.access,
-                StructuralAccess::SharedBorrow
-                    | StructuralAccess::MutableBorrow
-                    | StructuralAccess::WriteOnlyBorrow
-            )
-            || declaration.multiplicity != StructuralMultiplicity::Unrestricted
-            || !terminal_semantics::borrowed_referent_matches(
-                types.declarations(),
-                projected_type,
-                declaration.structural_type,
-            )
-            || home.access() != StructuralAccess::Owned
-            || crate::target_lowering::structural_signature::StructuralCallSignature::parameter_shape(
-                crate::target_lowering::structural_signature::ParameterLane::Internal,
-                projected_type,
-                projected_shape,
-                declaration.access,
-                types,
-            ) != destination.shape
-            || inline
-                && projected_shape
-                    .byte_size
-                    .checked_add(source_byte_offset)
-                    .is_none_or(|end| end > home.shape.byte_size)
-        {
-            return Err(LoweringError::unsupported_control_flow(function.machine));
-        }
-        return Ok(TargetStructuralArgument {
-            opened_referent: None,
-            place: argument.place,
-            access: argument.access,
-            path: argument.path.clone(),
-            root_structural_type: home.structural_type(),
-            structural_type: declaration.structural_type,
-            shape: destination.shape,
-            source_byte_offset,
-            fixed_array_length: None,
-            element_stride: None,
-            indices: super::scalar_sources::runtime_indices(
-                runs,
-                function,
-                &super::scalar_sources::ScalarSources::from(live),
-                types,
-            )?,
-            source,
-            destination: destination.placement.clone(),
-        });
+        );
     }
     if !argument.path.is_empty() || argument.access != declaration.access || !primitive {
         return Err(LoweringError::unsupported_control_flow(function.machine));
@@ -238,56 +177,23 @@ pub(crate) fn storage_argument(
         types,
     )?;
     let root_type = root.declaration.structural_type;
-    let access = root.declaration.access;
-    let source = root.source;
-    let allowed = match access {
-        StructuralAccess::MutableBorrow => argument.access != StructuralAccess::Owned,
-        StructuralAccess::SharedBorrow => argument.access == StructuralAccess::SharedBorrow,
-        StructuralAccess::WriteOnlyBorrow => argument.access == StructuralAccess::WriteOnlyBorrow,
-        StructuralAccess::Owned => live.owned_arrivals.contains(argument.place),
-    };
-    let (selected, referent, offset, runs) =
-        crate::target_lowering::structural_layout::runtime_borrowed_projection_at(
-            root_type,
-            access,
-            &argument.path,
-            argument.access,
-            Some(declaration.structural_type),
-            types,
-        )?;
-    let types_match = selected == declaration.structural_type
-        || (terminal_semantics::borrowed_referent_matches(
-            types.declarations(),
-            selected,
-            declaration.structural_type,
-        ) && terminal_semantics::descriptor_source_projection_accessible(
-            types.declarations(),
-            root_type,
-            root.declaration.multiplicity,
-            access,
-            &argument.path,
-            argument.access,
-        ));
-    if !allowed
-        || !types_match
-        || destination.shape
-            != crate::target_lowering::structural_signature::StructuralCallSignature::parameter_shape(
-                crate::target_lowering::structural_signature::ParameterLane::Internal,
-                declaration.structural_type,
-                referent,
-                declaration.access,
-                types,
-            )
-    {
-        return Err(LoweringError::unsupported_control_flow(function.machine));
-    }
-    let indices = super::scalar_sources::runtime_indices(
-        runs,
-        function,
-        &super::scalar_sources::ScalarSources::from(live),
+    let invalid = || LoweringError::unsupported_control_flow(function.machine);
+    let geometry = projected_loan(
+        &root.declaration,
+        argument,
+        declaration.structural_type,
         types,
-    )?;
+    )
+    .ok_or_else(invalid)?;
+    let selected = geometry.selected;
+    if selected != declaration.structural_type
+        || internal_borrow_shape(declaration.structural_type, &types.projections)
+            != Some(destination.shape)
+    {
+        return Err(invalid());
+    }
     Ok(TargetStructuralArgument {
+        derivation: loan_derivation(argument, geometry.pointer_slots),
         opened_referent: None,
         place: argument.place,
         access: argument.access,
@@ -295,13 +201,59 @@ pub(crate) fn storage_argument(
         root_structural_type: root_type,
         structural_type: declaration.structural_type,
         shape: destination.shape,
-        source_byte_offset: offset,
+        source_byte_offset: geometry.byte_offset,
         fixed_array_length: None,
         element_stride: None,
-        indices,
-        source,
+        indices: super::scalar_sources::runtime_indices(
+            geometry.elements,
+            function,
+            &super::scalar_sources::ScalarSources::from(live),
+            types,
+        )?,
+        source: root.source,
         destination: destination.placement.clone(),
     })
+}
+
+pub(crate) fn loan_derivation(
+    argument: &terminal_psi::StructuralArgument,
+    slots: Vec<target_operations::PointerSlot>,
+) -> Derivation {
+    if !slots.is_empty() {
+        Derivation::IndirectLoan(slots.into())
+    } else if argument.path.is_empty() {
+        Derivation::WholeBorrow
+    } else {
+        Derivation::InlineLoan
+    }
+}
+
+pub(crate) fn projected_loan(
+    root: &terminal_psi::StructuralParameterDeclaration,
+    argument: &terminal_psi::StructuralArgument,
+    expected: semantic_vocabulary::StructuralTypeId,
+    types: &StructuralTypeLookup<'_>,
+) -> Option<ReferenceSourceGeometry> {
+    if !terminal_semantics::descriptor_source_projection_accessible(
+        types.declarations(),
+        root.structural_type,
+        root.multiplicity,
+        root.access,
+        &argument.path,
+        argument.access,
+    ) {
+        return None;
+    }
+    let geometry = borrowed_projection_geometry_at(
+        root.structural_type,
+        Some(root),
+        &argument.path,
+        argument.access,
+        Some(expected),
+        &types.projections,
+    )?;
+    (geometry.pointer_slots.is_empty() || root.access != StructuralAccess::WriteOnlyBorrow)
+        .then_some(geometry)
 }
 
 pub(crate) fn address_join_window_argument(
@@ -357,42 +309,36 @@ fn stored_descriptor_argument(
             declaration.multiplicity,
             terminal_psi::nonlinear_multiplicity_pair_pattern!()
         )
-        || !terminal_semantics::descriptor_source_projection_accessible(
-            types.declarations(),
-            root.declaration.structural_type,
-            root.declaration.multiplicity,
-            root.declaration.access,
-            &argument.path,
-            argument.access,
-        )
     {
         return Err(unsupported());
     }
-    let regions = crate::target_lowering::structural_layout::reference_projection_regions(
-        root.declaration.structural_type,
-        &argument.path,
+    let geometry = projected_loan(
+        &root.declaration,
+        argument,
+        declaration.structural_type,
         types,
     )
     .ok_or_else(unsupported)?;
-    let (selected, shape, offset, runs) =
-        crate::target_lowering::structural_layout::runtime_storage_projection(
-            regions.root,
-            regions.path,
-            types,
-        )?;
-    let selected_shape = selected.shape(types).ok_or_else(unsupported)?;
+    let selected = types.get(geometry.selected).ok_or_else(unsupported)?;
     let destination_type = types
         .get(declaration.structural_type)
         .ok_or_else(unsupported)?;
-    let end = u64::from(offset).checked_add(u64::from(shape.byte_size));
-    if !terminal_semantics::descriptor_geometry_matches(&selected_shape, &destination_type.shape)
+    let shape = crate::target_lowering::structural_layout::structural_shape(
+        declaration.structural_type,
+        types,
+    )?;
+    let offset = geometry.byte_offset;
+    if !terminal_semantics::descriptor_geometry_matches(&selected.shape, &destination_type.shape)
         || destination.shape != ValueShape::borrowed_reference(shape.byte_size, shape.alignment)
-        || regions.pointer_slots.is_empty()
-            && end.is_none_or(|end| end > u64::from(root.backing_shape.byte_size))
+        || geometry.pointer_slots.is_empty()
+            && offset
+                .checked_add(shape.byte_size)
+                .is_none_or(|end| end > root.backing_shape.byte_size)
     {
         return Err(unsupported());
     }
-    let runs = regions.selector_runs(runs);
+    let derivation = loan_derivation(argument, geometry.pointer_slots);
+    let runs = geometry.elements;
     let indices = super::scalar_sources::runtime_indices(
         runs,
         function,
@@ -400,6 +346,7 @@ fn stored_descriptor_argument(
         types,
     )?;
     Ok(TargetStructuralArgument {
+        derivation,
         opened_referent: None,
         place: argument.place,
         access: argument.access,
