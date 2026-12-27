@@ -1100,3 +1100,53 @@ public machine test_unbounded_type_nesting_and_exact_imports_into(
     );
     require_true(bad_missing.status == |cv|::COMP_VAL_ERR_MISSING_IMPORT);
 }
+
+public machine test_embedded_core_module_full_body_validation(
+    bufs: @mutable ComponentValidatorTestBufs
+)
+    satisfies WasmComponentValidatorTests::run
+    crashes? Trap
+{
+    let header_res: |leb|::EncodeResult = |cm|::encode_component_header(@mutable bufs.component_bytes[..], 0u64);
+    require_true(header_res.status == |leb|::CODEC_OK);
+
+    // Positive twin 1: valid embedded core module `() -> i32 { i32.const 42 }`.
+    let valid_core: [u8; 27] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x05u8, 0x01u8, 0x60u8, 0x00u8, 0x01u8, 0x7Fu8, 0x03u8, 0x02u8, 0x01u8, 0x00u8,
+        0x0Au8, 0x06u8, 0x01u8, 0x04u8, 0x00u8, 0x41u8, 0x2Au8, 0x0Bu8
+    ];
+    let ok_mod: |leb|::EncodeResult = |cm|::encode_core_module_section(@mutable bufs.component_bytes[..], header_res.next_cursor, @valid_core[..], 27u64);
+    require_true(ok_mod.status == |leb|::CODEC_OK);
+    let empty_names: [u8; 1] = [0u8];
+    let empty_spans: [|cv|::ComponentNameSpan; 1] = [|cv|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
+    require_true(validate_struct(@bufs.component_bytes[..], ok_mod.next_cursor).status == |cv|::COMP_VAL_OK);
+    require_true(validate_full(@bufs.component_bytes[..], ok_mod.next_cursor, @empty_names[0u64..0u64], @empty_spans[0u64..0u64], true).status == |cv|::COMP_VAL_OK);
+
+    // Negative twin: structurally valid section stream with empty-stack `i32.add`
+    // inside the embedded core module is rejected with COMP_VAL_ERR_INVALID_CORE_MODULE.
+    let bad_core: [u8; 26] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x05u8, 0x01u8, 0x60u8, 0x00u8, 0x01u8, 0x7Fu8, 0x03u8, 0x02u8, 0x01u8, 0x00u8,
+        0x0Au8, 0x05u8, 0x01u8, 0x03u8, 0x00u8, 0x6Au8, 0x0Bu8
+    ];
+    let bad_mod: |leb|::EncodeResult = |cm|::encode_core_module_section(@mutable bufs.component_bytes[..], header_res.next_cursor, @bad_core[..], 26u64);
+    require_true(bad_mod.status == |leb|::CODEC_OK);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_mod.next_cursor).status == |cv|::COMP_VAL_ERR_INVALID_CORE_MODULE);
+    require_true(validate_full(@bufs.component_bytes[..], bad_mod.next_cursor, @empty_names[0u64..0u64], @empty_spans[0u64..0u64], true).status == |cv|::COMP_VAL_ERR_INVALID_CORE_MODULE);
+
+    // Positive twin 2: valid embedded memory64 core module passes contract peeking.
+    let mem64_core: [u8; 13] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x05u8, 0x03u8, 0x01u8, 0x04u8, 0x01u8
+    ];
+    let m64_mod: |leb|::EncodeResult = |cm|::encode_core_module_section(@mutable bufs.component_bytes[..], header_res.next_cursor, @mem64_core[..], 13u64);
+    require_true(m64_mod.status == |leb|::CODEC_OK);
+    require_true(validate_struct(@bufs.component_bytes[..], m64_mod.next_cursor).status == |cv|::COMP_VAL_OK);
+
+    // Positive twin 3: valid embedded core module with an imported function passes contract peeking.
+    let imp_core: [u8; 23] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x02u8, 0x07u8, 0x01u8, 0x01u8, 0x6Du8,
+        0x01u8, 0x66u8, 0x00u8, 0x00u8
+    ];
+    let imp_mod: |leb|::EncodeResult = |cm|::encode_core_module_section(@mutable bufs.component_bytes[..], header_res.next_cursor, @imp_core[..], 23u64);
+    require_true(imp_mod.status == |leb|::CODEC_OK);
+    require_true(validate_struct(@bufs.component_bytes[..], imp_mod.next_cursor).status == |cv|::COMP_VAL_OK);
+}
