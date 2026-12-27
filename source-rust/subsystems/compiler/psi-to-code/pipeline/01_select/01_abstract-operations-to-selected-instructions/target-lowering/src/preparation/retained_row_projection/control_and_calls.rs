@@ -67,26 +67,30 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
     assert_eq!(projected.work.as_ref(), node.work.as_slice());
     assert_eq!(projected.effect, node.effect);
     assert_eq!(projected.ownership.as_ref(), node.ownership.as_slice());
+    fn mutate_arc<T: Clone>(slice: &mut std::sync::Arc<[T]>, f: impl FnOnce(&mut Vec<T>)) {
+        let mut owned = slice.to_vec();
+        f(&mut owned);
+        *slice = owned.into();
+    }
+
     // Exercise nonempty records independently of this constant's empty custody.
     // Projection transports annotations; it does not issue the claims they name.
     let mut carrying = source.clone();
-    carrying
-        .metadata
-        .work
-        .push(optimization_unit::WorkSettlement {
+    mutate_arc(&mut carrying.metadata.work, |work| {
+        work.push(optimization_unit::WorkSettlement {
             site: op(1).into(),
             units: 9,
         });
+    });
     carrying.metadata.effect = optimization_unit::EffectLink {
         input: 3,
         output: 4,
     };
-    carrying
-        .metadata
-        .ownership
-        .push(optimization_unit::OwnershipEvent::ClaimTransfer(vec![
+    mutate_arc(&mut carrying.metadata.ownership, |ownership| {
+        ownership.push(optimization_unit::OwnershipEvent::ClaimTransfer(vec![
             semantic_vocabulary::ClaimId::new(7).unwrap(),
         ]));
+    });
     let carried =
         crate::preparation::legalization::source::scalar_graph::instruction::with_metadata(
             &carrying,
@@ -94,15 +98,19 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
             fixture_types(),
         )
         .unwrap();
-    assert_eq!(carried.work.as_ref(), carrying.metadata.work.as_slice());
+    assert_eq!(carried.work.as_ref(), carrying.metadata.work.as_ref());
     assert_eq!(carried.effect, carrying.metadata.effect);
     assert_eq!(
         carried.ownership.as_ref(),
-        carrying.metadata.ownership.as_slice()
+        carrying.metadata.ownership.as_ref()
     );
     let audit = |instruction: &target_operations::TargetInstruction| {
         let mut candidate = target.clone();
-        candidate.functions[0].graph.blocks[0].operations[0] = instruction.clone();
+        mutate_arc(&mut candidate.functions[0].graph.blocks, |blocks| {
+            mutate_arc(&mut blocks[0].operations, |ops| {
+                ops[0] = instruction.clone();
+            });
+        });
         crate::preparation::legalization::audit_target_operation_plan(
             &candidate,
             &plan,
@@ -130,9 +138,8 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
         }
     ));
     let mut annotated_cleanup = target.functions[0].graph.blocks[0].clone();
-    annotated_cleanup
-        .operations
-        .push(target_operations::TargetInstruction {
+    mutate_arc(&mut annotated_cleanup.operations, |ops| {
+        ops.push(target_operations::TargetInstruction {
             source: Some(source.clone()),
             kind: TargetUnitOperation::CleanupCall {
                 owner: target_operations::CallSiteOwner::CleanupAction {
@@ -146,6 +153,7 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
                 requirement_obligations: Vec::new().into(),
             },
         });
+    });
     let failure = crate::preparation::legalization::control::project(
         machine(),
         &annotated_cleanup,
@@ -179,22 +187,21 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
                             node: 0,
                         }
                 }
-                6 => source
-                    .metadata
-                    .work
-                    .push(optimization_unit::WorkSettlement {
+                6 => mutate_arc(&mut source.metadata.work, |work| {
+                    work.push(optimization_unit::WorkSettlement {
                         site: op(99).into(),
                         units: 1,
-                    }),
+                    });
+                }),
                 7 => source.metadata.effect.input = source.metadata.effect.input.saturating_add(1),
                 8 => {
                     source.metadata.effect.output = source.metadata.effect.output.saturating_add(1)
                 }
-                _ => source.metadata.ownership.push(
-                    optimization_unit::OwnershipEvent::ClaimTransfer(vec![
+                _ => mutate_arc(&mut source.metadata.ownership, |ownership| {
+                    ownership.push(optimization_unit::OwnershipEvent::ClaimTransfer(vec![
                         semantic_vocabulary::ClaimId::new(99).unwrap(),
-                    ]),
-                ),
+                    ]));
+                }),
             }
         }
         assert!(
@@ -308,18 +315,24 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
 
     // The selector-free helper has a representable operand. Only separately
     // admitted installation authority may authorize it, not that geometry.
-    target.functions[0].graph.blocks[0].operations[0].kind = TargetUnitOperation::StaticInterrupt {
-        psi_operation: op(1),
-        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
-        operation: language_core::static_interrupts::StaticInterruptOperation::FinishCompletion,
-        token: terminal_psi::StructuralArgument {
-            place: place(1),
-            path: Vec::new(),
-            access: StructuralAccess::Owned,
-        },
-        indices: Vec::new().into(),
-        result_home: None,
-    };
+    {
+        let mut blocks = target.functions[0].graph.blocks.to_vec();
+        let mut ops = blocks[0].operations.to_vec();
+        ops[0].kind = TargetUnitOperation::StaticInterrupt {
+            psi_operation: op(1),
+            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+            operation: language_core::static_interrupts::StaticInterruptOperation::FinishCompletion,
+            token: terminal_psi::StructuralArgument {
+                place: place(1),
+                path: Vec::new(),
+                access: StructuralAccess::Owned,
+            },
+            indices: Vec::new().into(),
+            result_home: None,
+        };
+        blocks[0].operations = ops.into();
+        target.functions[0].graph.blocks = blocks.into();
+    }
     let geometry =
         crate::preparation::native_geometry::NativeGeometry::new(&plan.structural_types, HOST())
             .unwrap();
@@ -405,17 +418,21 @@ fn retained_terminator_projects_without_a_body_and_audit_refuses_changed_evidenc
     .expect("retained exit matches source");
     for mutation in 0..4 {
         let mut changed = target.clone();
-        let block = &mut changed.functions[0].graph.blocks[0];
+        let mut blocks = changed.functions[0].graph.blocks.to_vec();
+        let block = &mut blocks[0];
         match mutation {
-            0 => block.terminator_metadata.work.clear(),
+            0 => block.terminator_metadata.work = std::sync::Arc::from([]),
             1 => block.terminator_metadata.effect.output += 1,
-            2 => block.terminator_metadata.ownership.push(
-                optimization_unit::OwnershipEvent::ClaimTransfer(vec![
+            2 => {
+                let mut ownership = block.terminator_metadata.ownership.to_vec();
+                ownership.push(optimization_unit::OwnershipEvent::ClaimTransfer(vec![
                     semantic_vocabulary::ClaimId::new(9).unwrap(),
-                ]),
-            ),
+                ]));
+                block.terminator_metadata.ownership = ownership.into();
+            }
             _ => block.terminator = return_unit(9),
         }
+        changed.functions[0].graph.blocks = blocks.into();
         assert!(
             crate::preparation::legalization::audit_target_operation_plan(
                 &changed,
@@ -477,12 +494,18 @@ fn function_storage_contract_projects_without_source_and_audits_every_field() {
         } else {
             let contract = changed.structural_contract.as_mut().unwrap();
             match mutation {
-                1 => contract.parameters.clear(),
-                2 => contract.parameters[0].access = StructuralAccess::MutableBorrow,
-                3 => contract.places.clear(),
-                4 => contract
-                    .published_service_ceiling
-                    .push(semantic_vocabulary::ServiceId::new(9).unwrap()),
+                1 => contract.parameters = std::sync::Arc::from([]),
+                2 => {
+                    let mut parameters = contract.parameters.to_vec();
+                    parameters[0].access = StructuralAccess::MutableBorrow;
+                    contract.parameters = parameters.into();
+                }
+                3 => contract.places = std::sync::Arc::from([]),
+                4 => {
+                    let mut ceiling = contract.published_service_ceiling.to_vec();
+                    ceiling.push(semantic_vocabulary::ServiceId::new(9).unwrap());
+                    contract.published_service_ceiling = ceiling.into();
+                }
                 5 => {
                     contract.result = Some(terminal_psi::StructuralResultDeclaration {
                         place: place(99),
@@ -493,12 +516,20 @@ fn function_storage_contract_projects_without_source_and_audits_every_field() {
                         reference_sources: Vec::new(),
                     })
                 }
-                6 => contract.places[0].id = place(99),
-                _ => contract.entry_claims.push(terminal_psi::EntryClaim {
-                    claim: semantic_vocabulary::ClaimId::new(9).unwrap(),
-                    input: place(1),
-                    path: Vec::new(),
-                }),
+                6 => {
+                    let mut places = contract.places.to_vec();
+                    places[0].id = place(99);
+                    contract.places = places.into();
+                }
+                _ => {
+                    let mut claims = contract.entry_claims.to_vec();
+                    claims.push(terminal_psi::EntryClaim {
+                        claim: semantic_vocabulary::ClaimId::new(9).unwrap(),
+                        input: place(1),
+                        path: Vec::new(),
+                    });
+                    contract.entry_claims = claims.into();
+                }
             }
         }
         assert!(
@@ -688,7 +719,8 @@ fn scalar_parameter_projection_uses_retained_abi_without_a_source_function() {
         value: val(7),
         scalar_type,
         placement: call_plan.parameters[0].clone(),
-    }];
+    }]
+    .into();
     let parameters = crate::preparation::legalization::source::scalar_graph::parameters(
         &target.functions[0],
         fixture_types(),

@@ -194,7 +194,7 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
             TargetControlTerminator::ReturnStructural {
                 psi_edge: edge(1),
                 source: TargetStructuralReturnSource::Home(result_home),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: std::sync::Arc::from([]),
             },
         )],
     );
@@ -208,7 +208,8 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         projected_qualifications: Vec::new(),
         shape: param_shape,
         placement: call_plan.parameters[0].clone(),
-    }];
+    }]
+    .into();
 
     let module = TerminalModule::for_entry(abstract_plan.entry);
     let interrupts = provider_cohorts::AdmittedInstalledInterruptCohort::empty(abstract_plan.psi);

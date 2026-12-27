@@ -80,7 +80,11 @@ pub fn target_plan(
         .unwrap();
     for block in &mut blocks {
         let source = unit.functions[0].block(block.block).expect("source block");
-        for (position, instruction) in block.operations.iter_mut().enumerate() {
+        for (position, instruction) in std::sync::Arc::get_mut(&mut block.operations)
+            .expect("uniquely owned test operations")
+            .iter_mut()
+            .enumerate()
+        {
             if matches!(&instruction.kind, TargetUnitOperation::CleanupCall { .. }) {
                 continue;
             }
@@ -89,9 +93,9 @@ pub fn target_plan(
                 operation: node.operation.psi_operation().expect("source instruction"),
                 result: node.definitions.first().copied(),
                 metadata: target_operations::TargetOperationMetadata {
-                    work: node.work.to_vec(),
+                    work: std::sync::Arc::from(node.work.as_slice()),
                     effect: node.effect,
-                    ownership: node.ownership.to_vec(),
+                    ownership: std::sync::Arc::from(node.ownership.as_slice()),
                 },
             });
         }
@@ -102,18 +106,20 @@ pub fn target_plan(
             .last()
             .unwrap();
         block.terminator_metadata = target_operations::TargetOperationMetadata {
-            work: terminal.work.to_vec(),
+            work: std::sync::Arc::from(terminal.work.as_slice()),
             effect: terminal.effect,
-            ownership: terminal.ownership.to_vec(),
+            ownership: std::sync::Arc::from(terminal.ownership.as_slice()),
         };
-        let edge_work = |edge| {
-            terminal
-                .successors
-                .iter()
-                .find(|candidate| candidate.psi_edge == edge)
-                .unwrap()
-                .work
-                .to_vec()
+        let edge_work = |edge| -> std::sync::Arc<[optimization_unit::WorkSettlement]> {
+            std::sync::Arc::from(
+                terminal
+                    .successors
+                    .iter()
+                    .find(|candidate| candidate.psi_edge == edge)
+                    .unwrap()
+                    .work
+                    .as_slice(),
+            )
         };
         match &mut block.terminator {
             TargetControlTerminator::Jump { successor } => {
@@ -128,7 +134,7 @@ pub fn target_plan(
                 when_false.work = edge_work(when_false.psi_edge);
             }
             TargetControlTerminator::StructuralCase { cases, .. } => {
-                for case in cases {
+                for case in std::sync::Arc::get_mut(cases).expect("uniquely owned test cases") {
                     case.work = edge_work(case.psi_edge);
                 }
             }
@@ -183,7 +189,7 @@ pub fn target_plan(
         entry: plan.entry,
         functions: vec![TargetFunction {
             assembly_return: None,
-            assembly_register_versions: Vec::new(),
+            assembly_register_versions: std::sync::Arc::from([]),
             assembly_hardware_entry: None,
             machine: function.machine,
             attachment: None,
@@ -193,11 +199,13 @@ pub fn target_plan(
                 || !unit.functions[0].declared_places.is_empty()
                 || !function.block_entry_claims.is_empty())
             .then(|| target_operations::TargetStructuralContract {
-                parameters: function.structural_parameters.clone(),
-                places: unit.functions[0].structural_places.clone(),
-                entry_claims: function.entry_claims.clone(),
-                block_entry_claims: function.block_entry_claims.clone(),
-                published_service_ceiling: function.published_service_ceiling.clone(),
+                parameters: std::sync::Arc::from(function.structural_parameters.as_slice()),
+                places: std::sync::Arc::from(unit.functions[0].structural_places.as_slice()),
+                entry_claims: std::sync::Arc::from(function.entry_claims.as_slice()),
+                block_entry_claims: std::sync::Arc::from(function.block_entry_claims.as_slice()),
+                published_service_ceiling: std::sync::Arc::from(
+                    function.published_service_ceiling.as_slice(),
+                ),
                 result: function.result.structural().cloned(),
             }),
             provenance: TerminalPsiProvenance {
@@ -207,10 +215,10 @@ pub fn target_plan(
             graph: TargetControlGraph {
                 structural_types: plan.structural_types.clone(),
                 call_plan,
-                scalar_parameters: Vec::new(),
+                scalar_parameters: std::sync::Arc::from([]),
                 parameters,
                 entry: function.entry,
-                blocks,
+                blocks: blocks.into(),
             },
         }],
         native_callback_arguments: Vec::new(),
@@ -258,20 +266,20 @@ pub fn block(
 ) -> TargetControlBlock {
     TargetControlBlock {
         block: block_id(id),
-        parameters: Vec::new(),
-        structural_parameters: Vec::new(),
+        parameters: std::sync::Arc::from([]),
+        structural_parameters: std::sync::Arc::from([]),
         operations: operations
             .into_iter()
             .map(|kind| target_operations::TargetInstruction { kind, source: None })
             .collect(),
         terminator,
         terminator_metadata: target_operations::TargetOperationMetadata {
-            work: Vec::new(),
+            work: std::sync::Arc::from([]),
             effect: optimization_unit::EffectLink {
                 input: 0,
                 output: 0,
             },
-            ownership: Vec::new(),
+            ownership: std::sync::Arc::from([]),
         },
     }
 }
@@ -279,7 +287,7 @@ pub fn block(
 pub fn return_unit(id: u64) -> TargetControlTerminator {
     TargetControlTerminator::Return {
         psi_edge: edge(id),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: std::sync::Arc::from([]),
     }
 }
 

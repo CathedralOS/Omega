@@ -619,7 +619,6 @@
 2 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/structural_inputs/structural_reference_input/primitive_geometry.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/structural_inputs/structural_reference_input/projections.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/structural_inputs/structural_reference_input/reference_geometry.rs
-48 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/src/control_flow.rs
 5 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/src/lib.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/calling/boundary/boundary.rs
 10 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/calling/call_contracts.rs

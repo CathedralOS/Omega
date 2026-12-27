@@ -1282,12 +1282,12 @@ mod tests {
                 operation,
                 result: None,
                 metadata: TargetOperationMetadata {
-                    work: Vec::new(),
+                    work: std::sync::Arc::from([]),
                     effect: operation_evidence::provenance::EffectLink {
                         input: 1,
                         output: 2,
                     },
-                    ownership: Vec::new(),
+                    ownership: std::sync::Arc::from([]),
                 },
             }),
             kind: Operation::AtomicAccess {
@@ -1487,12 +1487,12 @@ mod tests {
                     },
                 }),
                 metadata: TargetOperationMetadata {
-                    work: Vec::new(),
+                    work: std::sync::Arc::from([]),
                     effect: operation_evidence::provenance::EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: Vec::new(),
+                    ownership: std::sync::Arc::from([]),
                 },
             }),
             kind: Operation::InstallStaticInterrupt {

@@ -127,12 +127,12 @@ pub(crate) fn lower_no_normal(
         psi_edge: *psi_edge,
         callee: *callee,
         call_plan: signature.call_plan.into_call_plan(),
-        scalar_arguments,
-        arguments,
-        access_bindings,
-        claim_transfers: claim_transfers.clone(),
-        requirement_obligations: requirement_obligations.clone(),
-        crash_continuations: crash_continuations.clone(),
+        scalar_arguments: scalar_arguments.into(),
+        arguments: arguments.into(),
+        access_bindings: access_bindings.into(),
+        claim_transfers: std::sync::Arc::from(claim_transfers.as_slice()),
+        requirement_obligations: std::sync::Arc::from(requirement_obligations.as_slice()),
+        crash_continuations: std::sync::Arc::from(crash_continuations.as_slice()),
         declared_result,
     })
 }

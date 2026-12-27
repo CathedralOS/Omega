@@ -335,12 +335,16 @@ fn retained_view_inputs_project_without_bodies_and_keep_independent_custody() {
             source_argument: source.clone(),
         },
     };
-    target.functions[0].graph.blocks[0]
-        .operations
-        .push(target_operations::TargetInstruction {
+    {
+        let mut blocks = target.functions[0].graph.blocks.to_vec();
+        let mut ops = blocks[0].operations.to_vec();
+        ops.push(target_operations::TargetInstruction {
             source: None,
             kind: row.clone(),
         });
+        blocks[0].operations = ops.into();
+        target.functions[0].graph.blocks = blocks.into();
+    }
     let project_view = |row: &TargetUnitOperation| {
         crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_established_view(machine(), &[], row)
     };
@@ -568,12 +572,16 @@ fn retained_reference_selectors_project_without_bodies_and_audit_exact_geometry(
         }]
         .into(),
     };
-    target.functions[0].graph.blocks[0]
-        .operations
-        .push(target_operations::TargetInstruction {
+    {
+        let mut blocks = target.functions[0].graph.blocks.to_vec();
+        let mut ops = blocks[0].operations.to_vec();
+        ops.push(target_operations::TargetInstruction {
             source: None,
             kind: row.clone(),
         });
+        blocks[0].operations = ops.into();
+        target.functions[0].graph.blocks = blocks.into();
+    }
     let fact = optimization_unit::AcceptedObligationFact::new(
         plan.psi,
         [6; 32],
@@ -713,30 +721,32 @@ fn qualified_numeric_replay_needs_the_module_and_actual_numeric_meaning() {
         format: semantic_vocabulary::IeeeFloatFormat::Binary32,
         x86_scalar_fma: None,
     };
-    target.functions[0].graph.blocks[0]
-        .operations
-        .push(target_operations::TargetInstruction {
-            source: None,
-            kind: TargetUnitOperation::NearestIeeeFloatArithmetic {
-                psi_operation: op(1),
-                boundary,
-                execution: BoundaryExecutionBinding::CompilerBuiltin(
-                    CompilerBuiltinExecution::NearestIeeeFloatArithmetic {
-                        operation: realization.operation,
-                        format: realization.format,
-                    },
-                ),
-                realization,
-                result_home: TargetUnitScalarHomeRequirement {
-                    defining_operation: op(1),
-                    source_value: ValueId::new(1).unwrap(),
-                    scalar_type: scalar,
-                    shape: crate::preparation::legalization::scalar_graph::scalar_shape(scalar)
-                        .unwrap(),
+    let mut blocks = target.functions[0].graph.blocks.to_vec();
+    let mut ops = blocks[0].operations.to_vec();
+    ops.push(target_operations::TargetInstruction {
+        source: None,
+        kind: TargetUnitOperation::NearestIeeeFloatArithmetic {
+            psi_operation: op(1),
+            boundary,
+            execution: BoundaryExecutionBinding::CompilerBuiltin(
+                CompilerBuiltinExecution::NearestIeeeFloatArithmetic {
+                    operation: realization.operation,
+                    format: realization.format,
                 },
-                arguments: vec![].into(),
+            ),
+            realization,
+            result_home: TargetUnitScalarHomeRequirement {
+                defining_operation: op(1),
+                source_value: ValueId::new(1).unwrap(),
+                scalar_type: scalar,
+                shape: crate::preparation::legalization::scalar_graph::scalar_shape(scalar)
+                    .unwrap(),
             },
-        });
+            arguments: vec![].into(),
+        },
+    });
+    blocks[0].operations = ops.into();
+    target.functions[0].graph.blocks = blocks.into();
     assert!(
         crate::preparation::legalization::scalar_graph::call_origin::validate_qualified_numeric_executions(
             &target,

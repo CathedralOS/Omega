@@ -32,7 +32,7 @@ pub(crate) fn structural_parameters(
     if let Some(abi) = &target.mixed_structural_scalar_abi {
         Some(&abi.structural_parameters)
     } else {
-        (!target.graph.parameters.is_empty()).then_some(target.graph.parameters.as_slice())
+        (!target.graph.parameters.is_empty()).then_some(target.graph.parameters.as_ref())
     }
 }
 
@@ -59,10 +59,10 @@ pub(crate) fn structural_contract(
                 },
             )
             .collect(),
-        structural_places: contract.places.clone(),
-        entry_claims: contract.entry_claims.clone(),
-        block_entry_claims: contract.block_entry_claims.clone(),
-        published_service_ceiling: contract.published_service_ceiling.clone(),
+        structural_places: contract.places.to_vec(),
+        entry_claims: contract.entry_claims.to_vec(),
+        block_entry_claims: contract.block_entry_claims.to_vec(),
+        published_service_ceiling: contract.published_service_ceiling.to_vec(),
         result: contract.result.clone(),
     }))
 }

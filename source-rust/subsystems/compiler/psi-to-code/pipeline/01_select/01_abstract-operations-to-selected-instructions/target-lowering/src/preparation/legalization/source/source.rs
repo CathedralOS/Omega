@@ -121,14 +121,14 @@ fn project_function_borrowed(
     );
     let mut numeric_rows = Vec::new();
     let mut blocks = Vec::with_capacity(function.graph.blocks.len());
-    for block in &function.graph.blocks {
+    for block in function.graph.blocks.iter() {
         if let Some(checks) = validation {
             checks
                 .boundary_origins
                 .check_block_terminator(function.machine, block)?;
         }
         let mut instructions = Vec::with_capacity(block.operations.len());
-        for row in &block.operations {
+        for row in block.operations.iter() {
             if let Some(checks) = validation {
                 checks
                     .interrupts
@@ -184,7 +184,7 @@ fn project_function_borrowed(
         blocks.push(legalized_operations::LegalizedScalarBlock {
             id: block.block,
             parameters,
-            structural_parameters: block.structural_parameters.clone().into(),
+            structural_parameters: std::sync::Arc::clone(&block.structural_parameters),
             instructions,
             terminator: crate::preparation::legalization::control::project(
                 function.machine,
@@ -192,7 +192,7 @@ fn project_function_borrowed(
                 function
                     .structural_contract
                     .as_ref()
-                    .map(|contract| contract.parameters.as_slice())
+                    .map(|contract| contract.parameters.as_ref())
                     .unwrap_or(&[]),
                 obligation_facts,
                 types,
@@ -226,6 +226,17 @@ fn project_function_taking(
     eliminate_invariant_block_parameters: bool,
     validation: Option<RosterValidation<'_>>,
 ) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
+    let Some(blocks_mut) = std::sync::Arc::get_mut(&mut function.graph.blocks) else {
+        return project_function_borrowed(
+            target_meta,
+            evidence,
+            types,
+            geometries,
+            function,
+            eliminate_invariant_block_parameters,
+            validation,
+        );
+    };
     let geometry = geometries
         .get(
             &function.graph.structural_types,
@@ -237,61 +248,89 @@ fn project_function_taking(
         target_meta.inlined_origins_for(function.machine),
     );
     let mut numeric_rows = Vec::new();
-    let mut blocks = Vec::with_capacity(function.graph.blocks.len());
-    for block in &mut function.graph.blocks {
+    let mut blocks = Vec::with_capacity(blocks_mut.len());
+    for block in blocks_mut {
         if let Some(checks) = validation {
             checks
                 .boundary_origins
                 .check_block_terminator(function.machine, block)?;
         }
         let mut instructions = Vec::with_capacity(block.operations.len());
-        for row in &mut block.operations {
-            if let Some(checks) = validation {
-                checks
-                    .interrupts
-                    .check_operation(function.machine, &row.kind)?;
-                if let Some(numeric) = checks
-                    .boundary_origins
-                    .check_operation(function.machine, &row.kind)?
-                {
-                    numeric_rows.push(numeric);
+        if let Some(ops_mut) = std::sync::Arc::get_mut(&mut block.operations) {
+            for row in ops_mut {
+                if let Some(checks) = validation {
+                    checks
+                        .interrupts
+                        .check_operation(function.machine, &row.kind)?;
+                    if let Some(numeric) = checks
+                        .boundary_origins
+                        .check_operation(function.machine, &row.kind)?
+                    {
+                        numeric_rows.push(numeric);
+                    }
                 }
-            }
-            if matches!(
-                row.kind,
-                target_operations::TargetUnitOperation::CleanupCall { .. }
-            ) {
-                continue;
-            }
-            let stolen_result = result_transfer::steal_result_vectors(&mut row.kind);
-            let stolen_metadata = row.source.as_mut().map(|source| {
-                (
-                    std::mem::take(&mut source.metadata.work),
-                    std::mem::take(&mut source.metadata.ownership),
-                )
-            });
-            let mut projected = scalar_graph::instruction::project(
-                function.machine,
-                obligation_facts,
-                types,
-                target_meta,
-                geometry,
-                row,
-            )
-            .map_err(|error| {
-                error.attributed(
+                if matches!(
+                    row.kind,
+                    target_operations::TargetUnitOperation::CleanupCall { .. }
+                ) {
+                    continue;
+                }
+                let stolen_result = result_transfer::steal_result_vectors(&mut row.kind);
+                let mut projected = scalar_graph::instruction::project(
                     function.machine,
-                    row.source.as_ref().map(|source| source.operation),
+                    obligation_facts,
+                    types,
+                    target_meta,
+                    geometry,
+                    row,
                 )
-            })?;
-            if let Some((work, ownership)) = stolen_metadata {
-                projected.work = work.into();
-                projected.ownership = ownership.into();
+                .map_err(|error| {
+                    error.attributed(
+                        function.machine,
+                        row.source.as_ref().map(|source| source.operation),
+                    )
+                })?;
+                if let Some(stolen) = stolen_result {
+                    result_transfer::restore_result_vectors(&mut projected.kind, stolen);
+                }
+                instructions.push(projected);
             }
-            if let Some(stolen) = stolen_result {
-                result_transfer::restore_result_vectors(&mut projected.kind, stolen);
+        } else {
+            for row in block.operations.iter() {
+                if let Some(checks) = validation {
+                    checks
+                        .interrupts
+                        .check_operation(function.machine, &row.kind)?;
+                    if let Some(numeric) = checks
+                        .boundary_origins
+                        .check_operation(function.machine, &row.kind)?
+                    {
+                        numeric_rows.push(numeric);
+                    }
+                }
+                if matches!(
+                    row.kind,
+                    target_operations::TargetUnitOperation::CleanupCall { .. }
+                ) {
+                    continue;
+                }
+                instructions.push(
+                    scalar_graph::instruction::project(
+                        function.machine,
+                        obligation_facts,
+                        types,
+                        target_meta,
+                        geometry,
+                        row,
+                    )
+                    .map_err(|error| {
+                        error.attributed(
+                            function.machine,
+                            row.source.as_ref().map(|source| source.operation),
+                        )
+                    })?,
+                );
             }
-            instructions.push(projected);
         }
         let parameters = block
             .parameters
@@ -312,111 +351,24 @@ fn project_function_taking(
             })
             .collect::<Result<_, LegalizationError>>()?;
         let stolen_terminator = result_transfer::steal_terminator_vectors(&mut block.terminator);
-        let stolen_work = std::mem::take(&mut block.terminator_metadata.work);
-        let stolen_ownership = if matches!(
-            block.terminator,
-            target_operations::TargetControlTerminator::InvokeNoNormal { .. }
-        ) {
-            None
-        } else {
-            Some(std::mem::take(&mut block.terminator_metadata.ownership))
-        };
-        let stolen_case_work = match &mut block.terminator {
-            target_operations::TargetControlTerminator::StructuralCase { cases, .. } => Some(
-                cases
-                    .iter_mut()
-                    .map(|case| std::mem::take(&mut case.work))
-                    .collect::<Vec<_>>(),
-            ),
-            target_operations::TargetControlTerminator::Return { .. }
-            | target_operations::TargetControlTerminator::ReturnScalar { .. }
-            | target_operations::TargetControlTerminator::ReturnStructural { .. }
-            | target_operations::TargetControlTerminator::Jump { .. }
-            | target_operations::TargetControlTerminator::Conditional { .. }
-            | target_operations::TargetControlTerminator::EliminateEmpty { .. }
-            | target_operations::TargetControlTerminator::Crash { .. }
-            | target_operations::TargetControlTerminator::PrivilegeExit { .. }
-            | target_operations::TargetControlTerminator::ExternalCompletion { .. }
-            | target_operations::TargetControlTerminator::InvokeNoNormal { .. } => None,
-        };
         let mut terminator = crate::preparation::legalization::control::project(
             function.machine,
             block,
             function
                 .structural_contract
                 .as_ref()
-                .map(|contract| contract.parameters.as_slice())
+                .map(|contract| contract.parameters.as_ref())
                 .unwrap_or(&[]),
             obligation_facts,
             types,
         )?;
-        match &mut terminator {
-            legalized_operations::LegalizedScalarTerminator::Return(returned)
-            | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { returned, .. } => {
-                returned.work = stolen_work.into();
-                if let Some(ownership) = stolen_ownership {
-                    returned.ownership = ownership.into();
-                }
-            }
-            legalized_operations::LegalizedScalarTerminator::Jump { ownership, .. }
-            | legalized_operations::LegalizedScalarTerminator::Conditional { ownership, .. } => {
-                if let Some(taken) = stolen_ownership {
-                    *ownership = taken.into();
-                }
-            }
-            legalized_operations::LegalizedScalarTerminator::EliminateEmpty {
-                work,
-                ownership,
-                ..
-            }
-            | legalized_operations::LegalizedScalarTerminator::Crash {
-                work, ownership, ..
-            }
-            | legalized_operations::LegalizedScalarTerminator::PrivilegeExit {
-                work,
-                ownership,
-                ..
-            }
-            | legalized_operations::LegalizedScalarTerminator::ExternalCompletion {
-                work,
-                ownership,
-                ..
-            }
-            | legalized_operations::LegalizedScalarTerminator::InvokeNoNormal {
-                work,
-                ownership,
-                ..
-            } => {
-                *work = stolen_work.into();
-                if let Some(taken) = stolen_ownership {
-                    *ownership = taken.into();
-                }
-            }
-            legalized_operations::LegalizedScalarTerminator::StructuralCase {
-                cases,
-                ownership,
-                ..
-            } => {
-                if let Some(taken) = stolen_ownership {
-                    *ownership = taken.into();
-                }
-                if let Some(case_works) = stolen_case_work {
-                    let cases = std::sync::Arc::get_mut(cases)
-                        .expect("freshly legalized StructuralCase cases are uniquely owned");
-                    for (case, work) in cases.iter_mut().zip(case_works) {
-                        case.work = work;
-                    }
-                }
-            }
-        }
         if let Some(stolen) = stolen_terminator {
             result_transfer::restore_terminator_vectors(&mut terminator, stolen);
         }
-        let structural_parameters = std::mem::take(&mut block.structural_parameters).into();
         blocks.push(legalized_operations::LegalizedScalarBlock {
             id: block.block,
             parameters,
-            structural_parameters,
+            structural_parameters: std::sync::Arc::clone(&block.structural_parameters),
             instructions,
             terminator,
         });
@@ -528,7 +480,7 @@ pub(crate) fn derive_target_function_rosters_taking_validated(
                 )?);
                 // No replay archive owns this input. Keep the signature for ABI
                 // preparation, but release the blocks before projecting the next function.
-                function.graph.blocks = Vec::new();
+                function.graph.blocks = std::sync::Arc::from([]);
             }
             finalize_rosters(uses, projected)
         }

@@ -253,9 +253,8 @@ pub(crate) fn lower_to_target_operations(
             verified_input.and_then(|facts| facts.assembly_call_plan(function.machine))
         {
             lowered.assembly_return = Some(plan.result);
-            lowered
-                .assembly_register_versions
-                .clone_from(&plan.assembly_register_versions);
+            lowered.assembly_register_versions =
+                std::sync::Arc::from(plan.assembly_register_versions.as_slice());
         }
         lowered.assembly_hardware_entry =
             verified_input.and_then(|facts| facts.assembly_hardware_entry(function.machine));

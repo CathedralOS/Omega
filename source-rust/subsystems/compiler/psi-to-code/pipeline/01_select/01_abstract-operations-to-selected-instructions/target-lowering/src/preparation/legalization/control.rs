@@ -36,7 +36,7 @@ fn bindings<'facts>(
     machine: MachineId,
     edge: EdgeId,
     semantic: &[abstract_operations::AbstractStructuralBinding],
-    indices: &[Vec<target_operations::TargetStructuralRuntimeIndex>],
+    indices: &[std::sync::Arc<[target_operations::TargetStructuralRuntimeIndex]>],
     facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
 ) -> Result<Vec<legalized_operations::LegalizedStructuralBinding>, LegalizationError> {
     let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
@@ -70,7 +70,7 @@ fn successor<'facts>(
     Ok(LegalizedScalarSuccessor {
         edge: edge.psi_edge,
         target: edge.target,
-        bindings: edge.bindings.clone(),
+        bindings: edge.bindings.to_vec(),
         structural_bindings: bindings(
             machine,
             edge.psi_edge,
@@ -78,8 +78,8 @@ fn successor<'facts>(
             &edge.structural_indices,
             facts,
         )?,
-        work: edge.work.clone().into(),
-        cleanup_calls: Vec::new().into(),
+        work: std::sync::Arc::clone(&edge.work),
+        cleanup_calls: std::sync::Arc::from([]),
     })
 }
 
@@ -124,9 +124,9 @@ pub(crate) fn project<'facts>(
         LegalizedScalarTerminator::Return(LegalizedScalarReturn {
             edge,
             value,
-            work: metadata.work.clone().into(),
+            work: std::sync::Arc::clone(&metadata.work),
             effect: metadata.effect,
-            ownership: metadata.ownership.clone().into(),
+            ownership: std::sync::Arc::clone(&metadata.ownership),
         })
     };
     let mut result = match &block.terminator {
@@ -170,7 +170,7 @@ pub(crate) fn project<'facts>(
         TargetControlTerminator::Jump { successor: edge } => LegalizedScalarTerminator::Jump {
             successor: successor(machine, edge, facts)?,
             effect: metadata.effect,
-            ownership: metadata.ownership.clone().into(),
+            ownership: std::sync::Arc::clone(&metadata.ownership),
         },
         TargetControlTerminator::Conditional {
             condition_source,
@@ -182,7 +182,7 @@ pub(crate) fn project<'facts>(
             when_true: successor(machine, when_true, facts)?,
             when_false: successor(machine, when_false, facts)?,
             effect: metadata.effect,
-            ownership: metadata.ownership.clone().into(),
+            ownership: std::sync::Arc::clone(&metadata.ownership),
         },
         TargetControlTerminator::EliminateEmpty {
             psi_edge,
@@ -191,10 +191,10 @@ pub(crate) fn project<'facts>(
         } => LegalizedScalarTerminator::EliminateEmpty {
             psi_edge: *psi_edge,
             source: *source,
-            path: path.clone().into(),
-            work: metadata.work.clone().into(),
+            path: std::sync::Arc::clone(path),
+            work: std::sync::Arc::clone(&metadata.work),
             effect: metadata.effect,
-            ownership: metadata.ownership.clone().into(),
+            ownership: std::sync::Arc::clone(&metadata.ownership),
         },
         TargetControlTerminator::Crash {
             psi_edge,
@@ -204,11 +204,11 @@ pub(crate) fn project<'facts>(
         } => LegalizedScalarTerminator::Crash {
             psi_edge: *psi_edge,
             cause: *cause,
-            site_guard: site_guard.clone().into(),
-            frontier_lower_bound: frontier_lower_bound.clone().into(),
-            work: metadata.work.clone().into(),
+            site_guard: std::sync::Arc::clone(site_guard),
+            frontier_lower_bound: std::sync::Arc::clone(frontier_lower_bound),
+            work: std::sync::Arc::clone(&metadata.work),
             effect: metadata.effect,
-            ownership: metadata.ownership.clone().into(),
+            ownership: std::sync::Arc::clone(&metadata.ownership),
         },
         TargetControlTerminator::PrivilegeExit {
             psi_edge,
@@ -222,7 +222,7 @@ pub(crate) fn project<'facts>(
                 Some(regs) => Some(legalized_operations::LegalizedPrivilegeExitRegisters {
                     source: regs.source.place,
                     access: regs.source.access,
-                    path: regs.source.path.clone().into(),
+                    path: std::sync::Arc::from(regs.source.path.as_slice()),
                     indices: crate::preparation::legalization::runtime_indices::retained_operands(
                         facts,
                         machine,
@@ -243,9 +243,9 @@ pub(crate) fn project<'facts>(
                     .map(|operand| operand.source_value())
                     .collect(),
                 restored_registers,
-                work: metadata.work.clone().into(),
+                work: std::sync::Arc::clone(&metadata.work),
                 effect: metadata.effect,
-                ownership: metadata.ownership.clone().into(),
+                ownership: std::sync::Arc::clone(&metadata.ownership),
             }
         }
         TargetControlTerminator::ExternalCompletion {
@@ -261,14 +261,14 @@ pub(crate) fn project<'facts>(
             psi_edge: *psi_edge,
             boundary: *boundary,
             kind: *kind,
-            arguments: arguments.clone().into(),
+            arguments: std::sync::Arc::clone(arguments),
             binding: binding.clone(),
-            structural_arguments: structural_arguments.clone().into(),
-            requirement_obligations: requirement_obligations.clone().into(),
-            frontier_lower_bound: frontier_lower_bound.clone().into(),
-            work: metadata.work.clone().into(),
+            structural_arguments: std::sync::Arc::clone(structural_arguments),
+            requirement_obligations: std::sync::Arc::clone(requirement_obligations),
+            frontier_lower_bound: std::sync::Arc::clone(frontier_lower_bound),
+            work: std::sync::Arc::clone(&metadata.work),
             effect: metadata.effect,
-            ownership: metadata.ownership.clone().into(),
+            ownership: std::sync::Arc::clone(&metadata.ownership),
         },
         TargetControlTerminator::InvokeNoNormal {
             psi_edge,
@@ -290,16 +290,16 @@ pub(crate) fn project<'facts>(
             let call = LegalizedScalarCall {
                 suspension_crossing: None,
                 descriptor_origins: Vec::new(),
-                access_bindings: access_bindings.clone(),
+                access_bindings: access_bindings.to_vec(),
                 source: target_operations::NativeCallOrigin::Authored,
                 target: target_operations::NativeCallTarget::Machine(*callee),
                 call_plan: call_plan.clone(),
                 arguments: actuals,
                 result_placement: call_plan.result.clone(),
                 structural_result: None,
-                claim_transfers: claim_transfers.clone(),
-                requirement_obligations: requirement_obligations.clone(),
-                crash_continuations: crash_continuations.clone(),
+                claim_transfers: claim_transfers.to_vec(),
+                requirement_obligations: requirement_obligations.to_vec(),
+                crash_continuations: crash_continuations.to_vec(),
             };
             call.validate_no_normal_shape()
                 .map_err(|cause| LegalizationError::custody_with_cause(cause))?;
@@ -309,9 +309,9 @@ pub(crate) fn project<'facts>(
                 psi_edge: *psi_edge,
                 call,
                 declared_result: declared_result.clone(),
-                work: metadata.work.clone().into(),
+                work: std::sync::Arc::clone(&metadata.work),
                 effect: metadata.effect,
-                ownership: metadata.ownership.clone().into(),
+                ownership: std::sync::Arc::clone(&metadata.ownership),
             }
         }
         TargetControlTerminator::StructuralCase {
@@ -412,25 +412,25 @@ pub(crate) fn project<'facts>(
                             &case.structural_indices,
                             facts,
                         )?,
-                        cleanup_actions: case.cleanup_actions.clone(),
+                        cleanup_actions: case.cleanup_actions.to_vec(),
                         cleanup_calls: Vec::new(),
-                        work: case.work.clone(),
+                        work: case.work.to_vec(),
                     })
                 })
                 .collect::<Result<Vec<_>, LegalizationError>>()?;
             LegalizedScalarTerminator::StructuralCase {
                 psi_block: *psi_block,
                 source: selected_source,
-                path: path.clone().into(),
+                path: std::sync::Arc::clone(path),
                 indices: indices.into(),
                 root_shape: source.layout().shape(),
                 byte_offset: *byte_offset,
                 layout: layout.clone(),
-                pointer_slots: pointer_slots.clone().into(),
+                pointer_slots: std::sync::Arc::clone(pointer_slots),
                 region_byte_size: *region_byte_size,
                 cases: cases.into(),
                 effect: metadata.effect,
-                ownership: metadata.ownership.clone().into(),
+                ownership: std::sync::Arc::clone(&metadata.ownership),
             }
         }
     };
@@ -572,8 +572,8 @@ mod tests {
         .unwrap();
         let make_block = |cleanup_edge: EdgeId| TargetControlBlock {
             block: BlockId::new(1).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: Vec::new(),
+            parameters: std::sync::Arc::from([]),
+            structural_parameters: std::sync::Arc::from([]),
             operations: vec![TargetInstruction {
                 source: None,
                 kind: TargetUnitOperation::CleanupCall {
@@ -587,18 +587,19 @@ mod tests {
                     claim_transfers: Vec::new().into(),
                     requirement_obligations: Vec::new().into(),
                 },
-            }],
+            }]
+            .into(),
             terminator: TargetControlTerminator::Return {
                 psi_edge: return_edge,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: std::sync::Arc::from([]),
             },
             terminator_metadata: TargetOperationMetadata {
-                work: Vec::new(),
+                work: std::sync::Arc::from([]),
                 effect: operation_evidence::provenance::EffectLink {
                     input: 0,
                     output: 0,
                 },
-                ownership: Vec::new(),
+                ownership: std::sync::Arc::from([]),
             },
         };
 

@@ -1107,7 +1107,8 @@ fn verify_function_abis(
         let parameter_matches = match (&function.parameter_abi, publishes_parameters) {
             (None, false) => true,
             (Some(actual), true) => {
-                actual.call_plan == graph.call_plan && actual.parameters == graph.scalar_parameters
+                actual.call_plan == graph.call_plan
+                    && actual.parameters.as_slice() == graph.scalar_parameters.as_ref()
             }
             _ => false,
         };

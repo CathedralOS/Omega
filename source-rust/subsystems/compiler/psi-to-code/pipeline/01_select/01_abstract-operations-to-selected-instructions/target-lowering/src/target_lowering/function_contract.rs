@@ -58,9 +58,9 @@ pub(crate) fn instructions(
                     .ok_or_else(|| invalid("nonterminal instruction has no operation identity"))?,
                 result,
                 metadata: TargetOperationMetadata {
-                    work: node.work.to_vec(),
+                    work: std::sync::Arc::from(node.work.as_slice()),
                     effect: node.effect,
-                    ownership: node.ownership.to_vec(),
+                    ownership: std::sync::Arc::from(node.ownership.as_slice()),
                 },
             })
         } else {
@@ -123,11 +123,13 @@ pub(crate) fn retain(
             || !source.block_entry_claims.is_empty();
         if has_storage {
             target.structural_contract = Some(TargetStructuralContract {
-                parameters: source.structural_parameters.clone(),
-                places: optimized.structural_places.clone(),
-                entry_claims: source.entry_claims.clone(),
-                block_entry_claims: source.block_entry_claims.clone(),
-                published_service_ceiling: source.published_service_ceiling.clone(),
+                parameters: std::sync::Arc::from(source.structural_parameters.as_slice()),
+                places: std::sync::Arc::from(optimized.structural_places.as_slice()),
+                entry_claims: std::sync::Arc::from(source.entry_claims.as_slice()),
+                block_entry_claims: std::sync::Arc::from(source.block_entry_claims.as_slice()),
+                published_service_ceiling: std::sync::Arc::from(
+                    source.published_service_ceiling.as_slice(),
+                ),
                 result: source.result.structural().cloned(),
             });
         }
@@ -239,9 +241,15 @@ mod tests {
         let partition = retained[0].source.as_ref().unwrap();
         assert_eq!(partition.operation, operation);
         assert!(partition.result.is_none());
-        assert_eq!(partition.metadata.work, block.nodes[0].work);
+        assert_eq!(
+            partition.metadata.work.as_ref(),
+            block.nodes[0].work.as_slice()
+        );
         assert_eq!(partition.metadata.effect, block.nodes[0].effect);
-        assert_eq!(partition.metadata.ownership, block.nodes[0].ownership);
+        assert_eq!(
+            partition.metadata.ownership.as_ref(),
+            block.nodes[0].ownership.as_slice()
+        );
         let scalar = retained[1].source.as_ref().unwrap();
         assert_eq!(scalar.operation, following);
         assert_eq!(scalar.result, Some(block.nodes[1].definitions[0]));

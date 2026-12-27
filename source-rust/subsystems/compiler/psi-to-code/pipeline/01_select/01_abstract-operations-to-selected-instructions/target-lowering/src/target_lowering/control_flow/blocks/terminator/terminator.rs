@@ -344,11 +344,11 @@ pub(crate) fn lower_terminator(
         Ok(TargetControlSuccessor {
             psi_edge: edge.psi_edge,
             target: edge.target,
-            bindings: edge.bindings.clone(),
-            structural_bindings: edge.structural_bindings.clone(),
+            bindings: std::sync::Arc::from(edge.bindings.as_slice()),
+            structural_bindings: std::sync::Arc::from(edge.structural_bindings.as_slice()),
             structural_indices,
-            work: Vec::new(),
-            cleanup_actions: cleanup(live, &edge.cleanup_actions)?,
+            work: std::sync::Arc::from([]),
+            cleanup_actions: cleanup(live, &edge.cleanup_actions)?.into(),
         })
     };
     #[allow(
@@ -478,10 +478,10 @@ pub(crate) fn lower_terminator(
                 boundary: *boundary,
                 kind: *kind,
                 binding,
-                arguments,
-                structural_arguments: structural_arguments.clone(),
-                requirement_obligations: requirement_obligations.clone(),
-                frontier_lower_bound: frontier_lower_bound.clone(),
+                arguments: arguments.into(),
+                structural_arguments: std::sync::Arc::from(structural_arguments.as_slice()),
+                requirement_obligations: std::sync::Arc::from(requirement_obligations.as_slice()),
+                frontier_lower_bound: std::sync::Arc::from(frontier_lower_bound.as_slice()),
             })
         }
         AbstractOperation::EliminateEmpty {
@@ -491,7 +491,7 @@ pub(crate) fn lower_terminator(
         } => Ok(TargetControlTerminator::EliminateEmpty {
             psi_edge: *psi_edge,
             source: *source,
-            path: path.clone(),
+            path: std::sync::Arc::from(path.as_slice()),
         }),
         AbstractOperation::Crash {
             psi_edge,
@@ -503,8 +503,8 @@ pub(crate) fn lower_terminator(
             Ok(TargetControlTerminator::Crash {
                 psi_edge: *psi_edge,
                 cause: *cause,
-                site_guard: site_guard.clone(),
-                frontier_lower_bound: frontier_lower_bound.clone(),
+                site_guard: std::sync::Arc::from(site_guard.as_slice()),
+                frontier_lower_bound: std::sync::Arc::from(frontier_lower_bound.as_slice()),
             })
         }
         AbstractOperation::PrivilegeExit {
@@ -527,7 +527,8 @@ pub(crate) fn lower_terminator(
                         structural_types,
                         live,
                         source,
-                    )?,
+                    )?
+                    .into(),
                 }),
                 None => None,
             };
@@ -537,7 +538,7 @@ pub(crate) fn lower_terminator(
                 machine_control: *machine_control,
                 interrupt_control: *interrupt_control,
                 kind: *kind,
-                operands,
+                operands: operands.into(),
                 restored_registers,
             })
         }
@@ -660,7 +661,7 @@ pub(crate) fn lower_terminator(
                     source: target_operations::TargetStructuralReturnSource::SharedDescriptor {
                         place: *source,
                     },
-                    cleanup_actions,
+                    cleanup_actions: cleanup_actions.into(),
                 });
             }
             let matches_result = |structural_type, multiplicity| {
@@ -692,7 +693,7 @@ pub(crate) fn lower_terminator(
                 return Ok(TargetControlTerminator::ReturnStructural {
                     psi_edge: *psi_edge,
                     source: TargetStructuralReturnSource::Parameter(actual.clone()),
-                    cleanup_actions,
+                    cleanup_actions: cleanup_actions.into(),
                 });
             }
             let home = live
@@ -720,7 +721,7 @@ pub(crate) fn lower_terminator(
                 source: target_operations::TargetStructuralReturnSource::Home(
                     home.to_requirement(structural_types)?,
                 ),
-                cleanup_actions,
+                cleanup_actions: cleanup_actions.into(),
             })
         }
         AbstractOperation::Return {
@@ -749,7 +750,7 @@ pub(crate) fn lower_terminator(
                 psi_edge: *psi_edge,
                 source_value: *value,
                 expression,
-                cleanup_actions: cleanup_actions.clone(),
+                cleanup_actions: std::sync::Arc::from(cleanup_actions.as_slice()),
             })
         }
         AbstractOperation::StructuralCase { .. } => structural_case::lower(
@@ -771,7 +772,7 @@ pub(crate) fn lower_terminator(
             provenance.edges.push(*psi_edge);
             Ok(TargetControlTerminator::Return {
                 psi_edge: *psi_edge,
-                cleanup_actions: cleanup_actions.clone(),
+                cleanup_actions: std::sync::Arc::from(cleanup_actions.as_slice()),
             })
         }
         AbstractOperation::Jump {
@@ -818,11 +819,11 @@ pub(crate) fn lower_terminator(
                 successor: TargetControlSuccessor {
                     psi_edge: *psi_edge,
                     target: *target,
-                    bindings: bindings.clone(),
-                    structural_bindings: structural_bindings.clone(),
+                    bindings: std::sync::Arc::from(bindings.as_slice()),
+                    structural_bindings: std::sync::Arc::from(structural_bindings.as_slice()),
                     structural_indices,
-                    work: Vec::new(),
-                    cleanup_actions,
+                    work: std::sync::Arc::from([]),
+                    cleanup_actions: cleanup_actions.into(),
                 },
             })
         }
@@ -884,11 +885,11 @@ pub(crate) fn lower_terminator(
                 Ok(TargetControlSuccessor {
                     psi_edge: edge.psi_edge,
                     target: edge.target,
-                    bindings: edge.bindings.clone(),
-                    structural_bindings: Vec::new(),
-                    structural_indices: Vec::new(),
-                    work: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    bindings: std::sync::Arc::from(edge.bindings.as_slice()),
+                    structural_bindings: std::sync::Arc::from([]),
+                    structural_indices: std::sync::Arc::from([]),
+                    work: std::sync::Arc::from([]),
+                    cleanup_actions: std::sync::Arc::from([]),
                 })
             };
             let (lowered_true, lowered_false) = if true_is_trivial && false_is_trivial {

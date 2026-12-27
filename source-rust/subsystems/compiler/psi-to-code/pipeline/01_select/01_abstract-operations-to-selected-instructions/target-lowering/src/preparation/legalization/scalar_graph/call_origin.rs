@@ -198,7 +198,7 @@ impl BoundaryOriginValidation {
         &self,
         function: &target_operations::TargetFunction,
     ) -> Result<(), LegalizationError> {
-        for block in &function.graph.blocks {
+        for block in function.graph.blocks.iter() {
             self.check_block_terminator(function.machine, block)?;
         }
         Ok(())

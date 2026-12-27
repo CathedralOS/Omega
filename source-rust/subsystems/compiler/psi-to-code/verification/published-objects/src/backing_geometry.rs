@@ -886,7 +886,7 @@ mod incoming_calls {
                         | TargetUnitOperation::Return { .. } => {}
                     }
                 }
-                for block in &caller.graph.blocks {
+                for block in caller.graph.blocks.iter() {
                     match &block.terminator {
                         TargetControlTerminator::InvokeNoNormal {
                             psi_edge,
@@ -901,7 +901,7 @@ mod incoming_calls {
                                 if !matches!(site.target, SourceCallTarget::Machine(source_callee) if source_callee == *callee) {
                                     return Err("no-normal source and target callee disagree");
                                 }
-                                if site.arguments.len() != arguments.len() || site.arguments.iter().zip(arguments).any(|(source, target)| source.place != target.place || source.path != target.path || source.access != target.access) {
+                                if site.arguments.len() != arguments.len() || site.arguments.iter().zip(arguments.iter()).any(|(source, target)| source.place != target.place || source.path != target.path || source.access != target.access) {
                                     return Err("no-normal source and target argument transport disagree");
                                 }
                                 entry(source, source_sorted, caller_graph, *callee, site)
@@ -931,7 +931,7 @@ mod incoming_calls {
                             let caller_graph = caller_descriptor();
                             let inputs = sites.get(caller.machine, InvocationSite::ExternalCompletion(*psi_edge)).and_then(|site| {
                                 if !matches!(site.target, SourceCallTarget::Boundary { boundary: source_boundary, kind: source_kind } if source_boundary == *boundary && source_kind == *kind)
-                                    || site.arguments != structural_arguments
+                                    || site.arguments != structural_arguments.as_ref()
                                     || !selected_origin(origin, *boundary, *callee)
                                 {
                                     return Err("external completion differs from its selected source binding");

@@ -184,8 +184,8 @@ pub(crate) fn with_metadata(
             })
             .transpose()?,
         kind,
-        work: source.metadata.work.clone().into(),
+        work: std::sync::Arc::clone(&source.metadata.work),
         effect: source.metadata.effect,
-        ownership: source.metadata.ownership.clone().into(),
+        ownership: std::sync::Arc::clone(&source.metadata.ownership),
     })
 }
