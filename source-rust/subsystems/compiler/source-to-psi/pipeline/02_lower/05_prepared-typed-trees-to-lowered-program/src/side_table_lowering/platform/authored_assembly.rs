@@ -2114,24 +2114,24 @@ fn resolve_asm_authority(
     Option<semantic_vocabulary::ServiceId>,
 )> {
     use super::context::IntrinsicService;
-    match authority {
-        AsmAuthorityRequirement::None => Ok((None, None)),
-        AsmAuthorityRequirement::PortIo => {
-            let (reach, id) =
-                resolve_single_asm_service(lowerer, IntrinsicService::PortIo, source)?;
-            Ok((Some(reach), Some(id)))
-        }
-        AsmAuthorityRequirement::MachineOwner => {
-            let (reach, id) =
-                resolve_single_asm_service(lowerer, IntrinsicService::MachineControl, source)?;
-            Ok((Some(reach), Some(id)))
-        }
+    let service = match authority {
+        AsmAuthorityRequirement::None => None,
+        AsmAuthorityRequirement::PortIo => Some(resolve_single_asm_service(
+            lowerer,
+            IntrinsicService::PortIo,
+            source,
+        )?),
+        AsmAuthorityRequirement::MachineOwner => Some(resolve_single_asm_service(
+            lowerer,
+            IntrinsicService::MachineControl,
+            source,
+        )?),
         AsmAuthorityRequirement::MachineAndInterruptControl
         | AsmAuthorityRequirement::IdtControl => {
-            let ((reach, id), _) = resolve_asm_dual_authority(lowerer, source)?;
-            Ok((Some(reach), Some(id)))
+            Some(resolve_asm_dual_authority(lowerer, source)?.0)
         }
-    }
+    };
+    Ok(service.unzip())
 }
 
 fn check_no_zf_write(
@@ -2177,14 +2177,9 @@ fn validate_modeled_register(
     mnemonic: &str,
     source: SourceOrigin,
 ) -> Checked<AsmTargetApplicability> {
-    let Some(name) = bare_identifier(lowerer.context.syntax, handle) else {
-        return Err(reject(
-            lowerer.machine_id,
-            source,
-            format!("{mnemonic} requires a modeled 32-bit register destination"),
-        ));
-    };
-    let Some((_, reg_target, _)) = scratch_register(name) else {
+    let Some((_, reg_target, _)) =
+        bare_identifier(lowerer.context.syntax, handle).and_then(scratch_register)
+    else {
         return Err(reject(
             lowerer.machine_id,
             source,
