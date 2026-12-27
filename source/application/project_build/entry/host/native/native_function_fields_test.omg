@@ -315,16 +315,10 @@ public machine test_function_field_keeps_the_two_reflected_owners_and_their_exec
             |imports|::check(value.table.declaration_position == 3 && value.field.declaration_position == 6);
             |imports|::check(value.field.has_stable_number && !value.field.is_erased && value.field.stable_number == 18446744073709551615);
             // No commit can claim another invocation of the same site's bytes.
-            match true {
-                true -> {
-                    let locators_mut: @mutable [|requests|::Locator] = |sites|::locators_mut_slice(@mutable buffers.session_buffers.native_sites);
-                    |imports|::check(locators_mut.length > 0u64);
-                    locators_mut[0] = |requests|::Locator::FunctionField { value: value, end: end };
-                },
-                false -> {
-                    crash Trap;
-                }
-            };
+            let locators_mut_u1: @mutable [|requests|::Locator] = |sites|::locators_mut_slice(@mutable buffers.session_buffers.native_sites);
+            |imports|::check(locators_mut_u1.length > 0u64);
+            locators_mut_u1[0] = |requests|::Locator::FunctionField { value: value, end: end };
+
             |imports|::check(!|returned|::retain(buffers, 2, 7) && buffers.session.native.count == 0);
         },
         _ -> {
@@ -393,29 +387,19 @@ public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticke
     |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), packed));
     |imports|::check(!commit(@field_value, buffers));
     |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), |values|::bool_val(true)));
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    mutable tmp_v_u2: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
 
-            tmp_v.access = |tags|::ACCESS_SHARED_BORROW;
+    tmp_v_u2.access = |tags|::ACCESS_SHARED_BORROW;
 
-            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
-        },
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_u2);
 
-        false -> {}
-    };
     |imports|::check(!commit(@field_value, buffers));
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    mutable tmp_v_u3: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
 
-            tmp_v.access = |tags|::ACCESS_OWNED;
+    tmp_v_u3.access = |tags|::ACCESS_OWNED;
 
-            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
-        },
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_u3);
 
-        false -> {}
-    };
     buffers.vm.waiting.summary.identity.program_fingerprint[1] = 1;
     |imports|::check(!commit(@field_value, buffers));
     buffers.vm.waiting.summary.identity.program_fingerprint[1] = 0;

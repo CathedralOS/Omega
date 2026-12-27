@@ -236,16 +236,10 @@ public machine test_dormant_selection_and_live_syscall_require_a_clean_return_to
     check(retain(buffers, 2, 7) && buffers.session.native.count == 0);
     check(buffers.session.native.formation_count == 1 && buffers.session.native.owner.invocation == buffers.session.last_activation);
     check(!retain(buffers, 2, 8) && buffers.session.native.formation_count == 0);
-    match true {
-        true -> {
-            let sels: @mutable [|sites|::Selection] = |sites|::selections_mut_slice(@mutable buffers.session_buffers.native_sites);
-            check(sels.length > 0u64);
-            sels[0].site.operation_id = 11;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let sels_u1: @mutable [|sites|::Selection] = |sites|::selections_mut_slice(@mutable buffers.session_buffers.native_sites);
+    check(sels_u1.length > 0u64);
+    sels_u1[0].site.operation_id = 11;
+
     check(!retain(buffers, 2, 7) && buffers.session.native.formation_count == 0 && buffers.session_buffers.native_names.count == 0);
     begin(buffers, 0);
     execute(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, |catalog|::TARGET_LINUX_X86_64, 1);
@@ -393,22 +387,16 @@ public machine test_ba1_10_foreign_export_table_validation(
     |returned|::clear(@mutable buffers.session.native, @mutable buffers.session_buffers.native_names, @mutable buffers.session_buffers.returned_native);
     let pool_bytes: @[u8] = "init_fn";
     check(|db|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.session_buffers.returned_native.pool_bytes, 7u64));
-    match true {
-        true -> {
-            let dst: @mutable [u8] = |returned|::pool_bytes_mut_slice(@mutable buffers.session_buffers.returned_native);
-            check(dst.length >= 7u64);
-            dst[0] = pool_bytes[0];
-            dst[1] = pool_bytes[1];
-            dst[2] = pool_bytes[2];
-            dst[3] = pool_bytes[3];
-            dst[4] = pool_bytes[4];
-            dst[5] = pool_bytes[5];
-            dst[6] = pool_bytes[6];
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let dst_u2: @mutable [u8] = |returned|::pool_bytes_mut_slice(@mutable buffers.session_buffers.returned_native);
+    check(dst_u2.length >= 7u64);
+    dst_u2[0] = pool_bytes[0];
+    dst_u2[1] = pool_bytes[1];
+    dst_u2[2] = pool_bytes[2];
+    dst_u2[3] = pool_bytes[3];
+    dst_u2[4] = pool_bytes[4];
+    dst_u2[5] = pool_bytes[5];
+    dst_u2[6] = pool_bytes[6];
+
     buffers.session.native.pool.used = 7u64;
 
     let elf_export: |decoder|::DecodedExportLocator = |decoder|::DecodedExportLocator {

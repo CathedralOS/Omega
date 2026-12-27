@@ -169,17 +169,12 @@ public machine test_bundled_and_path_requests_retain_evaluated_bytes(
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::bool_val(true));
     |fixtures|::set_tmp_place(@mutable buffers.vm, 1, text(0, 3));
     |fixtures|::set_tmp_place(@mutable buffers.vm, 2, text(0, 1));
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 2);
+    mutable tmp_v_u1: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 2);
 
-            tmp_v.kind = |storage|::PLACE_BYTES_ARENA;
+    tmp_v_u1.kind = |storage|::PLACE_BYTES_ARENA;
 
-            |fixtures|::set_tmp_place(@mutable buffers.vm, 2, tmp_v);
-        },
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 2, tmp_v_u1);
 
-        false -> {}
-    };
     |fixtures|::set_byte(@mutable buffers.vm, 0, 46u8);
     buffers.vm.byte_arena_used = 1;
     let second: |requests|::Reply = |adapter|::answer(
@@ -238,17 +233,12 @@ public machine test_registration_retains_issued_service_closure(
     check(|storage|::bind_opaque_result(@mutable buffers.vm, 12, 8, issued.opaque_identity));
     let options: |storage|::PlaceBinding = |storage|::frame_get_place(@buffers.vm, 12).binding;
     |fixtures|::set_tmp_place(@mutable buffers.vm, 3, options);
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 3);
+    mutable tmp_v_u2: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 3);
 
-            tmp_v.type_id = 11;
+    tmp_v_u2.type_id = 11;
 
-            |fixtures|::set_tmp_place(@mutable buffers.vm, 3, tmp_v);
-        },
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 3, tmp_v_u2);
 
-        false -> {}
-    };
     check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_bufs, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     next_request(@mutable buffers.vm);
     |fixtures|::set_tmp_place(@mutable buffers.vm, 3, options);
@@ -372,31 +362,21 @@ public machine test_reject_substituted_receiver_or_request(
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.session_buffers.host_bufs, @mutable buffers.vm);
     // Reject a packed Boolean and a noncanonical byte before issuing a marker.
-    match true {
-        true -> {
-            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(@buffers.vm, 0);
+    mutable tmp_v_u3: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(@buffers.vm, 0);
 
-            tmp_v.width_bits = 1;
+    tmp_v_u3.width_bits = 1;
 
-            |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, tmp_v);
-        },
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, tmp_v_u3);
 
-        false -> {}
-    };
     check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_bufs, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     next_request(@mutable buffers.vm);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::bool_val(false));
-    match true {
-        true -> {
-            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(@buffers.vm, 0);
+    mutable tmp_v_u4: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(@buffers.vm, 0);
 
-            tmp_v.lo = 2;
+    tmp_v_u4.lo = 2;
 
-            |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, tmp_v);
-        },
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, tmp_v_u4);
 
-        false -> {}
-    };
     check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_bufs, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     next_request(@mutable buffers.vm);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::bool_val(false));
@@ -417,17 +397,12 @@ public machine test_reject_substituted_receiver_or_request(
     check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_bufs, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     buffers.vm.waiting.call.result_tag = |tags|::CALL_RESULT_STRUCTURAL;
     next_request(@mutable buffers.vm);
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    mutable tmp_v_u5: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
 
-            tmp_v.root_id = 6;
+    tmp_v_u5.root_id = 6;
 
-            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
-        },
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_u5);
 
-        false -> {}
-    };
     let wrong_root: |requests|::Reply = |adapter|::answer(
         @mutable host,
         @mutable buffers.session_buffers.host_bufs,
@@ -436,17 +411,12 @@ public machine test_reject_substituted_receiver_or_request(
         @buffers.vm
     );
     check(wrong_root.identity == 0);
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    mutable tmp_v_u6: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
 
-            tmp_v.root_id = 7;
+    tmp_v_u6.root_id = 7;
 
-            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
-        },
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_u6);
 
-        false -> {}
-    };
     next_request(@mutable buffers.vm);
     buffers.vm.waiting.call.site.operation_id = 5;
     let wrong_op: |requests|::Reply = |adapter|::answer(
@@ -727,32 +697,24 @@ public machine test_aud5_delegated_network_programs_and_remaps_require_parent_gr
     // Negative twin: delegated program refused when parent grant is read-only.
     host.parent_grant_count = 1;
     check(|dep_buffers|::ensure_parent_grants_len(@mutable buffers.session_buffers.host_deps, 1u64));
-    match true {
-        true -> {
-            let p_grants: @mutable [|sets|::DelegatedProgramGrant] = |dep_buffers|::parent_grants_mut(@mutable buffers.session_buffers.host_deps);
-            check(p_grants.length >= 1u64);
-            p_grants[0] = |sets|::DelegatedProgramGrant {
-                logical_path: prog_span,
-                executable_digest_lo: 11u64,
-                executable_digest_hi: 22u64,
-                max_timeout_ms: 5000u64,
-                read_only_mapping: true
-            };
-        },
-        false -> {}
+    let p_grants_u7: @mutable [|sets|::DelegatedProgramGrant] = |dep_buffers|::parent_grants_mut(@mutable buffers.session_buffers.host_deps);
+    check(p_grants_u7.length >= 1u64);
+    p_grants_u7[0] = |sets|::DelegatedProgramGrant {
+        logical_path: prog_span,
+        executable_digest_lo: 11u64,
+        executable_digest_hi: 22u64,
+        max_timeout_ms: 5000u64,
+        read_only_mapping: true
     };
+
     next_request(@mutable buffers.vm);
     check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_bufs, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
 
     // Positive twin: delegated program + directory remap accepted with executable parent grant.
-    match true {
-        true -> {
-            let p_grants2: @mutable [|sets|::DelegatedProgramGrant] = |dep_buffers|::parent_grants_mut(@mutable buffers.session_buffers.host_deps);
-            check(p_grants2.length >= 1u64);
-            p_grants2[0].read_only_mapping = false;
-        },
-        false -> {}
-    };
+    let p_grants2_u8: @mutable [|sets|::DelegatedProgramGrant] = |dep_buffers|::parent_grants_mut(@mutable buffers.session_buffers.host_deps);
+    check(p_grants2_u8.length >= 1u64);
+    p_grants2_u8[0].read_only_mapping = false;
+
     next_request(@mutable buffers.vm);
     check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_bufs, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity != 0);
     check(host.registrations.count == 2);

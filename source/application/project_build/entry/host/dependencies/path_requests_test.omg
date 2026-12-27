@@ -267,16 +267,10 @@ public machine test_external_local_selects_the_issued_linux_locator()
     check(|paths|::external_candidate(@host, @host_bufs, relative, 8, "/src", @mutable output[..4]) in |paths|::Resolution::Capacity);
     check(|paths|::external_candidate(@host, @host_bufs, invalid, 8, "/src", @mutable output[..]) in |paths|::Resolution::InvalidPath);
     check(|paths|::external_candidate(@host, @host_bufs, absolute, 9, "/src", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable host_bufs);
-            check(deps_mut.length > 0u64);
-            deps_mut[0].locator.length = 4;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u1: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable host_bufs);
+    check(deps_mut_u1.length > 0u64);
+    deps_mut_u1[0].locator.length = 4;
+
     check(|paths|::external_candidate(@host, @host_bufs, relative, 8, "/src", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
     |requests|::release_host_buffers(move host_bufs);
 }
