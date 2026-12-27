@@ -9,13 +9,11 @@
 // source `Arc<str>` once so `Identifier` values borrow slices instead of
 // copying strings.
 //
-// Files can be combined in two ways:
-// - `adopt_page` transfers a standalone single-page forest into this forest in
-//   O(pages) without rewriting its handles, provided its generation is distinct
-//   (standalone `ParsedUnit` caches first call `relocate_unit` to rebase onto
-//   the admitted `SourceId` and a fresh generation).
-// - `extend_from` deep-copies items, expressions, statements, and type
-//   references into the active page, remapping handles and operand owners.
+// Files are combined through `adopt_page`, which transfers a standalone
+// single-page forest into this forest in O(pages) without rewriting its
+// handles, provided its generation is distinct (standalone `ParsedUnit` values
+// first call `relocate_unit` to rebase onto the admitted `SourceId` and a fresh
+// generation).
 //
 // Speculative parses snapshot table frontiers with `append_checkpoint` and
 // discard failed suffixes with `rewind_appended`. Once parsing freezes, callers
@@ -33,7 +31,6 @@
 // `storage/side_table/tests.rs`, `text/owner/storage_tests.rs`).
 #![forbid(unsafe_code)]
 
-mod copying;
 pub mod declarations;
 pub mod dispatch;
 mod expressions;
@@ -52,12 +49,10 @@ pub use files::parsed as source_files;
 pub use statements::{assembly, control_flow as statement, root_bindings};
 pub use text::{identifiers as identifier, owner as text_owner};
 
-pub(crate) use copying::items as item_copies;
 pub(crate) use storage::{equality, paged_tables as paged_roster, relocation, side_table};
 
 pub use equality::SyntaxEquivalent;
 pub use float_spelling::FloatSpelling;
-pub use item_copies::SuppliedSyntaxArgument;
 pub use language_core::operator_spelling;
 pub use relocation::{PageRelocation, SyntaxRelocate};
 pub use side_table::{
@@ -280,24 +275,12 @@ impl SyntaxTrees {
         self.table_counts().total_count()
     }
 
-    pub fn extend_from(&mut self, other: &SyntaxTrees) {
-        let frontier = self.type_references.supplied_operand_owner_frontier();
-        let mut declarations = Vec::with_capacity(other.root_item_count());
-        for handle in other.root_item_handles() {
-            let copied = self.push_copied_root_item(other, *handle);
-            declarations.push((*handle, copied));
-        }
-        for handle in other.root_mathematical_definition_handles() {
-            let definition = self
-                .copy_mathematical_definition(other, other.root_mathematical_definition(*handle));
-            self.push_root_mathematical_definition(definition);
-        }
-        for &(expression, public) in &other.roots.constant_extent_probes {
-            let copied = self.copy_expression_from(other, expression);
-            self.roots.constant_extent_probes.push((copied, public));
-        }
-        self.type_references
-            .remap_supplied_operand_owners(frontier, &declarations);
+    /// Named transition targets have no receiver. A member always adds
+    /// at least one segment, so classification need not walk its receiver.
+    pub fn has_empty_receiver_path(&self, receiver: ExpressionHandle) -> bool {
+        !receiver.is_valid()
+            || (self.expressions.contains_expression(receiver)
+                && matches!(self.expressions.expression(receiver), ExpressionNode::Name { members, application: None } if members.is_empty()))
     }
 
     pub fn adopt_page(&mut self, other: SyntaxTrees) {
@@ -346,11 +329,6 @@ impl SyntaxTrees {
 
     pub fn page_count(&self) -> usize {
         self.tables.page_count()
-    }
-
-    fn push_copied_root_item(&mut self, other: &SyntaxTrees, handle: ItemHandle) -> ItemHandle {
-        let item = self.copy_item_from(other, other.root_item(handle));
-        self.push_root_item(item)
     }
 }
 

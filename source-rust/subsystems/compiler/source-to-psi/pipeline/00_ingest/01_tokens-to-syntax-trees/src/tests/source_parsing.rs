@@ -204,13 +204,14 @@ fn syntax_names_remain_valid_after_all_token_and_source_rows_are_released() {
 }
 
 #[test]
-fn float_spellings_share_forest_custody_and_survive_cross_forest_copy() {
+fn float_spellings_share_forest_custody_and_survive_page_adoption() {
     use syntax_trees::expression::ExpressionNode;
     let source: tokens::SlabStr = tokens::SlabStr::from(
         "machine numbers() { let first: f32 = 1.25f32; let second: f64 = -2.5e-2f64; first }",
     );
     let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
-    let syntax = crate::parse_syntax_trees(&tokens).unwrap();
+    let mut syntax = SyntaxTrees::new_with_generation(SourceId(0), 2);
+    parse(&mut syntax, SourceId(0), &tokens).unwrap();
     drop(tokens);
     assert_eq!(
         source.strong_count(),
@@ -241,22 +242,17 @@ fn float_spellings_share_forest_custody_and_survive_cross_forest_copy() {
             .iter()
             .any(|(spelling, _)| spelling == "-2.5e-2f64")
     );
-    let mut copied = SyntaxTrees::default();
-    let handles = original
-        .iter()
-        .map(|handle| copied.copy_expression_from(&syntax, *handle))
-        .collect::<Vec<_>>();
+    let mut adopted = SyntaxTrees::new(syntax.source_id);
+    adopted.adopt_page(syntax);
     assert_eq!(
         source.strong_count(),
-        3,
-        "copies retain one page, not one owner per literal"
+        2,
+        "page adoption retains one page owner, not one owner per literal"
     );
-    drop(syntax);
-    assert_eq!(source.strong_count(), 2);
     drop(source);
-    for (handle, (spelling, span)) in handles.into_iter().zip(expected) {
-        assert_eq!(copied.display_expression_name(handle), spelling);
-        assert_eq!(copied.expressions.source_span(handle), span);
+    for (handle, (spelling, span)) in original.into_iter().zip(expected) {
+        assert_eq!(adopted.display_expression_name(handle), spelling);
+        assert_eq!(adopted.expressions.source_span(handle), span);
     }
 }
 
@@ -404,7 +400,7 @@ fn a_description_uses_the_file_selected_by_the_query_alias() {
 }
 
 #[test]
-fn import_qualifiers_follow_their_syntax_page_and_copy_in_source_order() {
+fn import_qualifiers_follow_their_syntax_page_in_source_order() {
     let source = "use z.omg; use idle.omg; use a.omg;
         machine run() { |a|::first(); |z|::second(); |a|::third(); }";
     let tokens = Lexer::new(source).tokenize().unwrap();
@@ -412,7 +408,6 @@ fn import_qualifiers_follow_their_syntax_page_and_copy_in_source_order() {
     let roots = parse(&mut page, SourceId(2), &tokens).unwrap();
     let mut trees = SyntaxTrees::new(SourceId(1));
     trees.adopt_page(page);
-    let mut copied = SyntaxTrees::new(SourceId(3));
     for (index, alias) in ["z", "idle", "a"].into_iter().enumerate() {
         let item = trees.root_item(roots.items[index]);
         let Item::Use(import) = item else {
@@ -424,14 +419,10 @@ fn import_qualifiers_follow_their_syntax_page_and_copy_in_source_order() {
                 .match_indices(&format!("|{alias}|"))
                 .map(|(offset, _)| offset))
         );
-        let Item::Use(copy) = copied.copy_item_from(&trees, item) else {
-            panic!("expected import")
-        };
-        assert_eq!(copied.items.file_qualifiers(copy.qualifiers), rows);
         if alias == "idle" {
-            assert_eq!(copy.qualifiers, Default::default());
+            assert_eq!(import.qualifiers, Default::default());
         } else {
-            assert_ne!(copy.qualifiers, import.qualifiers);
+            assert!(!import.qualifiers.is_empty());
         }
     }
 }

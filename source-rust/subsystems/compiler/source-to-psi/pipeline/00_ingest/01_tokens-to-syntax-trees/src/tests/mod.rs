@@ -26,6 +26,17 @@ pub(crate) fn parse_source(source: &str) -> SyntaxTrees {
     crate::parse_syntax_trees(&tokens).unwrap_or_else(|error| panic!("parse {source:?}: {error:?}"))
 }
 
+/// Parses source into a standalone syntax page tagged with `generation` for page adoption tests.
+pub(crate) fn parse_source_with_generation(source: &str, generation: u32) -> SyntaxTrees {
+    let tokens = Lexer::new(source)
+        .tokenize()
+        .unwrap_or_else(|error| panic!("tokenize {source:?}: {error:?}"));
+    let mut trees = SyntaxTrees::new_with_generation(source_text::SourceId::default(), generation);
+    crate::parse_into(&mut trees, source_text::SourceId::default(), &tokens)
+        .unwrap_or_else(|error| panic!("parse {source:?}: {error:?}"));
+    trees
+}
+
 /// Parses source that must tokenize and then be refused by the parser.
 pub(crate) fn parse_error(source: &str) -> ParseError {
     let tokens = Lexer::new(source)

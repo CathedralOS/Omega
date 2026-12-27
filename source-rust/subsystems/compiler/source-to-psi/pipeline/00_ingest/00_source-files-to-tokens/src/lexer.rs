@@ -1,8 +1,6 @@
-// Stage 00 lexer (`source-lexer`): turns admitted UTF-8 source text into one of three
-// representations—a 5-byte/token SoA `TokenStream` (`lex_unit_reusing`), a 1-bit/byte
-// `BitmaskTokenIndex` (`bitmask_index`), or a 4-byte/token `SimdCompactOffsets`
-// (`simd_compact`)—plus a stack-buffered `PullTokenCursor` (`pull_cursor`) for streaming
-// declaration batches directly into Stage 01 parsing.
+// Stage 00 lexer (`source-lexer`): turns admitted UTF-8 source text into either
+// a 5-byte/token SoA `TokenStream` (`lex_unit_reusing`) or a 1-bit/byte
+// `BitmaskTokenIndex` / `NonTriviaBitmaskIndex` (`bitmask_index`).
 //
 // Stage 1 emits one token-start mask per 64 source bytes. For full streams,
 // simd::compact_and_fill_kinds selects the host kernel. On AVX-512 VBMI2 it
@@ -30,33 +28,22 @@ mod literals {
     mod numbers;
     mod quoted_bytes;
 }
-mod pull_cursor;
 
 #[allow(unsafe_code)]
 #[path = "simd/simd.rs"]
 mod simd;
 #[cfg(target_arch = "x86_64")]
 mod simd_avx2_pass2;
-mod simd_compact;
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod simd_neon_pass2;
 
 pub use bitmask_index::{
     BitmaskTokenCursor, BitmaskTokenIndex, BitmaskTokenScratch, NonTriviaBitmaskIndex,
-    NonTriviaBitmaskScratch, ParallelBitmaskScratch, index_unit_bitmask_reusing,
-    index_unit_non_trivia_bitmask_reusing, index_units_bitmask_parallel,
-    index_units_bitmask_parallel_reusing,
-};
-pub use pull_cursor::{LOOKAHEAD_RING_CAPACITY, PullToken, PullTokenCursor};
-pub use simd_compact::{
-    ParallelSimdCompactOffsetsScratch, SimdCompactOffsets, SimdCompactOffsetsScratch,
-    lex_unit_simd_compact_offsets_reusing, lex_units_simd_compact_offsets_parallel,
-    lex_units_simd_compact_offsets_parallel_reusing,
+    NonTriviaBitmaskScratch, index_unit_bitmask_reusing, index_unit_non_trivia_bitmask_reusing,
 };
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use compact_prefixes::{
     FAST_TOKEN_KIND_128, FAST_TOKEN_KIND_U8, FAST_TOKEN_KIND_WITH_SPECIAL, FIRST_PREFIX_MASK_128,
@@ -100,11 +87,6 @@ const COMPACT_DEC_INT_SUFFIX: u8 = CompactTokenKind::from_token_kind(TokenKind::
     }),
 ))
 .0;
-
-// Across source/ files over 512 bytes the 95th percentile is one token per 3.32 bytes.
-pub(crate) fn token_capacity(source_bytes: usize) -> usize {
-    (source_bytes / 3 + 4).max(16)
-}
 
 #[inline(always)]
 pub(crate) fn classify_number_compact(source: &str, bytes: &[u8], start: usize, end: usize) -> u8 {
@@ -444,200 +426,6 @@ pub fn lex_unit_scalar_oracle<'source>(
             Err(error)
         }
     }
-}
-
-/// Reusable scratch pool for repeated multi-core lexing of a file corpus.
-#[derive(Default)]
-pub struct ParallelCompactScratch {
-    slots: Vec<TokenScratch>,
-}
-
-impl ParallelCompactScratch {
-    /// Returns the number of retained per-file scratch buffers.
-    pub fn len(&self) -> usize {
-        self.slots.len()
-    }
-
-    /// Returns `true` if no scratch buffers are retained.
-    pub fn is_empty(&self) -> bool {
-        self.slots.is_empty()
-    }
-
-    /// Recycles a vector of [`TokenStream`]s back into this scratch pool.
-    pub fn recycle(&mut self, streams: Vec<TokenStream<'_>>) {
-        self.slots.resize_with(streams.len(), TokenScratch::default);
-        for (stream, slot) in streams.into_iter().zip(self.slots.iter_mut()) {
-            stream.recycle(slot);
-        }
-    }
-}
-
-/// Lexes a batch of source units into compact 5-byte/token SoA streams in parallel using
-/// `std::thread::scope` (zero external dependencies), preserving exact input order and
-/// deterministic lowest-index error reporting.
-///
-/// Pass `threads == 0` to use `std::thread::available_parallelism()`.
-pub fn lex_units_compact_parallel<'source>(
-    sources: &[&'source str],
-    threads: usize,
-) -> Result<Vec<TokenStream<'source>>, (usize, LexError)> {
-    let mut scratch = ParallelCompactScratch::default();
-    lex_units_compact_parallel_reusing(sources, threads, &mut scratch)
-}
-
-/// Lexes a batch of source units into compact 5-byte/token SoA streams in parallel, reusing
-/// pre-allocated buffers from `scratch` to avoid repeated OS allocations and page faults.
-///
-/// Pass `threads == 0` to use `std::thread::available_parallelism()`.
-pub fn lex_units_compact_parallel_reusing<'source>(
-    sources: &[&'source str],
-    threads: usize,
-    scratch: &mut ParallelCompactScratch,
-) -> Result<Vec<TokenStream<'source>>, (usize, LexError)> {
-    let count = sources.len();
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-
-    let worker_count = resolve_thread_count(threads, count);
-    if scratch.slots.len() < count {
-        scratch.slots.resize_with(count, TokenScratch::default);
-    }
-
-    let slots = &mut scratch.slots[..count];
-    let earliest_error = AtomicUsize::new(count);
-
-    fn lex_compact_stream_batch<'source>(
-        first_source_index: usize,
-        sources: &[&'source str],
-        slots: &mut [TokenScratch],
-        earliest_error: &AtomicUsize,
-        capacity: usize,
-    ) -> Result<Vec<TokenStream<'source>>, (usize, LexError)> {
-        let mut streams: Vec<TokenStream<'source>> = Vec::with_capacity(capacity);
-        for (offset, (&source, slot)) in sources.iter().zip(slots.iter_mut()).enumerate() {
-            let source_index = first_source_index + offset;
-            if source_index >= earliest_error.load(Ordering::Relaxed) {
-                for (stream, prev_slot) in streams.into_iter().zip(slots.iter_mut()) {
-                    stream.recycle(prev_slot);
-                }
-                return Err((
-                    usize::MAX,
-                    LexError::outside_lexical_profile(Span::new(0, 0)),
-                ));
-            }
-            match lex_unit_reusing(source, slot) {
-                Ok(stream) => streams.push(stream),
-                Err(error) => {
-                    earliest_error.fetch_min(source_index, Ordering::Relaxed);
-                    for (stream, prev_slot) in streams.into_iter().zip(slots.iter_mut()) {
-                        stream.recycle(prev_slot);
-                    }
-                    return Err((source_index, error));
-                }
-            }
-        }
-        Ok(streams)
-    }
-
-    if worker_count <= 1 {
-        return lex_compact_stream_batch(0, sources, slots, &earliest_error, count);
-    }
-
-    // Contiguous byte-balanced static partitioning: each file `i` always reuses its own
-    // capacity-matched `scratch.slots[i]` with zero mutexes, zero atomic work-stealing
-    // contention, and zero scratch-size shuffling across runs.
-    let batch_results: Vec<(usize, Result<Vec<TokenStream<'source>>, (usize, LexError)>)> =
-        std::thread::scope(|scope| {
-            let mut ranges = bitmask_index::byte_balanced_ranges(sources, worker_count);
-            let first = ranges.next().expect("nonempty batch");
-            let (first_slots, mut remaining_slots) = slots.split_at_mut(first.len());
-            let mut workers = Vec::with_capacity(ranges.len());
-            for range in ranges {
-                let range_start = range.start;
-                let (worker_slots, unassigned) = remaining_slots.split_at_mut(range.len());
-                remaining_slots = unassigned;
-                let earliest_error = &earliest_error;
-                workers.push(scope.spawn(move || {
-                    (
-                        range_start,
-                        lex_compact_stream_batch(
-                            range_start,
-                            &sources[range],
-                            worker_slots,
-                            earliest_error,
-                            worker_slots.len(),
-                        ),
-                    )
-                }));
-            }
-            let mut results = Vec::with_capacity(workers.len() + 1);
-            results.push((
-                first.start,
-                lex_compact_stream_batch(
-                    first.start,
-                    &sources[first],
-                    first_slots,
-                    &earliest_error,
-                    count,
-                ),
-            ));
-            for worker in workers {
-                results.push(worker.join().expect("compact lexer worker panicked"));
-            }
-            results
-        });
-
-    let mut earliest_source_error: Option<(usize, LexError)> = None;
-    for (_, batch) in &batch_results {
-        if let Err((err_idx, lex_error)) = batch
-            && *err_idx < count
-            && earliest_source_error
-                .as_ref()
-                .is_none_or(|(prev, _)| *err_idx < *prev)
-        {
-            earliest_source_error = Some((*err_idx, lex_error.clone()));
-        }
-    }
-    if let Some(error) = earliest_source_error {
-        for (range_start, streams) in batch_results
-            .into_iter()
-            .filter_map(|(start, batch_result)| batch_result.ok().map(|streams| (start, streams)))
-        {
-            let batch_len = streams.len();
-            for (stream, slot) in streams
-                .into_iter()
-                .zip(slots[range_start..range_start + batch_len].iter_mut())
-            {
-                stream.recycle(slot);
-            }
-        }
-        scratch.slots.truncate(count);
-        return Err(error);
-    }
-
-    // The caller's partition already occupies the prefix of the final allocation.
-    let mut batches = batch_results.into_iter();
-    let mut out = batches
-        .next()
-        .expect("nonempty batch")
-        .1
-        .expect("first partition succeeded");
-    for (_, batch) in batches {
-        out.extend(batch.expect("no batch failed"));
-    }
-    Ok(out)
-}
-
-pub(crate) fn resolve_thread_count(requested: usize, work_items: usize) -> usize {
-    let base = if requested == 0 {
-        std::thread::available_parallelism()
-            .map(|parallelism| parallelism.get())
-            .unwrap_or(1)
-    } else {
-        requested
-    };
-    base.max(1).min(work_items.max(1))
 }
 
 /// Source loading has already admitted UTF-8. Syntax delimiters are ASCII, so

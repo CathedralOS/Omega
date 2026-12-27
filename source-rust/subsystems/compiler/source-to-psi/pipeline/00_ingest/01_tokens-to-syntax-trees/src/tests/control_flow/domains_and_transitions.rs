@@ -182,16 +182,16 @@ fn logical_domain_subject_preserves_ordinary_machine_operands() {
         domain Player::Alive requires self.health > 0;
         machine health(player: Player) -> u64 { player.health }
     "#;
-    let parsed = crate::tests::parse_source(source);
-    let mut copied = syntax_trees::SyntaxTrees::default();
-    copied.extend_from(&parsed);
-    for trees in [&parsed, &copied] {
+    let parsed = crate::tests::parse_source_with_generation(source, 2);
+    let mut adopted = syntax_trees::SyntaxTrees::new(parsed.source_id);
+    adopted.adopt_page(parsed.clone());
+    for trees in [&parsed, &adopted] {
         crate::tests::root_domain(trees, "domain");
         for name in ["self", "player"] {
             assert_eq!(trees.expressions.iter_expressions().filter(|(_, node)| {
                 let ExpressionNode::Name { members: path, application: None } = node else { return false; };
                 matches!(trees.expressions.identifier_path_members(path.to_owned()), [member] if member.as_str(trees) == name)
-            }).count(), 1, "logical and ordinary subjects remain separate through copying");
+            }).count(), 1, "logical and ordinary subjects remain separate through page adoption");
         }
     }
 }

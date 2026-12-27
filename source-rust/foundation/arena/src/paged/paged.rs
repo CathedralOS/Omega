@@ -20,8 +20,7 @@
 // copy-on-write without detaching an entire page on one write, use
 // `RootedArena`.
 
-// Value and text interners live in `interners.rs`, and unit tests live in
-// `tests.rs`.
+// Unit tests live in `tests.rs`.
 
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
@@ -1398,10 +1397,5 @@ impl<T: Default> ExactSizeIterator for PagedArenaIter<'_, T> {
 
 impl<T: Default> std::iter::FusedIterator for PagedArenaIter<'_, T> {}
 
-mod interners;
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-use interners::{FIRST_INDEX_WORDS, FIRST_TEXT_PAGE, TextInternerStorage};
-pub use interners::{OwnedInterner, OwnedTextInterner};

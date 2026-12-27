@@ -3959,7 +3959,7 @@ fn resolve_build_import_file(
 #[test]
 #[ignore = "full 2,047-file samples/**/build.omg Stage 03 sweep; run with -- --ignored --nocapture"]
 fn side_table_types_samples_build_omg_sweep() {
-    use crate::frontend_fixture::{Lexer, parse_syntax_trees_with_id};
+    use crate::frontend_fixture::Lexer;
     use source_symbol_table::source_inputs::SourceMap;
     use source_symbol_table::source_symbols::SourceScopedTopLevelBinding;
     use std::path::PathBuf;
@@ -4001,14 +4001,17 @@ fn side_table_types_samples_build_omg_sweep() {
             prelude_modules.push((namespace.to_owned(), source_id));
         }
         let tokens = Lexer::new(unit_source).tokenize().expect("lex prelude");
-        let trees = parse_syntax_trees_with_id(source_id, &tokens).expect("parse prelude");
+        let generation = if base_syntax.is_none() {
+            base_page
+        } else {
+            base_page += 1;
+            base_page
+        };
+        let mut trees = syntax_trees::SyntaxTrees::new_with_generation(source_id, generation);
+        source_parser::parse_into(&mut trees, source_id, &tokens).expect("parse prelude");
         match base_syntax.as_mut() {
             None => base_syntax = Some(trees),
-            Some(existing) => {
-                base_page += 1;
-                existing.begin_page(base_page);
-                existing.extend_from(&trees);
-            }
+            Some(existing) => existing.adopt_page(trees),
         }
         loaded_paths.push(path_buf);
     }
@@ -4058,7 +4061,9 @@ fn side_table_types_samples_build_omg_sweep() {
         let tokens = Lexer::new(&file_text)
             .tokenize()
             .expect("lex core prelude dep");
-        let trees = parse_syntax_trees_with_id(source_id, &tokens).expect("parse core prelude dep");
+        base_page += 1;
+        let mut trees = syntax_trees::SyntaxTrees::new_with_generation(source_id, base_page);
+        source_parser::parse_into(&mut trees, source_id, &tokens).expect("parse core prelude dep");
         for &item_handle in trees.root_item_handles() {
             if let Item::Use(use_item) = trees.root_item(item_handle) {
                 let root = use_item.root.as_ref().map(|r| r.as_str(&trees));
@@ -4084,10 +4089,8 @@ fn side_table_types_samples_build_omg_sweep() {
                 }
             }
         }
-        base_page += 1;
         let existing = base_syntax.as_mut().expect("base syntax");
-        existing.begin_page(base_page);
-        existing.extend_from(&trees);
+        existing.adopt_page(trees);
         loaded_paths.push(file_path);
     }
 
@@ -4124,9 +4127,11 @@ fn side_table_types_samples_build_omg_sweep() {
         let Ok(build_tokens) = Lexer::new(&build_text).tokenize() else {
             continue;
         };
-        let Ok(build_trees) = parse_syntax_trees_with_id(build_source_id, &build_tokens) else {
+        page += 1;
+        let mut build_trees = syntax_trees::SyntaxTrees::new_with_generation(build_source_id, page);
+        if source_parser::parse_into(&mut build_trees, build_source_id, &build_tokens).is_err() {
             continue;
-        };
+        }
         let mut import_queue = Vec::new();
         for &item_handle in build_trees.root_item_handles() {
             if let Item::Use(use_item) = build_trees.root_item(item_handle) {
@@ -4149,9 +4154,7 @@ fn side_table_types_samples_build_omg_sweep() {
                 }
             }
         }
-        page += 1;
-        syntax.begin_page(page);
-        syntax.extend_from(&build_trees);
+        syntax.adopt_page(build_trees);
         sample_loaded.push(build_path.clone());
 
         while let Some((file_path, pkg_root, origin, scope)) = import_queue.pop() {
@@ -4175,9 +4178,11 @@ fn side_table_types_samples_build_omg_sweep() {
             let Ok(tokens) = Lexer::new(&file_text).tokenize() else {
                 continue;
             };
-            let Ok(parsed_trees) = parse_syntax_trees_with_id(source_id, &tokens) else {
+            page += 1;
+            let mut parsed_trees = syntax_trees::SyntaxTrees::new_with_generation(source_id, page);
+            if source_parser::parse_into(&mut parsed_trees, source_id, &tokens).is_err() {
                 continue;
-            };
+            }
             for &item_handle in parsed_trees.root_item_handles() {
                 if let Item::Use(use_item) = parsed_trees.root_item(item_handle) {
                     let root = use_item.root.as_ref().map(|r| r.as_str(&parsed_trees));
@@ -4199,9 +4204,7 @@ fn side_table_types_samples_build_omg_sweep() {
                     }
                 }
             }
-            page += 1;
-            syntax.begin_page(page);
-            syntax.extend_from(&parsed_trees);
+            syntax.adopt_page(parsed_trees);
             sample_loaded.push(file_path);
         }
 

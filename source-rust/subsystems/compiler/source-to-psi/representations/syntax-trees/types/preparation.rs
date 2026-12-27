@@ -1091,39 +1091,6 @@ impl TypeReferenceTable {
         index.supplied_operand_owners.insert(operand, handle);
     }
 
-    pub(crate) fn supplied_operand_owner_frontier(&self) -> usize {
-        self.preparation
-            .arenas_ref()
-            .map_or(0, |arenas| arenas.supplied_operand_owners.len())
-    }
-
-    pub(crate) fn remap_supplied_operand_owners(
-        &mut self,
-        frontier: usize,
-        declarations: &[(ItemHandle, ItemHandle)],
-    ) {
-        let Some(arenas) = self.preparation.arenas.as_mut().map(Arc::make_mut) else {
-            return;
-        };
-        if arenas.supplied_operand_owners.len() <= frontier {
-            return;
-        }
-        let rows = arenas
-            .supplied_operand_owners
-            .iter()
-            .skip(frontier)
-            .map(|(handle, _)| handle)
-            .collect::<Vec<_>>();
-        for handle in rows {
-            let row = arenas.supplied_operand_owners.get_mut(handle);
-            row.declaration = declarations
-                .iter()
-                .find(|(source, _)| *source == row.declaration)
-                .map(|(_, destination)| *destination)
-                .unwrap_or_default();
-        }
-    }
-
     pub fn retain_pending_const_argument(
         &mut self,
         position: TypeReferenceHandle,

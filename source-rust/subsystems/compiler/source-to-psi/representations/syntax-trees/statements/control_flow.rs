@@ -57,14 +57,6 @@ impl StatementTable {
         self.block_statements.insert_many(statements)
     }
 
-    pub(crate) fn set_block_statement(
-        &mut self,
-        slot: Handle<StatementHandle>,
-        statement: StatementHandle,
-    ) {
-        *self.block_statements.get_mut(slot) = statement;
-    }
-
     #[inline]
     pub fn block_statements(&self, span: HandleSpan<StatementHandle>) -> &[StatementHandle] {
         self.block_statements.span_or_empty(span)
@@ -243,18 +235,6 @@ impl StatementTable {
         self.expression_handles.insert_many(expressions)
     }
 
-    pub(crate) fn expression_handle(&self, slot: Handle<ExpressionHandle>) -> ExpressionHandle {
-        *self.expression_handles.get(slot)
-    }
-
-    pub(crate) fn set_expression_handle(
-        &mut self,
-        slot: Handle<ExpressionHandle>,
-        expression: ExpressionHandle,
-    ) {
-        *self.expression_handles.get_mut(slot) = expression;
-    }
-
     pub fn insert_transition_target(
         &mut self,
         target: TransitionTargetNode,
@@ -267,13 +247,6 @@ impl StatementTable {
         selector: TableProofOutputSelector,
     ) -> Handle<TableProofOutputSelector> {
         self.proof_output_selectors.insert(selector)
-    }
-
-    pub(crate) fn insert_proof_output_selectors(
-        &mut self,
-        selectors: impl IntoIterator<Item = TableProofOutputSelector>,
-    ) -> HandleSpan<TableProofOutputSelector> {
-        self.proof_output_selectors.insert_many(selectors)
     }
 
     pub fn proof_output_selectors(

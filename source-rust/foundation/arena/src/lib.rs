@@ -16,9 +16,7 @@
 //! Beyond the dense `Arena`, this crate provides specialized storage for
 //! different sharing and ordering shapes:
 //! - `HierarchyArena` stores a parent's children as a contiguous handle span.
-//! - `OrderedRootArena` keeps an explicit root order over retained storage.
-//! - `PagedArenaSet` routes handles to per-generation pages shared via `Arc`,
-//!   alongside `OwnedInterner` and `OwnedTextInterner`.
+//! - `PagedArenaSet` routes handles to per-generation pages shared via `Arc`.
 //! - `RetainedArena` lets continuations append rows in private pages while
 //!   sharing published pages under stable absolute slot numbers.
 //! - `RootedArena` shares immutable record batches across forks and projected
@@ -77,11 +75,10 @@ pub use rooted::{RootRows, RootRowsIter, RootedArena};
 
 pub use arena::{
     Arena, ArenaIter, ArenaSlotStorage, ArenaSpanInserter, ArenaStorageView, Handle, HandleSpan,
-    HierarchyArena, HierarchyNode, HierarchyStorage, OrderedRootArena, OrderedRootArenaIter,
-    SpanHandles,
+    HierarchyArena, HierarchyNode, HierarchyStorage, SpanHandles,
 };
 pub use index_map::{BuildIndexHasher, HandleKeyMap, IndexHasher};
-pub use paged::{OwnedInterner, OwnedTextInterner, PagedArenaFrontier, PagedArenaSet};
+pub use paged::{PagedArenaFrontier, PagedArenaSet};
 
 mod csr_table;
 pub use csr_table::{CsrBuilder, CsrError, CsrFill, CsrTable};

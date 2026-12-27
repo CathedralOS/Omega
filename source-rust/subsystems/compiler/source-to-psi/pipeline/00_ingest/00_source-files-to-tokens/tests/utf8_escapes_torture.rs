@@ -1,15 +1,13 @@
 //! Deterministic Axis 21 lexer torture suite for UTF-8, escape sequences,
 //! CRLF vs LF line endings, UTF-8 BOM handling, and non-ASCII profile boundaries.
 //!
-//! Every case is differentially verified across all four lexer front-ends:
+//! Every case is differentially verified across all three live lexer front-ends:
 //! compact SIMD (`lex_unit_reusing`), scalar oracle (`lex_unit_scalar_oracle`),
-//! Wave 5 bitmask index (`index_unit_bitmask_reusing`), and SIMD compact offsets
-//! (`lex_unit_simd_compact_offsets_reusing`).
+//! and bitmask index (`index_unit_bitmask_reusing`).
 
 use diagnostics::LexRefusalKind;
 use source_lexer::{
-    BitmaskTokenScratch, SimdCompactOffsetsScratch, index_unit_bitmask_reusing, lex_unit_reusing,
-    lex_unit_scalar_oracle, lex_unit_simd_compact_offsets_reusing,
+    BitmaskTokenScratch, index_unit_bitmask_reusing, lex_unit_reusing, lex_unit_scalar_oracle,
 };
 use source_text::{SourcePosition, Span};
 use tokens::{CommentKind, TokenKind, TokenScratch};
@@ -18,12 +16,10 @@ fn assert_all_lexer_paths_agree(source: &str) {
     let mut simd_scratch = TokenScratch::default();
     let mut scalar_scratch = TokenScratch::default();
     let mut bitmask_scratch = BitmaskTokenScratch::default();
-    let mut offsets_scratch = SimdCompactOffsetsScratch::default();
 
     let simd_result = lex_unit_reusing(source, &mut simd_scratch);
     let scalar_result = lex_unit_scalar_oracle(source, &mut scalar_scratch);
     let bitmask_result = index_unit_bitmask_reusing(source, &mut bitmask_scratch);
-    let offsets_result = lex_unit_simd_compact_offsets_reusing(source, &mut offsets_scratch);
 
     assert_eq!(
         simd_result, scalar_result,
@@ -50,31 +46,6 @@ fn assert_all_lexer_paths_agree(source: &str) {
         }
         _ => panic!(
             "Bitmask Ok/Err mismatch vs scalar for {source:?}: bitmask={bitmask_result:?}, scalar={scalar_result:?}"
-        ),
-    }
-
-    match (&scalar_result, &offsets_result) {
-        (Ok(scalar_stream), Ok(compact_offsets)) => {
-            let scalar_tokens: Vec<(TokenKind, Span)> = scalar_stream
-                .iter()
-                .map(|token| (token.kind, token.span))
-                .collect();
-            let offset_tokens: Vec<(TokenKind, Span)> = (0..compact_offsets.len())
-                .map(|index| (compact_offsets.kind(index), compact_offsets.span(index)))
-                .collect();
-            assert_eq!(
-                offset_tokens, scalar_tokens,
-                "SIMD compact offsets vs scalar oracle mismatch for {source:?}"
-            );
-        }
-        (Err(scalar_error), Err(offsets_error)) => {
-            assert_eq!(
-                offsets_error, scalar_error,
-                "SIMD compact offsets error vs scalar error mismatch for {source:?}"
-            );
-        }
-        _ => panic!(
-            "SIMD compact offsets Ok/Err mismatch vs scalar for {source:?}: offsets={offsets_result:?}, scalar={scalar_result:?}"
         ),
     }
 }

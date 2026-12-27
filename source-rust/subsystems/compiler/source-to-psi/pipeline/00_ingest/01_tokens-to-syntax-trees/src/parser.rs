@@ -7,15 +7,12 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 // We turn 5-byte/token SoA `TokenStream`s into unresolved `SyntaxTrees` while
-// preserving source order and byte spans. Callers enter through two paths:
-// whole-stream (`parse_into` / `parse_with_shared_source`) when the full file is
-// already lexed, or declaration-chunked pull (`parse_pull_declarations`) when
-// the lexer streams one declaration batch at a time into a recycled
-// `TokenScratch`. Both paths pre-size the target `SyntaxTrees` from
-// `source.len()` and funnel declarations through `parse_chunk_items`, then run
-// file-level import finalization (`reject_packed_contract_imports`,
-// `import_packed_contracts`, `check_file_aliases`, and
-// `mark_product_operand_imports`).
+// preserving source order and byte spans. Callers enter through whole-stream
+// parsing (`parse_into`, `parse_with_shared_source`, or `parse_structural_tokens`),
+// pre-sizing the target `SyntaxTrees` from `source.len()`, funneling declarations
+// through `parse_chunk_items`, and running file-level import finalization
+// (`reject_packed_contract_imports`, `import_packed_contracts`,
+// `check_file_aliases`, and `mark_product_operand_imports`).
 //
 // Expression and type stacks are local to the parser thread. Reentrant
 // grammar entries borrow a spare stack until the outer rule resumes.
@@ -33,14 +30,7 @@ use source_text::SourceId;
 use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::item::{Item, Machine};
 use syntax_trees::{ParsedRootItems, SyntaxTrees};
-use tokens::{TokenScratch, TokenStream, TokenStructure};
-
-mod parallel_ingest;
-pub use parallel_ingest::{
-    MergedSyntaxBatch, ParallelIngestError, ParallelSourceUnit, ParallelSyntaxBatch,
-    parse_parallel_unit_with_pull, parse_pull_units_parallel_lock_free,
-    parse_streams_parallel_lock_free,
-};
+use tokens::{TokenStream, TokenStructure};
 
 // Each file reuses parser storage. A nested grammar entry takes an empty
 // stack while its caller holds the active one, except for pending machines
@@ -155,69 +145,6 @@ impl<'tokens> FileContext<'tokens> {
             qualifiers: self.qualifiers.recycle(),
         }
     }
-}
-
-/// Pull-parses one source file directly from declaration-sized token chunks produced on demand
-/// by `next_chunk` (e.g. `PullTokenCursor::next_declaration_stream`), pre-sizing `syntax_trees`
-/// from `shared_source.len()` and recycling a single [`TokenScratch`] across declarations with
-/// zero whole-file `Vec<Token>` allocation.
-pub fn parse_pull_declarations<'source, E, F>(
-    syntax_trees: &mut SyntaxTrees,
-    source_id: SourceId,
-    shared_source: tokens::SlabStr,
-    scratch: &mut TokenScratch,
-    mut next_chunk: F,
-) -> Result<ParsedRootItems, ParallelIngestError<E>>
-where
-    F: FnMut(&mut TokenScratch) -> Result<Option<TokenStream<'source>>, E>,
-{
-    syntax_trees.reserve_for_source_bytes(shared_source.len());
-    let mut roots = ParsedRootItems::for_source_bytes(shared_source.len());
-    let source_owner = syntax_trees.text.retain(shared_source.clone());
-    let mut packed_instruction = None;
-    let mut parser_scratch = take_thread_scratch();
-
-    while let Some(chunk) = match next_chunk(scratch) {
-        Ok(chunk) => chunk,
-        Err(error) => {
-            return_thread_scratch(parser_scratch);
-            return Err(ParallelIngestError::Producer(error));
-        }
-    } {
-        let file = FileContext::from_scratch(chunk.source_text(), parser_scratch);
-        let parse_result = with_lossless_structure(&chunk, |structure| {
-            let mut input = Input::with_source_owner(source_id, &chunk, structure, source_owner);
-            input.file = Some(&file);
-            let result = parse_chunk_items(syntax_trees, input, &file, &mut roots);
-            if result.is_ok() {
-                if packed_instruction.is_none() {
-                    packed_instruction = file.qualifiers.packed_instruction();
-                }
-                crate::declarations::imports::mark_product_operand_imports(
-                    syntax_trees,
-                    &roots,
-                    &file.qualifiers,
-                );
-            }
-            result
-        });
-        parser_scratch = file.take_scratch();
-        chunk.recycle(scratch);
-        if let Err(error) = parse_result {
-            return_thread_scratch(parser_scratch);
-            return Err(ParallelIngestError::Parse(error));
-        }
-    }
-    return_thread_scratch(parser_scratch);
-
-    crate::declarations::imports::reject_packed_contract_imports(syntax_trees, &roots)
-        .map_err(ParallelIngestError::Parse)?;
-    if let Some(site) = packed_instruction {
-        crate::declarations::imports::import_packed_contracts(syntax_trees, &mut roots, site);
-    }
-    crate::declarations::imports::check_file_aliases(syntax_trees, &roots, &shared_source)
-        .map_err(ParallelIngestError::Parse)?;
-    Ok(roots)
 }
 
 /// Parse one lexer stream using its exact byte and structural masks.

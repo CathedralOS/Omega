@@ -1,4 +1,4 @@
-// Integration tests for `SyntaxTrees` copying, page adoption, constant normalization custody, retained text, and contextual equality.
+// Integration tests for `SyntaxTrees` page adoption, constant normalization custody, retained text, and contextual equality.
 
 use crate::SyntaxEquivalent;
 use crate::SyntaxTrees;
@@ -15,177 +15,6 @@ use crate::types::{TypeReferenceHandle, TypeReferenceNode};
 use arena::HandleSpan;
 use numeric_literals::IntegerLiteral;
 use source_text::{SourceId, SourceSpan, Span};
-
-fn shared_case_subject_syntax() -> (SyntaxTrees, ExpressionHandle, ExpressionHandle) {
-    use crate::expression::{TableIndexedExpression, TableMembershipExpression};
-    let mut source = SyntaxTrees::new(Default::default());
-    let collection = source.expressions.insert(ExpressionNode::Boolean(false));
-    let selector = source
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
-    let subject = source
-        .expressions
-        .insert(ExpressionNode::Indexed(TableIndexedExpression {
-            collection,
-            index: selector,
-        }));
-    let classifier = source
-        .expressions
-        .append_identifier_path_member(Identifier::generated("Both"));
-    let membership = source.expressions.insert_membership_expression(
-        TableMembershipExpression {
-            value: subject,
-            domain: HandleSpan::from_parts(classifier, 1),
-            domain_arguments: HandleSpan::empty(),
-        },
-        Default::default(),
-    );
-    let payload = source.expressions.insert_member_expression(
-        TableMemberExpression {
-            access_source_span: SourceSpan::new(SourceId(7), Span::new(11, 15)),
-            receiver: subject,
-            qualifier: None,
-            member: Identifier::generated("a"),
-            position: None,
-            case_variant: Some(std::sync::Arc::new(Identifier::generated("Both"))),
-        },
-        Default::default(),
-    );
-    (source, membership, payload)
-}
-
-fn copied_case_subject(
-    destination: &SyntaxTrees,
-    membership: ExpressionHandle,
-    payload: ExpressionHandle,
-) -> ExpressionHandle {
-    let ExpressionNode::Membership(membership_handle) =
-        destination.expressions.expression(membership)
-    else {
-        panic!("copied membership");
-    };
-    let membership = destination.expressions.membership(*membership_handle);
-    let ExpressionNode::Member(payload_handle) = destination.expressions.expression(payload) else {
-        panic!("copied payload");
-    };
-    let payload = destination.expressions.member(*payload_handle);
-    assert_eq!(membership.value, payload.receiver);
-    assert_eq!(
-        payload.access_source_span,
-        SourceSpan::new(SourceId(7), Span::new(11, 15))
-    );
-    membership.value
-}
-
-#[test]
-fn expression_copy_preserves_shared_subject_and_isolates_transactions() {
-    let (mut source, membership, payload) = shared_case_subject_syntax();
-    let ExpressionNode::Membership(observation_handle) = source.expressions.expression(membership)
-    else {
-        panic!("source membership");
-    };
-    let observation = source.expressions.membership(*observation_handle);
-    let independent = source.expressions.expression(observation.value).clone();
-    let independent = source
-        .expressions
-        .insert_spanned(independent, Default::default());
-    let independent_payload = source.expressions.insert_member_expression(
-        TableMemberExpression {
-            access_source_span: SourceSpan::new(SourceId(7), Span::new(11, 15)),
-            receiver: independent,
-            qualifier: None,
-            member: Identifier::generated("a"),
-            position: None,
-            case_variant: Some(std::sync::Arc::new(Identifier::generated("Both"))),
-        },
-        SourceSpan::default(),
-    );
-    let children =
-        source
-            .expressions
-            .insert_expression_handles([membership, payload, independent_payload]);
-    let root = source
-        .expressions
-        .insert(ExpressionNode::ArrayLiteral(children));
-    let mut destination = SyntaxTrees::new(Default::default());
-    let first = destination.copy_expression_from(&source, root);
-    let second = destination.copy_expression_from(&source, root);
-    let subject = |copied| {
-        let ExpressionNode::ArrayLiteral(children) = destination.expressions.expression(copied)
-        else {
-            panic!("copied array root");
-        };
-        let children = destination.expressions.expression_handles(*children);
-        let subject = copied_case_subject(&destination, children[0], children[1]);
-        let ExpressionNode::Member(independent_handle) =
-            destination.expressions.expression(children[2])
-        else {
-            panic!("copied independent payload");
-        };
-        let independent = destination.expressions.member(*independent_handle);
-        assert_ne!(subject, independent.receiver);
-        subject
-    };
-    assert_ne!(subject(first), subject(second));
-}
-
-#[test]
-fn item_copy_preserves_shared_body_subject_and_isolates_instances() {
-    let (mut source, membership, payload) = shared_case_subject_syntax();
-    let statement = source
-        .statements
-        .insert(StatementNode::Assignment(TableAssignment {
-            target: payload,
-            value: membership,
-        }));
-    let statement = source.items.append_statement_handle(statement);
-    let state = source.items.insert_state(&State {
-        assembly_target_requirement: Default::default(),
-        name: Identifier::generated("entry"),
-        parameters: HandleSpan::empty(),
-        return_type: TypeReferenceHandle::invalid(),
-        contracts: HandleSpan::empty(),
-        statements: HandleSpan::from_parts(statement, 1),
-    });
-    let state = source.items.append_state_handle(state);
-    let fact = source
-        .items
-        .append_proof_fact(crate::item::ProofFact::Expression(membership));
-    let contract = source
-        .items
-        .append_capability_contract(crate::item::CapabilityContract {
-            kind: crate::item::CapabilityContractKind::Requires,
-            keyword_source_span: None,
-            binding: None,
-            facts: HandleSpan::from_parts(fact, 1),
-        });
-    let mut machine = single_state_machine(state);
-    machine.contracts = HandleSpan::from_parts(contract, 1);
-    let item = Item::Machine(machine);
-    let mut destination = SyntaxTrees::new(Default::default());
-    let first = destination.copy_item_from(&source, &item);
-    let second = destination.copy_item_from(&source, &item);
-    let subject = |copied: &Item| {
-        let Item::Machine(machine) = copied else {
-            panic!("copied machine");
-        };
-        let state = destination.items.state_handles(machine.states)[0];
-        let statements = destination.items.state(state).statements;
-        let statement = destination.items.statements(statements)[0];
-        let StatementNode::Assignment(assignment) = destination.statements.statement(statement)
-        else {
-            panic!("copied assignment");
-        };
-        let crate::item::ProofFact::Expression(fact) =
-            &destination.items.requirement_facts(machine.contracts)[0]
-        else {
-            panic!("copied expression fact");
-        };
-        assert_eq!(*fact, assignment.value);
-        copied_case_subject(&destination, assignment.value, assignment.target)
-    };
-    assert_ne!(subject(&first), subject(&second));
-}
 
 #[test]
 fn adopts_parser_pages_without_remapping_roots() {
@@ -207,11 +36,11 @@ fn adopts_parser_pages_without_remapping_roots() {
 }
 
 fn assembled_first_statement(
-    file: &SyntaxTrees,
+    file: SyntaxTrees,
     expect: &'static str,
 ) -> (SyntaxTrees, crate::statement::StatementHandle) {
     let mut assembled = SyntaxTrees::new(Default::default());
-    assembled.extend_from(file);
+    assembled.adopt_page(file);
 
     let Item::Machine(machine) = assembled.root_items().next().expect("machine root") else {
         panic!("expected machine root item");
@@ -270,9 +99,9 @@ fn single_state_machine(state: arena::Handle<StateHandle>) -> Machine {
 }
 
 #[test]
-fn constant_initializer_normalization_survives_copy_and_clone() {
+fn constant_initializer_normalization_survives_record_roundtrip_clone_and_adopt() {
     let span = |start| SourceSpan::new(SourceId(3), Span::new(start, start + 4));
-    let mut source = SyntaxTrees::new(Default::default());
+    let mut source = SyntaxTrees::new_with_generation(Default::default(), 2);
     let operand = source.expressions.insert(ExpressionNode::Boolean(false));
     source.expressions.set_source_span(operand, span(24));
     let authored_expression = source.expressions.insert(ExpressionNode::Unary(
@@ -308,7 +137,7 @@ fn constant_initializer_normalization_survives_copy_and_clone() {
     definition.preparation_mut().materialized_initializer = Some(value);
     definition.preparation_mut().normalization = Some(normalization.clone());
     let constant = Item::Const(definition);
-    source.push_root_item(constant.clone());
+    source.push_root_item(constant);
     let bytes = record_storage::encode(&source, record_storage::RecordLimits::default()).unwrap();
     let restored: SyntaxTrees =
         record_storage::decode(&bytes, record_storage::RecordLimits::default()).unwrap();
@@ -340,98 +169,68 @@ fn constant_initializer_normalization_survives_copy_and_clone() {
             .expressions
             .insert(ExpressionNode::Boolean(false));
     }
-    let first = destination.copy_item_from(&source, &constant);
-    destination.extend_from(&source);
-    let second = destination
-        .root_items()
-        .next()
-        .expect("extended constant")
-        .clone();
-    let mut copied_operands = Vec::new();
-    for copied in [first, second] {
-        let Item::Const(copied) = copied else {
-            panic!("copied constant");
-        };
-        let receipt = copied
-            .preparation()
-            .normalization
-            .as_ref()
-            .expect("retained normalization");
-        assert_eq!(receipt.result_value, normalization.result_value);
-        assert_eq!(receipt.selections, normalization.selections);
-        assert_eq!(receipt.builtin_operators, normalization.builtin_operators);
-        assert_ne!(copied.value(), value);
-        assert_ne!(receipt.authored_expression, authored_expression);
-        assert_eq!(receipt.authored_expression, copied.initializer);
-        assert_ne!(receipt.authored_expression, copied.value());
-        assert!(
-            destination
-                .expressions
-                .expression(copied.value())
-                .same_syntax(
-                    &ExpressionNode::Boolean(true),
-                    &destination.text,
-                    &destination.text
-                )
-        );
-        assert_eq!(
-            destination.expressions.source_span(copied.value()),
-            span(20)
-        );
-        assert_eq!(
-            destination
-                .expressions
-                .source_span(receipt.authored_expression),
-            span(20)
-        );
-        let ExpressionNode::Unary(unary) = destination
-            .expressions
-            .expression(receipt.authored_expression)
-        else {
-            panic!("retained authored unary expression");
-        };
-        assert_eq!(unary.operator, crate::expression::UnaryOperator::LogicalNot);
-        assert_ne!(unary.operand, operand);
-        assert!(
-            destination
-                .expressions
-                .expression(unary.operand)
-                .same_syntax(
-                    &ExpressionNode::Boolean(false),
-                    &destination.text,
-                    &destination.text
-                )
-        );
-        assert_eq!(destination.expressions.source_span(unary.operand), span(24));
-        copied_operands.push(unary.operand);
-    }
-    assert_ne!(copied_operands[0], copied_operands[1]);
-    destination
-        .expressions
-        .replace_expression(copied_operands[0], ExpressionNode::Boolean(true));
+    destination.adopt_page(source);
+    let Item::Const(adopted) = destination.root_items().next().expect("adopted constant") else {
+        panic!("adopted constant");
+    };
+    let receipt = adopted
+        .preparation()
+        .normalization
+        .as_ref()
+        .expect("retained normalization");
+    assert_eq!(receipt.result_value, normalization.result_value);
+    assert_eq!(receipt.selections, normalization.selections);
+    assert_eq!(receipt.builtin_operators, normalization.builtin_operators);
+    assert_eq!(adopted.value(), value);
+    assert_eq!(receipt.authored_expression, authored_expression);
+    assert_eq!(receipt.authored_expression, adopted.initializer);
+    assert_ne!(receipt.authored_expression, adopted.value());
     assert!(
         destination
             .expressions
-            .expression(copied_operands[1])
+            .expression(adopted.value())
+            .same_syntax(
+                &ExpressionNode::Boolean(true),
+                &destination.text,
+                &destination.text
+            )
+    );
+    assert_eq!(
+        destination.expressions.source_span(adopted.value()),
+        span(20)
+    );
+    assert_eq!(
+        destination
+            .expressions
+            .source_span(receipt.authored_expression),
+        span(20)
+    );
+    let ExpressionNode::Unary(unary) = destination
+        .expressions
+        .expression(receipt.authored_expression)
+    else {
+        panic!("retained authored unary expression");
+    };
+    assert_eq!(unary.operator, crate::expression::UnaryOperator::LogicalNot);
+    assert_eq!(unary.operand, operand);
+    assert!(
+        destination
+            .expressions
+            .expression(unary.operand)
             .same_syntax(
                 &ExpressionNode::Boolean(false),
                 &destination.text,
                 &destination.text
             )
     );
-    assert!(source.expressions.expression(operand).same_syntax(
-        &ExpressionNode::Boolean(false),
-        &source.text,
-        &source.text
-    ));
+    assert_eq!(destination.expressions.source_span(unary.operand), span(24));
 }
 
 #[test]
-fn semantic_nan_declaration_survives_copy_without_encoding() {
-    use numeric_literals::EvaluatedConstant;
-    use numeric_literals::FloatFormat;
+fn semantic_nan_declaration_survives_page_adoption_without_encoding() {
+    use numeric_literals::{EvaluatedConstant, FloatFormat};
     for format in [FloatFormat::F32, FloatFormat::F64] {
-        let mut source = SyntaxTrees::new(Default::default());
+        let mut source = SyntaxTrees::new_with_generation(Default::default(), 2);
         let value = source
             .expressions
             .insert(ExpressionNode::UndeterminedNaN(format));
@@ -445,22 +244,24 @@ fn semantic_nan_declaration_survives_copy_without_encoding() {
                 result_value: EvaluatedConstant::UndeterminedNaN(format),
                 ..Default::default()
             });
-        let constant = Item::Const(definition);
+        source.push_root_item(Item::Const(definition));
         let mut destination = SyntaxTrees::new(Default::default());
-        let Item::Const(copied) = destination.copy_item_from(&source, &constant) else {
-            panic!("copied constant");
+        destination.adopt_page(source);
+        let Item::Const(adopted) = destination.root_items().next().expect("adopted constant")
+        else {
+            panic!("adopted constant");
         };
         assert!(
             destination
                 .expressions
-                .expression(copied.value())
+                .expression(adopted.value())
                 .same_syntax(
                     &ExpressionNode::UndeterminedNaN(format),
                     &destination.text,
                     &destination.text
                 )
         );
-        let receipt = copied
+        let receipt = adopted
             .preparation()
             .normalization
             .as_ref()
@@ -474,66 +275,7 @@ fn semantic_nan_declaration_survives_copy_without_encoding() {
 }
 
 #[test]
-fn normalized_structural_expression_copy_remaps_children_and_preserves_source() {
-    let mut source = SyntaxTrees::new(Default::default());
-    let child = source.expressions.insert(ExpressionNode::Boolean(true));
-    let children = source.expressions.insert_expression_handles([child]);
-    let expression = source
-        .expressions
-        .insert(ExpressionNode::ArrayLiteral(children));
-    let source_span = SourceSpan::new(SourceId(3), Span::new(10, 16));
-    source.expressions.set_source_span(expression, source_span);
-    let argument = source
-        .type_references
-        .insert_named(Identifier::generated("normalized-array"));
-    source.type_references.retain_const_argument_normalization(
-        argument,
-        source_span,
-        Box::from("array9:[bool; 1]13:boolean4:true"),
-        [],
-        [],
-    );
-    source
-        .type_references
-        .retain_const_argument_expression(argument, expression);
-    let mut destination = SyntaxTrees::new(Default::default());
-    for _ in 0..8 {
-        destination
-            .expressions
-            .insert(ExpressionNode::Boolean(false));
-    }
-    let first = destination.copy_type_reference_handle(&source, argument);
-    let second = destination.copy_type_reference_handle(&source, argument);
-    let mut copied_children = Vec::new();
-    for copied in [first, second] {
-        let copied_expression = destination
-            .type_references
-            .const_argument_normalization(copied)
-            .unwrap()
-            .authored_expression;
-        assert_ne!(copied_expression, expression);
-        assert_eq!(
-            destination.expressions.source_span(copied_expression),
-            source_span
-        );
-        let ExpressionNode::ArrayLiteral(children) =
-            destination.expressions.expression(copied_expression)
-        else {
-            panic!("copied array");
-        };
-        let copied_child = destination.expressions.expression_handles(*children)[0];
-        assert_ne!(copied_child, child);
-        assert!(matches!(
-            destination.expressions.expression(copied_child),
-            ExpressionNode::Boolean(true)
-        ));
-        copied_children.push(copied_child);
-    }
-    assert_ne!(copied_children[0], copied_children[1]);
-}
-
-#[test]
-fn constant_argument_origin_survives_deep_copy_and_root_extension() {
+fn constant_argument_origin_survives_page_adoption() {
     let span = |source_id, start| SourceSpan::new(SourceId(source_id), Span::new(start, start + 4));
     let origin = crate::types::ConstArgumentOrigin {
         reference: span(1, 40),
@@ -541,7 +283,7 @@ fn constant_argument_origin_survives_deep_copy_and_root_extension() {
         initializer: span(2, 24),
         evaluated_value: "integer3:u641:2".to_owned().into(),
     };
-    let mut source = SyntaxTrees::new(Default::default());
+    let mut source = SyntaxTrees::new_with_generation(Default::default(), 2);
     let second = crate::types::ConstArgumentOrigin {
         reference: span(1, 48),
         ..origin.clone()
@@ -549,6 +291,8 @@ fn constant_argument_origin_survives_deep_copy_and_root_extension() {
     let origins = [origin.clone(), second];
     let operators = [span(1, 44), span(1, 52)];
     let result_encoding = "integer3:u641:4";
+    let authored = source.expressions.insert(ExpressionNode::Boolean(true));
+    let materialized = source.expressions.insert(ExpressionNode::Boolean(false));
     let argument = source
         .type_references
         .insert_named(Identifier::generated("4"));
@@ -559,6 +303,12 @@ fn constant_argument_origin_survives_deep_copy_and_root_extension() {
         origins.clone(),
         operators,
     );
+    source
+        .type_references
+        .retain_const_argument_expression(argument, authored);
+    source
+        .type_references
+        .retain_const_argument_materialized_expression(argument, materialized);
     let arguments = source
         .type_references
         .insert_type_reference_handles([argument]);
@@ -571,46 +321,6 @@ fn constant_argument_origin_survives_deep_copy_and_root_extension() {
     source
         .type_references
         .retain_generic_application_origin(instance, application);
-
-    let mut destination = SyntaxTrees::new(Default::default());
-    for _ in 0..16 {
-        destination.type_references.insert_unit();
-    }
-    let copied = destination.copy_type_reference_handle(&source, instance);
-    let copied_application = destination
-        .type_references
-        .generic_application_origin(copied);
-    let TypeReferenceNode::Generic { arguments, .. } = destination
-        .type_references
-        .type_reference(copied_application)
-    else {
-        panic!("copied application");
-    };
-    let copied_argument = destination
-        .type_references
-        .type_reference_handles(*arguments)[0];
-    assert_ne!(copied_argument, argument);
-    let copied_normalization = destination
-        .type_references
-        .const_argument_normalization(copied_argument)
-        .expect("copied normalization");
-    assert_eq!(
-        copied_normalization.canonical_result_encoding.as_ref(),
-        result_encoding
-    );
-    assert_eq!(
-        destination
-            .type_references
-            .const_argument_builtin_operators(copied_normalization.builtin_operators),
-        &operators
-    );
-    assert_eq!(
-        destination
-            .type_references
-            .const_argument_origins(copied_normalization.selections),
-        &origins
-    );
-
     source.push_root_item(Item::Data(DataDefinition {
         access_policy: None,
         name: Identifier::generated("Buffer<2>"),
@@ -625,48 +335,61 @@ fn constant_argument_origin_survives_deep_copy_and_root_extension() {
         requires_facts: HandleSpan::empty(),
         members: HandleSpan::empty(),
     }));
-    destination.extend_from(&source);
-    let Item::Data(data) = destination.root_items().next().expect("extended data") else {
-        panic!("extended data");
+
+    let mut destination = SyntaxTrees::new(Default::default());
+    for _ in 0..16 {
+        destination.type_references.insert_unit();
+    }
+    destination.adopt_page(source);
+    let adopted_application = destination
+        .type_references
+        .generic_application_origin(instance);
+    assert_eq!(adopted_application, application);
+    let Item::Data(data) = destination.root_items().next().expect("adopted data") else {
+        panic!("adopted data");
     };
     let TypeReferenceNode::Generic { arguments, .. } = destination
         .type_references
         .type_reference(data.generic_instance.expect("instance application"))
     else {
-        panic!("extended application");
+        panic!("adopted application");
     };
-    let extended_argument = destination
+    let adopted_argument = destination
         .type_references
         .type_reference_handles(*arguments)[0];
-    assert_ne!(extended_argument, copied_argument);
-    let extended_normalization = destination
+    assert_eq!(adopted_argument, argument);
+    let adopted_normalization = destination
         .type_references
-        .const_argument_normalization(extended_argument)
-        .expect("extended normalization");
+        .const_argument_normalization(adopted_argument)
+        .expect("adopted normalization");
     assert_eq!(
-        extended_normalization.canonical_result_encoding.as_ref(),
+        adopted_normalization.canonical_result_encoding.as_ref(),
         result_encoding
     );
+    assert_eq!(adopted_normalization.authored_expression, authored);
+    assert_eq!(adopted_normalization.materialized_expression, materialized);
+    assert!(matches!(
+        destination
+            .expressions
+            .expression(adopted_normalization.authored_expression),
+        ExpressionNode::Boolean(true)
+    ));
+    assert!(matches!(
+        destination
+            .expressions
+            .expression(adopted_normalization.materialized_expression),
+        ExpressionNode::Boolean(false)
+    ));
     assert_eq!(
         destination
             .type_references
-            .const_argument_builtin_operators(extended_normalization.builtin_operators),
+            .const_argument_builtin_operators(adopted_normalization.builtin_operators),
         &operators
     );
     assert_eq!(
         destination
             .type_references
-            .const_argument_origins(extended_normalization.selections),
-        &origins
-    );
-    let original_normalization = source
-        .type_references
-        .const_argument_normalization(argument)
-        .expect("original normalization");
-    assert_eq!(
-        source
-            .type_references
-            .const_argument_origins(original_normalization.selections),
+            .const_argument_origins(adopted_normalization.selections),
         &origins
     );
 }
@@ -695,14 +418,14 @@ fn duplicate_constant_argument_origin_cannot_overwrite_custody() {
 }
 
 #[test]
-fn copying_nested_generic_origins_remaps_handles_and_preserves_occurrence_tokens() {
+fn nested_generic_origins_preserve_occurrence_tokens_through_page_adoption() {
     let token = |name: &str, start| {
         Identifier::new(
             name,
             SourceSpan::new(Default::default(), Span::new(start, start + name.len())),
         )
     };
-    let mut source = SyntaxTrees::new(Default::default());
+    let mut source = SyntaxTrees::new_with_generation(Default::default(), 2);
     let secret = source.type_references.insert_named(token("Secret", 40));
     let arguments = source
         .type_references
@@ -733,11 +456,10 @@ fn copying_nested_generic_origins_remaps_handles_and_preserves_occurrence_tokens
     for _ in 0..16 {
         destination.type_references.insert_unit();
     }
-    let copied = destination.copy_type_reference_handle(&source, outer);
-    assert_ne!(copied, outer);
+    destination.adopt_page(source);
     let application = destination
         .type_references
-        .generic_application_origin(copied);
+        .generic_application_origin(outer);
     let TypeReferenceNode::Generic {
         base_name,
         arguments,
@@ -747,12 +469,12 @@ fn copying_nested_generic_origins_remaps_handles_and_preserves_occurrence_tokens
         panic!("outer application");
     };
     assert_eq!(base_name.source_span(), token("Envelope", 20).source_span());
-    let inner = destination
+    let adopted_inner = destination
         .type_references
         .type_reference_handles(*arguments)[0];
     let application = destination
         .type_references
-        .generic_application_origin(inner);
+        .generic_application_origin(adopted_inner);
     let TypeReferenceNode::Generic {
         base_name,
         arguments,
@@ -762,23 +484,20 @@ fn copying_nested_generic_origins_remaps_handles_and_preserves_occurrence_tokens
         panic!("inner application");
     };
     assert_eq!(base_name.source_span(), token("Envelope", 30).source_span());
-    let secret = destination
+    let adopted_secret = destination
         .type_references
         .type_reference_handles(*arguments)[0];
-    let TypeReferenceNode::Named(name) = destination.type_references.type_reference(secret) else {
+    let TypeReferenceNode::Named(name) = destination.type_references.type_reference(adopted_secret)
+    else {
         panic!("exact private payload");
     };
     assert_eq!(name.as_str(&destination), "Secret");
     assert_eq!(name.source_span(), token("Secret", 40).source_span());
-    assert!(
-        destination.type_references.generic_nodes().is_empty(),
-        "inert origins are not new synthesis work"
-    );
 }
 
 #[test]
-fn syntax_copy_preserves_generic_instance_origin() {
-    let mut source = SyntaxTrees::new(Default::default());
+fn syntax_page_adoption_preserves_generic_instance_origin() {
+    let mut source = SyntaxTrees::new_with_generation(Default::default(), 2);
     let argument = source
         .type_references
         .insert(TypeReferenceNode::Named(Identifier::generated("Message")));
@@ -805,22 +524,22 @@ fn syntax_copy_preserves_generic_instance_origin() {
         members: HandleSpan::empty(),
     }));
 
-    let mut copied = SyntaxTrees::new(Default::default());
-    copied.extend_from(&source);
-    let Item::Data(data) = copied.root_items().next().expect("copied data") else {
-        panic!("copied root must remain data");
+    let mut adopted = SyntaxTrees::new(Default::default());
+    adopted.adopt_page(source);
+    let Item::Data(data) = adopted.root_items().next().expect("adopted data") else {
+        panic!("adopted root must remain data");
     };
-    let origin = data.generic_instance.expect("copied generic origin");
+    let origin = data.generic_instance.expect("adopted generic origin");
     assert!(data.conformance_bounds.is_empty());
     assert!(matches!(
-        copied.type_references.type_reference(origin),
-        TypeReferenceNode::Generic { base_name, .. } if base_name.as_str(&copied) == "Carrier"
+        adopted.type_references.type_reference(origin),
+        TypeReferenceNode::Generic { base_name, .. } if base_name.as_str(&adopted) == "Carrier"
     ));
 }
 
 #[test]
-fn syntax_trees_extend_from_preserves_trait_and_data_visibility() {
-    let mut file = SyntaxTrees::new(Default::default());
+fn syntax_trees_adopt_page_preserves_trait_and_data_visibility() {
+    let mut file = SyntaxTrees::new_with_generation(Default::default(), 2);
     file.push_root_item(Item::Trait(TraitDefinition {
         is_boundary: false,
         is_public: true,
@@ -852,7 +571,7 @@ fn syntax_trees_extend_from_preserves_trait_and_data_visibility() {
     }));
 
     let mut assembled = SyntaxTrees::new(Default::default());
-    assembled.extend_from(&file);
+    assembled.adopt_page(file);
 
     let mut roots = assembled.root_items();
     let Item::Trait(trait_definition) = roots.next().expect("trait root") else {
@@ -866,8 +585,8 @@ fn syntax_trees_extend_from_preserves_trait_and_data_visibility() {
 }
 
 #[test]
-fn syntax_trees_extend_from_preserves_root_payload_handles() {
-    let mut file = SyntaxTrees::new(Default::default());
+fn syntax_trees_adopt_page_preserves_root_payload_handles() {
+    let mut file = SyntaxTrees::new_with_generation(Default::default(), 2);
     let suspends_keyword_source_span = SourceSpan::new(Default::default(), Span::new(10, 18));
     let blocks_keyword_source_span = SourceSpan::new(Default::default(), Span::new(20, 26));
     let return_type = file
@@ -918,7 +637,7 @@ fn syntax_trees_extend_from_preserves_root_payload_handles() {
     }));
 
     let mut assembled = SyntaxTrees::new(Default::default());
-    assembled.extend_from(&file);
+    assembled.adopt_page(file);
 
     let Item::Machine(machine) = assembled.root_items().next().expect("machine root") else {
         panic!("expected machine root item");
@@ -944,8 +663,8 @@ fn syntax_trees_extend_from_preserves_root_payload_handles() {
 }
 
 #[test]
-fn syntax_signature_copy_preserves_operational_keyword_sources() {
-    let mut source = SyntaxTrees::new(Default::default());
+fn syntax_signature_preserves_operational_keyword_sources_through_page_adoption() {
+    let mut source = SyntaxTrees::new_with_generation(Default::default(), 2);
     let suspends_keyword_source_span = SourceSpan::new(Default::default(), Span::new(30, 38));
     let blocks_keyword_source_span = SourceSpan::new(Default::default(), Span::new(40, 46));
     let signature = source.items.insert_state_signature(&StateSignature {
@@ -974,25 +693,25 @@ fn syntax_signature_copy_preserves_operational_keyword_sources() {
         contract_axes: language_core::CallableContractAxes::OPEN,
     });
 
-    let mut copied_trees = SyntaxTrees::new(Default::default());
-    let copied =
-        copied_trees.copy_state_signature_from(&source, source.items.state_signature(signature));
+    let mut adopted_trees = SyntaxTrees::new(Default::default());
+    adopted_trees.adopt_page(source);
+    let adopted = adopted_trees.items.state_signature(signature);
 
     assert_eq!(
-        copied.suspends_keyword_source_spans,
+        adopted.suspends_keyword_source_spans,
         [suspends_keyword_source_span]
     );
     assert_eq!(
-        copied.blocks_keyword_source_spans,
+        adopted.blocks_keyword_source_spans,
         [blocks_keyword_source_span]
     );
-    assert!(copied.suspends);
-    assert!(copied.blocks);
+    assert!(adopted.suspends);
+    assert!(adopted.blocks);
 }
 
 #[test]
-fn syntax_trees_extend_from_preserves_statement_call_arguments() {
-    let mut file = SyntaxTrees::new(Default::default());
+fn syntax_trees_adopt_page_preserves_statement_call_arguments() {
+    let mut file = SyntaxTrees::new_with_generation(Default::default(), 2);
     let argument = file
         .expressions
         .insert(crate::expression::ExpressionNode::Integer(
@@ -1052,7 +771,7 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
     let state = file.items.append_state_handle(state);
     file.push_root_item(Item::Machine(single_state_machine(state)));
 
-    let (assembled, statement_handle) = assembled_first_statement(&file, "call statement");
+    let (assembled, statement_handle) = assembled_first_statement(file, "call statement");
     let StatementNode::Call(call) = assembled.statements.statement(statement_handle) else {
         panic!("expected call statement");
     };
@@ -1078,8 +797,8 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
 }
 
 #[test]
-fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
-    let mut file = SyntaxTrees::new(Default::default());
+fn syntax_trees_adopt_page_preserves_nested_expression_argument_spans() {
+    let mut file = SyntaxTrees::new_with_generation(Default::default(), 2);
     let target_name = file
         .expressions
         .append_identifier_path_member(Identifier::generated("xp"));
@@ -1184,7 +903,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
     let state = file.items.append_state_handle(state);
     file.push_root_item(Item::Machine(single_state_machine(state)));
 
-    let (assembled, statement_handle) = assembled_first_statement(&file, "assignment statement");
+    let (assembled, statement_handle) = assembled_first_statement(file, "assignment statement");
     let StatementNode::Assignment(assignment) = assembled.statements.statement(statement_handle)
     else {
         panic!("expected assignment statement");
@@ -1197,10 +916,10 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
 }
 
 #[test]
-fn retained_name_pages_survive_clone_copy_and_owner_retirement() {
+fn retained_name_pages_survive_clone_page_adoption_and_owner_retirement() {
     use source_text::{SourceId, SourceSpan, Span};
     let source = source_files::SlabStr::from("first second");
-    let mut original = SyntaxTrees::new(SourceId(1));
+    let mut original = SyntaxTrees::new_with_generation(SourceId(1), 2);
     let page = original.text.retain(source.clone());
     let first = Identifier::source_backed(page, SourceSpan::new(SourceId(1), Span::new(0, 5)));
     let original_name = original
@@ -1221,13 +940,15 @@ fn retained_name_pages_survive_clone_copy_and_owner_retirement() {
     let other_page = destination.text.retain(other_text);
     let other_name =
         Identifier::source_backed(other_page, SourceSpan::new(SourceId(1), Span::new(0, 5)));
-    let copied = destination.copy_expression_from(&original, original_expression);
-    drop(original);
+    destination.adopt_page(original);
     drop(source);
     assert_eq!(first.as_str(&checkpoint), "first");
     assert_eq!(first.as_str(&destination), "first");
     assert_eq!(other_name.as_str(&destination), "other");
-    assert_eq!(destination.display_expression_name(copied), "first");
+    assert_eq!(
+        destination.display_expression_name(original_expression),
+        "first"
+    );
     let generated = Identifier::new("generated", first.source_span());
     assert_eq!(
         generated.as_str(&destination),
@@ -1235,7 +956,10 @@ fn retained_name_pages_survive_clone_copy_and_owner_retirement() {
         "authored coordinates do not define generated spelling"
     );
     drop(checkpoint);
-    assert_eq!(destination.display_expression_name(copied), "first");
+    assert_eq!(
+        destination.display_expression_name(original_expression),
+        "first"
+    );
 }
 
 #[test]
@@ -1277,114 +1001,164 @@ fn contextual_syntax_equality_includes_detached_nodes_and_logical_name_text() {
 }
 
 #[test]
-fn constant_destination_debt_is_remapped_without_settling_or_refreshing_stale_inputs() {
-    let mut source = SyntaxTrees::new(Default::default());
-    let destination_type = source
-        .type_references
-        .insert(TypeReferenceNode::Named(Identifier::generated("i32")));
-    let value = source
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(7)));
-    let other = source.expressions.insert(ExpressionNode::Boolean(false));
-    let name = Identifier::generated("PENDING");
-    let obligation = crate::item::ConstDestinationObligation {
-        declaration: name.source_span(),
-        destination: destination_type,
-        initializer: value,
-    };
-    let mut constant = crate::item::ConstDefinition::from(crate::item::ConstSyntax {
-        name,
-        type_reference: destination_type,
-        initializer: value,
-        ..Default::default()
+fn empty_receiver_path_recognizes_invalid_and_empty_name_handles() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    assert!(syntax.has_empty_receiver_path(ExpressionHandle::invalid()));
+    let empty_name = syntax.expressions.insert(ExpressionNode::Name {
+        members: HandleSpan::empty(),
+        application: None,
     });
-    constant.preparation_mut().pending_qualification = Some(obligation.clone());
-    let mut destination = SyntaxTrees::new(Default::default());
-    for _ in 0..8 {
-        destination
-            .expressions
-            .insert(ExpressionNode::Boolean(true));
-    }
-    destination
-        .type_references
-        .insert(TypeReferenceNode::Named(Identifier::generated("u64")));
-    let Item::Const(copied) = destination.copy_item_from(&source, &Item::Const(constant.clone()))
-    else {
-        panic!("copied constant");
-    };
-    assert_ne!(copied.value(), value);
-    assert!(copied.preparation().qualification.is_none());
-    let pending = copied
-        .preparation()
-        .pending_qualification
-        .as_ref()
-        .expect("pending destination retained");
-    assert_eq!(pending.declaration, copied.name.source_span());
-    assert_eq!(pending.destination, copied.type_reference);
-    assert_eq!(pending.initializer, copied.value());
-
-    let stale = crate::item::ConstDestinationObligation {
-        initializer: other,
-        ..obligation
-    };
-    constant.preparation_mut().pending_qualification = Some(stale.clone());
-    let Item::Const(copied) = destination.copy_item_from(&source, &Item::Const(constant)) else {
-        panic!("copied stale constant");
-    };
-    assert!(copied.preparation().qualification.is_none());
-    let pending = copied
-        .preparation()
-        .pending_qualification
-        .as_ref()
-        .expect("stale debt cannot vanish");
-    assert_eq!(pending, &stale);
-    assert_ne!(pending.initializer, copied.value());
+    assert!(syntax.has_empty_receiver_path(empty_name));
+    let member = syntax
+        .expressions
+        .append_identifier_path_member(Identifier::generated("self"));
+    let non_empty_name = syntax.expressions.insert(ExpressionNode::Name {
+        members: HandleSpan::from_parts(member, 1),
+        application: None,
+    });
+    assert!(!syntax.has_empty_receiver_path(non_empty_name));
+    let literal = syntax.expressions.insert(ExpressionNode::Boolean(true));
+    assert!(!syntax.has_empty_receiver_path(literal));
 }
 
 #[test]
-fn copying_const_result_preserves_distinct_computation_and_materialized_value() {
-    let mut source = SyntaxTrees::new(Default::default());
-    let authored = source.expressions.insert(ExpressionNode::Boolean(true));
-    let materialized = source.expressions.insert(ExpressionNode::Boolean(false));
-    let argument = source
+fn copy_nested_data_header_renames_shadowed_binders_and_lifetimes_in_place() {
+    use crate::item::{GenericConformanceBound, TypeParameter, TypeParameterKind};
+    use crate::types::FixedArrayLength;
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let outer_type = syntax
         .type_references
-        .insert_named(Identifier::generated("result"));
-    source.type_references.retain_const_argument_normalization(
-        argument,
-        Default::default(),
-        Box::from(""),
-        [],
-        [],
+        .insert_named(Identifier::generated("T"));
+    let ref_type = syntax.type_references.insert_reference_with_lifetime(
+        outer_type,
+        language_core::ReferenceAccess::Shared,
+        Some(Identifier::generated("a")),
     );
-    source
+    let array_type = syntax.type_references.insert_fixed_array(
+        ref_type,
+        FixedArrayLength::ConstParameter(Identifier::generated("N")),
+    );
+    let unchanged_type = syntax
         .type_references
-        .retain_const_argument_expression(argument, authored);
-    source
+        .insert_named(Identifier::generated("u64"));
+    let param_array = syntax.items.append_type_parameter(TypeParameter {
+        name: Identifier::generated("Values"),
+        kind: TypeParameterKind::Const {
+            type_reference: array_type,
+        },
+        bounds: Default::default(),
+    });
+    let param_plain = syntax.items.append_type_parameter(TypeParameter {
+        name: Identifier::generated("Count"),
+        kind: TypeParameterKind::Const {
+            type_reference: unchanged_type,
+        },
+        bounds: Default::default(),
+    });
+    let mut parameters = HandleSpan::empty();
+    parameters.push_contiguous(param_array);
+    parameters.push_contiguous(param_plain);
+
+    let bound_args = syntax
         .type_references
-        .retain_const_argument_materialized_expression(argument, materialized);
-    let mut copied = SyntaxTrees::new(Default::default());
-    for _ in 0..8 {
-        copied.expressions.insert(ExpressionNode::Boolean(true));
-    }
-    let argument = copied.copy_type_reference_handle(&source, argument);
-    let normalization = copied
+        .insert_type_reference_handles([outer_type]);
+    let bounds = vec![GenericConformanceBound {
+        binder: Identifier::generated("T"),
+        trait_name: Identifier::generated("Trait"),
+        lifetime_arguments: vec![Identifier::generated("a")],
+        arguments: bound_args,
+    }];
+
+    let (renamed_params, renamed_bounds) = syntax.copy_nested_data_header(
+        parameters,
+        &bounds,
+        &[
+            (Box::from("T"), Identifier::generated("Outer.T")),
+            (Box::from("N"), Identifier::generated("Outer.N")),
+        ],
+        &[(Box::from("a"), Identifier::generated("Outer.a"))],
+    );
+
+    assert_eq!(renamed_params.len(), 2);
+    let TypeParameterKind::Const {
+        type_reference: renamed_array,
+    } = renamed_params[0].kind
+    else {
+        panic!("expected const parameter");
+    };
+    assert_ne!(renamed_array, array_type);
+    let TypeReferenceNode::FixedArray {
+        element_type: renamed_ref,
+        length: FixedArrayLength::Expression(renamed_length),
+    } = syntax.type_references.type_reference(renamed_array)
+    else {
+        panic!("expected renamed fixed array");
+    };
+    assert_eq!(
+        syntax
+            .type_references
+            .type_reference(*renamed_length)
+            .as_named()
+            .unwrap()
+            .as_str(&syntax),
+        "Outer.N"
+    );
+    let TypeReferenceNode::Reference {
+        referee: renamed_inner,
+        lifetime: Some(renamed_lifetime),
+        ..
+    } = syntax.type_references.type_reference(*renamed_ref)
+    else {
+        panic!("expected renamed reference");
+    };
+    assert_eq!(renamed_lifetime.as_str(&syntax), "Outer.a");
+    assert_eq!(
+        syntax
+            .type_references
+            .type_reference(*renamed_inner)
+            .as_named()
+            .unwrap()
+            .as_str(&syntax),
+        "Outer.T"
+    );
+    // Unchanged parameter keeps its exact handle (copy-on-change).
+    let TypeParameterKind::Const {
+        type_reference: kept_plain,
+    } = renamed_params[1].kind
+    else {
+        panic!("expected unchanged const parameter");
+    };
+    assert_eq!(kept_plain, unchanged_type);
+
+    assert_eq!(renamed_bounds.len(), 1);
+    assert_eq!(renamed_bounds[0].binder.as_str(&syntax), "Outer.T");
+    assert_eq!(
+        renamed_bounds[0].lifetime_arguments[0].as_str(&syntax),
+        "Outer.a"
+    );
+    let renamed_bound_arg = syntax
         .type_references
-        .const_argument_normalization(argument)
-        .unwrap();
-    assert_ne!(normalization.authored_expression, authored);
-    assert_ne!(normalization.materialized_expression, materialized);
-    assert!(matches!(
-        copied
-            .expressions
-            .expression(normalization.authored_expression),
-        ExpressionNode::Boolean(true)
-    ));
-    assert!(matches!(
-        copied
-            .expressions
-            .expression(normalization.materialized_expression),
-        ExpressionNode::Boolean(false)
-    ));
+        .type_reference_handles(renamed_bounds[0].arguments)[0];
+    assert_eq!(
+        syntax
+            .type_references
+            .type_reference(renamed_bound_arg)
+            .as_named()
+            .unwrap()
+            .as_str(&syntax),
+        "Outer.T"
+    );
+    // Original enclosing type handle remains untouched.
+    assert_eq!(
+        syntax
+            .type_references
+            .type_reference(outer_type)
+            .as_named()
+            .unwrap()
+            .as_str(&syntax),
+        "T"
+    );
 }
 
 #[test]

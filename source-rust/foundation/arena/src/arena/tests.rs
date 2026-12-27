@@ -1,4 +1,4 @@
-// Unit tests for `Arena`, `HandleSpan`, `HierarchyArena`, and `OrderedRootArena`.
+// Unit tests for `Arena`, `HandleSpan`, and `HierarchyArena`.
 
 /// A freshness stamp names one storage at one mutation epoch: a clone keeps it,
 /// mutation of either copy leaves it, and replacement storage at the same row count
@@ -40,31 +40,11 @@ fn clone_of_unread_arena_shares_its_stamp() {
     assert_ne!(original.revision(), shared);
     assert_eq!(snapshot.revision(), shared);
 }
-#[test]
-fn removed_ordered_roots_retain_metadata_without_membership() {
-    let mut roots = super::OrderedRootArena::new();
-    let original = roots.push(String::from("original"));
-    roots.push(String::from("selected"));
-    roots.retain(|value| value == "selected");
-    let copy = roots.clone();
-    assert!(!copy.contains(original));
-    assert_eq!(
-        copy.iter().map(String::as_str).collect::<Vec<_>>(),
-        ["selected"]
-    );
-    assert_eq!(copy.get(original), "original");
-    assert_eq!(
-        copy.retained_records()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
-        ["original", "selected"]
-    );
-}
 
 use std::collections::HashSet;
 
 use super::{
-    Arena, ArenaSlotStorage, Handle, HandleSpan, HierarchyArena, HierarchyNode, OrderedRootArena,
+    Arena, ArenaSlotStorage, Handle, HandleSpan, HierarchyArena, HierarchyNode,
     storage_index_from_arena_index,
 };
 
@@ -1235,101 +1215,6 @@ fn hierarchy_record_roundtrip_handles_empty_top_down_out_of_order_and_cycles() {
     assert!(
         record_storage::decode::<HierarchyArena<WireHierarchyNode>>(&cycle_bytes, limits).is_err()
     );
-}
-
-#[test]
-fn selecting_roots_preserves_retained_identity_and_changes_revision() {
-    let mut roots = OrderedRootArena::<u64>::new();
-    let first = roots.push(10);
-    let removed = roots.push(20);
-    let last = roots.push(30);
-    let revision = roots.revision();
-    roots.retain(|value| *value != 20);
-    assert_eq!(roots.get(first), &10);
-    assert_eq!(roots.get(last), &30);
-    assert_eq!(roots[1], 30);
-    assert!(!roots.contains(removed));
-    assert!(roots.revision() > revision);
-}
-
-#[test]
-fn revision_tracks_ordered_root_mutation_and_clone_routes() {
-    let mut roots = OrderedRootArena::<u64>::new();
-    let first = roots.push(10);
-    roots.push(20);
-    let initial = roots.revision();
-    let copy = roots.clone();
-    assert_eq!(copy.revision(), initial);
-    let mut previous = initial;
-    let mut changed = |roots: &OrderedRootArena<u64>| {
-        let current = roots.revision();
-        assert_ne!(current, previous);
-        assert_eq!(roots.revision(), current);
-        previous = current;
-    };
-    *roots.get_mut(first) += 1;
-    changed(&roots);
-    roots[0] += 1;
-    changed(&roots);
-    *roots.find_mut(|value| *value == 20).expect("second root") += 1;
-    changed(&roots);
-    roots.for_each_mut(|value| *value += 1);
-    changed(&roots);
-    roots.retain(|_| false);
-    changed(&roots);
-    assert!(roots.is_empty());
-    assert_eq!(copy.revision(), initial);
-    assert_eq!(copy.get(first), &10);
-    assert_eq!(roots.get(first), &13);
-}
-
-#[test]
-fn preserves_insertion_order_over_stable_handles() {
-    let mut arena = OrderedRootArena::<String>::new();
-
-    let first = arena.push("alpha".to_owned());
-    let second = arena.push("beta".to_owned());
-
-    assert_eq!(arena.len(), 2);
-    assert_eq!(arena.first().map(String::as_str), Some("alpha"));
-    assert_eq!(arena[0], "alpha");
-    assert_eq!(arena[1], "beta");
-    assert_ne!(first, second);
-    assert_eq!(
-        arena.iter().map(String::as_str).collect::<Vec<_>>(),
-        ["alpha", "beta"]
-    );
-}
-
-#[test]
-fn mutates_roots_in_order() {
-    let mut arena = OrderedRootArena::<usize>::new();
-    arena.push(1);
-    arena.push(2);
-
-    arena.for_each_mut(|value| *value *= 10);
-    *arena.find_mut(|value| *value == 20).expect("root exists") = 25;
-
-    assert_eq!(arena.iter().copied().collect::<Vec<_>>(), [10, 25]);
-}
-
-#[test]
-fn selecting_roots_preserves_backing_handles_and_moves_freshness() {
-    let mut arena = OrderedRootArena::<usize>::new();
-    let first = arena.push(1);
-    let second = arena.push(2);
-    let before = arena.revision();
-    arena.retain(|value| *value == 2);
-    assert_eq!(arena.iter().copied().collect::<Vec<_>>(), [2]);
-    assert_eq!(*arena.storage.get(first), 1);
-    assert_eq!(*arena.storage.get(second), 2);
-    assert_ne!(before, arena.revision());
-    let selected = arena.revision();
-    arena.retain(|_| true);
-    assert_eq!(selected, arena.revision());
-    arena.push(3);
-    assert_eq!(arena.iter().copied().collect::<Vec<_>>(), [2, 3]);
-    assert_eq!(*arena.storage.get(second), 2);
 }
 
 #[test]

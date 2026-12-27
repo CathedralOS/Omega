@@ -48,7 +48,7 @@ fn final_values_are_completion_edges_but_semicolon_expressions_are_not() {
 #[test]
 fn nested_block_statements_keep_their_tails_out_of_the_enclosing_body() {
     use syntax_trees::expression::ExpressionNode;
-    let parsed = crate::tests::parse_source(
+    let parsed = crate::tests::parse_source_with_generation(
         "machine run() {
             before();
             let result: u64 = match flag {
@@ -65,10 +65,11 @@ fn nested_block_statements_keep_their_tails_out_of_the_enclosing_body() {
             };
             after();
         }",
+        2,
     );
-    let mut copied = syntax_trees::SyntaxTrees::new_with_generation(parsed.source_id, 90);
-    copied.extend_from(&parsed);
-    for trees in [&parsed, &copied] {
+    let mut adopted = syntax_trees::SyntaxTrees::new(parsed.source_id);
+    adopted.adopt_page(parsed.clone());
+    for trees in [&parsed, &adopted] {
         let machine = crate::tests::root_machine(trees, "machine");
         let state = crate::tests::entry_state(trees, machine);
         let call_name = |handle| {
@@ -126,41 +127,42 @@ fn nested_block_statements_keep_their_tails_out_of_the_enclosing_body() {
 }
 
 #[test]
-fn copied_trait_defaults_keep_each_body_and_its_statement_order() {
-    let parsed = crate::tests::parse_source(
+fn adopted_trait_defaults_keep_each_body_and_its_statement_order() {
+    let parsed = crate::tests::parse_source_with_generation(
         "trait Tasks {
             machine start() { prepare(); run(); finish(); }
             machine idle() {}
             machine stop() { close(); }
         }",
+        2,
     );
-    let mut copied = syntax_trees::SyntaxTrees::new_with_generation(parsed.source_id, 90);
-    copied.extend_from(&parsed);
-    let definition = crate::tests::root_trait(&copied, "copied trait");
-    let signatures = copied.items.state_signatures(definition.machines);
+    let mut adopted = syntax_trees::SyntaxTrees::new(parsed.source_id);
+    adopted.adopt_page(parsed);
+    let definition = crate::tests::root_trait(&adopted, "adopted trait");
+    let signatures = adopted.items.state_signatures(definition.machines);
     assert_eq!(signatures.len(), 3);
     for (&signature, expected) in
         signatures
             .iter()
             .zip([&["prepare", "run", "finish"][..], &[], &["close"]])
     {
-        let body = copied
+        let body = adopted
             .items
             .state_signature(signature)
             .default_body
             .expect("default body");
-        let statements = copied.items.statements(body.statements);
+        let statements = adopted.items.statements(body.statements);
         assert_eq!(statements.len(), expected.len());
         for (&handle, &name) in statements.iter().zip(expected) {
-            let StatementNode::Call(call) = copied.statements.statement(handle) else {
+            let StatementNode::Call(call) = adopted.statements.statement(handle) else {
                 panic!("call in trait default")
             };
             assert_eq!(
-                copied
+                adopted
                     .expressions
                     .call(call.expression)
                     .target
-                    .as_str(&copied),
+                    .as_str(&adopted),
                 name
             );
         }
@@ -168,10 +170,10 @@ fn copied_trait_defaults_keep_each_body_and_its_statement_order() {
 }
 
 #[test]
-fn nested_machine_declarations_and_copies_retain_direct_child_cohorts() {
+fn nested_machine_declarations_and_page_adoption_retain_direct_child_cohorts() {
     let source =
         "machine outer() -> u64 { 42 machine first() { machine inner() {} } machine second() {} }";
-    let trees = crate::tests::parse_source(source);
+    let trees = crate::tests::parse_source_with_generation(source, 2);
     let outer = crate::tests::root_machine(&trees, "outer machine");
     assert_eq!(trees.root_items().count(), 1);
     assert_eq!(outer.nested_machines.len(), 2);
@@ -187,19 +189,17 @@ fn nested_machine_declarations_and_copies_retain_direct_child_cohorts() {
         .collect::<Vec<_>>();
     assert_eq!(children, [("first", 1), ("second", 0)]);
 
-    let mut copied = syntax_trees::SyntaxTrees::default();
-    let Item::Machine(outer_copy) = copied.copy_item_from(&trees, &Item::Machine(outer.clone()))
-    else {
-        panic!("machine copy");
-    };
-    let children = outer_copy
+    let mut adopted = syntax_trees::SyntaxTrees::new(trees.source_id);
+    adopted.adopt_page(trees);
+    let adopted_outer = crate::tests::root_machine(&adopted, "adopted outer machine");
+    let children = adopted_outer
         .nested_machines
         .handles()
         .map(|handle| {
-            let Item::Machine(child) = copied.items.item(handle) else {
-                panic!("copied machine child");
+            let Item::Machine(child) = adopted.items.item(handle) else {
+                panic!("adopted machine child");
             };
-            (child.name.as_str(&copied), child.nested_machines.len())
+            (child.name.as_str(&adopted), child.nested_machines.len())
         })
         .collect::<Vec<_>>();
     assert_eq!(children, [("first", 1), ("second", 0)]);
