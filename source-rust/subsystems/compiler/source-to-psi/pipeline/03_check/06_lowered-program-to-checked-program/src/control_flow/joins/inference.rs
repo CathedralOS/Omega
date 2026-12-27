@@ -253,7 +253,9 @@ fn infer<'a>(
                     Some(existing) => {
                         crate::KnowledgeIndex::rebuild_reusing(Some(existing), graph, tables)?
                     }
-                    None => crate::KnowledgeIndex::checkout_pooled(graph, tables)?,
+                    None => {
+                        crate::KnowledgeIndex::checkout_from(&mut activity.scratch, graph, tables)?
+                    }
                 });
                 dirty_blocks.clear();
             }
@@ -472,7 +474,7 @@ fn infer<'a>(
         cached_knowledge
     } else {
         if let Some(index) = cached_knowledge {
-            index.return_pooled();
+            activity.scratch.return_knowledge(index);
         }
         None
     })

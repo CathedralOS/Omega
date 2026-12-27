@@ -446,11 +446,10 @@ fn check_prepared_machine(
         })?
         .into_iter()
         .peekable();
-    let mut knowledge =
-        super::knowledge_index::PooledKnowledgeGuard::new(match reusable_knowledge {
-            Some(index) => index,
-            None => KnowledgeIndex::checkout_pooled(graph, tables)?,
-        });
+    let mut knowledge = match reusable_knowledge {
+        Some(index) => index,
+        None => KnowledgeIndex::checkout_from(&mut activity.scratch, graph, tables)?,
+    };
     // Loan checking can use index proofs here; lifetime, access, and backing stay structural.
     let (lent, conflicts) = if reuse_loans {
         let lent = tables
@@ -1950,6 +1949,7 @@ fn check_prepared_machine(
             verdict,
         });
     }
+    activity.scratch.return_knowledge(knowledge);
     Ok(MachineDischarge {
         verdicts: settled,
         uses,

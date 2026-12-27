@@ -167,22 +167,15 @@ impl KnowledgeIndex {
         })
     }
 
-    /// Checks out the calling thread's recycled `KnowledgeIndex` and rebuilds it
+    /// Checks out the worker's explicit recycled `KnowledgeIndex` and rebuilds it
     /// in place over `(graph, tables)` without reusing cross-machine `FactId`s.
-    pub(crate) fn checkout_pooled(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
-        let previous = KNOWLEDGE_INDEX_POOL.with(|slot| slot.borrow_mut().take());
+    pub(crate) fn checkout_from(
+        scratch: &mut crate::CheckingScratch,
+        graph: &Graph,
+        tables: &MachineTables,
+    ) -> Checked<Self> {
+        let previous = scratch.take_knowledge();
         Self::rebuild_with_mode(previous, graph, tables, false)
-    }
-
-    /// Returns `self` to the calling thread's recycled `KnowledgeIndex` pool.
-    pub(crate) fn return_pooled(self) {
-        let _ = KNOWLEDGE_INDEX_POOL.try_with(|slot| {
-            if let Ok(mut cell) = slot.try_borrow_mut()
-                && cell.is_none()
-            {
-                *cell = Some(self);
-            }
-        });
     }
 }
 

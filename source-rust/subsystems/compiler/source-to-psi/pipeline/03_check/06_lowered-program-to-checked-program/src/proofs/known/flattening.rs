@@ -9,8 +9,8 @@ use terminal_psi::PrimitiveJudgment;
 
 use super::{
     DefinitionSubject, EMPTY_FACT_INDEX, EMPTY_FACT_SLOT, Fact, FactHashIndex, FactHashSlot,
-    FactProp, KNOWN_SCRATCH, KnownScratch, MAX_KNOWN_SCRATCH_CAPACITY, Origin, ProofCell,
-    TransportInputs, ValueRows,
+    FactProp, KnownScratch, MAX_KNOWN_SCRATCH_CAPACITY, Origin, ProofCell, TransportInputs,
+    ValueRows,
 };
 
 impl DefinitionSubject {
@@ -428,15 +428,7 @@ pub(crate) fn is_branch_fact(proposition: &Proposition) -> bool {
 }
 
 impl KnownScratch {
-    pub(super) fn acquire() -> Self {
-        KNOWN_SCRATCH.with(|cell| {
-            cell.try_borrow_mut()
-                .map(|mut slot| std::mem::take(&mut *slot))
-                .unwrap_or_default()
-        })
-    }
-
-    pub(super) fn release(mut self) {
+    pub(crate) fn reset(&mut self) {
         if self.conjuncts.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
             self.conjuncts = Vec::new();
         } else {
@@ -530,11 +522,6 @@ impl KnownScratch {
         } else {
             self.fast_child_equations.clear();
         }
-        KNOWN_SCRATCH.with(|cell| {
-            if let Ok(mut slot) = cell.try_borrow_mut() {
-                *slot = self;
-            }
-        });
     }
 }
 

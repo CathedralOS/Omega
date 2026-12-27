@@ -203,7 +203,7 @@ const EMPTY_FACT_SLOT: FactHashSlot = FactHashSlot {
 const _: () = assert!(std::mem::size_of::<FactHashSlot>() == 16);
 
 #[derive(Default)]
-struct KnownScratch {
+pub(crate) struct KnownScratch {
     conjuncts: Vec<usize>,
     pending_implications: Vec<usize>,
     discharged_implications: Vec<bool>,
@@ -223,11 +223,6 @@ struct KnownScratch {
     inactive_implications: Vec<bool>,
     fast_eq_map: Vec<Option<usize>>,
     fast_child_equations: Vec<usize>,
-}
-
-thread_local! {
-    static KNOWN_SCRATCH: std::cell::RefCell<KnownScratch> =
-        std::cell::RefCell::new(KnownScratch::default());
 }
 
 struct FactHashIndex<'scratch> {

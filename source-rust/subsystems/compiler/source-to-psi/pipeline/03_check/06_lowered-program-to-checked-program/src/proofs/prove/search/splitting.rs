@@ -1327,6 +1327,7 @@ impl<'a> Prover<'a> {
                 premises,
                 base_assumption_index,
                 &mut self.facts,
+                &mut self.activity.scratch.known,
             );
             if !new_def_ids.is_empty() {
                 if self.fact_users.is_none() {
@@ -1406,7 +1407,7 @@ impl<'a> Prover<'a> {
             let (tail_watermark, saved_first_falsehood) =
                 self.exact_facts.push_range(&self.facts, parent_len);
 
-            let child_scratch = ProverScratchPool::acquire();
+            let child_scratch = self.activity.scratch.acquire_prover();
             let saved_normalized_premises = std::mem::take(&mut self.normalized_premises);
             let saved_implications = std::mem::take(&mut self.implications);
             let saved_float_integer_equalities = std::mem::take(&mut self.float_integer_equalities);
@@ -1524,7 +1525,7 @@ impl<'a> Prover<'a> {
                     saved_scoped_failed_nodes,
                 ),
             };
-            recycled.release();
+            self.activity.scratch.release_prover(recycled);
             self.bounds = saved_bounds;
             self.bound_facts = saved_bound_facts;
             self.bound_search_depth = saved_bound_search_depth;

@@ -22,4 +22,5 @@ pub(super) mod structural;
 pub(super) mod translation;
 pub(super) mod transport;
 
+pub(crate) use fact_tables::CheckingScratch;
 pub use fact_tables::ProofSearchActivity;
