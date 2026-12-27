@@ -54,10 +54,11 @@ use terminal_check_tables::{
     Checked, Construct, InvocationId, MachineTables, ProgramPoint, Refusal, RefusalReason,
 };
 use terminal_psi::StructuralAccess;
+use terminal_semantics::descriptor_lifetimes::DescriptorSteps;
 use terminal_semantics::descriptor_lifetimes::{
     DescriptorFlowStep, DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
 };
-use terminal_semantics::descriptor_results::{FlatIdMap, FlatIdSet};
+use terminal_semantics::descriptor_results::FlatIdSet;
 
 use super::{Backing, Storage, index};
 
@@ -381,7 +382,7 @@ impl CleanupCohorts {
 }
 // Loan checking reads the analysis cache until a proof changes a store or
 // an edge. A refinement must never change the canonical flow seen by other checks.
-type LoanFlow = std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>;
+type LoanFlow = std::sync::Arc<terminal_semantics::descriptor_lifetimes::PreparedFlow>;
 
 struct FormedLoans {
     loans: Vec<Formed>,

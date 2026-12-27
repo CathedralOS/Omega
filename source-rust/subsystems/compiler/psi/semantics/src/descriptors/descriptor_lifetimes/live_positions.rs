@@ -2,7 +2,7 @@
 //! machine's flow graph.
 
 use super::lifetimes::root_bit;
-use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition, FlowPredecessors};
+use super::{DescriptorLocation, DescriptorPosition, DescriptorSteps, FlowPredecessors};
 use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 use arena::BuildIndexHasher;
 use std::cell::RefCell;
@@ -405,7 +405,7 @@ pub(crate) fn purge_thread_local_scratch() {
 }
 
 pub(crate) fn descriptor_location_live_positions(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
 ) -> FlatIdSet<DescriptorPosition> {
@@ -475,7 +475,7 @@ impl DeadTailCutoff {
 }
 
 pub(super) fn location_live_positions(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: Option<&FlowPredecessors<'_>>,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,

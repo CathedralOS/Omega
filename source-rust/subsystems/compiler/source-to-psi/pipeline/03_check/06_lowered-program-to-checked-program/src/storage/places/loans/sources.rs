@@ -1429,12 +1429,7 @@ impl<'a> super::super::Storage<'a> {
         tables: &MachineTables,
         operation: &terminal_psi::Operation,
         before: ProgramPoint,
-        flow: Option<
-            &terminal_semantics::descriptor_results::FlatIdMap<
-                terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-                terminal_semantics::descriptor_lifetimes::DescriptorFlowStep,
-            >,
-        >,
+        flow: Option<&terminal_semantics::descriptor_lifetimes::PreparedFlow>,
         predecessors: Option<&terminal_semantics::descriptor_lifetimes::FlowPredecessors<'_>>,
         cutoff: Option<&terminal_semantics::descriptor_lifetimes::DeadTailCutoff>,
         claimed: &mut LoanOccurrences,

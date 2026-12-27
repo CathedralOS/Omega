@@ -489,10 +489,7 @@ impl<'a> Storage<'a> {
         &self,
         place: PlaceId,
         at: DescriptorPosition,
-        flow: &terminal_semantics::descriptor_results::FlatIdMap<
-            DescriptorPosition,
-            DescriptorFlowStep,
-        >,
+        flow: &terminal_semantics::descriptor_lifetimes::PreparedFlow,
     ) -> Checked<
         Option<(
             semantic_vocabulary::ValueId,

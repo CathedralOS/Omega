@@ -52,7 +52,7 @@ fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
             .map(DescriptorPlace::local)
             .collect(),
         place_types: FlatIdMap::from([(original.root, carrier), (copy.root, carrier)]),
-        flow,
+        flow: flow.into(),
         payload_producers: FlatIdMap::from([
             (position(2), original.root),
             (position(3), copy.root),
@@ -155,7 +155,8 @@ fn scalar_formal_renews_on_arrival_not_between_operations_in_its_block() {
         (capture, step(Some(middle))),
         (middle, step(Some(observation))),
         (observation, step(None)),
-    ]);
+    ])
+    .into();
     machine.payload_scalar_parameters =
         FlatIdMap::from([(capture.0, ScalarIdList::Single(parameter))]);
     machine.payload_scalar_definitions.clear();

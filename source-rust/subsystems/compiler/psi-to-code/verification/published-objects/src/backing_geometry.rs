@@ -1151,7 +1151,7 @@ mod incoming_calls {
                 places: Vec::new(),
                 place_types: FlatIdMap::new(),
                 entry: (BlockId::new(1).unwrap(), 0),
-                flow: FlatIdMap::new(),
+                flow: Default::default(),
                 case_constructors: Default::default(),
                 zeroed_case_roots: FlatIdMap::new(),
                 case_successors: Default::default(),

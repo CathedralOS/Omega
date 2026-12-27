@@ -7,7 +7,7 @@ pub(super) fn machine_candidates(
     type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     prepared: &crate::descriptor_results::DescriptorMachine,
-    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     analysis: &mut DescriptorAnalysis<'_>,
     callee_may_store: &mut [u8],
     scratch: &mut MachineCandidatesScratch,

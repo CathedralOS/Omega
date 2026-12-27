@@ -1,9 +1,12 @@
 // Detects exact fixed-array index equivalence classes in `0..64` so `reference_ends` computes one representative lifetime per symmetric group and transposes its locations.
 
+#[cfg(test)]
+use crate::descriptor_lifetimes::DescriptorFlowStep;
 use crate::descriptor_lifetimes::{
-    DescriptorContentsStep, DescriptorFlowBinding, DescriptorFlowSource, DescriptorFlowStep,
-    DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
+    DescriptorContentsStep, DescriptorFlowBinding, DescriptorFlowSource, DescriptorLocation,
+    DescriptorPathSegment, DescriptorPosition,
 };
+#[cfg(test)]
 use crate::descriptor_results::FlatIdMap;
 use arena::BuildIndexHasher;
 use std::hash::{BuildHasher, Hash};
@@ -151,7 +154,7 @@ enum SegmentsScan {
 
 impl FixedIndexSymmetry {
     pub(crate) fn collect(
-        flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+        flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
         contents: &[(DescriptorPosition, DescriptorLocation)],
     ) -> Self {
         let mut classes = [0u64; 64];
@@ -167,7 +170,7 @@ impl FixedIndexSymmetry {
         let mut single_masks = SingleMasks::new();
         let mut pair_masks = PairMasks::new();
 
-        for step in flow.values() {
+        for (_, step) in flow.iter() {
             this.record_single_iter(step.observed_inputs(), &mut single_masks);
             this.record_single_slice(&step.definitions, &mut single_masks);
             this.record_pair_slice(&step.derivations, 0, &mut pair_masks);

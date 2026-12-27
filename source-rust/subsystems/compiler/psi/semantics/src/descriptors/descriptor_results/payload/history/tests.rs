@@ -50,7 +50,8 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
             (position(2), step(&[4])),
             (position(3), step(&[4])),
             (position(4), step(&[])),
-        ]),
+        ])
+        .into(),
         payload_entry_predicates: Some((
             semantic_vocabulary::PropositionContext::from_value_types([
                 (ValueId::new(1).unwrap(), ScalarType::Boolean),
@@ -1031,7 +1032,8 @@ fn facts_after_an_element_store(
         ),
         (store, stored),
         (after, DescriptorFlowStep::default()),
-    ]);
+    ])
+    .into();
     if invalidation {
         // The reader records every structural store as a write to its
         // destination, here the header.
@@ -1238,7 +1240,8 @@ fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call()
                 },
             ),
             (after_pos, DescriptorFlowStep::default()),
-        ]);
+        ])
+        .into();
 
         // Callee takes a mutable-reference parameter and invokes an opaque provider,
         // so `storage_writes` returns `None` and payload history uses `direct_call_exposed_roots`.
@@ -1277,7 +1280,7 @@ fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call()
                 result: None,
             }]),
         );
-        callee.flow = FlatIdMap::from([(call_pos, DescriptorFlowStep::default())]);
+        callee.flow = FlatIdMap::from([(call_pos, DescriptorFlowStep::default())]).into();
 
         let graph = [caller, callee];
         let source = |place: PlaceId| {
@@ -1407,7 +1410,8 @@ fn callee_parameter_write_ceiling_accounts_for_shared_mutation_and_typed_memory(
                 },
             ),
             (after_pos, DescriptorFlowStep::default()),
-        ]);
+        ])
+        .into();
 
         // Callee has only plain-owned writable params and an opaque provider call,
         // exercising `append_callee_parameter_write_ceiling`.
@@ -1441,7 +1445,7 @@ fn callee_parameter_write_ceiling_accounts_for_shared_mutation_and_typed_memory(
                 result: None,
             }]),
         );
-        callee.flow = FlatIdMap::from([(call_pos, DescriptorFlowStep::default())]);
+        callee.flow = FlatIdMap::from([(call_pos, DescriptorFlowStep::default())]).into();
 
         let graph = [caller, callee];
         let mut analysis = DescriptorAnalysis::new(&types, &graph);
@@ -1676,7 +1680,8 @@ fn callee_parameter_write_ceiling_resolves_view_and_byte_sequence_parameters() {
                     },
                 ),
                 (after_pos, DescriptorFlowStep::default()),
-            ]);
+            ])
+            .into();
 
             let (mut callee, _) = forked_history(&[]);
             callee.id = callee_id;
@@ -1724,7 +1729,7 @@ fn callee_parameter_write_ceiling_resolves_view_and_byte_sequence_parameters() {
                     result: None,
                 }]),
             );
-            callee.flow = FlatIdMap::from([(init_pos, DescriptorFlowStep::default())]);
+            callee.flow = FlatIdMap::from([(init_pos, DescriptorFlowStep::default())]).into();
 
             let graph = [caller, callee];
             let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph);
@@ -2005,7 +2010,8 @@ fn resident_extent_view_write_targets_preserve_caller_write_frame_and_fail_close
                 },
             ),
             (after_pos, DescriptorFlowStep::default()),
-        ]);
+        ])
+        .into();
 
         // Recursive helper: self-call falls back to `append_callee_parameter_write_ceiling`,
         // publishing `p1.AnyElement` in its internal write frame so the caller resolves the
@@ -2054,7 +2060,7 @@ fn resident_extent_view_write_targets_preserve_caller_write_frame_and_fail_close
                 result: None,
             }]),
         );
-        callee.flow = FlatIdMap::from([(init_pos, DescriptorFlowStep::default())]);
+        callee.flow = FlatIdMap::from([(init_pos, DescriptorFlowStep::default())]).into();
 
         let graph = [caller, callee];
         let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph);

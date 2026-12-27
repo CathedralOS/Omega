@@ -432,7 +432,7 @@ pub(super) fn required_contents(
 
 pub(super) fn analyze_block_graph(
     machine: &terminal_psi::TerminalMachine,
-    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
 ) -> BlockGraphCycles {
     let count = machine.blocks.len();
     let dense = machine
@@ -459,7 +459,7 @@ pub(super) fn analyze_block_graph(
     let mut successors = Vec::with_capacity(count);
     // FlatIdMap orders positions by (block, ordinal), so all successors of
     // each source occupy one contiguous range, including for sparse IDs.
-    for (&(source_id, source_ordinal), step) in flow {
+    for (&(source_id, source_ordinal), step) in flow.iter() {
         let Some(source) = graph.slot_of(source_id) else {
             graph.is_acyclic = false;
             continue;
@@ -554,7 +554,7 @@ pub(super) fn mark_block_cycles(visits: &mut [BlockVisit], successors: &[usize],
 pub fn dead_tail_cutoff(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
-    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
 ) -> DeadTailCutoff {
     build_dead_tail_cutoff(module, None, machine, flow, predecessors, &[])
@@ -565,7 +565,7 @@ pub fn dead_tail_cutoff_indexed(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
-    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
 ) -> DeadTailCutoff {
     build_dead_tail_cutoff(module, Some(type_index), machine, flow, predecessors, &[])
@@ -575,7 +575,7 @@ pub(super) fn build_dead_tail_cutoff(
     module: &TerminalModule,
     type_index: Option<&StructuralTypeIndex<'_>>,
     machine: &terminal_psi::TerminalMachine,
-    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
     contents: &[(DescriptorPosition, DescriptorLocation)],
 ) -> DeadTailCutoff {
@@ -677,7 +677,7 @@ pub(super) fn build_dead_tail_cutoff(
         })
     };
     let mut derived_pairs: Vec<(PlaceId, PlaceId)> = Vec::new();
-    for (&(block, ordinal), step) in flow {
+    for (&(block, ordinal), step) in flow.iter() {
         for input in step.observed_inputs() {
             record(&mut touches, input.root, block, ordinal);
             let entry = touch_slot(&mut touches, input.root);

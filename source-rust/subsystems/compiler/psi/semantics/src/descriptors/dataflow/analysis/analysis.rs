@@ -27,6 +27,7 @@
 
 use super::engine::{DescriptorReadDepth, EffectObservations, Origin, State, StorageResolution};
 use super::*;
+use crate::descriptor_lifetimes::{DescriptorSteps, PreparedFlow};
 
 pub(crate) mod call_origins;
 mod flow_preparation;
@@ -116,22 +117,15 @@ pub enum LocalReturnBacking {
 
 #[derive(Default)]
 pub(super) struct PreparedFlowTable {
-    rows: arena::FlatFnvMap<u64, std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>,
+    rows: arena::FlatFnvMap<u64, std::sync::Arc<PreparedFlow>>,
 }
 
 impl PreparedFlowTable {
-    pub(super) fn get(
-        &self,
-        identity: MachineId,
-    ) -> Option<&std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>> {
+    pub(super) fn get(&self, identity: MachineId) -> Option<&std::sync::Arc<PreparedFlow>> {
         self.rows.get(identity.get())
     }
 
-    pub(super) fn install(
-        &mut self,
-        identity: MachineId,
-        flow: std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
-    ) {
+    pub(super) fn install(&mut self, identity: MachineId, flow: std::sync::Arc<PreparedFlow>) {
         self.rows.insert(identity.get(), flow);
     }
 
@@ -738,7 +732,7 @@ impl<'a> DescriptorAnalysis<'a> {
     pub(crate) fn install_prepared_flow(
         &mut self,
         identity: MachineId,
-        flow: std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
+        flow: std::sync::Arc<PreparedFlow>,
     ) {
         self.flows.install(identity, flow);
     }
@@ -787,7 +781,7 @@ mod prepared_flow_table_tests {
         let mut table = PreparedFlowTable::default();
         for raw_id in (1u64..=32u64).rev() {
             let machine = MachineId::new(raw_id).unwrap();
-            let flow = std::sync::Arc::new(FlatIdMap::new());
+            let flow = std::sync::Arc::new(PreparedFlow::default());
             table.install(machine, flow);
         }
         assert_eq!(table.len(), 32);
@@ -796,7 +790,7 @@ mod prepared_flow_table_tests {
             assert!(table.get(machine).is_some());
         }
         let target = MachineId::new(7).unwrap();
-        let replacement = std::sync::Arc::new(FlatIdMap::new());
+        let replacement = std::sync::Arc::new(PreparedFlow::default());
         let replacement_ptr = std::sync::Arc::as_ptr(&replacement);
         table.install(target, replacement);
         assert_eq!(table.len(), 32);

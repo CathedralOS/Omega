@@ -49,10 +49,7 @@ impl<'a> DescriptorAnalysis<'a> {
     pub fn flow_arc(
         &mut self,
         identity: MachineId,
-    ) -> Result<
-        std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
-        DescriptorGraphError,
-    > {
+    ) -> Result<std::sync::Arc<PreparedFlow>, DescriptorGraphError> {
         if let Some(existing) = self.flows.get(identity) {
             return Ok(std::sync::Arc::clone(existing));
         }
@@ -106,10 +103,7 @@ impl<'a> DescriptorAnalysis<'a> {
         &mut self,
         identity: MachineId,
         rules: &mut crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules,
-    ) -> Result<
-        Option<std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>,
-        DescriptorGraphError,
-    > {
+    ) -> Result<Option<std::sync::Arc<PreparedFlow>>, DescriptorGraphError> {
         let mut formations = std::mem::take(&mut rules.observations);
         formations.extend(
             std::mem::take(&mut rules.captures)
@@ -125,7 +119,7 @@ impl<'a> DescriptorAnalysis<'a> {
             std::sync::Arc::new(self.prepare_flow(identity, Some(rules))?)
         } else {
             let flow = self.flow_arc(identity)?;
-            let needs_binding_canon = flow.values().any(|step| {
+            let needs_binding_canon = flow.iter().any(|(_,step)| {
                 step.successors.iter().any(|edge| {
                     edge.bindings.iter().any(|binding| {
                         matches!(
@@ -448,7 +442,7 @@ impl<'a> DescriptorAnalysis<'a> {
         mut residence_rules: Option<
             &mut crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules,
         >,
-    ) -> Result<FlatIdMap<DescriptorPosition, DescriptorFlowStep>, DescriptorGraphError> {
+    ) -> Result<PreparedFlow, DescriptorGraphError> {
         let incomplete = |position| DescriptorGraphError::IncompleteMachine {
             machine: identity,
             position,
@@ -472,15 +466,18 @@ impl<'a> DescriptorAnalysis<'a> {
                 )
             })
             .ok_or_else(|| incomplete(None))?;
-        let mut flow = machine.flow.clone();
+        let mut flow = PreparedFlow::new(&machine.flow);
         let mut cached_indirect_key = None;
         let mut cached_indirect: Vec<(&DescriptorLocation, DescriptorLocation)> = Vec::new();
         let mut alias_scratch: Vec<DescriptorLocation> = Vec::new();
-        for (position, step) in &mut flow {
+        for (index, (position, raw)) in machine.flow.iter().enumerate() {
             let Some(before) = states.get(position).or_else(|| pruned_states.get(position)) else {
                 continue;
             };
-            self.resolve_copied_fields(machine, *position, before, step);
+            // Keep the raw step until the first actual edit. Unreachable
+            // positions above and already-canonical positions share storage.
+            let mut step = std::borrow::Cow::Borrowed(raw);
+            self.resolve_copied_fields(machine, *position, before, &mut step);
             let incomplete_step = || incomplete(Some(*position));
             let call = machine.direct_call(*position);
             // A projected address need not have a static descriptor location.
@@ -498,7 +495,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 && !summary.invalidates_contents
                 && summary.effects.observed().is_some_and(Vec::is_empty)
             {
-                step.may_escape = false;
+                step.to_mut().may_escape = false;
             }
             let package_homes =
                 self.opened_call_homes(identity, *position, call.map(|call| call.owner));
@@ -524,8 +521,12 @@ impl<'a> DescriptorAnalysis<'a> {
                     }
                     Ok(())
                 };
-            for location in &mut step.definitions {
-                canonicalize(location)?;
+            let indirect =
+                |location: &DescriptorLocation| !before.slots.is_direct_storage(location);
+            if step.definitions.iter().any(indirect) {
+                for location in &mut step.to_mut().definitions {
+                    canonicalize(location)?;
+                }
             }
             if !step.definitions.is_empty() {
                 if package_homes.is_empty()
@@ -548,16 +549,21 @@ impl<'a> DescriptorAnalysis<'a> {
                         &cached_indirect,
                         &mut alias_scratch,
                     );
-                    step.definitions.append(&mut alias_scratch);
+                    if !alias_scratch.is_empty() {
+                        step.to_mut().definitions.append(&mut alias_scratch);
+                    }
                 } else {
                     let aliases = before
                         .slots
                         .aliases(&step.definitions, |location| canonical(location).ok());
-                    step.definitions.extend(aliases);
+                    if !aliases.is_empty() {
+                        step.to_mut().definitions.extend(aliases);
+                    }
                 }
                 if step.definitions.len() > 1
                     && step.definitions.windows(2).any(|pair| pair[0] >= pair[1])
                 {
+                    let step = step.to_mut();
                     step.definitions.sort_unstable();
                     step.definitions.dedup();
                 }
@@ -607,12 +613,13 @@ impl<'a> DescriptorAnalysis<'a> {
                         inputs.sort_unstable();
                         inputs.dedup();
                     }
+                    let step = step.to_mut();
                     step.inputs.clear();
                     step.inputs
                         .extend(inputs.into_iter().map(|input| (Some(input), None)));
                 }
-            } else {
-                step.inputs.clear();
+            } else if !step.inputs.is_empty() {
+                step.to_mut().inputs.clear();
             }
             // A whole descriptor arrival (such as a block parameter holding an
             // `ElementView` or `BorrowedView`) is its own carrier home for loan
@@ -632,33 +639,62 @@ impl<'a> DescriptorAnalysis<'a> {
                     }
                     Ok(())
                 };
-            for (source, destination) in &mut step.derivations {
-                canonicalize_carrier(source)?;
-                canonicalize_carrier(destination)?;
+            let indirect_carrier = |location: &DescriptorLocation| {
+                !is_whole_descriptor(location) && indirect(location)
+            };
+            let rewrite_transfers = step
+                .derivations
+                .iter()
+                .chain(&step.value_transfers)
+                .chain(&step.authority_derivations)
+                .any(|(source, destination)| {
+                    indirect_carrier(source) || indirect_carrier(destination)
+                });
+            if rewrite_transfers
+                || step
+                    .scalar_value_stores
+                    .iter()
+                    .any(|(destination, _)| indirect(destination))
+            {
+                let step = step.to_mut();
+                for (source, destination) in
+                    step.derivations.iter_mut().chain(&mut step.value_transfers)
+                {
+                    canonicalize_carrier(source)?;
+                    canonicalize_carrier(destination)?;
+                }
+                for (destination, _) in &mut step.scalar_value_stores {
+                    canonicalize(destination)?;
+                }
+                for (source, destination) in &mut step.authority_derivations {
+                    canonicalize_carrier(source)?;
+                    canonicalize_carrier(destination)?;
+                }
             }
-            for (source, destination) in &mut step.value_transfers {
-                canonicalize_carrier(source)?;
-                canonicalize_carrier(destination)?;
-            }
-            for (destination, _) in &mut step.scalar_value_stores {
-                canonicalize(destination)?;
-            }
-            for (source, destination) in &mut step.authority_derivations {
-                canonicalize_carrier(source)?;
-                canonicalize_carrier(destination)?;
-            }
-            for edge in &mut step.successors {
-                for definition in &mut edge.definitions {
-                    canonicalize(definition)?;
+            if step
+                .successors
+                .iter()
+                .any(|edge| edge.definitions.iter().any(indirect))
+            {
+                for edge in &mut step.to_mut().successors {
+                    for definition in &mut edge.definitions {
+                        canonicalize(definition)?;
+                    }
                 }
             }
             if residence_rules.is_some() {
-                for edge in &mut step.successors {
-                    for binding in &mut edge.bindings {
-                        if let crate::descriptors::descriptor_lifetimes::DescriptorFlowSource::Location(source) =
-                            &mut binding.source
+                use crate::descriptor_lifetimes::DescriptorFlowSource;
+                for edge_index in 0..step.successors.len() {
+                    for binding_index in 0..step.successors[edge_index].bindings.len() {
+                        if let DescriptorFlowSource::Location(source) =
+                            &step.successors[edge_index].bindings[binding_index].source
+                            && indirect(source)
                         {
-                            canonicalize(source)?;
+                            let location = canonical(source)?;
+                            if location != *source {
+                                step.to_mut().successors[edge_index].bindings[binding_index]
+                                    .source = DescriptorFlowSource::Location(location);
+                            }
                         }
                     }
                 }
@@ -673,13 +709,15 @@ impl<'a> DescriptorAnalysis<'a> {
                     *position,
                     call,
                     before,
-                    step,
+                    step.to_mut(),
                     &package_homes,
                     residence_rules.as_deref_mut(),
                 )?;
             }
-            for edge in &mut step.successors {
-                edge.effects.clear();
+            if step.successors.iter().any(|edge| !edge.effects.is_empty()) {
+                for edge in &mut step.to_mut().successors {
+                    edge.effects.clear();
+                }
             }
             for call in machine.calls_at(*position) {
                 let DescriptorInvocationOwner::Cleanup {
@@ -705,6 +743,7 @@ impl<'a> DescriptorAnalysis<'a> {
                     &[],
                     residence_rules.as_deref_mut(),
                 )?;
+                let step = step.to_mut();
                 step.inputs.extend(effect.inputs.iter().cloned());
                 step.inputs.extend(
                     effect
@@ -729,9 +768,13 @@ impl<'a> DescriptorAnalysis<'a> {
                     inputs.sort_unstable();
                     inputs.dedup();
                 }
-                step.replace_value_inputs(inputs);
+                step.to_mut().replace_value_inputs(inputs);
+            }
+            if let std::borrow::Cow::Owned(edited) = step {
+                flow.replace(index, edited);
             }
         }
+        flow.compact();
         Ok(flow)
     }
 
@@ -742,7 +785,7 @@ impl<'a> DescriptorAnalysis<'a> {
         machine: &DescriptorMachine,
         position: DescriptorPosition,
         before: &State,
-        step: &mut DescriptorFlowStep,
+        step: &mut std::borrow::Cow<'_, DescriptorFlowStep>,
     ) {
         if !step.may_escape || step.derivations.is_empty() || machine.contents_queries.is_empty() {
             return;
@@ -797,6 +840,7 @@ impl<'a> DescriptorAnalysis<'a> {
         }
         // Every copied field now transports from all its possible current
         // slots. Only later uses of those copies need their original loans.
+        let step = step.to_mut();
         step.may_escape = false;
         step.derivations = copied;
         step.authority_derivations = authority;
