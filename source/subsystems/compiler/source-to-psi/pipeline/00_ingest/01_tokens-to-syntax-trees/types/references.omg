@@ -1254,9 +1254,19 @@ machine emit_array(
 // A type may contain an expression and a cast may contain a type. Both
 // use this one loop. The suspended cursor occupies a frame, never a
 // recursive machine call or a second copy of the file tables.
+// Omega calls must recur in tail position. A frame is the one unresolved
+// part of a group or arrow. Reduce arrows from the right before closing
+// each group, then apply any suffix to the completed domain.
+public data AnnotationFrame [copy] {
+    case Group(binder: |ids|::Identifier);
+    case Arrow(binder: |ids|::Identifier, domain: |spans|::PageHandle);
+}
+
 public data Stack [linear] {
     without_domain_suffix: bool8;
     pending_arguments: |args|::HandleList;
+    annotation_frames: |dyn|::DynamicBuffer<AnnotationFrame>;
+    domain_parents: |dyn|::DynamicBuffer<u32>;
     frames: |dyn|::DynamicBuffer<TypeFrame>;
     frame_cold: |dyn|::DynamicBuffer<ColdFrame>;
     probes: |dyn|::DynamicBuffer<Probe>;
@@ -1346,14 +1356,57 @@ public machine stack_create(
                         StackCreateOutcome::Failed
                     },
                     |dyn|::CreateOutcome::Ok { buffer as type_fallbacks } -> {
+                        create_declaration_buffers(move expressions, move frames, move frame_cold, move probes, move static_targets, move type_fallbacks)
+                    }
+                }
+            }
+        }
+    }
+
+    machine release_partial(
+        expressions: |expr_state|::ExpressionStack,
+        frames: |dyn|::DynamicBuffer<TypeFrame>,
+        frame_cold: |dyn|::DynamicBuffer<ColdFrame>,
+        probes: |dyn|::DynamicBuffer<Probe>,
+        static_targets: |dyn|::DynamicBuffer<StaticTarget>,
+        type_fallbacks: |dyn|::DynamicBuffer<|expr_state|::TypeFallback>
+    )
+        reaches |vm|::OsPageMemory {
+        |dyn|::release::<|expr_state|::TypeFallback>(move type_fallbacks);
+        |dyn|::release::<StaticTarget>(move static_targets);
+        |dyn|::release::<Probe>(move probes);
+        |dyn|::release::<ColdFrame>(move frame_cold);
+        |dyn|::release::<TypeFrame>(move frames);
+        |expr_state|::expression_stack_release(move expressions);
+    }
+
+    machine create_declaration_buffers(
+        expressions: |expr_state|::ExpressionStack,
+        frames: |dyn|::DynamicBuffer<TypeFrame>,
+        frame_cold: |dyn|::DynamicBuffer<ColdFrame>,
+        probes: |dyn|::DynamicBuffer<Probe>,
+        static_targets: |dyn|::DynamicBuffer<StaticTarget>,
+        type_fallbacks: |dyn|::DynamicBuffer<|expr_state|::TypeFallback>
+    ) -> StackCreateOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate::<AnnotationFrame>(0u64) {
+            |dyn|::CreateOutcome::Failed -> {
+                release_partial(move expressions, move frames, move frame_cold, move probes, move static_targets, move type_fallbacks);
+                StackCreateOutcome::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as annotation_frames } -> {
+                transition |dyn|::allocate::<u32>(0u64) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<AnnotationFrame>(move annotation_frames);
+                        release_partial(move expressions, move frames, move frame_cold, move probes, move static_targets, move type_fallbacks);
+                        StackCreateOutcome::Failed
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as domain_parents } -> {
                         transition |args|::handle_list_create() {
                             |args|::HandleListCreateOutcome::Failed -> {
-                                |dyn|::release::<|expr_state|::TypeFallback>(move type_fallbacks);
-                                |dyn|::release::<StaticTarget>(move static_targets);
-                                |dyn|::release::<Probe>(move probes);
-                                |dyn|::release::<ColdFrame>(move frame_cold);
-                                |dyn|::release::<TypeFrame>(move frames);
-                                |expr_state|::expression_stack_release(move expressions);
+                                |dyn|::release::<u32>(move domain_parents);
+                                |dyn|::release::<AnnotationFrame>(move annotation_frames);
+                                release_partial(move expressions, move frames, move frame_cold, move probes, move static_targets, move type_fallbacks);
                                 StackCreateOutcome::Failed
                             },
                             |args|::HandleListCreateOutcome::Ok { handles as pending_arguments } ->
@@ -1361,6 +1414,8 @@ public machine stack_create(
                                     stack: Stack {
                                         without_domain_suffix: false,
                                         pending_arguments: move pending_arguments,
+                                        annotation_frames: move annotation_frames,
+                                        domain_parents: move domain_parents,
                                         frames: move frames,
                                         frame_cold: move frame_cold,
                                         probes: move probes,
@@ -1404,6 +1459,8 @@ public machine stack_release(
     let {
         without_domain_suffix as _,
         pending_arguments,
+        annotation_frames,
+        domain_parents,
         frames,
         frame_cold,
         probes,
@@ -1422,6 +1479,8 @@ public machine stack_release(
         expressions
     } = move stack;
     |args|::handle_list_release(move pending_arguments);
+    |dyn|::release::<u32>(move domain_parents);
+    |dyn|::release::<AnnotationFrame>(move annotation_frames);
     |dyn|::release::<|expr_state|::TypeFallback>(move type_fallbacks);
     |dyn|::release::<StaticTarget>(move static_targets);
     |dyn|::release::<Probe>(move probes);
@@ -1594,6 +1653,21 @@ machine invalid_selection(
                 }
             },
         false -> invalid_arguments(site)
+    }
+}
+
+machine rejected_static_target(
+    stream: @|tokens|::CompactTokenStream,
+    target: StaticTarget,
+    step: Step
+) -> Step {
+    match target {
+        StaticTarget::Call { call } -> invalid_arguments(|generic|::rejected_operand_site(stream, call.operand, call.separator)),
+        StaticTarget::Symbol { head, operand } ->
+            match operand.as_value {
+                true -> invalid_selection(head.position, head.site),
+                false -> step
+            }
     }
 }
 
@@ -2915,6 +2989,43 @@ machine cast_step(
 }
 
 // The expression grammar inserts :: before the opening angle.
+machine enter_applied_requirement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack,
+    start: u64
+) -> Step {
+    transition stack.pending_cold {
+        ColdFrame::AppliedRequirement { applied } -> {
+            let head_end: u64 = applied.head_end;
+            transition {
+                head_end == rest.end -> begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, stack, start),
+                head_end > rest.pos && head_end < rest.end -> {
+                    // Validate just the first generic before retaining the full selection.
+                    mutable head: |input|::ParserCursor = rest;
+                    head.end = (head_end) as u32;
+                    stack.pending_frame = SmallFrame::SelectedReceiver;
+                    stack.pending_cold = ColdFrame::SelectedReceiver {
+                        post_check: |args|::NamedPostCheck {
+                            authored: rest,
+                            application_only: false,
+                            domain_target: false,
+                            checkpoint: |trees|::operand_checkpoint(tables)
+                        }
+                    };
+                    stack.pending_frame_rest = head;
+                    Step::EnterPending
+                },
+                _ -> Step::Stop { result: TypeResult::Incomplete }
+            }
+        },
+        _ -> Step::Stop { result: TypeResult::Incomplete }
+    }
+}
+
 machine begin_requirement_type(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -3246,33 +3357,7 @@ machine advance_type(
                                 SmallFrame::AppliedRequirement -> {
                                     frames_view[depth] = TypeFrame::AppliedRequirement;
                                     cold_view[depth] = stack.pending_cold;
-                                    transition stack.pending_cold {
-                                        ColdFrame::AppliedRequirement { applied } -> {
-                                            let head_end: u64 = applied.head_end;
-                                            transition {
-                                                head_end == rest.end ->
-                                                    begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, stack, start),
-                                                head_end > rest.pos && head_end < rest.end -> {
-                                                    // Validate just the first generic before retaining the full selection.
-                                                    mutable head: |input|::ParserCursor = rest;
-                                                    head.end = (head_end) as u32;
-                                                    stack.pending_frame = SmallFrame::SelectedReceiver;
-                                                    stack.pending_cold = ColdFrame::SelectedReceiver {
-                                                        post_check: |args|::NamedPostCheck {
-                                                            authored: rest,
-                                                            application_only: false,
-                                                            domain_target: false,
-                                                            checkpoint: |trees|::operand_checkpoint(tables)
-                                                        }
-                                                    };
-                                                    stack.pending_frame_rest = head;
-                                                    Step::EnterPending
-                                                },
-                                                _ -> Step::Stop { result: TypeResult::Incomplete }
-                                            }
-                                        },
-                                        _ -> Step::Stop { result: TypeResult::Incomplete }
-                                    }
+                                    enter_applied_requirement(source, stream, rest, generation, tables, stack, start)
                                 },
                                 SmallFrame::Borrow -> {
                                     frames_view[depth] = TypeFrame::Borrow;
@@ -3427,15 +3512,7 @@ machine run(
                                             // at the original separator, as for an invalid name list.
                                             stack.depth = depth - 1;
                                             stack.expressions.base = base;
-                                            match target {
-                                                StaticTarget::Call { call } ->
-                                                    invalid_arguments(|generic|::rejected_operand_site(stream, call.operand, call.separator)),
-                                                StaticTarget::Symbol { head, operand } ->
-                                                    match operand.as_value {
-                                                        true -> invalid_selection(head.position, head.site),
-                                                        false -> step
-                                                    }
-                                            }
+                                            rejected_static_target(stream, target, step)
                                         }
                                     }
                                 }

@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/walk/expression_queries.omg as queries;
 use types/type_declarations.omg;
@@ -43,27 +44,7 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    transition left.length == right.length {
-        false -> false,
-        true -> step(left, right, 0u64)
-    }
-
-    machine step(
-        left: @[u8],
-        right: @[u8],
-        index: u64
-    ) -> bool8
-        requires left.length == right.length && index <= left.length
-        terminates by left.length - index {
-        transition index == left.length {
-            true -> true,
-            false ->
-                match left[index] == right[index] {
-                    true -> step(left, right, index + 1u64),
-                    false -> false
-                }
-        }
-    }
+    |slice_ops|::bytes_equal(left, right)
 }
 
 machine atomic_member(

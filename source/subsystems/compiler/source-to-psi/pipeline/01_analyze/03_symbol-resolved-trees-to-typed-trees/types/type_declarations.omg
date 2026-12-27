@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // Stage 03 declaration pass. Seed the shared type pool and lower type
 // references and signatures before checking bodies on any source page.
@@ -150,33 +151,6 @@ machine decimal_carrier_type(
     }
 }
 
-machine bytes_eq_lit(
-    bytes: @[u8],
-    lit: @[u8]
-) -> bool8 {
-    transition bytes.length != lit.length {
-        true -> false,
-        false -> eq_loop(bytes, lit, 0u64)
-    }
-
-    machine eq_loop(
-        left: @[u8],
-        right: @[u8],
-        index: u64
-    ) -> bool8
-        requires left.length == right.length && index <= left.length
-        terminates by left.length - index {
-        transition index < left.length {
-            false -> true,
-            true ->
-                match left[index] == right[index] {
-                    false -> false,
-                    true -> eq_loop(left, right, index + 1u64)
-                }
-        }
-    }
-}
-
 machine builtin_type_id_for_name(
     names: @|rside|::NamePool,
     name_id: u32,
@@ -213,41 +187,41 @@ machine builtin_type_id_for_name(
                         slen == 3u64 && first == 102u8 && spelling[1u64] == 51u8 && spelling[2u64] == 50u8 -> |tside|::TYPE_F32,
                         slen == 3u64 && first == 102u8 && spelling[1u64] == 54u8 && spelling[2u64] == 52u8 -> |tside|::TYPE_F64,
                         slen == 3u64 && first == 115u8 && spelling[1u64] == 116u8 && spelling[2u64] == 114u8 -> |tside|::TYPE_STR,
-                        slen == 3u64 && first == 73u8 && bytes_eq_lit(spelling, "Int") ->
+                        slen == 3u64 && first == 73u8 && |slice_ops|::bytes_equal(spelling, "Int") ->
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32), typed),
                         // Length 4..5: `bool`, `bool8`, `char`, `Unit`, `UInt`, `Never`.
-                        slen == 4u64 && first == 98u8 && bytes_eq_lit(spelling, "bool") -> |tside|::TYPE_BOOL,
-                        slen == 5u64 && first == 98u8 && bytes_eq_lit(spelling, "bool8") -> fixed_boolean_type(8u64, typed),
-                        slen == 4u64 && first == 99u8 && bytes_eq_lit(spelling, "char") -> |tside|::TYPE_U32,
-                        slen == 4u64 && first == 85u8 && bytes_eq_lit(spelling, "Unit") -> |tside|::TYPE_UNIT,
-                        slen == 4u64 && first == 85u8 && bytes_eq_lit(spelling, "UInt") ->
+                        slen == 4u64 && first == 98u8 && |slice_ops|::bytes_equal(spelling, "bool") -> |tside|::TYPE_BOOL,
+                        slen == 5u64 && first == 98u8 && |slice_ops|::bytes_equal(spelling, "bool8") -> fixed_boolean_type(8u64, typed),
+                        slen == 4u64 && first == 99u8 && |slice_ops|::bytes_equal(spelling, "char") -> |tside|::TYPE_U32,
+                        slen == 4u64 && first == 85u8 && |slice_ops|::bytes_equal(spelling, "Unit") -> |tside|::TYPE_UNIT,
+                        slen == 4u64 && first == 85u8 && |slice_ops|::bytes_equal(spelling, "UInt") ->
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1u32, 0u32, 0u32), typed),
                         // Length 5: `Never`.
-                        slen == 5u64 && first == 78u8 && bytes_eq_lit(spelling, "Never") -> |tside|::TYPE_NEVER,
+                        slen == 5u64 && first == 78u8 && |slice_ops|::bytes_equal(spelling, "Never") -> |tside|::TYPE_NEVER,
                         // Length 7: `address`.
-                        slen == 7u64 && first == 97u8 && bytes_eq_lit(spelling, "address") -> |tside|::TYPE_ADDRESS,
+                        slen == 7u64 && first == 97u8 && |slice_ops|::bytes_equal(spelling, "address") -> |tside|::TYPE_ADDRESS,
                         // Length 8..13 starting with `A` (65): `Atomic*`.
-                        first == 65u8 && slen == 8u64 && bytes_eq_lit(spelling, "AtomicU8") ->
+                        first == 65u8 && slen == 8u64 && |slice_ops|::bytes_equal(spelling, "AtomicU8") ->
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_U8, 0u32, 0u32), typed),
-                        first == 65u8 && slen == 8u64 && bytes_eq_lit(spelling, "AtomicI8") ->
+                        first == 65u8 && slen == 8u64 && |slice_ops|::bytes_equal(spelling, "AtomicI8") ->
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_I8, 0u32, 0u32), typed),
-                        first == 65u8 && slen == 9u64 && bytes_eq_lit(spelling, "AtomicU16") ->
+                        first == 65u8 && slen == 9u64 && |slice_ops|::bytes_equal(spelling, "AtomicU16") ->
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_U16, 0u32, 0u32), typed),
-                        first == 65u8 && slen == 9u64 && bytes_eq_lit(spelling, "AtomicU32") ->
+                        first == 65u8 && slen == 9u64 && |slice_ops|::bytes_equal(spelling, "AtomicU32") ->
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_U32, 0u32, 0u32), typed),
-                        first == 65u8 && slen == 9u64 && bytes_eq_lit(spelling, "AtomicU64") ->
+                        first == 65u8 && slen == 9u64 && |slice_ops|::bytes_equal(spelling, "AtomicU64") ->
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_U64, 0u32, 0u32), typed),
-                        first == 65u8 && slen == 9u64 && bytes_eq_lit(spelling, "AtomicI16") ->
+                        first == 65u8 && slen == 9u64 && |slice_ops|::bytes_equal(spelling, "AtomicI16") ->
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_I16, 0u32, 0u32), typed),
-                        first == 65u8 && slen == 9u64 && bytes_eq_lit(spelling, "AtomicI32") ->
+                        first == 65u8 && slen == 9u64 && |slice_ops|::bytes_equal(spelling, "AtomicI32") ->
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_I32, 0u32, 0u32), typed),
-                        first == 65u8 && slen == 9u64 && bytes_eq_lit(spelling, "AtomicI64") ->
+                        first == 65u8 && slen == 9u64 && |slice_ops|::bytes_equal(spelling, "AtomicI64") ->
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_I64, 0u32, 0u32), typed),
-                        first == 65u8 && slen == 10u64 && bytes_eq_lit(spelling, "AtomicBool") -> {
+                        first == 65u8 && slen == 10u64 && |slice_ops|::bytes_equal(spelling, "AtomicBool") -> {
                             let bool8_ty: u32 = fixed_boolean_type(8u64, typed);
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, bool8_ty, 0u32, 0u32), typed)
                         },
-                        first == 65u8 && slen == 10u64 && bytes_eq_lit(spelling, "AtomicU128") -> {
+                        first == 65u8 && slen == 10u64 && |slice_ops|::bytes_equal(spelling, "AtomicU128") -> {
                             let u128_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 128u32, 0u32);
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, u128_ty, 0u32, 0u32), typed)
                         },
@@ -1438,18 +1412,7 @@ public machine lower_type_reference(
     handle: |rel|::PageHandle,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    let empty_siblings: [SiblingValueField; 0] = [];
-    lower_type_or_application_with_siblings(tables, resolved, handle, 0, |rel|::PageHandleSpan { .. }, @empty_siblings[..], typed)
-}
-
-machine lower_type_reference_with_siblings(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    handle: |rel|::PageHandle,
-    siblings: @[SiblingValueField],
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> u32 {
-    lower_type_or_application_with_siblings(tables, resolved, handle, 0, |rel|::PageHandleSpan { .. }, siblings, typed)
+    lower_type_or_application(tables, resolved, handle, 0, |rel|::PageHandleSpan { .. }, typed)
 }
 
 // Source syntax and static operand binding use different encodings.
@@ -1628,8 +1591,25 @@ public machine lower_type_or_application(
     arguments: |rel|::PageHandleSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    let empty_siblings: [SiblingValueField; 0] = [];
-    lower_type_or_application_with_siblings(tables, resolved, handle, owner, arguments, @empty_siblings[..], typed)
+    let fast: u32 = try_lower_reference(tables, resolved, handle, owner, typed);
+    transition fast != |tside|::TYPE_NONE {
+        true -> fast,
+        false -> {
+            match |dyn|::allocate::<TypeWorkItem>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
+                    |tside|::TYPE_NONE
+                },
+                |dyn|::CreateOutcome::Ok { buffer } -> {
+                    mutable stack: TypeWorkStack = TypeWorkStack { items: move buffer, len: 0u64 };
+                    let empty: [SiblingValueField; 0] = [];
+                    let result: u32 = lower_type_worklist(tables, resolved, handle, owner, arguments, @empty[..], @mutable stack, typed);
+                    |dyn|::release::<TypeWorkItem>(move stack.items);
+                    result
+                }
+            }
+        }
+    }
 }
 
 // Fast path for leaf type references (`Unit`, `Named`, `Callable`) without a 3 KiB TypeWorkStack.
@@ -1782,17 +1762,15 @@ machine try_lower_leaf_type_ref(
 
 // Keep the hot entry frame free of the 3 KiB `TypeWorkStack` so already-lowered
 // and shallow (`T`, `@T`, `[T]`, `@[T]`) references never zero stack storage.
-machine lower_type_or_application_with_siblings(
+machine try_lower_reference(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     handle: |rel|::PageHandle,
     owner: u32,
-    arguments: |rel|::PageHandleSpan,
-    siblings: @[SiblingValueField],
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     transition {
-        owner != 0 -> lower_type_worklist(tables, resolved, handle, owner, arguments, siblings, typed),
+        owner != 0 -> |tside|::TYPE_NONE,
         handle.arena_index == 0u32 -> |tside|::TYPE_UNIT,
         _ -> {
             let existing: u32 = get_type_ref_type(typed, handle);
@@ -1811,11 +1789,26 @@ machine lower_type_or_application_with_siblings(
                             typed.metrics.lowered_type_refs = increment_metric_u32(typed.metrics.lowered_type_refs);
                             fast
                         },
-                        false -> lower_type_worklist(tables, resolved, handle, 0u32, arguments, siblings, typed)
+                        false -> |tside|::TYPE_NONE
                     }
                 }
             }
         }
+    }
+}
+
+machine lower_reference_reusing(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    siblings: @[SiblingValueField],
+    stack: @mutable TypeWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let fast: u32 = try_lower_reference(tables, resolved, handle, 0u32, typed);
+    transition fast != |tside|::TYPE_NONE {
+        true -> fast,
+        false -> lower_type_worklist(tables, resolved, handle, 0u32, |rel|::PageHandleSpan { .. }, siblings, stack, typed)
     }
 }
 
@@ -1826,6 +1819,7 @@ machine lower_type_worklist(
     owner: u32,
     arguments: |rel|::PageHandleSpan,
     siblings: @[SiblingValueField],
+    stack: @mutable TypeWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let needed_refs: u64 = match tables.type_references.count <= |tside|::MAX_TYPE_REF_TYPES {
@@ -1837,19 +1831,10 @@ machine lower_type_worklist(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
             |tside|::TYPE_NONE
         },
-        true ->
-            match |dyn|::allocate_zeroed::<TypeWorkItem>(64u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
-                    |tside|::TYPE_NONE
-                },
-                |dyn|::CreateOutcome::Ok { buffer as raw } -> {
-                    mutable stack: TypeWorkStack = TypeWorkStack { items: move raw, len: 0u64 };
-                    let result: u32 = run_worklist(tables, resolved, handle, owner, arguments, siblings, @mutable stack, typed);
-                    |dyn|::release::<TypeWorkItem>(move stack.items);
-                    result
-                }
-            }
+        true -> {
+            stack.len = 0u64;
+            run_worklist(tables, resolved, handle, owner, arguments, siblings, stack, typed)
+        }
     }
 
     machine run_worklist(
@@ -3111,32 +3096,56 @@ public machine type_data_definition(
                     let count: u64 = members_span.count as u64;
                     transition base <= tables.data_members.length && count <= tables.data_members.length - base {
                         true -> {
-                            match |dyn|::allocate_zeroed::<SiblingValueField>(0u64) {
-                                |dyn|::CreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, data_sym, 0u32),
-                                |dyn|::CreateOutcome::Ok { buffer as created_siblings } -> {
-                                    mutable siblings: |dyn|::DynamicBuffer<SiblingValueField> = move created_siblings;
-                                    loop_members(
-                                        |trees|::tables_data_members_slice(tables),
-                                        tables,
-                                        resolved,
-                                        data_sym,
-                                        data_ty,
-                                        definition.properties.erased,
-                                        @mutable siblings,
-                                        base,
-                                        0,
-                                        count,
-                                        typed
-                                    );
-                                    |dyn|::release::<SiblingValueField>(move siblings);
-                                }
-                            };
-                            match tables.inline_data_count != 0 {
-                                true -> inline_definitions(tables, resolved, data_sym, base, count, typed),
-                                false -> {}
-                            };
+                            type_member_span(tables, resolved, data_sym, data_ty, definition.properties.erased, base, count, typed)
                         },
                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                    }
+                }
+            }
+        }
+    }
+
+    // Each field starts at depth zero. Keep both buffers alive until the
+    // parent and every inline owner have finished publishing their types.
+    machine type_member_span(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        data_sym: u32,
+        data_ty: u32,
+        erased: bool8,
+        base: u64,
+        count: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires base <= tables.data_members.length && count <= tables.data_members.length - base {
+        transition |dyn|::allocate::<TypeWorkItem>(0u64) {
+            |dyn|::CreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, data_sym, 0),
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                transition |dyn|::allocate::<SiblingValueField>(0u64) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<TypeWorkItem>(move buffer);
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, data_sym, 0)
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as created } -> {
+                        mutable stack: TypeWorkStack = TypeWorkStack { items: move buffer, len: 0u64 };
+                        mutable siblings: |dyn|::DynamicBuffer<SiblingValueField> = move created;
+                        loop_members(
+                            |trees|::tables_data_members_slice(tables),
+                            tables,
+                            resolved,
+                            data_sym,
+                            data_ty,
+                            erased,
+                            @mutable siblings,
+                            @mutable stack,
+                            base,
+                            0,
+                            count,
+                            typed
+                        );
+                        inline_definitions(tables, resolved, data_sym, base, count, @mutable siblings, @mutable stack, typed);
+                        |dyn|::release::<SiblingValueField>(move siblings);
+                        |dyn|::release::<TypeWorkItem>(move stack.items);
                     }
                 }
             }
@@ -3152,11 +3161,13 @@ public machine type_data_definition(
         parent: u32,
         slot: u64,
         remaining: u64,
+        siblings: @mutable |dyn|::DynamicBuffer<SiblingValueField>,
+        stack: @mutable TypeWorkStack,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         terminates by remaining {
         transition {
-            remaining == 0 || !|tside|::is_ok(typed) -> {},
+            tables.inline_data_count == 0 || remaining == 0 || !|tside|::is_ok(typed) -> {},
             slot >= tables.data_members.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, parent, 0),
             _ -> {
                 let member: |decl|::DataMember = |trees|::tables_data_members_get(tables, slot);
@@ -3186,32 +3197,28 @@ public machine type_data_definition(
                             owner == 0 || carrier == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, parent, index),
                             count == 0 -> {},
                             first > 0 && first - 1 <= tables.inline_data_members.length && count <= tables.inline_data_members.length - (first - 1) && first - 1 + count <= tables.inline_data_member_count -> {
-                                match |dyn|::allocate_zeroed::<SiblingValueField>(0u64) {
-                                    |dyn|::CreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, owner, index),
-                                    |dyn|::CreateOutcome::Ok { buffer as created_inline_siblings } -> {
-                                        mutable inline_siblings: |dyn|::DynamicBuffer<SiblingValueField> = move created_inline_siblings;
-                                        loop_members(
-                                            |trees|::tables_inline_data_members_slice(tables),
-                                            tables,
-                                            resolved,
-                                            owner,
-                                            carrier,
-                                            inline_erased,
-                                            @mutable inline_siblings,
-                                            first - 1,
-                                            0,
-                                            count,
-                                            typed
-                                        );
-                                        |dyn|::release::<SiblingValueField>(move inline_siblings);
-                                    }
-                                };
+                                // Inline owners have disjoint name scopes, even when they share storage.
+                                |dyn|::clear::<SiblingValueField>(siblings);
+                                loop_members(
+                                    |trees|::tables_inline_data_members_slice(tables),
+                                    tables,
+                                    resolved,
+                                    owner,
+                                    carrier,
+                                    inline_erased,
+                                    siblings,
+                                    stack,
+                                    first - 1,
+                                    0,
+                                    count,
+                                    typed
+                                );
                             },
                             _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, index)
                         };
                     }
                 };
-                inline_definitions(tables, resolved, parent, slot + 1, remaining - 1, typed)
+                inline_definitions(tables, resolved, parent, slot + 1, remaining - 1, siblings, stack, typed)
             }
         }
     }
@@ -3224,6 +3231,7 @@ public machine type_data_definition(
         data_ty: u32,
         is_erased_owner: bool8,
         siblings: @mutable |dyn|::DynamicBuffer<SiblingValueField>,
+        stack: @mutable TypeWorkStack,
         base: u64,
         offset: u64,
         count: u64,
@@ -3237,11 +3245,12 @@ public machine type_data_definition(
                 let member: |decl|::DataMember = members[member_slot];
                 match member {
                     |decl|::DataMember::Field { value } -> {
-                        let field_ty: u32 = lower_type_reference_with_siblings(
+                        let field_ty: u32 = lower_reference_reusing(
                             tables,
                             resolved,
                             value.type_reference,
                             |dyn|::as_slice::<SiblingValueField>(siblings),
+                            stack,
                             typed
                         );
                         check_erased_data_field(is_erased_owner, value.is_erased, true, field_ty, value.name.source_span.span, typed);
@@ -3300,13 +3309,13 @@ public machine type_data_definition(
                                     },
                                     false -> {}
                                 };
-                                type_variant_fields(tables, resolved, variant_sym, is_erased_owner, payload, typed);
+                                type_variant_fields(tables, resolved, variant_sym, is_erased_owner, payload, stack, typed);
                             },
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0)
                         };
                     }
                 };
-                loop_members(members, tables, resolved, data_sym, data_ty, is_erased_owner, siblings, base, offset + 1u64, count, typed)
+                loop_members(members, tables, resolved, data_sym, data_ty, is_erased_owner, siblings, stack, base, offset + 1u64, count, typed)
             },
             false -> {}
         }
@@ -3318,6 +3327,7 @@ public machine type_data_definition(
         variant_sym: u32,
         is_erased_owner: bool8,
         span: |rel|::PageHandleSpan,
+        stack: @mutable TypeWorkStack,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) {
         transition span.count == 0u32 || span.start.arena_index == 0u32 || variant_sym == |rside|::SYMBOL_NONE {
@@ -3326,7 +3336,7 @@ public machine type_data_definition(
                 let base: u64 = (span.start.arena_index - 1u32) as u64;
                 let count: u64 = span.count as u64;
                 transition base <= tables.payload_fields.length && count <= tables.payload_fields.length - base {
-                    true -> field_loop(tables, resolved, variant_sym, is_erased_owner, base, 0u64, count, typed),
+                    true -> field_loop(tables, resolved, variant_sym, is_erased_owner, stack, base, 0u64, count, typed),
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                 }
             }
@@ -3337,6 +3347,7 @@ public machine type_data_definition(
             resolved: @|rside|::ResolvedSyntaxSideTable,
             variant_sym: u32,
             is_erased_owner: bool8,
+            stack: @mutable TypeWorkStack,
             base: u64,
             offset: u64,
             count: u64,
@@ -3348,7 +3359,8 @@ public machine type_data_definition(
                 true -> {
                     let field_slot: u64 = base + offset;
                     let field: |decl|::DataField = |trees|::tables_payload_fields_get(tables, field_slot);
-                    let field_ty: u32 = lower_type_reference(tables, resolved, field.type_reference, typed);
+                    let empty: [SiblingValueField; 0] = [];
+                    let field_ty: u32 = lower_reference_reusing(tables, resolved, field.type_reference, @empty[..], stack, typed);
                     check_erased_data_field(is_erased_owner, field.is_erased, false, field_ty, field.name.source_span.span, typed);
                     let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, variant_sym, field_slot as u32, |rside|::KIND_FIELD);
                     match field_sym > variant_sym && ((field_sym - variant_sym) as u64) == offset + 1 {
@@ -3360,7 +3372,7 @@ public machine type_data_definition(
                         },
                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                     };
-                    field_loop(tables, resolved, variant_sym, is_erased_owner, base, offset + 1u64, count, typed)
+                    field_loop(tables, resolved, variant_sym, is_erased_owner, stack, base, offset + 1u64, count, typed)
                 },
                 false -> {}
             }
@@ -3969,7 +3981,16 @@ machine lower_state_parameters(
         _ -> {
             let base: u64 = first - 1;
             transition base <= parameters.items.length && count <= parameters.items.length - base && base + count <= (parameters.used as u64) {
-                true -> lower(tables, resolved, parameters, owner, base, 0, count, destination, typed),
+                true -> {
+                    match |dyn|::allocate::<TypeWorkItem>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, owner, 0),
+                        |dyn|::CreateOutcome::Ok { buffer } -> {
+                            mutable stack: TypeWorkStack = TypeWorkStack { items: move buffer, len: 0u64 };
+                            lower(tables, resolved, parameters, owner, base, 0, count, destination, @mutable stack, typed);
+                            |dyn|::release::<TypeWorkItem>(move stack.items);
+                        }
+                    }
+                },
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
             }
         }
@@ -3984,6 +4005,7 @@ machine lower_state_parameters(
         offset: u64,
         count: u64,
         destination: ParameterDestination,
+        stack: @mutable TypeWorkStack,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= parameters.items.length && count <= parameters.items.length - base
@@ -3993,7 +4015,8 @@ machine lower_state_parameters(
                 let slot: u64 = base + offset;
                 let parameter: |machines|::StateParameterNode = |machines|::param_items_get(parameters, slot);
                 let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_PARAMETER);
-                let ty: u32 = lower_type_reference(tables, resolved, parameter.type_reference, typed);
+                let empty: [SiblingValueField; 0] = [];
+                let ty: u32 = lower_reference_reusing(tables, resolved, parameter.type_reference, @empty[..], stack, typed);
                 match symbol == |rside|::SYMBOL_NONE {
                     true ->
                         |tside|::record_refusal(
@@ -4036,7 +4059,7 @@ machine lower_state_parameters(
                     }
                 };
                 store_argument(destination, offset, ty, typed);
-                lower(tables, resolved, parameters, owner, base, offset + 1, count, destination, typed)
+                lower(tables, resolved, parameters, owner, base, offset + 1, count, destination, stack, typed)
             },
             false -> {}
         }

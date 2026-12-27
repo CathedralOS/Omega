@@ -3,6 +3,9 @@ Stage 00_ingest/00_source-files-to-tokens/simd_scan/chunk_classify.omg:
 SIMD 64-byte chunk classification and fast-run token counting.
 */
 
+use {source_lexer_literals}/byte_words.omg as words;
+use {source_lexer_literals}/identifiers.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/integer.omg as int_ops;
 use {omega}/language/core/hardware/aarch64.omg as arm;
 use {omega}/language/core/hardware/x86_64.omg as x86;
@@ -98,9 +101,9 @@ machine pack_dirty_step(
     (next_pos & 1099511627775u64) | ((chunk_count & 255u64) <<% 40u64) | ((done & 255u64) <<% 48u64) | ((is_radix & 1u64) <<% 56u64)
 }
 
-// Skip any trailing identifier-continuation bytes when exiting fixed-64 stride
-// with `prev_ident == 1` so the caller always resumes on a token boundary.
-machine skip_ident_cont_tail(
+// A cursor may end inside a larger source buffer. Only load complete words
+// inside that window and let the shared literal scanner finish the short tail.
+public machine identifier_end(
     source: @[u8],
     position: u64,
     end: u64
@@ -108,14 +111,32 @@ machine skip_ident_cont_tail(
     requires position <= end && end <= source.length
     ensures result >= position && result <= end
     terminates by end - position {
-    transition position < end {
-        false -> position,
+    transition end >= 64u64 && position <= end - 64u64 {
+        false -> |identifiers|::identifier_end(@source[..end], position),
         true -> {
-            let byte: u8 = source[position];
-            let is_id: bool8 = (byte >= 97u8 && byte <= 122u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 48u8 && byte <= 57u8) || byte == 95u8;
-            transition is_id {
-                true -> skip_ident_cont_tail(source, position + 1u64, end),
-                false -> position
+            // Most spellings end in the first word.
+            let first: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position));
+            transition first != 0u64 {
+                true -> |words|::first_offset(position, end, first),
+                false -> {
+                    let stops_8: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position + 8u64));
+                    let stops_16: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position + 16u64));
+                    let stops_24: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position + 24u64));
+                    let stops_32: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position + 32u64));
+                    let stops_40: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position + 40u64));
+                    let stops_48: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position + 48u64));
+                    let stops_56: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position + 56u64));
+                    transition {
+                        stops_8 != 0u64 -> |words|::first_offset(position + 8u64, end, stops_8),
+                        stops_16 != 0u64 -> |words|::first_offset(position + 16u64, end, stops_16),
+                        stops_24 != 0u64 -> |words|::first_offset(position + 24u64, end, stops_24),
+                        stops_32 != 0u64 -> |words|::first_offset(position + 32u64, end, stops_32),
+                        stops_40 != 0u64 -> |words|::first_offset(position + 40u64, end, stops_40),
+                        stops_48 != 0u64 -> |words|::first_offset(position + 48u64, end, stops_48),
+                        stops_56 != 0u64 -> |words|::first_offset(position + 56u64, end, stops_56),
+                        _ -> identifier_end(source, position + 64u64, end)
+                    }
+                }
             }
         }
     }
@@ -501,7 +522,7 @@ machine step_dirty_count(
     transition {
         radix != 0u64 -> {
             let safe_pos: u64 = match prev_ident != 0u64 {
-                true -> skip_ident_cont_tail(source, position, end),
+                true -> identifier_end(source, position, end),
                 false -> position
             };
             pack_dirty_step(safe_pos, 0u64, 1u64, 1u64)
@@ -534,7 +555,7 @@ machine step_dirty_count(
                     let chunk_count: u64 = |int_ops|::count_ones_u64(starts & prefix_mask);
                     let stop_pos: u64 = (position + 72u64) - (72u64 - stop_bit);
                     let safe_pos: u64 = match stop_bit == 0u64 && prev_ident != 0u64 {
-                        true -> skip_ident_cont_tail(source, stop_pos, end),
+                        true -> identifier_end(source, stop_pos, end),
                         false -> stop_pos
                     };
                     pack_dirty_step(safe_pos, chunk_count, 1u64, 0u64)
@@ -595,7 +616,7 @@ public machine count_fast_run_avx2(
                 $out_added = added;
                 $out_is_radix = false;
                 match prev_ident != 0u64 {
-                    true -> skip_ident_cont_tail(source, position, end),
+                    true -> identifier_end(source, position, end),
                     false -> position
                 }
             },
@@ -899,7 +920,7 @@ machine count_fast_run_16(
                 $out_added = added;
                 $out_is_radix = false;
                 match prev_ident != 0u64 {
-                    true -> skip_ident_cont_tail(source, position, end),
+                    true -> identifier_end(source, position, end),
                     false -> position
                 }
             },

@@ -5,7 +5,7 @@ use {omega}/language/core/hardware/aarch64.omg as arm;
 use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/numeric/integer.omg as int_ops;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {source_lexer_literals}/identifiers.omg;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/chunk_classify.omg as scan_cc;
 use {psi_tokens}/compact.omg as tokens_ir;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
@@ -57,11 +57,7 @@ public machine lex_unit_reusing(
         |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1) -> {
             |tokens_ir|::stream_init(tokens, source.length as u32);
             transition |tokens_ir|::stream_reserve_tokens(tokens, source.length) {
-                false -> LexResult {
-                        status: STREAM_FULL,
-                        span_start: 0u64,
-                        span_end: 0u64
-                    },
+                false -> LexResult { status: STREAM_FULL, span_start: 0u64, span_end: 0u64 },
                 true -> {
                     let pair_kind: @[u8; 4096] = @|prefixes|::PAIR_KIND;
                     let result: LexResult = fill_tokens_avx2(source, |scalar|::first_token_offset(source), tokens, 0u64, 0u64, pair_kind);
@@ -72,11 +68,7 @@ public machine lex_unit_reusing(
         _ -> {
             |tokens_ir|::stream_init(tokens, source.length as u32);
             transition |tokens_ir|::stream_reserve_tokens(tokens, source.length) {
-                false -> LexResult {
-                        status: STREAM_FULL,
-                        span_start: 0u64,
-                        span_end: 0u64
-                    },
+                false -> LexResult { status: STREAM_FULL, span_start: 0u64, span_end: 0u64 },
                 true -> {
                     let run_tables: |scan_tm|::RunEndsTables = |scan_tm|::run_ends_tables();
                     let pair_kind: @[u8; 4096] = @|prefixes|::PAIR_KIND;
@@ -106,12 +98,20 @@ public machine lex_unit_reusing(
         transition {
             source.length >= 128u64 && position <= source.length - 128u64 && index < source.length && source[position] != 34u8 -> {
                 transition |tokens_ir|::stream_reserve_tokens(tokens, source.length) {
-                    false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position },
+                    false -> LexResult {
+                            status: STREAM_FULL,
+                            span_start: position,
+                            span_end: position
+                        },
                     true -> {
                         let kinds_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.kinds);
                         let starts_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable tokens.starts);
                         transition index <= kinds_mut.length && starts_mut.length > kinds_mut.length {
-                            false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position },
+                            false -> LexResult {
+                                    status: STREAM_FULL,
+                                    span_start: position,
+                                    span_end: position
+                                },
                             true -> {
                                 let packed: u64 = fill_tokens_fast(source, position, kinds_mut, starts_mut, index, ends, run_tables, pair_kind);
                                 let stop_pos: u64 = packed & 4294967295u64;
@@ -178,7 +178,7 @@ public machine lex_unit_reusing(
         let next: u64 = match {
             mask != 0u64 -> position + width,
             base == |tokens_ir|::KIND_WHITESPACE -> |scalar|::whitespace_end(source, position + 1u64),
-            base == |tokens_ir|::KIND_IDENTIFIER || base == |prefixes|::CHECK_KEYWORD -> |identifiers|::identifier_end(source, position + 1u64),
+            base == |tokens_ir|::KIND_IDENTIFIER || base == |prefixes|::CHECK_KEYWORD -> |scan_cc|::identifier_end(source, position + 1u64, source.length),
             _ -> position + 1u64
         };
         let kind: u8 = match mask != 0u64 && base == |tokens_ir|::TAG_INVALID && position + 1u64 < source.length {
@@ -226,7 +226,11 @@ public machine lex_unit_reusing(
                     true -> {
                         tokens.token_len = index;
                         transition |tokens_ir|::stream_push_raw(tokens, |tokens_ir|::PUNCT_BASE + punctuation_kind, position as u32) {
-                            false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position + 2u64 },
+                            false -> LexResult {
+                                    status: STREAM_FULL,
+                                    span_start: position,
+                                    span_end: position + 2u64
+                                },
                             true -> fill_tokens(source, position + 2u64, tokens, index + 1u64, mask >> 2u64, run_tables, pair_kind)
                         }
                     },
@@ -275,12 +279,20 @@ public machine lex_unit_reusing(
         transition {
             source.length >= 128u64 && position <= source.length - 128u64 && index < source.length && source[position] != 34u8 -> {
                 transition |tokens_ir|::stream_reserve_tokens(tokens, source.length) {
-                    false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position },
+                    false -> LexResult {
+                            status: STREAM_FULL,
+                            span_start: position,
+                            span_end: position
+                        },
                     true -> {
                         let kinds_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.kinds);
                         let starts_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable tokens.starts);
                         transition index <= kinds_mut.length && starts_mut.length > kinds_mut.length {
-                            false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position },
+                            false -> LexResult {
+                                    status: STREAM_FULL,
+                                    span_start: position,
+                                    span_end: position
+                                },
                             true -> {
                                 let packed: u64 = fill_tokens_fast_avx2(source, position, kinds_mut, starts_mut, index, ends, pair_kind);
                                 let stop_pos: u64 = packed & 4294967295u64;
@@ -347,7 +359,7 @@ public machine lex_unit_reusing(
         let next: u64 = match {
             mask != 0u64 -> position + width,
             base == |tokens_ir|::KIND_WHITESPACE -> |scalar|::whitespace_end(source, position + 1u64),
-            base == |tokens_ir|::KIND_IDENTIFIER || base == |prefixes|::CHECK_KEYWORD -> |identifiers|::identifier_end(source, position + 1u64),
+            base == |tokens_ir|::KIND_IDENTIFIER || base == |prefixes|::CHECK_KEYWORD -> |scan_cc|::identifier_end(source, position + 1u64, source.length),
             _ -> position + 1u64
         };
         let kind: u8 = match mask != 0u64 && base == |tokens_ir|::TAG_INVALID && position + 1u64 < source.length {
@@ -395,7 +407,11 @@ public machine lex_unit_reusing(
                     true -> {
                         tokens.token_len = index;
                         transition |tokens_ir|::stream_push_raw(tokens, |tokens_ir|::PUNCT_BASE + punctuation_kind, position as u32) {
-                            false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position + 2u64 },
+                            false -> LexResult {
+                                    status: STREAM_FULL,
+                                    span_start: position,
+                                    span_end: position + 2u64
+                                },
                             true -> fill_tokens_avx2(source, position + 2u64, tokens, index + 1u64, mask >> 2u64, pair_kind)
                         }
                     },
@@ -1380,8 +1396,10 @@ machine scan_token(
         },
         first == 34u8 && |arm|::cpu_supports(|arm|::Feature::Neon) -> {
             let base: u64 = tokens.decoded_byte_len;
-            transition base <= 4294967295u64 && source.length - start <= 4294967295u64 - base
-                    && |tokens_ir|::stream_reserve_literal_bytes(tokens, base + (source.length - start)) {
+            transition base <= 4294967295u64 && source.length - start <= 4294967295u64 - base && |tokens_ir|::stream_reserve_literal_bytes(
+                    tokens,
+                    base + (source.length - start)
+                ) {
                 false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
                 true -> {
                     let dec_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.decoded_bytes);
