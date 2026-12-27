@@ -133,7 +133,7 @@ pub(crate) fn lower_to_target_operations(
     let installed_by_call =
         installed_provider_calls::index_installed_provider_calls(plan, installation)?;
     let (earliest_fma, boundary_calls) =
-        installed_provider_calls::scan_fma_and_boundary_calls(unit);
+        installed_provider_calls::scan_fma_and_boundary_calls(unit, verified_input);
     if let Some(operation) = earliest_fma {
         return Err(LoweringError::UnsupportedIeeeFloatFmaRealization(operation));
     }
@@ -148,8 +148,6 @@ pub(crate) fn lower_to_target_operations(
         native_callbacks,
     )?;
     validate_installed_provider_calls(plan, &installed_by_call, &boundary_calls)?;
-    let installed_by_call =
-        super::selected_boundary_calls::index(unit, installed_by_call, verified_input)?;
     validate_settlement_roster(
         &settlements_by_boundary,
         &installed_by_call,
@@ -183,6 +181,8 @@ pub(crate) fn lower_to_target_operations(
             );
         }
     })?;
+    let installed_by_call =
+        super::selected_boundary_calls::index(unit, installed_by_call, verified_input)?;
     if plan.functions.len() != unit.functions.len() {
         return Err(LoweringError::FunctionContract {
             machine: plan.entry,

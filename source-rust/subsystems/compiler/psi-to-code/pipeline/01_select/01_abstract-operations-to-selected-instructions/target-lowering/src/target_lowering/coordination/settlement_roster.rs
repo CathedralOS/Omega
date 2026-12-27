@@ -2,10 +2,9 @@
 // is covered by either an installed provider or a settlement binding with no
 // overlap, gaps, or unused entries.
 
-use super::installed_provider_calls::BoundaryCallsByKey;
+use super::installed_provider_calls::{BoundaryCallsByKey, InstalledCallsByCall};
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
-use crate::target_lowering::selected_boundary_calls::SelectedCallsByCall;
 use semantic_vocabulary::BoundaryMachineId;
 use target_operations::BoundarySettlementBinding;
 
@@ -32,7 +31,7 @@ pub(crate) fn index_settlement_bindings(
 
 pub(crate) fn validate_settlement_roster(
     settlements_by_boundary: &SettlementsByBoundary,
-    installed_by_call: &SelectedCallsByCall,
+    installed_by_call: &InstalledCallsByCall,
     boundary_calls: &BoundaryCallsByKey<'_>,
 ) -> Result<(), LoweringError> {
     // Installed providers and boundary settlements partition the boundary

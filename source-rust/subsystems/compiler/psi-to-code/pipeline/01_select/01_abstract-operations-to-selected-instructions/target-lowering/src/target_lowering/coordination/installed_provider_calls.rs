@@ -8,13 +8,18 @@ use abstract_operations::{AbstractOperation, AbstractOperationPlan};
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
 use provider_admission::AdmittedProviderInstallation;
 use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId};
+use verified_optimization_input::AdmittedLoweringFacts;
 
 pub(crate) type BoundaryCallKey = (MachineId, InvocationSite, BoundaryMachineId);
 
 pub(crate) type InstalledCallsByCall = SortedMap<BoundaryCallKey, InstalledProviderCallEvidence>;
 
-pub(crate) type BoundaryCallsByKey<'a> =
-    SortedMap<(MachineId, InvocationSite, BoundaryMachineId), &'a AbstractOperation>;
+pub(crate) enum BoundarySite<'a> {
+    AdmittedOnly,
+    Live(&'a AbstractOperation),
+}
+
+pub(crate) type BoundaryCallsByKey<'a> = SortedMap<BoundaryCallKey, BoundarySite<'a>>;
 
 pub(crate) fn index_installed_provider_calls(
     plan: &AbstractOperationPlan,
@@ -48,11 +53,12 @@ pub(crate) fn index_installed_provider_calls(
     Ok(installed_by_call)
 }
 
-pub(crate) fn scan_fma_and_boundary_calls(
-    unit: &optimization_unit::PsiOptimizationUnit,
+pub(crate) fn scan_fma_and_boundary_calls<'a>(
+    unit: &'a optimization_unit::PsiOptimizationUnit,
+    input: Option<&AdmittedLoweringFacts>,
 ) -> (
     Option<semantic_vocabulary::OperationId>,
-    BoundaryCallsByKey<'_>,
+    BoundaryCallsByKey<'a>,
 ) {
     fn scan_function(
         function: &optimization_unit::PsiOptimizationFunction,
@@ -99,14 +105,30 @@ pub(crate) fn scan_fma_and_boundary_calls(
     }
     let (earliest_fma, entries) = {
         let mut earliest_fma: Option<semantic_vocabulary::OperationId> = None;
-        let mut entries = Vec::new();
+        // Provider admission covers the original scope. SortedMap keeps the
+        // last value per key, so every surviving call (including an inlined
+        // one) is checked against its actual optimized operation.
+        let mut entries: Vec<_> = input
+            .into_iter()
+            .flat_map(AdmittedLoweringFacts::original_boundary_calls)
+            .map(|call| {
+                (
+                    (call.machine, call.site, call.boundary),
+                    BoundarySite::AdmittedOnly,
+                )
+            })
+            .collect();
         for function in &unit.functions {
             let (function_fma, local_calls) = scan_function(function);
             earliest_fma = match (earliest_fma, function_fma) {
                 (Some(left), Some(right)) => Some(left.min(right)),
                 (left, right) => left.or(right),
             };
-            entries.extend(local_calls);
+            entries.extend(
+                local_calls
+                    .into_iter()
+                    .map(|(key, op)| (key, BoundarySite::Live(op))),
+            );
         }
         (earliest_fma, entries)
     };
@@ -119,12 +141,19 @@ pub(crate) fn validate_installed_provider_calls(
     boundary_calls: &BoundaryCallsByKey<'_>,
 ) -> Result<(), LoweringError> {
     for (key, installed) in installed_by_call {
+        let operation = match boundary_calls.get(key) {
+            // The sealed installation already validated this exact original
+            // site. Nothing remains to select or recheck against the unit.
+            Some(BoundarySite::AdmittedOnly) => continue,
+            Some(BoundarySite::Live(operation)) => Some(*operation),
+            None => None,
+        };
         if let Some(AbstractOperation::ExternalCompletion {
             arguments,
             structural_arguments,
             kind,
             ..
-        }) = boundary_calls.get(key).copied()
+        }) = operation
         {
             let declaration = plan
                 .boundary_machine(key.2)
@@ -160,7 +189,7 @@ pub(crate) fn validate_installed_provider_calls(
             completion_claim_sources,
             completion_receipts,
             ..
-        }) = boundary_calls.get(key).copied()
+        }) = operation
         else {
             return Err(LoweringError::SelectedBoundaryCall {
                 machine: key.0,

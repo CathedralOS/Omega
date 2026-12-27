@@ -4,6 +4,20 @@ use semantic_vocabulary::{BoundaryCompletion, InvocationSite};
 use target_vocabulary::foreign_calls::{BoundaryCall, BoundaryCalls, BoundarySupply};
 use terminal_psi::{OperationKind, Terminator};
 
+impl super::AdmittedLoweringFacts {
+    /// Original sites covered by this entry's provider selection, even when
+    /// target-specific optimization subsequently removes a block or function.
+    pub fn original_boundary_calls(&self) -> impl Iterator<Item = &BoundaryCall> {
+        let scope = self
+            .native_execution_scope
+            .as_deref()
+            .map(|scope| scope.reach().emitted_reach());
+        self.boundary_calls
+            .original_sites()
+            .filter(move |call| scope.is_none_or(|reach| reach.contains_machine(call.machine)))
+    }
+}
+
 impl super::VerifiedPsiOptimizationInput {
     pub fn bind_boundary_calls(
         &mut self,
