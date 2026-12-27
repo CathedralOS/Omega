@@ -381,6 +381,7 @@ edge	canonical_native_pipeline	admit_native_pipeline	admit_native_pipeline
 edge	canonical_native_pipeline	aggregate_array_and_zeroed_inputs	aggregate_array_and_zeroed_inputs
 edge	canonical_native_pipeline	allocate_native_pipeline	allocate_native_pipeline
 edge	canonical_native_pipeline	backend_calling_conventions	backend_calling_conventions
+edge	canonical_native_pipeline	backend_isa_riscv64	backend_isa_riscv64
 edge	canonical_native_pipeline	backend_target	backend_target
 edge	canonical_native_pipeline	backend_wasm	backend_wasm
 edge	canonical_native_pipeline	bound_framed_machine	bound_framed_machine
@@ -391,6 +392,7 @@ edge	canonical_native_pipeline	local_slot_forwarding	local_slot_forwarding
 edge	canonical_native_pipeline	native_abstract_operations	native_abstract_operations
 edge	canonical_native_pipeline	native_front_half_pipeline	native_front_half_pipeline
 edge	canonical_native_pipeline	native_image	native_image
+edge	canonical_native_pipeline	native_image_elf	native_image_elf
 edge	canonical_native_pipeline	native_machine_forms	native_machine_forms
 edge	canonical_native_pipeline	native_optimization_unit	native_optimization_unit
 edge	canonical_native_pipeline	native_selected_instructions	native_selected_instructions
@@ -1770,6 +1772,7 @@ package	backend_calling_conventions	source/subsystems/compiler/psi-to-code/targe
 package	backend_image_emission	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission
 package	backend_isa_aarch64	source/subsystems/compiler/psi-to-code/targets/isa-aarch64
 package	backend_isa_alpha	source/subsystems/compiler/psi-to-code/targets/isa-alpha
+package	backend_isa_riscv64	source/subsystems/compiler/psi-to-code/targets/isa-riscv64
 package	backend_isa_x86_64	source/subsystems/compiler/psi-to-code/targets/isa-x86_64
 package	backend_native_artifact	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact
 package	backend_register_environment	source/subsystems/compiler/psi-to-code/targets/register-environment
