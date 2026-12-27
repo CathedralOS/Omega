@@ -2216,6 +2216,60 @@ public machine test_conditional_entry_bounds_require_the_matching_edge()
     };
 }
 
+public machine test_conditional_bounds_are_independent_of_clause_order()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || position < middle requires !enabled || middle <= upper requires !enabled || upper <= bytes.length { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= bytes.length requires !enabled || middle <= upper requires !enabled || position < middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper < bytes.length requires !enabled || middle <= upper requires !enabled || position <= middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, low: u64, high: u64, upper: u64) -> u8 requires !enabled || upper <= bytes.length requires !enabled || high <= upper requires low <= high requires !enabled || middle <= low requires !enabled || position < middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= bytes.length requires !enabled || middle <= upper requires !enabled || position <= middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(other: bool8, enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= bytes.length requires !other || middle <= upper requires !enabled || position < middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= bytes.length requires !enabled || middle <= upper requires !enabled || position < middle { match enabled { false -> bytes[position], true -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, low: u64, high: u64, upper: u64) -> u8 requires !enabled || upper <= bytes.length requires !enabled || high <= upper requires high <= low requires !enabled || middle <= low requires !enabled || position < middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
+}
+
 public machine test_subtraction_follows_ordered_parameter_chains()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
