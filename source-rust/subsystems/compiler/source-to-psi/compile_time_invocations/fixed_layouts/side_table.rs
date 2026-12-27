@@ -1742,40 +1742,55 @@ pub fn settle_demanded_layout_storage_plans_for_target(
     layout_storage_symbols_sorted.sort_unstable();
     layout_storage_symbols_sorted.dedup();
     let mut visiting = Vec::new();
+    let settlement_context = LayoutSettlementContext {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        target,
+        root_items_by_symbol: &root_items_by_symbol,
+        layout_storage_symbols_sorted: &layout_storage_symbols_sorted,
+    };
     for demand in candidates {
         settle_one_layout_storage_type(
-            syntax,
-            dense_index,
-            resolved,
-            typed,
+            &settlement_context,
             prepared,
-            target,
             demand.layout_type_id,
             &demand.policy_const_overrides,
             &mut visiting,
             compiled_plans,
-            &root_items_by_symbol,
-            &layout_storage_symbols_sorted,
         )?;
     }
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+struct LayoutSettlementContext<'a> {
+    syntax: &'a SyntaxTrees,
+    dense_index: &'a DenseSyntaxIndex,
+    resolved: &'a ResolvedSideTable,
+    typed: &'a TypedSideTable,
+    target: &'a LayoutTargetFacts,
+    root_items_by_symbol: &'a [(u32, syntax_trees::item::ItemHandle)],
+    layout_storage_symbols_sorted: &'a [u32],
+}
+
 fn settle_one_layout_storage_type(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
+    context: &LayoutSettlementContext<'_>,
     prepared: &mut PreparedSideTable,
-    target: &LayoutTargetFacts,
     layout_type_id: TypeId,
     policy_const_overrides: &[(usize, u64)],
     visiting: &mut Vec<u32>,
     compiled_plans: &mut CompiledLayoutPlans,
-    root_items_by_symbol: &[(u32, syntax_trees::item::ItemHandle)],
-    layout_storage_symbols_sorted: &[u32],
 ) -> Result<(), Vec<Diagnostic>> {
+    let LayoutSettlementContext {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        target,
+        root_items_by_symbol,
+        layout_storage_symbols_sorted,
+    } = *context;
     if policy_const_overrides.is_empty()
         && prepared.fixed_layouts.iter().any(|entry| {
             entry.layout_storage_type == layout_type_id.raw()
@@ -1876,18 +1891,12 @@ fn settle_one_layout_storage_type(
         }
         for nested_ty in nested_layout_types {
             settle_one_layout_storage_type(
-                syntax,
-                dense_index,
-                resolved,
-                typed,
+                context,
                 prepared,
-                target,
                 nested_ty,
                 &[],
                 visiting,
                 compiled_plans,
-                root_items_by_symbol,
-                layout_storage_symbols_sorted,
             )?;
         }
     }

@@ -731,27 +731,60 @@ pub(super) fn close_specializations(
             index,
             prepared,
             worklist,
-            &coercions,
-            coercion_base,
-            has_trait_defaults,
+            SpecializationClosureConfig {
+                coercions: &coercions,
+                coercion_base,
+                has_trait_defaults,
+            },
             caller_spec,
             &mut scratch,
         );
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct SpecializationClosureConfig<'a> {
+    coercions: &'a [Option<typed_trees::side_table::CoercionKind>],
+    coercion_base: usize,
+    has_trait_defaults: bool,
+}
+
+struct CallSiteTables<'a, 'b> {
+    inputs: PreparationInputs<'a>,
+    index: &'b DeclarationIndex,
+    prepared: &'b mut PreparedSideTable,
+    worklist: &'b mut SpecializationWorklist,
+}
+
+struct CallerSpecializationContext<'a> {
+    has_trait_defaults: bool,
+    caller_spec: SpecId,
+    spec_header: &'a prepared_source::side_table::SpecializationEntry,
+    caller_conformance_owner: u32,
+    template_record: MachineTemplateRecord,
+    machine: &'a Machine,
+}
+
+struct CallExpressionSite {
+    expression: ExpressionHandle,
+    global_slot: u32,
+    local_index: u32,
+    specialized_symbol: u32,
+}
+
 pub(super) fn close_single_specialization_serial<'a>(
     inputs: PreparationInputs<'a>,
     index: &DeclarationIndex,
     prepared: &mut PreparedSideTable,
     worklist: &mut SpecializationWorklist,
-    coercions: &[Option<typed_trees::side_table::CoercionKind>],
-    coercion_base: usize,
-    has_trait_defaults: bool,
+    config: SpecializationClosureConfig<'_>,
     caller_spec: SpecId,
     scratch: &mut CloseScratch<'a>,
 ) {
+    let SpecializationClosureConfig {
+        coercions,
+        coercion_base,
+        has_trait_defaults,
+    } = config;
     let PreparationInputs {
         syntax,
         dense_index,
@@ -861,11 +894,13 @@ pub(super) fn close_single_specialization_serial<'a>(
                 expression,
                 global_slot,
                 expr_node,
-                spec_base,
-                spec_count,
-                consts_offset,
-                spec_header.declaration_symbol_id,
-                &scratch.0,
+                BodyConstEvalScope {
+                    spec_base,
+                    spec_count,
+                    consts_offset,
+                    owner_symbol_id: spec_header.declaration_symbol_id,
+                    spec_const_env: &scratch.0,
+                },
             ) {
                 prepared.spec_expr_consts[consts_offset + local_index as usize] = const_id.raw();
             }
@@ -932,21 +967,27 @@ pub(super) fn close_single_specialization_serial<'a>(
         // 4. Call site target closure and generic specialization discovery.
         if let ExpressionNode::Call(call) = expr_node {
             close_call_site(
-                inputs,
-                index,
-                prepared,
-                worklist,
-                has_trait_defaults,
-                caller_spec,
-                &spec_header,
-                caller_conformance_owner,
-                template_record,
-                machine,
-                expression,
-                global_slot,
-                local_index,
+                CallSiteTables {
+                    inputs,
+                    index,
+                    prepared,
+                    worklist,
+                },
+                CallerSpecializationContext {
+                    has_trait_defaults,
+                    caller_spec,
+                    spec_header: &spec_header,
+                    caller_conformance_owner,
+                    template_record,
+                    machine,
+                },
+                CallExpressionSite {
+                    expression,
+                    global_slot,
+                    local_index,
+                    specialized_symbol,
+                },
                 call,
-                specialized_symbol,
                 scratch,
             );
         } else if let ExpressionNode::Name {
@@ -956,42 +997,55 @@ pub(super) fn close_single_specialization_serial<'a>(
             && !app.arguments.is_empty()
         {
             close_name_application(
-                inputs,
-                index,
-                prepared,
-                worklist,
+                CallSiteTables {
+                    inputs,
+                    index,
+                    prepared,
+                    worklist,
+                },
                 caller_spec,
                 &spec_header,
-                global_slot,
-                local_index,
+                CallExpressionSite {
+                    expression,
+                    global_slot,
+                    local_index,
+                    specialized_symbol,
+                },
                 *members,
                 app,
-                specialized_symbol,
                 scratch,
             );
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn close_call_site(
-    inputs: PreparationInputs<'_>,
-    index: &DeclarationIndex,
-    prepared: &mut PreparedSideTable,
-    worklist: &mut SpecializationWorklist,
-    has_trait_defaults: bool,
-    caller_spec: SpecId,
-    spec_header: &prepared_source::side_table::SpecializationEntry,
-    caller_conformance_owner: u32,
-    template_record: MachineTemplateRecord,
-    machine: &Machine,
-    expression: ExpressionHandle,
-    global_slot: u32,
-    local_index: u32,
+fn close_call_site(
+    tables: CallSiteTables<'_, '_>,
+    caller: CallerSpecializationContext<'_>,
+    site: CallExpressionSite,
     call: &syntax_trees::expression::TableCallExpression,
-    specialized_symbol: u32,
     scratch: &mut CloseScratch<'_>,
 ) {
+    let CallSiteTables {
+        inputs,
+        index,
+        prepared,
+        worklist,
+    } = tables;
+    let CallerSpecializationContext {
+        has_trait_defaults,
+        caller_spec,
+        spec_header,
+        caller_conformance_owner,
+        template_record,
+        machine,
+    } = caller;
+    let CallExpressionSite {
+        expression,
+        global_slot,
+        local_index,
+        specialized_symbol,
+    } = site;
     let PreparationInputs {
         syntax,
         dense_index,
@@ -2479,21 +2533,27 @@ pub(super) fn close_call_site(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn close_name_application(
-    inputs: PreparationInputs<'_>,
-    index: &DeclarationIndex,
-    prepared: &mut PreparedSideTable,
-    worklist: &mut SpecializationWorklist,
+fn close_name_application(
+    tables: CallSiteTables<'_, '_>,
     caller_spec: SpecId,
     spec_header: &prepared_source::side_table::SpecializationEntry,
-    global_slot: u32,
-    local_index: u32,
+    site: CallExpressionSite,
     members: arena::HandleSpan<syntax_trees::identifier::Identifier>,
     app: &syntax_trees::expression::StaticSymbolApplication,
-    specialized_symbol: u32,
     scratch: &mut CloseScratch<'_>,
 ) {
+    let CallSiteTables {
+        inputs,
+        index,
+        prepared,
+        worklist,
+    } = tables;
+    let CallExpressionSite {
+        expression: _,
+        global_slot,
+        local_index,
+        specialized_symbol,
+    } = site;
     let syntax = inputs.syntax;
     let spec_const_env = &scratch.0;
     let active_spec_args = &scratch.1;

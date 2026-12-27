@@ -747,11 +747,13 @@ impl Machine {
                 let mut cursor = input;
                 match self.continue_expr_inline(
                     syntax_trees,
-                    mode,
-                    context,
-                    flags,
-                    depth,
-                    base as usize,
+                    fast_inline::InlineExprFrame {
+                        mode,
+                        context,
+                        flags,
+                        depth,
+                        base: base as usize,
+                    },
                     value,
                     &mut cursor,
                 ) {
