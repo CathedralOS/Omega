@@ -2114,6 +2114,49 @@ public machine test_wasm_codec_validator_wit_and_storage_soundness(
     require_ok(|mlay|::byte_sequence_size_align(cfg32, 99u8, 16u64).byte_size == 0u64);
 }
 
+public machine test_validate_core_wasm_binary_validates_function_bodies(
+    _bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // Positive twin: valid `() -> i32 { i32.const 42 }` module passes full validation.
+    let valid_body: [u8; 27] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x05u8, 0x01u8, 0x60u8, 0x00u8, 0x01u8, 0x7Fu8, 0x03u8, 0x02u8, 0x01u8, 0x00u8,
+        0x0Au8, 0x06u8, 0x01u8, 0x04u8, 0x00u8, 0x41u8, 0x2Au8, 0x0Bu8
+    ];
+    require_ok(|vb|::scan_wasm_sections(@valid_body[..], 27u64).status == |vb|::VALIDATE_OK);
+    require_ok(|emit|::validate_core_wasm_binary(@valid_body[..], 27u64).status == |vb|::VALIDATE_OK);
+
+    // Negative twin: structurally valid section stream with empty-stack `i32.add`
+    // passes `scan_wasm_sections` alone but is rejected by `validate_core_wasm_binary`.
+    let bad_body: [u8; 26] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x05u8, 0x01u8, 0x60u8, 0x00u8, 0x01u8, 0x7Fu8, 0x03u8, 0x02u8, 0x01u8, 0x00u8,
+        0x0Au8, 0x05u8, 0x01u8, 0x03u8, 0x00u8, 0x6Au8, 0x0Bu8
+    ];
+    require_ok(|vb|::scan_wasm_sections(@bad_body[..], 26u64).status == |vb|::VALIDATE_OK);
+    require_ok(|emit|::validate_core_wasm_binary(@bad_body[..], 26u64).status == |vb|::VALIDATE_ERR_STACK_UNDERFLOW);
+
+    // Standalone contract peeking preserves valid memory64 modules.
+    let mem64_only: [u8; 13] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x05u8, 0x03u8, 0x01u8, 0x04u8, 0x01u8
+    ];
+    require_ok(|emit|::validate_core_wasm_binary(@mem64_only[..], 13u64).status == |vb|::VALIDATE_OK);
+
+    // Standalone contract peeking preserves valid modules with imported functions.
+    let imported_func: [u8; 22] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x02u8, 0x06u8, 0x01u8, 0x01u8, 0x6Du8,
+        0x01u8, 0x66u8, 0x00u8
+    ];
+    // Fix import section payload length: count(1) + mod_len(1) + "m"(1) + name_len(1) + "f"(1) + kind(1) + type_idx(1) = 7 bytes.
+    let imported_func_fixed: [u8; 23] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x02u8, 0x07u8, 0x01u8, 0x01u8, 0x6Du8,
+        0x01u8, 0x66u8, 0x00u8, 0x00u8
+    ];
+    require_ok(|emit|::validate_core_wasm_binary(@imported_func[..], 22u64).status != |vb|::VALIDATE_OK);
+    require_ok(|emit|::validate_core_wasm_binary(@imported_func_fixed[..], 23u64).status == |vb|::VALIDATE_OK);
+}
+
 public machine test_private_arena_address_carriers(
     bufs: @mutable WasmTestBufs
 )
