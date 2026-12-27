@@ -56,10 +56,16 @@ fn index(
         }
         let caller = u32::try_from(position).ok()?;
         bytes.clear();
-        terminal_codec::encode_machine_header_for_digest(machine, &mut bytes).ok()?;
+        // The nominal selection commitment includes the enclosing source package
+        // digest. The structural contract below already includes its proof inputs.
+        let mut projected = machine.clone();
+        if let Some(declaration) = &mut projected.declaration {
+            declaration.contract = [1; 32];
+        }
+        terminal_codec::encode_machine_header_for_digest(&projected, &mut bytes).ok()?;
         let abi_hash = *blake3::hash(&bytes).as_bytes();
         bytes.clear();
-        terminal_codec::encode_machine_for_digest(machine, &mut bytes).ok()?;
+        terminal_codec::encode_machine_for_digest(&projected, &mut bytes).ok()?;
         machines.push(MachineKey {
             abi_hash,
             content_sha256: Sha256::digest(&bytes),

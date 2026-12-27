@@ -18,6 +18,14 @@ pub(crate) fn encode(
     writer: &mut Writer,
     applications: &ScalarApplications,
 ) -> Result<(), CodecError> {
+    encode_with_names(writer, applications, None)
+}
+
+pub(crate) fn encode_with_names(
+    writer: &mut Writer,
+    applications: &ScalarApplications,
+    local_names: Option<&[bool]>,
+) -> Result<(), CodecError> {
     writer.len("scalar applications", applications.declarations().len())?;
     for application in applications.declarations() {
         match application {
@@ -46,7 +54,11 @@ pub(crate) fn encode(
         }
     }
     super::super::scalar_condition_wire::encode(writer, &applications.conditions)?;
-    super::super::proof_scope_wire::encode(writer, &applications.proof_scope)
+    super::super::proof_scope_wire::encode_with_names(
+        writer,
+        &applications.proof_scope,
+        local_names,
+    )
 }
 
 pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ScalarApplications, CodecError> {

@@ -3863,7 +3863,13 @@ one-based `u64` MachineId, `u32` row offset and length in evidence records,
 32-byte ABI hash, 32-byte content SHA-256 and 48 zero bytes. Rows follow
 dense machine order and partition the records without gaps. The ABI key
 covers the header, contract and write frame. Content covers one isolated
-machine. The declaration key includes the proof policy.
+machine. The declaration key includes the proof policy. For these lookup
+keys only, local machine names use dense identity slots, nominal selection
+commitments use 32 bytes of `0x01` and source-package owners in local callable
+headers use first-occurrence ordinals. This removes file-wide provenance
+from the proof comparison. Preserve shared type names, structural contracts,
+effects and package boundaries. Publication, selection and admission still
+use the complete identities and commitments.
 
 Two reverse adjacency tables follow in ABI then body order. Each contains
 count + 1 cumulative `u32` offsets beginning at zero, then the final offset's

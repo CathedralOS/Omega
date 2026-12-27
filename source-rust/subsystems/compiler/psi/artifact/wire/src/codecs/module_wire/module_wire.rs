@@ -77,6 +77,47 @@ delegated_fields! {
 
 use crate::columns::{self, MACHINES, Tables};
 use crate::packed;
+// A source package key commits to every input byte. Use the dense names of
+// the machines being checked in the proof index. Keep shared type names and
+// other declarations byte-exact. The publication writer never uses this path.
+fn machine_names(module: &TerminalModule) -> Result<Vec<bool>, CodecError> {
+    let mut names = vec![false; module.identities.entries().len()];
+    for machine in &module.machines {
+        if let Some(declaration) = &machine.declaration {
+            for name in [
+                declaration.machine.identity(),
+                declaration.state.identity(),
+                declaration.semantic_declaration,
+                declaration.callable,
+            ] {
+                if name != TerminalIdentityIndex::ABSENT {
+                    *names.get_mut(name.0 as usize).ok_or(
+                        CodecError::MalformedStructuralFoundation(
+                            "machine name outside identity table",
+                        ),
+                    )? = true;
+                }
+            }
+        }
+    }
+    Ok(names)
+}
+
+macro_rules! proof_field {
+    ($writer:ident, $names:ident, identities, $value:ident, $codec:ty) => {{
+        $writer.len("identity", $names.len())?;
+        for (name, local) in $value.entries().iter().zip(&$names) {
+            $writer.string("identity", if *local { "" } else { name })?;
+        }
+    }};
+    ($writer:ident, $names:ident, scalar_applications, $value:ident, $codec:ty) => {
+        scalar_application_wire::encode_with_names($writer, $value, Some(&$names))?
+    };
+    ($writer:ident, $names:ident, $field:ident, $value:ident, $codec:ty) => {
+        <$codec as Field<_>>::write($writer, $value)?
+    };
+}
+
 macro_rules! module_wire_record {
     ($model:ident $layout:tt; $vocabulary:ident, $machines:ident; $($table:ident $field:ident: $codec:ty,)*) => {
         struct Module;
@@ -124,7 +165,8 @@ macro_rules! module_wire_record {
                 let $model $layout = module;
                 let _ = $machines;
                 Vocabulary::write(writer, $vocabulary)?;
-                $(<$codec as Field<_>>::write(writer, $field)?;)*
+                let names = machine_names(module)?;
+                $(proof_field!(writer, names, $field, $field, $codec);)*
                 Ok(())
             }
         }
@@ -521,9 +563,8 @@ pub(crate) fn decode_module_body(
     ))
 }
 
-/// Encodes all non-machine declarations of `module` into `out` in canonical
-/// binary wire form for Tier 6A `declarations_digest` hashing (replaces slow
-/// `fmt::Debug` formatting of `TerminalModule`).
+/// Encode the shared proof inputs with local machine names represented by
+/// their dense slots. Only the proof ledger uses this projection.
 pub fn encode_module_declarations_for_digest(
     module: &TerminalModule,
     out: &mut Vec<u8>,
