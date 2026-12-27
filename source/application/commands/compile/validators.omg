@@ -48,9 +48,24 @@ public data BridgeOutcome [copy] {
     unavailable_reason_code: u8;
 }
 
-data TextWriteResult [copy] {
+public data TextWriteResult [copy] {
     ok: bool8;
     length: u64;
+}
+
+public data ValidatorReportHeader [copy] {
+    emit_roster: bool8;
+    mode_reason_code: u8;
+    row_count: u64;
+}
+
+public machine empty_validator_report_header(
+) -> ValidatorReportHeader {
+    ValidatorReportHeader {
+        emit_roster: false,
+        mode_reason_code: MODE_REASON_NONE,
+        row_count: 0u64
+    }
 }
 
 public machine unavailable_retained_verdicts(
@@ -376,6 +391,346 @@ public machine format_unavailable_diagnostic(
         true -> final_write.length,
         false -> 0u64
     }
+}
+
+public machine format_report_roster_prefix(
+    emit_roster: bool8,
+    out_buf: @mutable [u8]
+) -> TextWriteResult
+    ensures result.length <= out_buf.length
+{
+    transition emit_roster {
+        false -> TextWriteResult { ok: true, length: 0u64 },
+        true -> write_roster_with_newline(out_buf)
+    }
+
+    machine write_roster_with_newline(
+        out_buf: @mutable [u8]
+    ) -> TextWriteResult
+        ensures result.length <= out_buf.length
+    {
+        let line_len: u64 = format_roster_line(out_buf);
+        transition line_len == 0u64 || line_len > out_buf.length {
+            true -> TextWriteResult { ok: false, length: 0u64 },
+            false -> append_bytes(out_buf, TextWriteResult { ok: true, length: line_len }, "\n")
+        }
+    }
+}
+
+public machine format_validation_row_line(
+    row: |sv|::StageValidationRow,
+    mode_reason_code: u8,
+    out_buf: @mutable [u8]
+) -> TextWriteResult
+    ensures result.length <= out_buf.length
+{
+    let row_len: u64 = format_validation_row(row, mode_reason_code, out_buf);
+    transition row_len == 0u64 || row_len > out_buf.length {
+        true -> TextWriteResult { ok: false, length: 0u64 },
+        false -> append_bytes(out_buf, TextWriteResult { ok: true, length: row_len }, "\n")
+    }
+}
+
+public machine has_any_failed_row(
+    rows: @[|sv|::StageValidationRow],
+    row_count: u64,
+    index: u64
+) -> bool8
+    requires row_count <= rows.length
+    requires index <= row_count
+    terminates by row_count - index
+{
+    transition index == row_count {
+        true -> false,
+        false -> check_failed_row(rows, row_count, index)
+    }
+
+    machine check_failed_row(
+        rows: @[|sv|::StageValidationRow],
+        row_count: u64,
+        index: u64
+    ) -> bool8
+        requires row_count <= rows.length
+        requires index < row_count
+        terminates by row_count - index
+    {
+        let is_failed: bool8 = rows[index].result == |sv|::RESULT_FAILED;
+        transition is_failed {
+            true -> true,
+            false -> has_any_failed_row(rows, row_count, index + 1u64)
+        }
+    }
+}
+
+machine append_failed_rows_step(
+    rows: @[|sv|::StageValidationRow],
+    row_count: u64,
+    mode_reason_code: u8,
+    index: u64,
+    out_buf: @mutable [u8],
+    prior: TextWriteResult,
+    wrote_any: bool8
+) -> TextWriteResult
+    requires row_count <= rows.length
+    requires index <= row_count
+    requires prior.length <= out_buf.length
+    ensures result.length <= out_buf.length
+    terminates by row_count - index
+{
+    transition {
+        !prior.ok -> TextWriteResult { ok: false, length: prior.length },
+        index == row_count && wrote_any -> prior,
+        index == row_count -> TextWriteResult { ok: false, length: prior.length },
+        _ -> step_one_failed_row(rows, row_count, mode_reason_code, index, out_buf, prior, wrote_any)
+    }
+
+    machine step_one_failed_row(
+        rows: @[|sv|::StageValidationRow],
+        row_count: u64,
+        mode_reason_code: u8,
+        index: u64,
+        out_buf: @mutable [u8],
+        prior: TextWriteResult,
+        wrote_any: bool8
+    ) -> TextWriteResult
+        requires row_count <= rows.length
+        requires index < row_count
+        requires prior.ok
+        requires prior.length <= out_buf.length
+        ensures result.length <= out_buf.length
+        terminates by row_count - index
+    {
+        let row: |sv|::StageValidationRow = rows[index];
+        transition row.result == |sv|::RESULT_FAILED {
+            false -> append_failed_rows_step(rows, row_count, mode_reason_code, index + 1u64, out_buf, prior, wrote_any),
+            true -> append_one_failed_row(rows, row_count, mode_reason_code, index, row, out_buf, prior, wrote_any)
+        }
+    }
+
+    machine append_one_failed_row(
+        rows: @[|sv|::StageValidationRow],
+        row_count: u64,
+        mode_reason_code: u8,
+        index: u64,
+        row: |sv|::StageValidationRow,
+        out_buf: @mutable [u8],
+        prior: TextWriteResult,
+        wrote_any: bool8
+    ) -> TextWriteResult
+        requires row_count <= rows.length
+        requires index < row_count
+        requires prior.ok
+        requires prior.length <= out_buf.length
+        ensures result.length <= out_buf.length
+        terminates by row_count - index
+    {
+        let after_sep: TextWriteResult = match wrote_any {
+            true -> append_bytes(out_buf, prior, "\n"),
+            false -> prior
+        };
+        transition !after_sep.ok || after_sep.length > out_buf.length {
+            true -> TextWriteResult { ok: false, length: prior.length },
+            false -> write_failed_row_tail(rows, row_count, mode_reason_code, index, row, out_buf, after_sep)
+        }
+    }
+
+    machine write_failed_row_tail(
+        rows: @[|sv|::StageValidationRow],
+        row_count: u64,
+        mode_reason_code: u8,
+        index: u64,
+        row: |sv|::StageValidationRow,
+        out_buf: @mutable [u8],
+        after_sep: TextWriteResult
+    ) -> TextWriteResult
+        requires row_count <= rows.length
+        requires index < row_count
+        requires after_sep.ok
+        requires after_sep.length <= out_buf.length
+        ensures result.length <= out_buf.length
+        terminates by row_count - index
+    {
+        let row_len: u64 = format_validation_row(row, mode_reason_code, @mutable out_buf[after_sep.length..]);
+        transition row_len == 0u64 || row_len > out_buf.length - after_sep.length || after_sep.length > U64_LIMIT - row_len {
+            true -> TextWriteResult { ok: false, length: after_sep.length },
+            false ->
+                append_failed_rows_step(
+                    rows,
+                    row_count,
+                    mode_reason_code,
+                    index + 1u64,
+                    out_buf,
+                    TextWriteResult { ok: true, length: after_sep.length + row_len },
+                    true
+                )
+        }
+    }
+}
+
+public machine format_bridge_failure_message(
+    outcome: BridgeOutcome,
+    rows: @[|sv|::StageValidationRow],
+    mode_reason_code: u8,
+    out_buf: @mutable [u8]
+) -> TextWriteResult
+    requires outcome.row_count <= rows.length
+    ensures result.length <= out_buf.length
+{
+    transition {
+        outcome.status == BRIDGE_ERR_UNAVAILABLE -> write_unavail_msg(outcome, mode_reason_code, out_buf),
+        outcome.status == BRIDGE_ERR_FAILED ->
+            append_failed_rows_step(rows, outcome.row_count, mode_reason_code, 0u64, out_buf, TextWriteResult { ok: true, length: 0u64 }, false),
+        outcome.status == BRIDGE_ERR_CAPACITY -> append_bytes(out_buf, TextWriteResult { ok: true, length: 0u64 }, "stage validator output buffer exhausted"),
+        outcome.status == BRIDGE_ERR_INVALID ->
+            append_bytes(out_buf, TextWriteResult { ok: true, length: 0u64 }, "invalid stage validator request or target profile"),
+        _ -> TextWriteResult { ok: false, length: 0u64 }
+    }
+
+    machine write_unavail_msg(
+        outcome: BridgeOutcome,
+        mode_reason_code: u8,
+        out_buf: @mutable [u8]
+    ) -> TextWriteResult
+        ensures result.length <= out_buf.length
+    {
+        let written: u64 = format_unavailable_diagnostic(
+            outcome.unavailable_validator,
+            outcome.has_unavailable_target,
+            outcome.unavailable_target,
+            outcome.unavailable_reason_code,
+            mode_reason_code,
+            out_buf
+        );
+        transition written > 0u64 && written <= out_buf.length {
+            true -> TextWriteResult { ok: true, length: written },
+            false -> TextWriteResult { ok: false, length: 0u64 }
+        }
+    }
+}
+
+public machine format_failure_report_text(
+    emit_roster: bool8,
+    target_name: @[u8],
+    message: @[u8],
+    out_buf: @mutable [u8]
+) -> TextWriteResult
+    ensures result.length <= out_buf.length
+{
+    let after_roster: TextWriteResult = format_report_roster_prefix(emit_roster, out_buf);
+    let after_target_label: TextWriteResult = append_bytes(out_buf, after_roster, "target: ");
+    let after_target: TextWriteResult = append_bytes(out_buf, after_target_label, target_name);
+    let after_failed_label: TextWriteResult = append_bytes(out_buf, after_target, "\nfailed: ");
+    let after_message: TextWriteResult = append_bytes(out_buf, after_failed_label, message);
+    append_bytes(out_buf, after_message, "\n")
+}
+
+machine append_report_rows_matching_step(
+    rows: @[|sv|::StageValidationRow],
+    row_count: u64,
+    mode_reason_code: u8,
+    has_target_filter: bool8,
+    target_profile: u8,
+    index: u64,
+    out_buf: @mutable [u8],
+    prior: TextWriteResult
+) -> TextWriteResult
+    requires row_count <= rows.length
+    requires index <= row_count
+    requires prior.length <= out_buf.length
+    ensures result.length <= out_buf.length
+    terminates by row_count - index
+{
+    transition {
+        !prior.ok -> TextWriteResult { ok: false, length: prior.length },
+        index == row_count -> prior,
+        _ -> check_and_append_row(rows, row_count, mode_reason_code, has_target_filter, target_profile, index, out_buf, prior)
+    }
+
+    machine check_and_append_row(
+        rows: @[|sv|::StageValidationRow],
+        row_count: u64,
+        mode_reason_code: u8,
+        has_target_filter: bool8,
+        target_profile: u8,
+        index: u64,
+        out_buf: @mutable [u8],
+        prior: TextWriteResult
+    ) -> TextWriteResult
+        requires row_count <= rows.length
+        requires index < row_count
+        requires prior.ok
+        requires prior.length <= out_buf.length
+        ensures result.length <= out_buf.length
+        terminates by row_count - index
+    {
+        let row: |sv|::StageValidationRow = rows[index];
+        let matches: bool8 = match has_target_filter {
+            true -> row.has_target && row.target_id == target_profile as u64,
+            false -> !row.has_target
+        };
+        transition matches {
+            false -> append_report_rows_matching_step(rows, row_count, mode_reason_code, has_target_filter, target_profile, index + 1u64, out_buf, prior),
+            true -> append_matched_row_line(rows, row_count, mode_reason_code, has_target_filter, target_profile, index, row, out_buf, prior)
+        }
+    }
+
+    machine append_matched_row_line(
+        rows: @[|sv|::StageValidationRow],
+        row_count: u64,
+        mode_reason_code: u8,
+        has_target_filter: bool8,
+        target_profile: u8,
+        index: u64,
+        row: |sv|::StageValidationRow,
+        out_buf: @mutable [u8],
+        prior: TextWriteResult
+    ) -> TextWriteResult
+        requires row_count <= rows.length
+        requires index < row_count
+        requires prior.ok
+        requires prior.length <= out_buf.length
+        ensures result.length <= out_buf.length
+        terminates by row_count - index
+    {
+        let line: TextWriteResult = format_validation_row_line(row, mode_reason_code, @mutable out_buf[prior.length..]);
+        transition !line.ok || line.length > out_buf.length - prior.length || prior.length > U64_LIMIT - line.length {
+            true -> TextWriteResult { ok: false, length: prior.length },
+            false ->
+                append_report_rows_matching_step(
+                    rows,
+                    row_count,
+                    mode_reason_code,
+                    has_target_filter,
+                    target_profile,
+                    index + 1u64,
+                    out_buf,
+                    TextWriteResult { ok: true, length: prior.length + line.length }
+                )
+        }
+    }
+}
+
+public machine format_report_rows_for_target(
+    rows: @[|sv|::StageValidationRow],
+    row_count: u64,
+    mode_reason_code: u8,
+    has_target_filter: bool8,
+    target_profile: u8,
+    out_buf: @mutable [u8]
+) -> TextWriteResult
+    requires row_count <= rows.length
+    ensures result.length <= out_buf.length
+{
+    append_report_rows_matching_step(
+        rows,
+        row_count,
+        mode_reason_code,
+        has_target_filter,
+        target_profile,
+        0u64,
+        out_buf,
+        TextWriteResult { ok: true, length: 0u64 }
+    )
 }
 
 machine ok_outcome(

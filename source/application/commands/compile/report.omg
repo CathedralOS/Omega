@@ -18,6 +18,8 @@ use {system}/filesystem/filesystem.omg as fs;
 use filesystem_error.omg as errors;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/console/stderr.omg as err;
+use commands/compile/validators.omg;
+use {psi_to_native_stage_validators}/stage_validators.omg as sv;
 
 public machine write(
     index: u64,
@@ -32,12 +34,42 @@ public machine write(
     blocks?
     terminates?
 {
+    let no_validator_rows: [|sv|::StageValidationRow; 0] = [];
+    blocks? write_with_validators(
+        index,
+        entry,
+        rows,
+        portable_manifest,
+        floor_only,
+        verify,
+        windows,
+        |validators|::empty_validator_report_header(),
+        @no_validator_rows[..]
+    )
+}
+
+public machine write_with_validators(
+    index: u64,
+    entry: @[u8],
+    rows: @[|output|::Directory],
+    portable_manifest: @[u8],
+    floor_only: bool8,
+    verify: bool8,
+    windows: bool8,
+    validator_header: |validators|::ValidatorReportHeader,
+    validator_rows: @[|sv|::StageValidationRow]
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires validator_header.row_count <= validator_rows.length
+{
     mutable buffer: [u8; 4096];
     let outcome: bool8 = match |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
             match length > 0 && length <= buffer.length {
                 false -> refused(""),
-                true -> blocks? write_path(@buffer[..length], entry, rows, portable_manifest, floor_only, verify, windows)
+                true -> blocks? write_path(@buffer[..length], entry, rows, portable_manifest, floor_only, verify, windows, validator_header, validator_rows)
             }
         },
         _ -> refused("")
@@ -57,12 +89,32 @@ public machine write_failure(
     blocks?
     terminates?
 {
+    let no_failure_rows: [|sv|::StageValidationRow; 0] = [];
+    blocks? write_failure_with_validators(index, false, target_name, message, |validators|::MODE_REASON_NONE, @no_failure_rows[..], 0u64, windows)
+}
+
+public machine write_failure_with_validators(
+    index: u64,
+    emit_roster: bool8,
+    target_name: @[u8],
+    message: @[u8],
+    mode_reason_code: u8,
+    failure_rows: @[|sv|::StageValidationRow],
+    failure_row_count: u64,
+    windows: bool8
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires failure_row_count <= failure_rows.length
+{
     mutable buffer: [u8; 4096];
     let outcome: bool8 = match |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
             match length > 0 && length <= buffer.length {
                 false -> refused(""),
-                true -> blocks? write_failure_path(@buffer[..length], target_name, message, windows)
+                true ->
+                    blocks? write_failure_path(@buffer[..length], emit_roster, target_name, message, mode_reason_code, failure_rows, failure_row_count, windows)
             }
         },
         _ -> refused("")
@@ -123,17 +175,20 @@ machine write_path(
     portable_manifest: @[u8],
     floor_only: bool8,
     verify: bool8,
-    windows: bool8
+    windows: bool8,
+    validator_header: |validators|::ValidatorReportHeader,
+    validator_rows: @[|sv|::StageValidationRow]
 ) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
+    requires validator_header.row_count <= validator_rows.length
 {
     let outcome: bool8 = match blocks? prepare_path(path, windows) {
         false -> false,
         true ->
             match |bytes|::no_nul(path) {
-                true -> blocks? publish(path, entry, rows, portable_manifest, floor_only, verify, windows),
+                true -> blocks? publish(path, entry, rows, portable_manifest, floor_only, verify, windows, validator_header, validator_rows),
                 false -> refused(path)
             }
     };
@@ -142,23 +197,225 @@ machine write_path(
 
 machine write_failure_path(
     path: @[u8],
+    emit_roster: bool8,
     target_name: @[u8],
     message: @[u8],
+    mode_reason_code: u8,
+    failure_rows: @[|sv|::StageValidationRow],
+    failure_row_count: u64,
     windows: bool8
 ) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
+    requires failure_row_count <= failure_rows.length
 {
     let outcome: bool8 = match blocks? prepare_path(path, windows) {
         false -> false,
         true ->
             match |bytes|::no_nul(path) {
-                true -> blocks? publish_failure(path, target_name, message),
+                true -> blocks? publish_failure(path, emit_roster, target_name, message, mode_reason_code, failure_rows, failure_row_count),
                 false -> refused(path)
             }
     };
     outcome
+}
+
+machine write_roster_prefix_if_enabled(
+    file: |fs|::File,
+    emit_roster: bool8
+) -> bool8
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    transition emit_roster {
+        false -> true,
+        true -> write_roster_bytes(file)
+    }
+
+    machine write_roster_bytes(
+        file: |fs|::File
+    ) -> bool8
+        reaches |auth|::FilesystemContentWrite
+        blocks?
+        terminates?
+    {
+        mutable line_buf: [u8; 256];
+        let roster: |validators|::TextWriteResult = |validators|::format_report_roster_prefix(true, @mutable line_buf[..]);
+        transition !roster.ok || roster.length == 0u64 || roster.length > line_buf.length {
+            true -> false,
+            false -> blocks? |files|::write_all(file, @line_buf[..roster.length], 0)
+        }
+    }
+}
+
+machine write_matching_validator_rows(
+    file: |fs|::File,
+    validator_rows: @[|sv|::StageValidationRow],
+    validator_row_count: u64,
+    mode_reason_code: u8,
+    has_target_filter: bool8,
+    target_profile: u8,
+    index: u64
+) -> bool8
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires validator_row_count <= validator_rows.length
+    requires index <= validator_row_count
+{
+    transition index == validator_row_count {
+        true -> true,
+        false ->
+            blocks? write_matching_validator_row_step(file, validator_rows, validator_row_count, mode_reason_code, has_target_filter, target_profile, index)
+    }
+
+    machine write_matching_validator_row_step(
+        file: |fs|::File,
+        validator_rows: @[|sv|::StageValidationRow],
+        validator_row_count: u64,
+        mode_reason_code: u8,
+        has_target_filter: bool8,
+        target_profile: u8,
+        index: u64
+    ) -> bool8
+        reaches |auth|::FilesystemContentWrite
+        blocks?
+        terminates?
+        requires validator_row_count <= validator_rows.length
+        requires index < validator_row_count
+    {
+        let row: |sv|::StageValidationRow = validator_rows[index];
+        let matches: bool8 = match has_target_filter {
+            true -> row.has_target && row.target_id == target_profile as u64,
+            false -> !row.has_target
+        };
+        transition matches {
+            false ->
+                blocks? write_matching_validator_rows(
+                    file,
+                    validator_rows,
+                    validator_row_count,
+                    mode_reason_code,
+                    has_target_filter,
+                    target_profile,
+                    index + 1u64
+                ),
+            true ->
+                blocks? write_one_validator_row_and_continue(
+                    file,
+                    row,
+                    validator_rows,
+                    validator_row_count,
+                    mode_reason_code,
+                    has_target_filter,
+                    target_profile,
+                    index
+                )
+        }
+    }
+
+    machine write_one_validator_row_and_continue(
+        file: |fs|::File,
+        row: |sv|::StageValidationRow,
+        validator_rows: @[|sv|::StageValidationRow],
+        validator_row_count: u64,
+        mode_reason_code: u8,
+        has_target_filter: bool8,
+        target_profile: u8,
+        index: u64
+    ) -> bool8
+        reaches |auth|::FilesystemContentWrite
+        blocks?
+        terminates?
+        requires validator_row_count <= validator_rows.length
+        requires index < validator_row_count
+    {
+        mutable line_buf: [u8; 512];
+        let line: |validators|::TextWriteResult = |validators|::format_validation_row_line(row, mode_reason_code, @mutable line_buf[..]);
+        let wrote: bool8 = line.ok && line.length > 0u64 && line.length <= line_buf.length && blocks? |files|::write_all(file, @line_buf[..line.length], 0);
+        transition wrote {
+            false -> false,
+            true ->
+                blocks? write_matching_validator_rows(
+                    file,
+                    validator_rows,
+                    validator_row_count,
+                    mode_reason_code,
+                    has_target_filter,
+                    target_profile,
+                    index + 1u64
+                )
+        }
+    }
+}
+
+machine write_failed_validator_rows_joined(
+    file: |fs|::File,
+    failure_rows: @[|sv|::StageValidationRow],
+    failure_row_count: u64,
+    mode_reason_code: u8,
+    index: u64,
+    wrote_any: bool8
+) -> bool8
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires failure_row_count <= failure_rows.length
+    requires index <= failure_row_count
+{
+    transition index == failure_row_count {
+        true -> wrote_any,
+        false -> blocks? write_failed_validator_row_step(file, failure_rows, failure_row_count, mode_reason_code, index, wrote_any)
+    }
+
+    machine write_failed_validator_row_step(
+        file: |fs|::File,
+        failure_rows: @[|sv|::StageValidationRow],
+        failure_row_count: u64,
+        mode_reason_code: u8,
+        index: u64,
+        wrote_any: bool8
+    ) -> bool8
+        reaches |auth|::FilesystemContentWrite
+        blocks?
+        terminates?
+        requires failure_row_count <= failure_rows.length
+        requires index < failure_row_count
+    {
+        let row: |sv|::StageValidationRow = failure_rows[index];
+        let is_failed: bool8 = row.result == |sv|::RESULT_FAILED;
+        transition is_failed {
+            false -> blocks? write_failed_validator_rows_joined(file, failure_rows, failure_row_count, mode_reason_code, index + 1u64, wrote_any),
+            true -> blocks? emit_failed_validator_row_and_continue(file, row, failure_rows, failure_row_count, mode_reason_code, index, wrote_any)
+        }
+    }
+
+    machine emit_failed_validator_row_and_continue(
+        file: |fs|::File,
+        row: |sv|::StageValidationRow,
+        failure_rows: @[|sv|::StageValidationRow],
+        failure_row_count: u64,
+        mode_reason_code: u8,
+        index: u64,
+        wrote_any: bool8
+    ) -> bool8
+        reaches |auth|::FilesystemContentWrite
+        blocks?
+        terminates?
+        requires failure_row_count <= failure_rows.length
+        requires index < failure_row_count
+    {
+        let ok_sep: bool8 = !wrote_any || blocks? |files|::write_all(file, "\n", 0);
+        mutable line_buf: [u8; 512];
+        let line_len: u64 = |validators|::format_validation_row(row, mode_reason_code, @mutable line_buf[..]);
+        let wrote: bool8 = ok_sep && line_len > 0u64 && line_len <= line_buf.length && blocks? |files|::write_all(file, @line_buf[..line_len], 0);
+        transition wrote {
+            false -> false,
+            true -> blocks? write_failed_validator_rows_joined(file, failure_rows, failure_row_count, mode_reason_code, index + 1u64, true)
+        }
+    }
 }
 
 machine publish(
@@ -168,17 +425,32 @@ machine publish(
     portable_manifest: @[u8],
     floor_only: bool8,
     verify: bool8,
-    windows: bool8
+    windows: bool8,
+    validator_header: |validators|::ValidatorReportHeader,
+    validator_rows: @[|sv|::StageValidationRow]
 ) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
     requires |bytes|::no_nul(path)
+    requires validator_header.row_count <= validator_rows.length
 {
     let outcome: bool8 = match blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
         |fs|::OpenResult::Error { kind } -> report_error(path, |errors|::message(kind, "could not write file")),
         |fs|::OpenResult::Ok { file } -> {
-            let written: bool8 = blocks? write_rows(file, entry, rows, portable_manifest, floor_only, verify, windows, 0);
+            let ok_roster: bool8 = blocks? write_roster_prefix_if_enabled(file, validator_header.emit_roster);
+            let written: bool8 = ok_roster && blocks? write_rows(
+                file,
+                entry,
+                rows,
+                portable_manifest,
+                floor_only,
+                verify,
+                windows,
+                validator_header,
+                validator_rows,
+                0
+            );
             let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
             match written && closed in |fs|::UnitResult::Ok {
                 true -> true,
@@ -191,21 +463,31 @@ machine publish(
 
 machine publish_failure(
     path: @[u8],
+    emit_roster: bool8,
     target_name: @[u8],
-    message: @[u8]
+    message: @[u8],
+    mode_reason_code: u8,
+    failure_rows: @[|sv|::StageValidationRow],
+    failure_row_count: u64
 ) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
     requires |bytes|::no_nul(path)
+    requires failure_row_count <= failure_rows.length
 {
     let outcome: bool8 = match blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
         |fs|::OpenResult::Error { kind } -> report_error(path, |errors|::message(kind, "could not write file")),
         |fs|::OpenResult::Ok { file } -> {
-            let ok_target_prefix: bool8 = blocks? |files|::write_all(file, "target: ", 0);
+            let ok_roster: bool8 = blocks? write_roster_prefix_if_enabled(file, emit_roster);
+            let ok_target_prefix: bool8 = ok_roster && blocks? |files|::write_all(file, "target: ", 0);
             let ok_target: bool8 = ok_target_prefix && blocks? |files|::write_all(file, target_name, 0);
             let ok_failed_prefix: bool8 = ok_target && blocks? |files|::write_all(file, "\nfailed: ", 0);
-            let ok_message: bool8 = ok_failed_prefix && blocks? |files|::write_all(file, message, 0);
+            let use_failed_rows: bool8 = failure_row_count > 0u64 && |validators|::has_any_failed_row(failure_rows, failure_row_count, 0u64);
+            let ok_message: bool8 = ok_failed_prefix && match use_failed_rows {
+                true -> blocks? write_failed_validator_rows_joined(file, failure_rows, failure_row_count, mode_reason_code, 0u64, false),
+                false -> blocks? |files|::write_all(file, message, 0)
+            };
             let written: bool8 = ok_message && blocks? |files|::write_all(file, "\n", 0);
             let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
             match written && closed in |fs|::UnitResult::Ok {
@@ -225,18 +507,31 @@ machine write_rows(
     floor_only: bool8,
     verify: bool8,
     windows: bool8,
+    validator_header: |validators|::ValidatorReportHeader,
+    validator_rows: @[|sv|::StageValidationRow],
     index: u64
 ) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
     terminates?
     requires index <= rows.length
+    requires validator_header.row_count <= validator_rows.length
 {
     let outcome: bool8 = match index == rows.length {
-        true -> true,
+        true -> blocks? write_matching_validator_rows(file, validator_rows, validator_header.row_count, validator_header.mode_reason_code, false, 0u8, 0u64),
         false -> {
-            match blocks? write_row(file, entry, @rows[index], portable_manifest, floor_only, verify, windows) {
-                true -> blocks? write_rows(file, entry, rows, portable_manifest, floor_only, verify, windows, index + 1),
+            let row_ok: bool8 = blocks? write_row(file, entry, @rows[index], portable_manifest, floor_only, verify, windows);
+            let validators_ok: bool8 = row_ok && blocks? write_matching_validator_rows(
+                file,
+                validator_rows,
+                validator_header.row_count,
+                validator_header.mode_reason_code,
+                true,
+                rows[index].target,
+                0u64
+            );
+            match validators_ok {
+                true -> blocks? write_rows(file, entry, rows, portable_manifest, floor_only, verify, windows, validator_header, validator_rows, index + 1),
                 false -> false
             }
         }

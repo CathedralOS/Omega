@@ -20,6 +20,7 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
+    ensures cond
 {
     transition cond {
         true -> ok(),
@@ -31,6 +32,7 @@ machine require_true(
 
     machine fail()
         crashes? Trap
+        ensures false
     {
         crash Trap;
     }
@@ -294,4 +296,284 @@ public machine test_validator_bridge_native_targets_and_fail_closed()
         @mutable rows[..]
     );
     require_true(bad_out.status == |validators|::BRIDGE_ERR_INVALID);
+}
+
+machine bytes_starts_with(
+    haystack: @[u8],
+    prefix: @[u8]
+) -> bool8 {
+    transition prefix.length > haystack.length {
+        true -> false,
+        false -> bytes_eq_step(@haystack[..prefix.length], prefix, 0u64)
+    }
+}
+
+machine bytes_contains_step(
+    haystack: @[u8],
+    needle: @[u8],
+    limit: u64,
+    offset: u64
+) -> bool8
+    requires needle.length <= haystack.length
+    requires limit == haystack.length - needle.length
+    requires offset <= limit
+    terminates by limit - offset
+{
+    let matched: bool8 = bytes_eq_step(@haystack[offset..offset + needle.length], needle, 0u64);
+    transition {
+        matched -> true,
+        offset >= limit -> false,
+        _ -> bytes_contains_step(haystack, needle, limit, offset + 1u64)
+    }
+}
+
+machine bytes_contains(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool8 {
+    transition {
+        needle.length == 0u64 -> true,
+        needle.length > haystack.length -> false,
+        _ -> bytes_contains_step(haystack, needle, haystack.length - needle.length, 0u64)
+    }
+}
+
+public machine test_validator_report_file_formatting()
+    satisfies CompileValidatorsTests::run
+    crashes? Trap
+{
+    mutable report_buf: [u8; 2048];
+    mutable msg_buf: [u8; 1024];
+    mutable rows: [|sv|::StageValidationRow; 6];
+    let no_comps: [|sv|::ComponentProductCheck; 0] = [];
+    let every_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 0u8, every: true };
+    let linux_only: [u8; 1] = [|profile|::PROFILE_LINUX_X64];
+    let roster_prefix: @[u8] = "stage validator roster (omega 0.1.0-dev unrecorded): TargetOperationCorrespondence, FixedFrameCorrespondence, FactTransportAccounting\n";
+
+    // 1. Passing native `--every-validator`: roster first, followed by 3 passed row lines for linux_x86_64.
+    let retained_ok: |validators|::RetainedTargetVerdicts = |validators|::RetainedTargetVerdicts {
+        available: true,
+        root_target_op_ok: true,
+        root_fixed_frame_ok: true,
+        root_fact_transport_ok: true
+    };
+    let pass_out: |validators|::BridgeOutcome = |validators|::evaluate_native_targets(
+        every_only,
+        @linux_only[..],
+        1u64,
+        retained_ok,
+        @no_comps[..],
+        0u64,
+        @mutable rows[..]
+    );
+    require_true(pass_out.status == |validators|::BRIDGE_OK && pass_out.row_count == 3u64);
+    require_true(!|validators|::has_any_failed_row(@rows[..], pass_out.row_count, 0u64));
+    let pass_roster: |validators|::TextWriteResult = |validators|::format_report_roster_prefix(true, @mutable report_buf[..]);
+    require_true(pass_roster.ok && bytes_eq(@report_buf[..pass_roster.length], roster_prefix));
+    let pass_rows: |validators|::TextWriteResult = |validators|::format_report_rows_for_target(
+        @rows[..],
+        pass_out.row_count,
+        |validators|::MODE_REASON_NONE,
+        true,
+        |profile|::PROFILE_LINUX_X64,
+        @mutable report_buf[pass_roster.length..]
+    );
+    require_true(pass_rows.ok && pass_rows.length <= report_buf.length - pass_roster.length);
+    let pass_report: @[u8] = @report_buf[..pass_roster.length + pass_rows.length];
+    require_true(bytes_starts_with(pass_report, "stage validator roster (omega "));
+    require_true(bytes_contains(pass_report, "stage validator TargetOperationCorrespondence (target linux_x86_64, stage target operations): passed\n"));
+    require_true(bytes_contains(pass_report, "stage validator FixedFrameCorrespondence (target linux_x86_64, stage fixed-frame machine code): passed\n"));
+    require_true(bytes_contains(pass_report, "stage validator FactTransportAccounting (target linux_x86_64, stage semantic fact transport): passed\n"));
+    // Target filtering excludes mismatched target IDs and targetless queries.
+    let wrong_target_rows: |validators|::TextWriteResult = |validators|::format_report_rows_for_target(
+        @rows[..],
+        pass_out.row_count,
+        |validators|::MODE_REASON_NONE,
+        true,
+        |profile|::PROFILE_WASM32_WASI,
+        @mutable msg_buf[..]
+    );
+    require_true(wrong_target_rows.ok && wrong_target_rows.length == 0u64);
+
+    // 2. Inapplicable `--check --every-validator`: roster + inapplicable rows, never contains "passed".
+    let check_out: |validators|::BridgeOutcome = |validators|::evaluate_non_native(
+        every_only,
+        @linux_only[..],
+        1u64,
+        |validators|::MODE_REASON_CHECK,
+        @mutable rows[..]
+    );
+    require_true(check_out.status == |validators|::BRIDGE_OK && check_out.row_count == 3u64);
+    let check_rows: |validators|::TextWriteResult = |validators|::format_report_rows_for_target(
+        @rows[..],
+        check_out.row_count,
+        |validators|::MODE_REASON_CHECK,
+        true,
+        |profile|::PROFILE_LINUX_X64,
+        @mutable report_buf[pass_roster.length..]
+    );
+    require_true(check_rows.ok && check_rows.length <= report_buf.length - pass_roster.length);
+    let check_report: @[u8] = @report_buf[..pass_roster.length + check_rows.length];
+    require_true(bytes_starts_with(check_report, roster_prefix));
+    require_true(bytes_contains(
+        check_report,
+        "stage validator TargetOperationCorrespondence (target linux_x86_64, stage target operations): inapplicable: --check produces no native target operations\n"
+    ));
+    require_true(!bytes_contains(check_report, "passed"));
+
+    // Targetless `--emit-psi` rows match when `has_target_filter == false`.
+    let no_targets: [u8; 0] = [];
+    let psi_out: |validators|::BridgeOutcome = |validators|::evaluate_non_native(
+        every_only,
+        @no_targets[..],
+        0u64,
+        |validators|::MODE_REASON_EMIT_PSI,
+        @mutable rows[..]
+    );
+    require_true(psi_out.status == |validators|::BRIDGE_OK && psi_out.row_count == 3u64);
+    let psi_rows: |validators|::TextWriteResult = |validators|::format_report_rows_for_target(
+        @rows[..],
+        psi_out.row_count,
+        |validators|::MODE_REASON_EMIT_PSI,
+        false,
+        0u8,
+        @mutable msg_buf[..]
+    );
+    require_true(psi_rows.ok && psi_rows.length <= msg_buf.length);
+    require_true(bytes_contains(
+        @msg_buf[..psi_rows.length],
+        "stage validator FactTransportAccounting (stage semantic fact transport): inapplicable: a portable Psi publication produces no native target operations\n"
+    ));
+
+    // 3. Failing validator run: roster + target/failed header + multiple failed rows joined by '\n' (passed row omitted).
+    let retained_two_fail: |validators|::RetainedTargetVerdicts = |validators|::RetainedTargetVerdicts {
+        available: true,
+        root_target_op_ok: false,
+        root_fixed_frame_ok: true,
+        root_fact_transport_ok: false
+    };
+    let fail_out: |validators|::BridgeOutcome = |validators|::evaluate_native_targets(
+        every_only,
+        @linux_only[..],
+        1u64,
+        retained_two_fail,
+        @no_comps[..],
+        0u64,
+        @mutable rows[..]
+    );
+    require_true(fail_out.status == |validators|::BRIDGE_ERR_FAILED && fail_out.failed_count == 2u64 && fail_out.row_count <= rows.length);
+    require_true(|validators|::has_any_failed_row(@rows[..], fail_out.row_count, 0u64));
+    let fail_msg: |validators|::TextWriteResult = |validators|::format_bridge_failure_message(
+        fail_out,
+        @rows[..],
+        |validators|::MODE_REASON_NONE,
+        @mutable msg_buf[..]
+    );
+    require_true(fail_msg.ok && fail_msg.length <= msg_buf.length);
+    let fail_report_res: |validators|::TextWriteResult = |validators|::format_failure_report_text(
+        true,
+        "linux_x86_64",
+        @msg_buf[..fail_msg.length],
+        @mutable report_buf[..]
+    );
+    require_true(fail_report_res.ok && fail_report_res.length <= report_buf.length);
+    let fail_report: @[u8] = @report_buf[..fail_report_res.length];
+    require_true(bytes_starts_with(fail_report, roster_prefix));
+    require_true(bytes_contains(fail_report, "target: linux_x86_64\nfailed: stage validator TargetOperationCorrespondence"));
+    require_true(bytes_contains(fail_report, "\nstage validator FactTransportAccounting (target linux_x86_64, stage semantic fact transport): failed: "));
+    require_true(!bytes_contains(fail_report, "passed"));
+
+    // 4. Unavailable `--check --every-validator --validator TargetOperationCorrespondence`: matches stage_validator_requests.rs:368-390.
+    let named_and_every: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 1u8, every: true };
+    let unavail_out: |validators|::BridgeOutcome = |validators|::evaluate_non_native(
+        named_and_every,
+        @linux_only[..],
+        1u64,
+        |validators|::MODE_REASON_CHECK,
+        @mutable rows[..]
+    );
+    require_true(unavail_out.status == |validators|::BRIDGE_ERR_UNAVAILABLE && unavail_out.row_count <= rows.length);
+    let unavail_msg: |validators|::TextWriteResult = |validators|::format_bridge_failure_message(
+        unavail_out,
+        @rows[..],
+        |validators|::MODE_REASON_CHECK,
+        @mutable msg_buf[..]
+    );
+    require_true(unavail_msg.ok && unavail_msg.length <= msg_buf.length);
+    let unavail_report_res: |validators|::TextWriteResult = |validators|::format_failure_report_text(
+        true,
+        "host default",
+        @msg_buf[..unavail_msg.length],
+        @mutable report_buf[..]
+    );
+    require_true(unavail_report_res.ok && unavail_report_res.length <= report_buf.length);
+    let unavail_report: @[u8] = @report_buf[..unavail_report_res.length];
+    require_true(bytes_starts_with(unavail_report, "stage validator roster (omega "));
+    require_true(bytes_eq(
+        unavail_report,
+        "stage validator roster (omega 0.1.0-dev unrecorded): TargetOperationCorrespondence, FixedFrameCorrespondence, FactTransportAccounting\ntarget: host default\nfailed: stage validator `TargetOperationCorrespondence` cannot run in this compilation: --check produces no native target operations\n"
+    ));
+
+    // Native unavailable without `--every-validator` omits the roster line.
+    let named_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 1u8, every: false };
+    let native_unavail: |validators|::BridgeOutcome = |validators|::evaluate_native_targets(
+        named_only,
+        @linux_only[..],
+        1u64,
+        |validators|::unavailable_retained_verdicts(),
+        @no_comps[..],
+        0u64,
+        @mutable rows[..]
+    );
+    require_true(native_unavail.status == |validators|::BRIDGE_ERR_UNAVAILABLE && native_unavail.row_count <= rows.length);
+    let nu_msg: |validators|::TextWriteResult = |validators|::format_bridge_failure_message(
+        native_unavail,
+        @rows[..],
+        |validators|::MODE_REASON_NONE,
+        @mutable msg_buf[..]
+    );
+    require_true(nu_msg.ok && nu_msg.length <= msg_buf.length);
+    let nu_report: |validators|::TextWriteResult = |validators|::format_failure_report_text(
+        false,
+        "linux_x86_64",
+        @msg_buf[..nu_msg.length],
+        @mutable report_buf[..]
+    );
+    require_true(nu_report.ok && bytes_starts_with(@report_buf[..nu_report.length], "target: linux_x86_64\nfailed: "));
+    require_true(!bytes_contains(@report_buf[..nu_report.length], "stage validator roster"));
+
+    // 5. No-validator run emits zero "stage validator" lines.
+    let empty_roster: |validators|::TextWriteResult = |validators|::format_report_roster_prefix(false, @mutable report_buf[..]);
+    require_true(empty_roster.ok && empty_roster.length == 0u64);
+    let empty_rows: |validators|::TextWriteResult = |validators|::format_report_rows_for_target(
+        @rows[..],
+        0u64,
+        |validators|::MODE_REASON_NONE,
+        true,
+        |profile|::PROFILE_LINUX_X64,
+        @mutable report_buf[..]
+    );
+    require_true(empty_rows.ok && empty_rows.length == 0u64);
+    let plain_fail: |validators|::TextWriteResult = |validators|::format_failure_report_text(
+        false,
+        "linux_x86_64",
+        "compilation failed",
+        @mutable report_buf[..]
+    );
+    require_true(plain_fail.ok && bytes_eq(@report_buf[..plain_fail.length], "target: linux_x86_64\nfailed: compilation failed\n"));
+    require_true(!bytes_contains(@report_buf[..plain_fail.length], "stage validator"));
+
+    // 6. Tiny buffers fail closed (ok == false).
+    require_true(!|validators|::format_report_roster_prefix(true, @mutable msg_buf[..16u64]).ok);
+    require_true(!|validators|::format_validation_row_line(rows[0], |validators|::MODE_REASON_NONE, @mutable msg_buf[..16u64]).ok);
+    require_true(!|validators|::format_bridge_failure_message(fail_out, @rows[..], |validators|::MODE_REASON_NONE, @mutable msg_buf[..16u64]).ok);
+    require_true(!|validators|::format_failure_report_text(true, "linux_x86_64", "failed", @mutable msg_buf[..16u64]).ok);
+    require_true(!|validators|::format_report_rows_for_target(
+        @rows[..],
+        1u64,
+        |validators|::MODE_REASON_NONE,
+        true,
+        |profile|::PROFILE_LINUX_X64,
+        @mutable msg_buf[..16u64]
+    ).ok);
 }
