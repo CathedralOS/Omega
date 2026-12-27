@@ -1,0 +1,1054 @@
+// Live execution for opcode 141 (`StorageAlignment`).
+//
+// Mirrors `TerminalExecution::execute_storage_alignment` and
+// `ImageGeometry::location_alignment_limit`: requires a non-address unsigned
+// 64-bit scalar result and a `SharedBorrow` structural argument, computes
+// layout size and power-of-two alignment with strict overflow and cycle bounds,
+// and fails closed (`Malformed`) on unsupported, invalid, cyclic, or
+// overflowing storage shapes.
+//
+// Uses an explicit heap-free frame stack with a single tail-recursive step
+// machine and mutable state/out slots so recursive type layouts never create
+// native stack cycles or structural return values.
+use engine.omg as eng;
+use engine/paths_and_views.omg as paths;
+use instructions/values.omg as vals;
+use memory/storage.omg as st;
+use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+
+const MAX_LAYOUT_FRAMES: u64 = 64u64;
+const MAX_U64_ALIGN: u64 = 18446744073709551615u64;
+const MAX_SCALAR_BITS: u16 = 4096u16;
+
+const FRAME_EVAL_TYPE: u8 = 1u8;
+const FRAME_ARRAY: u8 = 2u8;
+const FRAME_FIELDS: u8 = 3u8;
+const FRAME_SUM_COMMON: u8 = 4u8;
+const FRAME_SUM_CASES: u8 = 5u8;
+
+data LayoutResult [copy] {
+    ok: bool8;
+    size: u64;
+    align: u64;
+}
+
+data LayoutFrame [copy] {
+    kind: u8;
+    awaiting_child: bool8;
+    type_id: u64;
+    payload_end: u64;
+    offset: u64;
+    remaining: u64;
+    acc_size: u64;
+    acc_align: u64;
+    sum_common_size: u64;
+    sum_tag_size: u64;
+    sum_cases_start: u64;
+    sum_case_count: u64;
+}
+
+data StackState [copy] {
+    ok: bool8;
+    done: bool8;
+    sp: u64;
+    has_value: bool8;
+    value_ok: bool8;
+    value_size: u64;
+    value_align: u64;
+}
+
+machine set_invalid_layout(
+    out: @mutable LayoutResult
+) {
+    $out = LayoutResult { ok: false, size: 0u64, align: 0u64 };
+}
+
+machine set_layout(
+    out: @mutable LayoutResult,
+    size: u64,
+    align: u64
+) {
+    $out = LayoutResult { ok: true, size: size, align: align };
+}
+
+machine set_failed(
+    state: @mutable StackState
+) {
+    state.ok = false;
+    state.done = true;
+    state.sp = 0u64;
+    state.has_value = false;
+    state.value_ok = false;
+    state.value_size = 0u64;
+    state.value_align = 0u64;
+}
+
+machine set_continue_empty(
+    state: @mutable StackState,
+    sp: u64
+) {
+    state.ok = true;
+    state.done = false;
+    state.sp = sp;
+    state.has_value = false;
+    state.value_ok = false;
+    state.value_size = 0u64;
+    state.value_align = 0u64;
+}
+
+machine set_continue_value(
+    state: @mutable StackState,
+    sp: u64,
+    size: u64,
+    align: u64
+) {
+    state.ok = true;
+    state.done = false;
+    state.sp = sp;
+    state.has_value = true;
+    state.value_ok = true;
+    state.value_size = size;
+    state.value_align = align;
+}
+
+machine is_power_of_two(
+    value: u64
+) -> bool8 {
+    value != 0u64 && (value & (value - 1u64)) == 0u64
+}
+
+machine next_pow2_capped_8(
+    bytes: u64
+) -> u64 {
+    transition {
+        bytes <= 1u64 -> 1u64,
+        bytes <= 2u64 -> 2u64,
+        bytes <= 4u64 -> 4u64,
+        _ -> 8u64
+    }
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine align_up_checked(
+    offset: u64,
+    align: u64,
+    out: @mutable LayoutResult
+) -> bool8 {
+    transition align == 0u64 || !is_power_of_two(align) {
+        true -> {
+            set_invalid_layout(out);
+            false
+        },
+        false -> {
+            let mask: u64 = align - 1u64;
+            transition offset > MAX_U64_ALIGN - mask {
+                true -> {
+                    set_invalid_layout(out);
+                    false
+                },
+                false -> {
+                    set_layout(out, (offset + mask) & ~mask, align);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine checked_add_size(
+    left: u64,
+    right: u64,
+    out: @mutable LayoutResult
+) -> bool8 {
+    transition left > MAX_U64_ALIGN - right {
+        true -> {
+            set_invalid_layout(out);
+            false
+        },
+        false -> {
+            set_layout(out, left + right, 1u64);
+            true
+        }
+    }
+}
+
+machine checked_mul_size(
+    left: u64,
+    right: u64,
+    out: @mutable LayoutResult
+) -> bool8 {
+    transition left != 0u64 && right > MAX_U64_ALIGN / left {
+        true -> {
+            set_invalid_layout(out);
+            false
+        },
+        false -> {
+            set_layout(out, |vals|::wmul64(left, right), 1u64);
+            true
+        }
+    }
+}
+
+machine append_field_layout(
+    current_size: u64,
+    current_align: u64,
+    child_ok: bool8,
+    child_size: u64,
+    child_align: u64,
+    out: @mutable LayoutResult
+) -> bool8 {
+    mutable padded: LayoutResult;
+    mutable next_size: LayoutResult;
+    transition !child_ok || !is_power_of_two(child_align) {
+        true -> {
+            set_invalid_layout(out);
+            false
+        },
+        false -> {
+            transition !align_up_checked(current_size, child_align, @mutable padded) || !checked_add_size(padded.size, child_size, @mutable next_size) {
+                true -> {
+                    set_invalid_layout(out);
+                    false
+                },
+                false -> {
+                    set_layout(out, next_size.size, max_u64(current_align, child_align));
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine declared_or_default_carrier(
+    row: @|structural|::StructuralRow,
+    default_size: u64,
+    default_align: u64,
+    out: @mutable LayoutResult
+) -> bool8 {
+    transition row.byte_alignment != 0u64 {
+        true -> {
+            transition row.byte_size == 0u64 || !is_power_of_two(row.byte_alignment) {
+                true -> {
+                    set_invalid_layout(out);
+                    false
+                },
+                false -> {
+                    set_layout(out, row.byte_size, row.byte_alignment);
+                    true
+                }
+            }
+        },
+        false -> {
+            set_layout(out, default_size, default_align);
+            true
+        }
+    }
+}
+
+machine finalize_sum_layout(
+    common_size: u64,
+    tag_size: u64,
+    max_payload_size: u64,
+    sum_align: u64,
+    out: @mutable LayoutResult
+) -> bool8 {
+    mutable with_tag: LayoutResult;
+    mutable padded_pay: LayoutResult;
+    mutable total: LayoutResult;
+    mutable final_res: LayoutResult;
+    transition !checked_add_size(common_size, tag_size, @mutable with_tag) || !align_up_checked(with_tag.size, sum_align, @mutable padded_pay)
+            || !checked_add_size(padded_pay.size, max_payload_size, @mutable total) || !align_up_checked(total.size, sum_align, @mutable final_res) {
+        true -> {
+            set_invalid_layout(out);
+            false
+        },
+        false -> {
+            set_layout(out, final_res.size, sum_align);
+            true
+        }
+    }
+}
+
+// Mirrors `primitive_scalar_geometry` with `standalone_integer_geometry` (cap 8)
+// and 64-bit target pointer carriers.
+machine scalar_layout_for_wire(
+    scalar_type: |places|::ScalarTypeWire,
+    out: @mutable LayoutResult
+) -> bool8 {
+    transition {
+        scalar_type.tag == |places|::SCALAR_BOOLEAN -> {
+            set_layout(out, 1u64, 1u64);
+            true
+        },
+        scalar_type.tag == |places|::SCALAR_BOOLEAN_BITS -> {
+            transition scalar_type.width_bits == 0u16 || scalar_type.width_bits > MAX_SCALAR_BITS {
+                true -> {
+                    set_invalid_layout(out);
+                    false
+                },
+                false -> {
+                    let bytes: u64 = ((scalar_type.width_bits as u64) + 7u64) / 8u64;
+                    set_layout(out, bytes, next_pow2_capped_8(bytes));
+                    true
+                }
+            }
+        },
+        scalar_type.tag == |places|::SCALAR_INTEGER -> {
+            transition {
+                scalar_type.sub_tag == |places|::INT_WIRE_ADDRESS -> {
+                    set_layout(out, 8u64, 8u64);
+                    true
+                },
+                scalar_type.sub_tag != |places|::INT_WIRE_SIGNED && scalar_type.sub_tag != |places|::INT_WIRE_UNSIGNED -> {
+                    set_invalid_layout(out);
+                    false
+                },
+                scalar_type.width_bits == 0u16 || scalar_type.width_bits > MAX_SCALAR_BITS -> {
+                    set_invalid_layout(out);
+                    false
+                },
+                _ -> {
+                    let bytes: u64 = ((scalar_type.width_bits as u64) + 7u64) / 8u64;
+                    set_layout(out, bytes, next_pow2_capped_8(bytes));
+                    true
+                }
+            }
+        },
+        scalar_type.tag == |places|::SCALAR_IEEE_FLOAT -> {
+            transition {
+                scalar_type.sub_tag == |places|::FLOAT_BINARY32 -> {
+                    set_layout(out, 4u64, 4u64);
+                    true
+                },
+                scalar_type.sub_tag == |places|::FLOAT_BINARY64 -> {
+                    set_layout(out, 8u64, 8u64);
+                    true
+                },
+                _ -> {
+                    set_invalid_layout(out);
+                    false
+                }
+            }
+        },
+        scalar_type.tag == |places|::SCALAR_CALLABLE -> {
+            set_layout(out, 8u64, 8u64);
+            true
+        },
+        _ -> {
+            set_invalid_layout(out);
+            false
+        }
+    }
+}
+
+machine eval_carrier_or_fail(
+    row: @|structural|::StructuralRow,
+    default_size: u64,
+    default_align: u64,
+    sp: u64,
+    state: @mutable StackState
+) {
+    mutable res: LayoutResult;
+    match declared_or_default_carrier(row, default_size, default_align, @mutable res) {
+        true -> set_continue_value(state, sp, res.size, res.align),
+        false -> set_failed(state)
+    }
+}
+
+machine eval_type_frame(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    frames: @mutable [LayoutFrame],
+    sp: u64,
+    type_id: u64,
+    state: @mutable StackState
+)
+    requires sp <= frames.length {
+    let pos: u64 = |structural|::structural_type_position(stypes, type_id);
+    transition type_id == 0u64 || pos >= stypes.length {
+        true -> set_failed(state),
+        false -> {
+            let row: |structural|::StructuralRow = stypes[pos];
+            let tag: u8 = row.header.shape.shape_tag;
+            let end: u64 = row.payload_end;
+            transition {
+                end > semantic.length || row.header.shape.offset > end -> set_failed(state),
+                tag == |stype|::TAG_PRIMITIVE_SCALAR || tag == |stype|::TAG_PRIMITIVE_RESTRICTED || tag == |stype|::TAG_ATOMIC_CELL -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+                    let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @semantic[..end]);
+                    mutable res: LayoutResult;
+                    transition decoded.status == |codec|::CODEC_OK && scalar_layout_for_wire(decoded.value, @mutable res) {
+                        true -> set_continue_value(state, sp, res.size, res.align),
+                        false -> set_failed(state)
+                    }
+                },
+                tag == |stype|::TAG_REFERENCE -> eval_carrier_or_fail(@row, 8u64, 8u64, sp, state),
+                tag == |stype|::TAG_ELEMENT_VIEW -> eval_carrier_or_fail(@row, 16u64, 8u64, sp, state),
+                tag == |stype|::TAG_BYTE_SEQUENCE -> eval_carrier_or_fail(@row, 16u64, 8u64, sp, state),
+                tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT -> {
+                    transition row.byte_size == 0u64 || !is_power_of_two(row.byte_alignment) {
+                        true -> set_failed(state),
+                        false -> set_continue_value(state, sp, row.byte_size, row.byte_alignment)
+                    }
+                },
+                tag == |stype|::TAG_RECORD_PACKED || tag == |stype|::TAG_RECORD_WITH_REQUIRES || tag == |stype|::TAG_FINITE_FAMILY ->
+                    push_record_frame(semantic, frames, sp, @row, state),
+                tag == |stype|::TAG_FIXED_ARRAY -> push_fixed_array_frame(semantic, frames, sp, @row, state),
+                tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES || tag == |stype|::TAG_MIXED || tag == |stype|::TAG_TARGET_SUM || tag == |stype|::TAG_TARGET_SUM_WITH_REQUIRES ->
+                    push_sum_frame(semantic, frames, sp, @row, state),
+                _ -> set_failed(state)
+            }
+        }
+    }
+}
+
+machine push_record_frame(
+    semantic: @[u8],
+    frames: @mutable [LayoutFrame],
+    sp: u64,
+    row: @|structural|::StructuralRow,
+    state: @mutable StackState
+)
+    requires sp <= frames.length {
+    let tag: u8 = row.header.shape.shape_tag;
+    let end: u64 = row.payload_end;
+    let next_sp: u64 = sp +| 1u64;
+    transition {
+        tag == |stype|::TAG_RECORD_WITH_REQUIRES && row.byte_alignment != 0u64 -> eval_carrier_or_fail(row, 0u64, 0u64, sp, state),
+        sp >= frames.length || next_sp > frames.length || end > semantic.length -> set_failed(state),
+        _ -> {
+            let fields_start: u64 = |structural|::record_fields_start(semantic, $row);
+            transition fields_start == 0u64 || fields_start > end {
+                true -> set_failed(state),
+                false -> {
+                    frames[sp] = LayoutFrame {
+                        kind: FRAME_FIELDS,
+                        awaiting_child: false,
+                        payload_end: end,
+                        offset: fields_start,
+                        remaining: row.field_count,
+                        acc_size: 0u64,
+                        acc_align: 1u64,
+                        ..
+                    };
+                    set_continue_empty(state, next_sp);
+                }
+            }
+        }
+    }
+}
+
+machine push_fixed_array_frame(
+    semantic: @[u8],
+    frames: @mutable [LayoutFrame],
+    sp: u64,
+    row: @|structural|::StructuralRow,
+    state: @mutable StackState
+)
+    requires sp <= frames.length {
+    let end: u64 = row.payload_end;
+    let next_sp: u64 = sp +| 1u64;
+    let end_sp: u64 = next_sp +| 1u64;
+    transition end > semantic.length || row.header.shape.offset > end || sp >= frames.length || next_sp >= frames.length || end_sp > frames.length {
+        true -> set_failed(state),
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let elem_id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, @semantic[..end]);
+            let ext_tag: |wire|::ReadU8Result = match elem_id.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(@mutable reader, @semantic[..end]),
+                false -> |wire|::ReadU8Result { status: elem_id.status, value: 0u8 }
+            };
+            let ext_len: |wire|::ReadU64Result = match ext_tag.status == |codec|::CODEC_OK && ext_tag.value == |stype|::EXTENT_LITERAL {
+                true -> |wire|::read_u64(@mutable reader, @semantic[..end]),
+                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
+            };
+            transition ext_len.status != |codec|::CODEC_OK {
+                true -> set_failed(state),
+                false -> {
+                    frames[sp] = LayoutFrame {
+                        kind: FRAME_ARRAY,
+                        awaiting_child: true,
+                        remaining: ext_len.value,
+                        ..
+                    };
+                    frames[next_sp] = LayoutFrame { kind: FRAME_EVAL_TYPE, type_id: elem_id.value, .. };
+                    set_continue_empty(state, end_sp);
+                }
+            }
+        }
+    }
+}
+
+machine push_sum_frame(
+    semantic: @[u8],
+    frames: @mutable [LayoutFrame],
+    sp: u64,
+    row: @|structural|::StructuralRow,
+    state: @mutable StackState
+)
+    requires sp <= frames.length {
+    transition {
+        row.payload_end > semantic.length -> set_failed(state),
+        row.byte_alignment != 0u64 -> eval_carrier_or_fail(row, 0u64, 0u64, sp, state),
+        sp >= frames.length -> set_failed(state),
+        _ -> {
+            let fields: |structural|::DeclarationFields = |structural|::declaration_fields(semantic, $row);
+            let next_sp: u64 = sp +| 1u64;
+            let end_sp: u64 = next_sp +| 1u64;
+            transition {
+                fields.field_count == 0u64 && next_sp <= frames.length -> {
+                    frames[sp] = LayoutFrame {
+                        kind: FRAME_SUM_COMMON,
+                        awaiting_child: true,
+                        payload_end: row.payload_end,
+                        sum_cases_start: fields.cases_start,
+                        sum_case_count: fields.case_count,
+                        ..
+                    };
+                    set_continue_value(state, next_sp, 0u64, 1u64);
+                },
+                next_sp >= frames.length || end_sp > frames.length -> set_failed(state),
+                _ -> {
+                    frames[sp] = LayoutFrame {
+                        kind: FRAME_SUM_COMMON,
+                        awaiting_child: true,
+                        payload_end: row.payload_end,
+                        sum_cases_start: fields.cases_start,
+                        sum_case_count: fields.case_count,
+                        ..
+                    };
+                    frames[next_sp] = LayoutFrame {
+                        kind: FRAME_FIELDS,
+                        awaiting_child: false,
+                        payload_end: row.payload_end,
+                        offset: fields.fields_start,
+                        remaining: fields.field_count,
+                        acc_size: 0u64,
+                        acc_align: 1u64,
+                        ..
+                    };
+                    set_continue_empty(state, end_sp);
+                }
+            }
+        }
+    }
+}
+
+machine step_fields_frame(
+    semantic: @[u8],
+    frames: @mutable [LayoutFrame],
+    idx: u64,
+    frame: LayoutFrame,
+    state: @mutable StackState
+)
+    requires idx < frames.length {
+    let next_sp: u64 = idx +| 1u64;
+    transition {
+        frame.awaiting_child -> {
+            mutable updated: LayoutResult;
+            transition !state.has_value || !state.value_ok || !append_field_layout(
+                    frame.acc_size,
+                    frame.acc_align,
+                    true,
+                    state.value_size,
+                    state.value_align,
+                    @mutable updated
+                ) {
+                true -> set_failed(state),
+                false -> {
+                    frames[idx] = LayoutFrame {
+                        kind: FRAME_FIELDS,
+                        awaiting_child: false,
+                        payload_end: frame.payload_end,
+                        offset: frame.offset,
+                        remaining: frame.remaining,
+                        acc_size: updated.size,
+                        acc_align: updated.align,
+                        ..
+                    };
+                    set_continue_empty(state, next_sp);
+                }
+            }
+        },
+        frame.remaining == 0u64 -> {
+            mutable final_size: LayoutResult;
+            match align_up_checked(frame.acc_size, frame.acc_align, @mutable final_size) {
+                true -> set_continue_value(state, idx, final_size.size, frame.acc_align),
+                false -> set_failed(state)
+            }
+        },
+        frame.payload_end > semantic.length -> set_failed(state),
+        _ -> {
+            mutable field: |sfield|::FieldDeclaration;
+            let status: u8 = |sfield|::decode_field(@semantic[..frame.payload_end], frame.offset, @mutable field);
+            transition status != |codec|::CODEC_OK {
+                true -> set_failed(state),
+                false -> {
+                    let next_offset: u64 = field.end;
+                    let next_rem: u64 = frame.remaining - 1u64;
+                    transition field.header.relevance != |sfield|::TAG_RELEVANCE_RELEVANT {
+                        true -> {
+                            frames[idx] = LayoutFrame {
+                                kind: FRAME_FIELDS,
+                                awaiting_child: false,
+                                payload_end: frame.payload_end,
+                                offset: next_offset,
+                                remaining: next_rem,
+                                acc_size: frame.acc_size,
+                                acc_align: frame.acc_align,
+                                ..
+                            };
+                            set_continue_empty(state, next_sp);
+                        },
+                        false -> step_relevant_field(frames, idx, frame, @field, next_offset, next_rem, state)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_relevant_field(
+    frames: @mutable [LayoutFrame],
+    idx: u64,
+    frame: LayoutFrame,
+    field: @|sfield|::FieldDeclaration,
+    next_offset: u64,
+    next_rem: u64,
+    state: @mutable StackState
+)
+    requires idx < frames.length {
+    let next_sp: u64 = idx +| 1u64;
+    let end_sp: u64 = next_sp +| 1u64;
+    match field.field_type {
+        |sfield|::FieldType::Scalar { value } -> {
+            mutable leaf: LayoutResult;
+            mutable updated: LayoutResult;
+            transition !scalar_layout_for_wire(value, @mutable leaf) || !append_field_layout(
+                    frame.acc_size,
+                    frame.acc_align,
+                    true,
+                    leaf.size,
+                    leaf.align,
+                    @mutable updated
+                ) {
+                true -> set_failed(state),
+                false -> {
+                    frames[idx] = LayoutFrame {
+                        kind: FRAME_FIELDS,
+                        awaiting_child: false,
+                        payload_end: frame.payload_end,
+                        offset: next_offset,
+                        remaining: next_rem,
+                        acc_size: updated.size,
+                        acc_align: updated.align,
+                        ..
+                    };
+                    set_continue_empty(state, next_sp);
+                }
+            }
+        },
+        |sfield|::FieldType::IeeeFloat { format } -> {
+            let leaf_ok: bool8 = format == |places|::FLOAT_BINARY32 || format == |places|::FLOAT_BINARY64;
+            let leaf_size: u64 = match format == |places|::FLOAT_BINARY32 {
+                true -> 4u64,
+                false -> 8u64
+            };
+            mutable updated: LayoutResult;
+            transition !leaf_ok || !append_field_layout(frame.acc_size, frame.acc_align, true, leaf_size, leaf_size, @mutable updated) {
+                true -> set_failed(state),
+                false -> {
+                    frames[idx] = LayoutFrame {
+                        kind: FRAME_FIELDS,
+                        awaiting_child: false,
+                        payload_end: frame.payload_end,
+                        offset: next_offset,
+                        remaining: next_rem,
+                        acc_size: updated.size,
+                        acc_align: updated.align,
+                        ..
+                    };
+                    set_continue_empty(state, next_sp);
+                }
+            }
+        },
+        |sfield|::FieldType::Structural { type_id } -> {
+            transition next_sp >= frames.length || end_sp > frames.length {
+                true -> set_failed(state),
+                false -> {
+                    frames[idx] = LayoutFrame {
+                        kind: FRAME_FIELDS,
+                        awaiting_child: true,
+                        payload_end: frame.payload_end,
+                        offset: next_offset,
+                        remaining: next_rem,
+                        acc_size: frame.acc_size,
+                        acc_align: frame.acc_align,
+                        ..
+                    };
+                    frames[next_sp] = LayoutFrame { kind: FRAME_EVAL_TYPE, type_id: type_id, .. };
+                    set_continue_empty(state, end_sp);
+                }
+            }
+        },
+        _ -> set_failed(state)
+    }
+}
+
+machine step_sum_common_frame(
+    semantic: @[u8],
+    frames: @mutable [LayoutFrame],
+    idx: u64,
+    frame: LayoutFrame,
+    state: @mutable StackState
+)
+    requires idx < frames.length {
+    transition !state.has_value || !state.value_ok || frame.payload_end > semantic.length {
+        true -> set_failed(state),
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame.sum_cases_start };
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @semantic[..frame.payload_end], 1u64);
+            transition count.status != |codec|::CODEC_OK || count.value != frame.sum_case_count {
+                true -> set_failed(state),
+                false -> {
+                    let tag_size: u64 = match frame.sum_case_count <= 256u64 {
+                        true -> 1u64,
+                        false -> 4u64
+                    };
+                    frames[idx] = LayoutFrame {
+                        kind: FRAME_SUM_CASES,
+                        awaiting_child: false,
+                        payload_end: frame.payload_end,
+                        offset: reader.offset,
+                        remaining: count.value,
+                        acc_size: 0u64,
+                        acc_align: max_u64(state.value_align, tag_size),
+                        sum_common_size: state.value_size,
+                        sum_tag_size: tag_size,
+                        ..
+                    };
+                    set_continue_empty(state, idx +| 1u64);
+                }
+            }
+        }
+    }
+}
+
+machine step_sum_cases_frame(
+    semantic: @[u8],
+    frames: @mutable [LayoutFrame],
+    idx: u64,
+    frame: LayoutFrame,
+    state: @mutable StackState
+)
+    requires idx < frames.length {
+    let next_sp: u64 = idx +| 1u64;
+    let end_sp: u64 = next_sp +| 1u64;
+    transition {
+        frame.awaiting_child -> {
+            transition !state.has_value || !state.value_ok {
+                true -> set_failed(state),
+                false -> {
+                    frames[idx] = LayoutFrame {
+                        kind: FRAME_SUM_CASES,
+                        awaiting_child: false,
+                        payload_end: frame.payload_end,
+                        offset: frame.offset,
+                        remaining: frame.remaining,
+                        acc_size: max_u64(frame.acc_size, state.value_size),
+                        acc_align: max_u64(frame.acc_align, state.value_align),
+                        sum_common_size: frame.sum_common_size,
+                        sum_tag_size: frame.sum_tag_size,
+                        ..
+                    };
+                    set_continue_empty(state, next_sp);
+                }
+            }
+        },
+        frame.remaining == 0u64 -> {
+            mutable final_res: LayoutResult;
+            match finalize_sum_layout(frame.sum_common_size, frame.sum_tag_size, frame.acc_size, frame.acc_align, @mutable final_res) {
+                true -> set_continue_value(state, idx, final_res.size, final_res.align),
+                false -> set_failed(state)
+            }
+        },
+        frame.payload_end > semantic.length || next_sp >= frames.length || end_sp > frames.length -> set_failed(state),
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame.offset };
+            let item: |structural|::CaseDeclaration = |structural|::read_case(@mutable reader, @semantic[..frame.payload_end]);
+            match item.selection {
+                |structural|::CaseLookup::Found { field_count, fields_start, fields_end,.. } -> {
+                    transition fields_end > frame.payload_end {
+                        true -> set_failed(state),
+                        false -> {
+                            frames[idx] = LayoutFrame {
+                                kind: FRAME_SUM_CASES,
+                                awaiting_child: true,
+                                payload_end: frame.payload_end,
+                                offset: reader.offset,
+                                remaining: frame.remaining - 1u64,
+                                acc_size: frame.acc_size,
+                                acc_align: frame.acc_align,
+                                sum_common_size: frame.sum_common_size,
+                                sum_tag_size: frame.sum_tag_size,
+                                ..
+                            };
+                            frames[next_sp] = LayoutFrame {
+                                kind: FRAME_FIELDS,
+                                awaiting_child: false,
+                                payload_end: fields_end,
+                                offset: fields_start,
+                                remaining: field_count,
+                                acc_size: 0u64,
+                                acc_align: 1u64,
+                                ..
+                            };
+                            set_continue_empty(state, end_sp);
+                        }
+                    }
+                },
+                _ -> set_failed(state)
+            }
+        }
+    }
+}
+
+machine step_array_frame(
+    idx: u64,
+    count: u64,
+    state: @mutable StackState
+) {
+    mutable stride: LayoutResult;
+    mutable total: LayoutResult;
+    transition !state.has_value || !state.value_ok || !align_up_checked(state.value_size, state.value_align, @mutable stride) || !checked_mul_size(
+            stride.size,
+            count,
+            @mutable total
+        ) {
+        true -> set_failed(state),
+        false -> set_continue_value(state, idx, total.size, state.value_align)
+    }
+}
+
+machine eval_layout_loop(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    frames: @mutable [LayoutFrame],
+    state: @mutable StackState,
+    steps_remaining: u64
+) -> u64
+    requires state.sp <= frames.length
+    terminates by steps_remaining {
+    transition {
+        state.sp == 0u64 ->
+            match state.has_value && state.value_ok {
+                true -> state.value_align,
+                false -> 0u64
+            },
+        steps_remaining == 0u64 -> 0u64,
+        _ -> {
+            let idx: u64 = state.sp - 1u64;
+            let frame: LayoutFrame = frames[idx];
+            match {
+                frame.kind == FRAME_EVAL_TYPE -> eval_type_frame(semantic, stypes, frames, idx, frame.type_id, state),
+                frame.kind == FRAME_ARRAY -> step_array_frame(idx, frame.remaining, state),
+                frame.kind == FRAME_FIELDS -> step_fields_frame(semantic, frames, idx, frame, state),
+                frame.kind == FRAME_SUM_COMMON -> step_sum_common_frame(semantic, frames, idx, frame, state),
+                frame.kind == FRAME_SUM_CASES -> step_sum_cases_frame(semantic, frames, idx, frame, state),
+                _ -> set_failed(state)
+            };
+            transition {
+                !state.ok -> 0u64,
+                state.done ->
+                    match state.has_value && state.value_ok {
+                        true -> state.value_align,
+                        false -> 0u64
+                    },
+                state.sp > frames.length -> 0u64,
+                _ -> eval_layout_loop(semantic, stypes, frames, state, steps_remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine type_alignment(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    type_id: u64
+) -> u64 {
+    transition type_id == 0u64 {
+        true -> 0u64,
+        false -> {
+            mutable frames: [LayoutFrame; MAX_LAYOUT_FRAMES];
+            frames[0u64] = LayoutFrame { kind: FRAME_EVAL_TYPE, type_id: type_id, .. };
+            mutable state: StackState = StackState {
+                ok: true,
+                done: false,
+                sp: 1u64,
+                has_value: false,
+                value_ok: false,
+                value_size: 0u64,
+                value_align: 0u64
+            };
+            let step_budget: u64 = match semantic.length < 1073741824u64 {
+                true -> |vals|::wmul64(semantic.length, 8u64) +| 1024u64,
+                false -> 8589934592u64
+            };
+            eval_layout_loop(semantic, stypes, @mutable frames[..], @mutable state, step_budget)
+        }
+    }
+}
+
+machine binding_alignment(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    binding: @|st|::PlaceBinding
+) -> u64 {
+    transition {
+        binding.kind == |st|::PLACE_BYTES_SEMANTIC || binding.kind == |st|::PLACE_BYTES_ARENA -> 1u64,
+        binding.kind == |st|::PLACE_ELEM_VIEW -> {
+            transition binding.layout.element_bytes != 0u8 {
+                true -> {
+                    let elem_align: u64 = binding.layout.element_bytes as u64;
+                    match is_power_of_two(elem_align) {
+                        true -> elem_align,
+                        false -> 0u64
+                    }
+                },
+                false -> {
+                    let pos: u64 = |structural|::structural_type_position(stypes, binding.type_id);
+                    transition pos < stypes.length && stypes[pos].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && stypes[pos].target_type != 0u64 {
+                        true -> type_alignment(semantic, stypes, stypes[pos].target_type),
+                        false -> 0u64
+                    }
+                }
+            }
+        },
+        binding.kind == |st|::PLACE_SCALAR_REFERENCE -> {
+            let pos: u64 = |structural|::structural_type_position(stypes, binding.type_id);
+            transition pos >= stypes.length {
+                true -> 0u64,
+                false ->
+                    match stypes[pos].header.shape.shape_tag == |stype|::TAG_REFERENCE {
+                        true ->
+                            match stypes[pos].target_type != 0u64 {
+                                true -> type_alignment(semantic, stypes, stypes[pos].target_type),
+                                false -> 0u64
+                            },
+                        false -> type_alignment(semantic, stypes, binding.type_id)
+                    }
+            }
+        },
+        binding.kind == |st|::PLACE_HOME -> {
+            transition binding.root_id == 0u64 || binding.type_id == 0u64 {
+                true -> 0u64,
+                false -> type_alignment(semantic, stypes, binding.type_id)
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine clamped_storage_alignment(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    source_place: u64,
+    binding: @|st|::PlaceBinding
+) -> u64 {
+    let leaf_align: u64 = binding_alignment(semantic, stypes, binding);
+    transition leaf_align == 0u64 || binding.kind != |st|::PLACE_HOME || binding.path.len == 0u8 {
+        true -> leaf_align,
+        false -> {
+            let root: |st|::PlaceLookupResult = |st|::frame_get_place(vm, source_place);
+            transition !root.found || root.binding.kind != |st|::PLACE_HOME || root.binding.root_id != binding.root_id {
+                true -> leaf_align,
+                false -> {
+                    let root_align: u64 = type_alignment(semantic, stypes, root.binding.type_id);
+                    transition root_align == 0u64 {
+                        true -> 0u64,
+                        false ->
+                            match leaf_align <= root_align {
+                                true -> leaf_align,
+                                false -> root_align
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine exec_storage_alignment(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let malformed: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 141u8 });
+    let result_ok: bool8 = site.scalar.identity != 0u64 && site.place == 0u64 && site.scalar.scalar_type.tag == |places|::SCALAR_INTEGER && site.scalar.scalar_type.sub_tag == |places|::INT_WIRE_UNSIGNED
+        && site.scalar.scalar_type.width_bits == 64u16;
+    transition !result_ok {
+        true -> malformed,
+        false -> {
+            mutable source: |paths|::ArgumentSource;
+            mutable binding: |st|::PlaceBinding = |st|::empty_place();
+            let arg_status: u8 = |paths|::read_argument_into(
+                reader,
+                semantic,
+                stypes,
+                vm,
+                |paths|::ArgumentPolicy {
+                    required_access: |tags|::ACCESS_SHARED_BORROW,
+                    whole: false,
+                    ..
+                },
+                @mutable source,
+                @mutable binding
+            );
+            transition arg_status != |codec|::CODEC_OK || reader.offset != site.payload_end {
+                true -> malformed,
+                false -> {
+                    let align: u64 = clamped_storage_alignment(semantic, stypes, vm, source.place, @binding);
+                    transition !is_power_of_two(align) {
+                        true -> malformed,
+                        false -> {
+                            let result_val: |vals|::ScalarVal = |vals|::with_qualifications(
+                                |vals|::ScalarVal {
+                                    tag: |vals|::VAL_INT,
+                                    sign: |places|::INT_WIRE_UNSIGNED,
+                                    width_bits: 64u16,
+                                    lo: align,
+                                    hi: 0u64,
+                                    qualifications: 0u64
+                                },
+                                site.scalar.qualifications
+                            );
+                            match |st|::frame_set_scalar(vm, site.scalar.identity, result_val) {
+                                true -> |eng|::cont_op(),
+                                false -> malformed
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

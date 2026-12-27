@@ -1628,17 +1628,22 @@ machine exec_call_op(
 machine validate_boundary_outcome(
     semantic: @[u8],
     row: |access_calling|::BoundaryMachineRow,
+    vm: @|st|::InterpreterState,
+    scalar_count: u64,
     outcome: OpOutcome
 ) -> OpOutcome {
     match outcome.kind == 2u8 {
         false -> outcome,
         true ->
             match outcome.event {
-                RunEvent::Crashed { cause } ->
-                    match |bounds|::validate_boundary_crash_route(semantic, row, cause) == |crash_fx|::CRASH_OUTCOME_OK {
+                RunEvent::Crashed { cause } -> {
+                    let scalars_all: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+                    let route_status: u8 = |bounds|::validate_boundary_crash_route_with_scalars(semantic, row, cause, scalars_all, scalar_count);
+                    match route_status == |crash_fx|::CRASH_OUTCOME_OK {
                         true -> outcome,
                         false -> yield_op(RunEvent::Malformed { code: 109u8 })
-                    },
+                    }
+                },
                 _ -> outcome
             }
     }
@@ -1715,12 +1720,16 @@ machine exec_boundary_call_op(
                                         true ->
                                             match |numeric|::bind(semantic, @row) {
                                                 |numeric|::Binding::Invalid -> yield_op(RunEvent::SynchronizationRefused),
-                                                |numeric|::Binding::Bound { realization } ->
-                                                    validate_boundary_outcome(
-                                                        semantic,
-                                                        row,
-                                                        |scalar_ops|::exec_numeric_boundary(vm, realization, counts.scalars, counts.structural, site.scalar)
-                                                    )
+                                                |numeric|::Binding::Bound { realization } -> {
+                                                    let raw_outcome: OpOutcome = |scalar_ops|::exec_numeric_boundary(
+                                                        vm,
+                                                        realization,
+                                                        counts.scalars,
+                                                        counts.structural,
+                                                        site.scalar
+                                                    );
+                                                    validate_boundary_outcome(semantic, row, vm, counts.scalars, raw_outcome)
+                                                }
                                             }
                                     }
                                 },
@@ -1897,7 +1906,7 @@ machine exec_boundary_call_op(
                                             ),
                                         _ -> yield_op(RunEvent::Unavailable)
                                     };
-                                    validate_boundary_outcome(semantic, row, raw_outcome)
+                                    validate_boundary_outcome(semantic, row, vm, counts.scalars, raw_outcome)
                                 }
                             }
                         }

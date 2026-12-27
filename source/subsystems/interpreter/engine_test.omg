@@ -58,6 +58,9 @@ use {interpreter_block_bindings}/arrival_memberships.omg as arrivals;
 use engine/scalar_and_atomic_ops.omg as eng_scalar;
 use memory/storage.omg as st;
 use instructions/values.omg as vals;
+use {interpreter_embedding_boundary_effects}/crash_and_loans.omg as crash_fx;
+use {psi_declaration_encoding}/terms/integer_values.omg as integers;
+use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
 
 public data EngineTestBufs [linear] {
     semantic: [u8; 4096];
@@ -11026,4 +11029,509 @@ public machine test_processor_state_and_register_ops(
         register_entry_machine(case_bufs, empty_off, blocks_off, end_off);
         run_simd_module(case_bufs, end_off, 0u64, expect_init_malformed)
     }
+}
+
+machine register_align_scalar_type(
+    bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    row_index: u64,
+    type_id: u64,
+    scalar_type: |places|::ScalarTypeWire
+)
+    crashes? Trap {
+    let shape_start: u64 = writer.offset;
+    _ = |places|::encode_scalar_type_wire(writer, @mutable bufs.semantic[..], scalar_type);
+    let shape_end: u64 = writer.offset;
+    let rows: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    require_ok(row_index < rows.length);
+    rows[row_index] = |structural|::StructuralRow {
+        start: shape_start,
+        payload_end: shape_end,
+        header: |stype|::DeclarationHeader {
+            type_id: type_id,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            shape: |stype|::ShapeHeaderDecoded {
+                shape_tag: |stype|::TAG_PRIMITIVE_SCALAR,
+                declares_requires: false,
+                offset: shape_start,
+                ..
+            },
+            ..
+        },
+        ..
+    };
+}
+
+machine register_align_array_type(
+    bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    row_index: u64,
+    type_id: u64,
+    elem_type_id: u64,
+    literal_extent: bool8,
+    lane_count: u64
+)
+    crashes? Trap {
+    let shape_start: u64 = writer.offset;
+    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], elem_type_id);
+    match literal_extent {
+        true -> {
+            _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
+            _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], lane_count);
+        },
+        false -> {
+            _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |stype|::EXTENT_APPLICATION);
+            _ = |wire|::write_id(writer, @mutable bufs.semantic[..], 1u64);
+        }
+    };
+    let shape_end: u64 = writer.offset;
+    let rows: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    require_ok(row_index < rows.length);
+    rows[row_index] = |structural|::StructuralRow {
+        start: shape_start,
+        payload_end: shape_end,
+        header: |stype|::DeclarationHeader {
+            type_id: type_id,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            shape: |stype|::ShapeHeaderDecoded {
+                shape_tag: |stype|::TAG_FIXED_ARRAY,
+                declares_requires: false,
+                offset: shape_start,
+                ..
+            },
+            ..
+        },
+        target_type: elem_type_id,
+        ..
+    };
+}
+
+machine register_align_record_type(
+    bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    row_index: u64,
+    type_id: u64,
+    shape_tag: u8,
+    byte_size: u64,
+    byte_alignment: u64,
+    first_child_type: u64,
+    second_child_type: u64,
+    first_scalar: |places|::ScalarTypeWire,
+    second_scalar: |places|::ScalarTypeWire
+)
+    crashes? Trap {
+    let shape_start: u64 = writer.offset;
+    match shape_tag == |stype|::TAG_RECORD_AUTHORED {
+        true -> {
+            _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], byte_size);
+            _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], byte_alignment);
+        },
+        false -> {}
+    };
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 2u32);
+    write_record_field(writer, @mutable bufs.semantic[..], 1u64, 1u32, first_child_type, first_scalar);
+    write_record_field(writer, @mutable bufs.semantic[..], 2u64, 2u32, second_child_type, second_scalar);
+    let shape_end: u64 = writer.offset;
+    let rows: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    require_ok(row_index < rows.length);
+    rows[row_index] = |structural|::StructuralRow {
+        start: shape_start,
+        payload_end: shape_end,
+        field_count: 2u64,
+        byte_size: byte_size,
+        byte_alignment: byte_alignment,
+        header: |stype|::DeclarationHeader {
+            type_id: type_id,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            shape: |stype|::ShapeHeaderDecoded {
+                shape_tag: shape_tag,
+                declares_requires: false,
+                offset: shape_start,
+                ..
+            },
+            ..
+        },
+        ..
+    };
+}
+
+machine register_align_simple_shape(
+    bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    row_index: u64,
+    type_id: u64,
+    shape_tag: u8,
+    target_type: u64
+)
+    crashes? Trap {
+    let shape_start: u64 = writer.offset;
+    let rows: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    require_ok(row_index < rows.length);
+    rows[row_index] = |structural|::StructuralRow {
+        start: shape_start,
+        payload_end: shape_start,
+        target_type: target_type,
+        header: |stype|::DeclarationHeader {
+            type_id: type_id,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            shape: |stype|::ShapeHeaderDecoded {
+                shape_tag: shape_tag,
+                declares_requires: false,
+                offset: shape_start,
+                ..
+            },
+            ..
+        },
+        ..
+    };
+}
+
+machine run_align_case(
+    case_bufs: @mutable EngineTestBufs,
+    case_id: u8,
+    expected_align: u64,
+    expect_ok: bool8,
+    expect_init_malformed: bool8
+)
+    terminates?
+    crashes? Trap {
+    reset_entry_literal_places(case_bufs);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let u8_ty: |places|::ScalarTypeWire = scalar_u8_type();
+    let u32_ty: |places|::ScalarTypeWire = scalar_u32_type();
+    let u64_ty: |places|::ScalarTypeWire = scalar_u64_type();
+    let f32_ty: |places|::ScalarTypeWire = scalar_f32_type();
+    let f64_ty: |places|::ScalarTypeWire = scalar_f64_type();
+    register_align_scalar_type(case_bufs, @mutable writer, 0u64, 10u64, u8_ty);
+    register_align_scalar_type(case_bufs, @mutable writer, 1u64, 11u64, u32_ty);
+    register_align_scalar_type(case_bufs, @mutable writer, 2u64, 12u64, u64_ty);
+    register_align_scalar_type(case_bufs, @mutable writer, 3u64, 13u64, f32_ty);
+    register_align_scalar_type(case_bufs, @mutable writer, 4u64, 14u64, f64_ty);
+    register_align_array_type(case_bufs, @mutable writer, 5u64, 20u64, 11u64, true, 4u64);
+    register_align_record_type(case_bufs, @mutable writer, 6u64, 21u64, |stype|::TAG_RECORD_PACKED, 0u64, 0u64, 0u64, 0u64, u8_ty, u64_ty);
+    register_align_record_type(case_bufs, @mutable writer, 7u64, 22u64, |stype|::TAG_RECORD_AUTHORED, 32u64, 16u64, 0u64, 0u64, u8_ty, u64_ty);
+    register_align_simple_shape(case_bufs, @mutable writer, 8u64, 23u64, |stype|::TAG_REFERENCE, 11u64);
+    register_align_simple_shape(case_bufs, @mutable writer, 9u64, 24u64, |stype|::TAG_ELEMENT_VIEW, 11u64);
+    register_align_simple_shape(case_bufs, @mutable writer, 10u64, 25u64, |stype|::TAG_OPAQUE, 0u64);
+    register_align_array_type(case_bufs, @mutable writer, 11u64, 26u64, 11u64, false, 0u64);
+    register_align_record_type(case_bufs, @mutable writer, 12u64, 27u64, |stype|::TAG_RECORD_AUTHORED, 16u64, 6u64, 0u64, 0u64, u8_ty, u64_ty);
+    register_align_record_type(case_bufs, @mutable writer, 13u64, 28u64, |stype|::TAG_RECORD_AUTHORED, 16u64, 2u64, 10u64, 12u64, u8_ty, u64_ty);
+    let place_type: u64 = match case_id {
+        0u8 -> 10u64,
+        1u8 -> 11u64,
+        2u8 -> 12u64,
+        3u8 -> 13u64,
+        4u8 -> 14u64,
+        5u8 -> 20u64,
+        6u8 -> 21u64,
+        7u8 -> 22u64,
+        8u8 -> 23u64,
+        9u8 -> 24u64,
+        10u8 -> 28u64,
+        11u8 -> 12u64,
+        12u8 -> 12u64,
+        13u8 -> 12u64,
+        14u8 -> 12u64,
+        15u8 -> 25u64,
+        16u8 -> 26u64,
+        17u8 -> 27u64,
+        18u8 -> 99u64,
+        _ -> 12u64
+    };
+    let result_type: |places|::ScalarTypeWire = match case_id {
+        13u8 -> u32_ty,
+        14u8 -> scalar_address_type(),
+        _ -> u64_ty
+    };
+    let req_access: u8 = match case_id {
+        11u8 -> |tags|::ACCESS_OWNED,
+        12u8 -> |tags|::ACCESS_MUTABLE_BORROW,
+        _ -> |tags|::ACCESS_SHARED_BORROW
+    };
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    let blocks_off: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable case_bufs.semantic[..], 10u64, 2u32);
+    write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, place_type);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, result_type);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 141u8);
+    match case_id == 10u8 {
+        true -> {
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], req_access);
+            _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 1u32);
+            _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], |places|::SEG_FIELD);
+            _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 2u32);
+        },
+        false -> write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, req_access)
+    };
+    match case_id == 19u8 {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 0x99u8);
+        },
+        false -> {}
+    };
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable case_bufs.semantic[..], 900u64);
+    let end_off: u64 = writer.offset;
+    require_ok(end_off <= 4096u64);
+    register_entry_machine(case_bufs, empty_off, blocks_off, end_off);
+    let outcome: |eng|::RunEvent = run_simd_module(case_bufs, end_off, 14u64, expect_init_malformed);
+    match expect_ok {
+        true -> {
+            require_ok(is_complete_unit(outcome));
+            let res: |vals|::ScalarVal = vm_scalar(@case_bufs.vm, 0u64);
+            require_ok(res.tag == |vals|::VAL_INT && res.sign == |places|::INT_WIRE_UNSIGNED && res.width_bits == 64u16 && res.lo == expected_align);
+        },
+        false -> {
+            require_ok(is_malformed(outcome));
+        }
+    }
+}
+
+public machine test_storage_alignment_op(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    // Positive cases: primitive scalars, fixed array, packed/authored records, reference/view carriers, and projected field clamped to root alignment.
+    run_align_case(bufs, 0u8, 1u64, true, false);
+    run_align_case(bufs, 1u8, 4u64, true, false);
+    run_align_case(bufs, 2u8, 8u64, true, false);
+    run_align_case(bufs, 3u8, 4u64, true, false);
+    run_align_case(bufs, 4u8, 8u64, true, false);
+    run_align_case(bufs, 5u8, 4u64, true, false);
+    run_align_case(bufs, 6u8, 8u64, true, false);
+    run_align_case(bufs, 7u8, 16u64, true, false);
+    run_align_case(bufs, 8u8, 8u64, true, false);
+    run_align_case(bufs, 9u8, 8u64, true, false);
+    run_align_case(bufs, 10u8, 2u64, true, false);
+    // Negative cases: Owned/MutableBorrow access, u32/address result, opaque, non-literal extent, non-pow2 align, missing type, invalid trailing byte.
+    run_align_case(bufs, 11u8, 0u64, false, false);
+    run_align_case(bufs, 12u8, 0u64, false, false);
+    run_align_case(bufs, 13u8, 0u64, false, false);
+    run_align_case(bufs, 14u8, 0u64, false, false);
+    run_align_case(bufs, 15u8, 0u64, false, false);
+    run_align_case(bufs, 16u8, 0u64, false, false);
+    run_align_case(bufs, 17u8, 0u64, false, false);
+    run_align_case(bufs, 18u8, 0u64, false, false);
+    run_align_case(bufs, 19u8, 0u64, false, true);
+}
+
+machine write_crash_route_header(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    cause_tag: u8,
+    row_count: u32
+) {
+    _ = |wire|::write_u32(writer, buffer, 1u32);
+    _ = |wire|::write_u8(writer, buffer, cause_tag);
+    _ = |wire|::write_u32(writer, buffer, 1u32);
+    _ = |wire|::write_u8(writer, buffer, |tags|::CRASH_GUARD_PREDICATE);
+    _ = |wire|::write_u32(writer, buffer, row_count);
+}
+
+machine write_sterm_u64_lit(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u64
+) {
+    _ = |wire|::write_u32(writer, buffer, 1u32);
+    _ = |wire|::write_u8(writer, buffer, 3u8);
+    _ = |places|::encode_integer_type_wire(writer, buffer, scalar_u64_type());
+    _ = |integers|::write_value(writer, buffer, |integers|::IntegerValue { sign_tag: 2u8, low: value, high: 0u64 });
+}
+
+machine write_sterm_value_ref(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value_id: u64,
+    scalar_type: |places|::ScalarTypeWire
+) {
+    _ = |wire|::write_u32(writer, buffer, 1u32);
+    _ = |wire|::write_u8(writer, buffer, 1u8);
+    _ = |wire|::write_id(writer, buffer, value_id);
+    _ = |places|::encode_scalar_type_wire(writer, buffer, scalar_type);
+}
+
+machine eval_crash_case(
+    bufs: @mutable EngineTestBufs,
+    route_start: u64,
+    cause_tag: u8,
+    scalar_args: @[|vals|::ScalarVal],
+    use_no_scalar_api: bool8
+) -> u8 {
+    let row: |access_calling|::BoundaryMachineRow = |access_calling|::BoundaryMachineRow { has_crash_routes: true, crash_routes_start: route_start, .. };
+    match use_no_scalar_api {
+        true -> |bounds|::validate_boundary_crash_route(@bufs.semantic[..], row, cause_tag),
+        false -> |bounds|::validate_boundary_crash_route_with_scalars(@bufs.semantic[..], row, cause_tag, scalar_args, scalar_args.length)
+    }
+}
+
+public machine test_crash_route_closed_integer_predicates(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    let u64_ty: |places|::ScalarTypeWire = scalar_u64_type();
+    let u32_ty: |places|::ScalarTypeWire = scalar_u32_type();
+    let args_3_7: [|vals|::ScalarVal; 2] = [|vals|::u64_val(3u64), |vals|::u64_val(7u64)];
+    let args_7_3: [|vals|::ScalarVal; 2] = [|vals|::u64_val(7u64), |vals|::u64_val(3u64)];
+    let args_5: [|vals|::ScalarVal; 1] = [|vals|::u64_val(5u64)];
+    let args_0: [|vals|::ScalarVal; 1] = [|vals|::u64_val(0u64)];
+    let args_7: [|vals|::ScalarVal; 1] = [|vals|::u64_val(7u64)];
+    let empty_args: [|vals|::ScalarVal; 0] = [];
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+
+    // 1. Constant 10u64 < 20u64 (both APIs -> OK; undeclared cause -> UNDECLARED_CAUSE).
+    let off_const_lt: u64 = writer.offset;
+    write_crash_route_header(@mutable writer, @mutable bufs.semantic[..], |tags|::CRASH_CAUSE_TRAP, 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::LESS);
+    write_sterm_u64_lit(@mutable writer, @mutable bufs.semantic[..], 10u64);
+    write_sterm_u64_lit(@mutable writer, @mutable bufs.semantic[..], 20u64);
+    require_ok(eval_crash_case(bufs, off_const_lt, |tags|::CRASH_CAUSE_TRAP, @empty_args[..], false) == |crash_fx|::CRASH_OUTCOME_OK);
+    require_ok(eval_crash_case(bufs, off_const_lt, |tags|::CRASH_CAUSE_TRAP, @empty_args[..], true) == |crash_fx|::CRASH_OUTCOME_OK);
+    require_ok(eval_crash_case(bufs, off_const_lt, |tags|::CRASH_CAUSE_ABORT, @empty_args[..], false) == |crash_fx|::CRASH_OUTCOME_UNDECLARED_CAUSE);
+
+    // 2. Conjunction([Truth, 10 < 20]) -> OK.
+    let off_conj_ok: u64 = writer.offset;
+    write_crash_route_header(@mutable writer, @mutable bufs.semantic[..], |tags|::CRASH_CAUSE_TRAP, 3u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::TRUTH);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::LESS);
+    write_sterm_u64_lit(@mutable writer, @mutable bufs.semantic[..], 10u64);
+    write_sterm_u64_lit(@mutable writer, @mutable bufs.semantic[..], 20u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::CONJUNCTION);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    require_ok(eval_crash_case(bufs, off_conj_ok, |tags|::CRASH_CAUSE_TRAP, @empty_args[..], false) == |crash_fx|::CRASH_OUTCOME_OK);
+
+    // 3. Conjunction([Truth, Falsehood]) -> GUARD_FALSE.
+    let off_conj_false: u64 = writer.offset;
+    write_crash_route_header(@mutable writer, @mutable bufs.semantic[..], |tags|::CRASH_CAUSE_TRAP, 3u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::TRUTH);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::FALSEHOOD);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::CONJUNCTION);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    require_ok(eval_crash_case(bufs, off_conj_false, |tags|::CRASH_CAUSE_TRAP, @empty_args[..], false) == |crash_fx|::CRASH_OUTCOME_GUARD_FALSE);
+
+    // 4. Disjunction([Falsehood, 10 == 10]) -> OK.
+    let off_disj_ok: u64 = writer.offset;
+    write_crash_route_header(@mutable writer, @mutable bufs.semantic[..], |tags|::CRASH_CAUSE_TRAP, 3u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::FALSEHOOD);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::EQUAL);
+    write_sterm_u64_lit(@mutable writer, @mutable bufs.semantic[..], 10u64);
+    write_sterm_u64_lit(@mutable writer, @mutable bufs.semantic[..], 10u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::DISJUNCTION);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    require_ok(eval_crash_case(bufs, off_disj_ok, |tags|::CRASH_CAUSE_TRAP, @empty_args[..], false) == |crash_fx|::CRASH_OUTCOME_OK);
+
+    // 5. Implication(Falsehood, ValueId(9) == 0u64) (Kleene short-circuit) -> OK.
+    let off_imp_kleene: u64 = writer.offset;
+    write_crash_route_header(@mutable writer, @mutable bufs.semantic[..], |tags|::CRASH_CAUSE_TRAP, 3u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::FALSEHOOD);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::EQUAL);
+    write_sterm_value_ref(@mutable writer, @mutable bufs.semantic[..], 9u64, u64_ty);
+    write_sterm_u64_lit(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::IMPLICATION);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    require_ok(eval_crash_case(bufs, off_imp_kleene, |tags|::CRASH_CAUSE_TRAP, @empty_args[..], false) == |crash_fx|::CRASH_OUTCOME_OK);
+
+    // 6. Negation Implication(ValueId(1) == 0u64, Falsehood): arg=5 -> OK, arg=0 -> GUARD_FALSE, unbound -> UNSUPPORTED_GUARD.
+    let off_neg: u64 = writer.offset;
+    write_crash_route_header(@mutable writer, @mutable bufs.semantic[..], |tags|::CRASH_CAUSE_TRAP, 3u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::EQUAL);
+    write_sterm_value_ref(@mutable writer, @mutable bufs.semantic[..], 1u64, u64_ty);
+    write_sterm_u64_lit(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::FALSEHOOD);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::IMPLICATION);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    require_ok(eval_crash_case(bufs, off_neg, |tags|::CRASH_CAUSE_TRAP, @args_5[..], false) == |crash_fx|::CRASH_OUTCOME_OK);
+    require_ok(eval_crash_case(bufs, off_neg, |tags|::CRASH_CAUSE_TRAP, @args_0[..], false) == |crash_fx|::CRASH_OUTCOME_GUARD_FALSE);
+    require_ok(eval_crash_case(bufs, off_neg, |tags|::CRASH_CAUSE_TRAP, @empty_args[..], true) == |crash_fx|::CRASH_OUTCOME_UNSUPPORTED_GUARD);
+
+    // 7. Parameterized ValueId(1) < ValueId(2): (3,7) -> OK, (7,3) -> GUARD_FALSE, (5) -> UNSUPPORTED_GUARD.
+    let off_param_lt: u64 = writer.offset;
+    write_crash_route_header(@mutable writer, @mutable bufs.semantic[..], |tags|::CRASH_CAUSE_TRAP, 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::LESS);
+    write_sterm_value_ref(@mutable writer, @mutable bufs.semantic[..], 1u64, u64_ty);
+    write_sterm_value_ref(@mutable writer, @mutable bufs.semantic[..], 2u64, u64_ty);
+    require_ok(eval_crash_case(bufs, off_param_lt, |tags|::CRASH_CAUSE_TRAP, @args_3_7[..], false) == |crash_fx|::CRASH_OUTCOME_OK);
+    require_ok(eval_crash_case(bufs, off_param_lt, |tags|::CRASH_CAUSE_TRAP, @args_7_3[..], false) == |crash_fx|::CRASH_OUTCOME_GUARD_FALSE);
+    require_ok(eval_crash_case(bufs, off_param_lt, |tags|::CRASH_CAUSE_TRAP, @args_5[..], false) == |crash_fx|::CRASH_OUTCOME_UNSUPPORTED_GUARD);
+
+    // 8. Type mismatch (u32 declared, u64 supplied) -> UNSUPPORTED_GUARD.
+    let off_type_mismatch: u64 = writer.offset;
+    write_crash_route_header(@mutable writer, @mutable bufs.semantic[..], |tags|::CRASH_CAUSE_TRAP, 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::LESS);
+    write_sterm_value_ref(@mutable writer, @mutable bufs.semantic[..], 1u64, u32_ty);
+    write_sterm_value_ref(@mutable writer, @mutable bufs.semantic[..], 2u64, u32_ty);
+    require_ok(eval_crash_case(bufs, off_type_mismatch, |tags|::CRASH_CAUSE_TRAP, @args_3_7[..], false) == |crash_fx|::CRASH_OUTCOME_UNSUPPORTED_GUARD);
+
+    // 9. IntegerMathTerm: Embed(ValueId(1)) + 1 == 8 (arg=7 -> OK, arg=5 -> GUARD_FALSE).
+    let off_math_ok: u64 = writer.offset;
+    write_crash_route_header(@mutable writer, @mutable bufs.semantic[..], |tags|::CRASH_CAUSE_TRAP, 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::MATH_EQUAL);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 3u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 7u8);
+    write_sterm_value_ref(@mutable writer, @mutable bufs.semantic[..], 1u64, u64_ty);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 3u8);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 8u64);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    require_ok(eval_crash_case(bufs, off_math_ok, |tags|::CRASH_CAUSE_TRAP, @args_7[..], false) == |crash_fx|::CRASH_OUTCOME_OK);
+    require_ok(eval_crash_case(bufs, off_math_ok, |tags|::CRASH_CAUSE_TRAP, @args_5[..], false) == |crash_fx|::CRASH_OUTCOME_GUARD_FALSE);
+
+    // 10. IntegerMathTerm division by zero (7 / 0 == 0) -> UNSUPPORTED_GUARD.
+    let off_math_div0: u64 = writer.offset;
+    write_crash_route_header(@mutable writer, @mutable bufs.semantic[..], |tags|::CRASH_CAUSE_TRAP, 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::MATH_EQUAL);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 3u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 7u64);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 8u8);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    require_ok(eval_crash_case(bufs, off_math_div0, |tags|::CRASH_CAUSE_TRAP, @empty_args[..], false) == |crash_fx|::CRASH_OUTCOME_UNSUPPORTED_GUARD);
+
+    // 11. Non-canonical Conjunction order ([Falsehood, Truth]) -> INVALID_DECLARATION.
+    let off_non_canon: u64 = writer.offset;
+    write_crash_route_header(@mutable writer, @mutable bufs.semantic[..], |tags|::CRASH_CAUSE_TRAP, 3u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::FALSEHOOD);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::TRUTH);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |prop_table|::CONJUNCTION);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    require_ok(eval_crash_case(bufs, off_non_canon, |tags|::CRASH_CAUSE_TRAP, @empty_args[..], false) == |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION);
+    require_ok(writer.offset <= 4096u64);
 }
