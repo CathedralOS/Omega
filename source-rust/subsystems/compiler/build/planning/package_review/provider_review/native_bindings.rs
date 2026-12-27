@@ -182,19 +182,21 @@ fn producer_from_materialization(
 
 /// Project all reviewed target native bindings and their calling applications into
 /// canonical `PackagePolicyNativeBinding` and `PackagePolicyRepresentationDemand` rows.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::planning::package_review) fn project(
-    declarations: &PackageDeclarations,
-    files: &SourceMap,
-    module: &TerminalModule,
-    reviewed_services: &[ReviewedService],
+    ctx: super::providers::ProviderReviewContext<'_>,
     selected_representations: &[PackagePolicyRepresentationSelection],
     providers: &compiler::ReviewedPackageProviders,
-    build_identity: &PackageReviewNominalIdentity,
-    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
-    package: PackageKeyIdentity,
-    target: TargetProfile,
 ) -> Result<ProjectedNativeBindings, Vec<Diagnostic>> {
+    let super::providers::ProviderReviewContext {
+        declarations,
+        files,
+        module,
+        reviewed_services,
+        build_identity,
+        package,
+        target,
+        ..
+    } = ctx;
     let review = providers
         .providers
         .package_review()
@@ -282,15 +284,14 @@ pub(in crate::planning::package_review) fn project(
         let calling_app = &calling_applications[*calling_index];
 
         let (service_method, calling_plan) = build_native_service_method_and_calling(
-            declarations,
-            files,
-            module,
-            reviewed_services,
+            ctx,
             selected_representations,
-            trait_def,
-            signature,
-            &schema_declaration,
-            &requirement_identity,
+            NativeRequirementDecl {
+                trait_def,
+                signature,
+                schema_declaration: &schema_declaration,
+                requirement_identity: &requirement_identity,
+            },
             boundary_row,
             calling_app,
             representation_target,
@@ -372,18 +373,7 @@ pub(in crate::planning::package_review) fn project(
 
     let mut covered_unused_generic_count = 0usize;
     for (materialization, import) in &reviewed_bindings.unused_generic_imports {
-        if let Some(binding) = project_unused_generic_import(
-            declarations,
-            files,
-            module,
-            reviewed_services,
-            materialization,
-            import,
-            build_identity,
-            exact_toolchain_sources,
-            package,
-            target,
-        )? {
+        if let Some(binding) = project_unused_generic_import(ctx, materialization, import)? {
             projected_bindings.push(binding);
         }
         covered_unused_generic_count += 1;
@@ -490,21 +480,41 @@ fn resolve_boundary_requirement<'a>(
     Ok((trait_def, signature, schema_declaration))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct NativeRequirementDecl<'a> {
+    trait_def: &'a TraitDefinition,
+    signature: &'a StateSignature,
+    schema_declaration: &'a PackageReviewNominalIdentity,
+    requirement_identity: &'a PackageReviewNominalIdentity,
+}
+
+#[derive(Clone, Copy)]
+struct CallingTypeRefs<'a> {
+    params: &'a [TypeReferenceHandle],
+    result: Option<TypeReferenceHandle>,
+}
+
 fn build_native_service_method_and_calling(
-    declarations: &PackageDeclarations,
-    files: &SourceMap,
-    module: &TerminalModule,
-    reviewed_services: &[ReviewedService],
+    ctx: super::providers::ProviderReviewContext<'_>,
     selected_representations: &[PackagePolicyRepresentationSelection],
-    trait_def: &TraitDefinition,
-    signature: &StateSignature,
-    schema_declaration: &PackageReviewNominalIdentity,
-    requirement_identity: &PackageReviewNominalIdentity,
+    target_decl: NativeRequirementDecl<'_>,
     boundary_row: &terminal_psi::BoundaryMachineDeclaration,
     calling_app: &BoundaryCallingApplication,
     representation_target: PackageReviewRepresentationTarget,
 ) -> Result<(PackagePolicyServiceMethod, PackagePolicyCallingPlan), Vec<Diagnostic>> {
+    let super::providers::ProviderReviewContext {
+        declarations,
+        files,
+        module,
+        reviewed_services,
+        ..
+    } = ctx;
+    let NativeRequirementDecl {
+        trait_def,
+        signature,
+        schema_declaration,
+        requirement_identity,
+    } = target_decl;
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     let incomplete = || {
@@ -568,14 +578,17 @@ fn build_native_service_method_and_calling(
     let mut semantic_parameters = Vec::with_capacity(source_params.len());
     let mut parameter_type_identities = Vec::with_capacity(source_params.len());
     let mut param_refs = Vec::with_capacity(source_params.len());
+    let member_type_ctx = super::providers::ProviderMemberTypeContext {
+        declarations,
+        files,
+        trait_params: trait_type_params,
+        sig_params: sig_type_params,
+        const_substitutions: &const_substitutions,
+    };
     for (index, &param_handle) in source_params.iter().enumerate() {
         let param = ast.items.state_parameter(param_handle);
-        let canonical = super::providers::provider_member_type_with_consts(
-            declarations,
-            files,
-            trait_type_params,
-            sig_type_params,
-            &const_substitutions,
+        let canonical = super::providers::provider_member_type(
+            member_type_ctx,
             param.type_reference,
             &mut lifetimes,
             false,
@@ -605,12 +618,8 @@ fn build_native_service_method_and_calling(
     }
 
     let (result, result_type_identity, result_ref) = if signature.return_type.is_valid() {
-        let canonical = super::providers::provider_member_type_with_consts(
-            declarations,
-            files,
-            trait_type_params,
-            sig_type_params,
-            &const_substitutions,
+        let canonical = super::providers::provider_member_type(
+            member_type_ctx,
             signature.return_type,
             &mut lifetimes,
             true,
@@ -903,8 +912,10 @@ fn build_native_service_method_and_calling(
         files,
         selected_representations,
         calling_app,
-        &param_refs,
-        result_ref,
+        CallingTypeRefs {
+            params: &param_refs,
+            result: result_ref,
+        },
         &native_parameters,
         &physical_contract,
     )?;
@@ -1031,17 +1042,19 @@ fn build_native_service_method_and_calling(
     Ok((service_method, calling_plan))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_calling_opaque_uses(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     selected_representations: &[PackagePolicyRepresentationSelection],
     calling_app: &BoundaryCallingApplication,
-    param_refs: &[TypeReferenceHandle],
-    result_ref: Option<TypeReferenceHandle>,
+    refs: CallingTypeRefs<'_>,
     native_parameters: &[PackagePolicyNativeParameter],
     physical: &PackagePolicyPhysicalCallingContract,
 ) -> Result<Vec<PackagePolicyCallingOpaqueUse>, Vec<Diagnostic>> {
+    let CallingTypeRefs {
+        params: param_refs,
+        result: result_ref,
+    } = refs;
     if calling_app.opaque_applications.is_empty() {
         return Ok(Vec::new());
     }
@@ -1320,19 +1333,21 @@ fn canonical_closed_calling_application_key(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn project_unused_generic_import(
-    declarations: &PackageDeclarations,
-    files: &SourceMap,
-    module: &TerminalModule,
-    reviewed_services: &[ReviewedService],
+    ctx: super::providers::ProviderReviewContext<'_>,
     materialization: &NativeBindingMaterialization,
     import: &EvaluatedForeignImport,
-    build_identity: &PackageReviewNominalIdentity,
-    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
-    package: PackageKeyIdentity,
-    target: TargetProfile,
 ) -> Result<Option<PackagePolicyNativeBinding>, Vec<Diagnostic>> {
+    let super::providers::ProviderReviewContext {
+        declarations,
+        files,
+        module,
+        reviewed_services,
+        build_identity,
+        exact_toolchain_sources,
+        package,
+        target,
+    } = ctx;
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     let incomplete = || {
@@ -1555,6 +1570,13 @@ fn project_unused_generic_import(
 
     let trait_type_params = ast.items.type_parameters(trait_def.type_parameters);
     let sig_type_params = ast.items.type_parameters(signature.type_parameters);
+    let member_ctx = super::providers::ProviderMemberTypeContext {
+        declarations,
+        files,
+        trait_params: trait_type_params,
+        sig_params: sig_type_params,
+        const_substitutions: &[],
+    };
     let mut lifetimes = super::providers::ProviderRegions {
         names: &signature.lifetime_parameters,
         count: signature.lifetime_parameters.len(),
@@ -1565,10 +1587,7 @@ fn project_unused_generic_import(
     for &param_handle in source_params {
         let param = ast.items.state_parameter(param_handle);
         let canonical = super::providers::provider_member_type(
-            declarations,
-            files,
-            trait_type_params,
-            sig_type_params,
+            member_ctx,
             param.type_reference,
             &mut lifetimes,
             false,
@@ -1586,10 +1605,7 @@ fn project_unused_generic_import(
     }
     let (result, result_type_identity) = if signature.return_type.is_valid() {
         let canonical = super::providers::provider_member_type(
-            declarations,
-            files,
-            trait_type_params,
-            sig_type_params,
+            member_ctx,
             signature.return_type,
             &mut lifetimes,
             true,

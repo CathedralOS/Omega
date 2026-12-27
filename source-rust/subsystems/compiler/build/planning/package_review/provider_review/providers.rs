@@ -336,25 +336,40 @@ pub(in crate::planning::package_review) fn reviewed_build_services(
     Ok(reviewed)
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::planning::package_review) struct ProviderReviewContext<'a> {
+    pub(in crate::planning::package_review) declarations: &'a PackageDeclarations,
+    pub(in crate::planning::package_review) files: &'a SourceMap,
+    pub(in crate::planning::package_review) module: &'a TerminalModule,
+    pub(in crate::planning::package_review) reviewed_services: &'a [ReviewedService],
+    pub(in crate::planning::package_review) build_identity: &'a PackageReviewNominalIdentity,
+    pub(in crate::planning::package_review) exact_toolchain_sources:
+        &'a [(source_text::SourceId, [u8; 32])],
+    pub(in crate::planning::package_review) package: PackageKeyIdentity,
+    pub(in crate::planning::package_review) target: TargetProfile,
+}
+
 /// Project pure-Omega `CheckedAdapter` and evaluated native Build (`Import`,
 /// `Syscall`, `FunctionField`) selected provider plans into
 /// `PackagePolicyProviderPlan` records. Returns the canonical plans and the
 /// set of `ServiceId`s covered by those plans.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::planning::package_review) fn selected_provider_plans(
-    declarations: &PackageDeclarations,
-    files: &SourceMap,
-    module: &TerminalModule,
+    ctx: ProviderReviewContext<'_>,
     checked: &ReviewedProduct,
     providers: &compiler::ReviewedPackageProviders,
-    reviewed_services: &[ReviewedService],
     projected_native: &super::native_bindings::ProjectedNativeBindings,
-    build_identity: &PackageReviewNominalIdentity,
     build_callable_identity: &str,
-    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
-    package: PackageKeyIdentity,
-    target: TargetProfile,
 ) -> Result<(Vec<PackagePolicyProviderPlan>, Vec<ServiceId>), Vec<Diagnostic>> {
+    let ProviderReviewContext {
+        declarations,
+        files,
+        module,
+        reviewed_services,
+        build_identity,
+        exact_toolchain_sources,
+        package,
+        target,
+    } = ctx;
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     let raw_plans = providers.providers.plans().plans();
@@ -790,10 +805,13 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                     param.type_reference
                 };
                 let canonical = provider_member_type(
-                    declarations,
-                    files,
-                    trait_type_params,
-                    active_sig_type_params,
+                    ProviderMemberTypeContext {
+                        declarations,
+                        files,
+                        trait_params: trait_type_params,
+                        sig_params: active_sig_type_params,
+                        const_substitutions: &[],
+                    },
                     preferred_ref,
                     &mut lifetimes,
                     false,
@@ -819,10 +837,13 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                     return Err(incomplete());
                 }
                 let canonical = provider_member_type(
-                    declarations,
-                    files,
-                    trait_type_params,
-                    active_sig_type_params,
+                    ProviderMemberTypeContext {
+                        declarations,
+                        files,
+                        trait_params: trait_type_params,
+                        sig_params: active_sig_type_params,
+                        const_substitutions: &[],
+                    },
                     preferred_ref,
                     &mut lifetimes,
                     true,
@@ -1052,37 +1073,17 @@ pub(super) struct ProviderRegions<'a> {
     pub(super) count: usize,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn provider_member_type(
-    declarations: &PackageDeclarations,
-    files: &SourceMap,
-    trait_params: &[TypeParameter],
-    sig_params: &[TypeParameter],
-    reference: TypeReferenceHandle,
-    regions: &mut ProviderRegions<'_>,
-    result: bool,
-    depth: usize,
-) -> Result<String, Vec<Diagnostic>> {
-    provider_member_type_with_consts(
-        declarations,
-        files,
-        trait_params,
-        sig_params,
-        &[],
-        reference,
-        regions,
-        result,
-        depth,
-    )
+#[derive(Clone, Copy)]
+pub(super) struct ProviderMemberTypeContext<'a> {
+    pub(super) declarations: &'a PackageDeclarations,
+    pub(super) files: &'a SourceMap,
+    pub(super) trait_params: &'a [TypeParameter],
+    pub(super) sig_params: &'a [TypeParameter],
+    pub(super) const_substitutions: &'a [(&'a str, &'a str)],
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn provider_member_type_with_consts(
-    declarations: &PackageDeclarations,
-    files: &SourceMap,
-    trait_params: &[TypeParameter],
-    sig_params: &[TypeParameter],
-    const_substitutions: &[(&str, &str)],
+pub(super) fn provider_member_type(
+    ctx: ProviderMemberTypeContext<'_>,
     reference: TypeReferenceHandle,
     regions: &mut ProviderRegions<'_>,
     result: bool,
@@ -1091,11 +1092,11 @@ pub(super) fn provider_member_type_with_consts(
     if depth > 64 {
         return Err(unavailable("a bounded provider requirement type"));
     }
-    let syntax = &declarations.syntax.ast;
+    let syntax = &ctx.declarations.syntax.ast;
     let is_param = |name: &str| {
-        trait_params
+        ctx.trait_params
             .iter()
-            .chain(sig_params.iter())
+            .chain(ctx.sig_params.iter())
             .any(|param| param.name.as_str(syntax) == name)
     };
     match syntax.type_references.type_reference(reference) {
@@ -1139,29 +1140,15 @@ pub(super) fn provider_member_type_with_consts(
             Ok(compound(
                 form,
                 [
-                    provider_member_type_with_consts(
-                        declarations,
-                        files,
-                        trait_params,
-                        sig_params,
-                        const_substitutions,
-                        *referee,
-                        regions,
-                        result,
-                        depth + 1,
-                    )?,
+                    provider_member_type(ctx, *referee, regions, result, depth + 1)?,
                     schema_region(ordinal),
                 ],
             ))
         }
         TypeReferenceNode::Slice { element_type } => Ok(compound(
             TypeForm::Slice,
-            [provider_member_type_with_consts(
-                declarations,
-                files,
-                trait_params,
-                sig_params,
-                const_substitutions,
+            [provider_member_type(
+                ctx,
                 *element_type,
                 regions,
                 result,
@@ -1174,17 +1161,7 @@ pub(super) fn provider_member_type_with_consts(
         } => Ok(compound(
             TypeForm::Array,
             [
-                provider_member_type_with_consts(
-                    declarations,
-                    files,
-                    trait_params,
-                    sig_params,
-                    const_substitutions,
-                    *element_type,
-                    regions,
-                    result,
-                    depth + 1,
-                )?,
+                provider_member_type(ctx, *element_type, regions, result, depth + 1)?,
                 atom(ArrayLengthForm::Literal, &length.to_string()),
             ],
         )),
@@ -1192,7 +1169,8 @@ pub(super) fn provider_member_type_with_consts(
             element_type,
             length: syntax_trees::types::FixedArrayLength::ConstParameter(name),
         } if is_param(name.as_str(syntax)) => {
-            let length_atom = if let Some(&(_, digits)) = const_substitutions
+            let length_atom = if let Some(&(_, digits)) = ctx
+                .const_substitutions
                 .iter()
                 .find(|&&(param_name, _)| param_name == name.as_str(syntax))
             {
@@ -1203,36 +1181,20 @@ pub(super) fn provider_member_type_with_consts(
             Ok(compound(
                 TypeForm::Array,
                 [
-                    provider_member_type_with_consts(
-                        declarations,
-                        files,
-                        trait_params,
-                        sig_params,
-                        const_substitutions,
-                        *element_type,
-                        regions,
-                        result,
-                        depth + 1,
-                    )?,
+                    provider_member_type(ctx, *element_type, regions, result, depth + 1)?,
                     length_atom,
                 ],
             ))
         }
         TypeReferenceNode::Constrained { base_type, .. }
-            if !sig_params.is_empty()
-                || declarations.syntax.type_reference_type(reference).is_none() =>
+            if !ctx.sig_params.is_empty()
+                || ctx
+                    .declarations
+                    .syntax
+                    .type_reference_type(reference)
+                    .is_none() =>
         {
-            provider_member_type_with_consts(
-                declarations,
-                files,
-                trait_params,
-                sig_params,
-                const_substitutions,
-                *base_type,
-                regions,
-                result,
-                depth + 1,
-            )
+            provider_member_type(ctx, *base_type, regions, result, depth + 1)
         }
         TypeReferenceNode::Constrained { .. }
         | TypeReferenceNode::FixedArray { .. }
@@ -1243,6 +1205,8 @@ pub(super) fn provider_member_type_with_consts(
         | TypeReferenceNode::ConstExpression(_)
         | TypeReferenceNode::Named(_)
         | TypeReferenceNode::SomeOpening(_)
-        | TypeReferenceNode::Unit => callables::declared_type(declarations, files, reference, None),
+        | TypeReferenceNode::Unit => {
+            callables::declared_type(ctx.declarations, ctx.files, reference, None)
+        }
     }
 }

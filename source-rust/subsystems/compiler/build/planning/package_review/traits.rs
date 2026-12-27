@@ -374,23 +374,21 @@ fn trait_requirement(
         names: &signature.lifetime_parameters,
         count: signature.lifetime_parameters.len(),
     };
+    let type_ctx = TraitMemberTypeContext {
+        declarations,
+        files,
+        owner_parameters,
+        signature_parameters: raw_signature_parameters,
+        owner_path: &identity.path,
+    };
     let parameters = syntax
         .items
         .state_parameters(signature.parameters)
         .iter()
         .map(|&handle| {
             let parameter = syntax.items.state_parameter(handle);
-            let canonical = trait_member_type(
-                declarations,
-                files,
-                owner_parameters,
-                raw_signature_parameters,
-                parameter.type_reference,
-                &identity.path,
-                &mut lifetimes,
-                false,
-                0,
-            )?;
+            let canonical =
+                trait_member_type(type_ctx, parameter.type_reference, &mut lifetimes, false, 0)?;
             Ok(PackageReviewSignatureParameter {
                 name: parameter.name.as_str(syntax).to_owned(),
                 type_identity: PackageReviewTypeIdentity { canonical },
@@ -403,17 +401,8 @@ fn trait_requirement(
         .return_type
         .is_valid()
         .then(|| {
-            let canonical = trait_member_type(
-                declarations,
-                files,
-                owner_parameters,
-                raw_signature_parameters,
-                signature.return_type,
-                &identity.path,
-                &mut lifetimes,
-                true,
-                0,
-            )?;
+            let canonical =
+                trait_member_type(type_ctx, signature.return_type, &mut lifetimes, true, 0)?;
             Ok::<_, Vec<Diagnostic>>(PackageReviewTypeIdentity { canonical })
         })
         .transpose()?;
@@ -648,12 +637,14 @@ pub(super) fn resolved_service_reach_in_scope(
         for &arg_handle in args {
             let encoded = if !owner_parameters.is_empty() || !signature_parameters.is_empty() {
                 trait_member_type(
-                    declarations,
-                    files,
-                    owner_parameters,
-                    signature_parameters,
+                    TraitMemberTypeContext {
+                        declarations,
+                        files,
+                        owner_parameters,
+                        signature_parameters,
+                        owner_path,
+                    },
                     arg_handle,
-                    owner_path,
                     &mut regions,
                     false,
                     0,
@@ -697,18 +688,29 @@ pub(super) struct TraitRegions<'a> {
     pub(super) count: usize,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct TraitMemberTypeContext<'a> {
+    pub(super) declarations: &'a PackageDeclarations,
+    pub(super) files: &'a SourceMap,
+    pub(super) owner_parameters: &'a [TypeParameter],
+    pub(super) signature_parameters: &'a [TypeParameter],
+    pub(super) owner_path: &'a str,
+}
+
 pub(super) fn trait_member_type(
-    declarations: &PackageDeclarations,
-    files: &SourceMap,
-    owner_parameters: &[TypeParameter],
-    signature_parameters: &[TypeParameter],
+    ctx: TraitMemberTypeContext<'_>,
     reference: TypeReferenceHandle,
-    owner_path: &str,
     regions: &mut TraitRegions<'_>,
     result: bool,
     depth: usize,
 ) -> Result<String, Vec<Diagnostic>> {
+    let TraitMemberTypeContext {
+        declarations,
+        files,
+        owner_parameters,
+        signature_parameters,
+        owner_path,
+    } = ctx;
     if depth > 64 {
         return Err(unavailable("a bounded trait requirement type"));
     }
@@ -755,17 +757,7 @@ pub(super) fn trait_member_type(
             Ok(compound(
                 form,
                 [
-                    trait_member_type(
-                        declarations,
-                        files,
-                        owner_parameters,
-                        signature_parameters,
-                        *referee,
-                        owner_path,
-                        regions,
-                        result,
-                        depth + 1,
-                    )?,
+                    trait_member_type(ctx, *referee, regions, result, depth + 1)?,
                     schema_region(ordinal),
                 ],
             ))
@@ -773,12 +765,8 @@ pub(super) fn trait_member_type(
         TypeReferenceNode::Slice { element_type } => Ok(compound(
             TypeForm::Slice,
             [trait_member_type(
-                declarations,
-                files,
-                owner_parameters,
-                signature_parameters,
+                ctx,
                 *element_type,
-                owner_path,
                 regions,
                 result,
                 depth + 1,
@@ -790,17 +778,7 @@ pub(super) fn trait_member_type(
         } => Ok(compound(
             TypeForm::Array,
             [
-                trait_member_type(
-                    declarations,
-                    files,
-                    owner_parameters,
-                    signature_parameters,
-                    *element_type,
-                    owner_path,
-                    regions,
-                    result,
-                    depth + 1,
-                )?,
+                trait_member_type(ctx, *element_type, regions, result, depth + 1)?,
                 atom(ArrayLengthForm::Literal, &length.to_string()),
             ],
         )),
@@ -810,17 +788,7 @@ pub(super) fn trait_member_type(
         } if is_param(name.as_str(syntax)) => Ok(compound(
             TypeForm::Array,
             [
-                trait_member_type(
-                    declarations,
-                    files,
-                    owner_parameters,
-                    signature_parameters,
-                    *element_type,
-                    owner_path,
-                    regions,
-                    result,
-                    depth + 1,
-                )?,
+                trait_member_type(ctx, *element_type, regions, result, depth + 1)?,
                 atom(ArrayLengthForm::ConstParameter, name.as_str(syntax)),
             ],
         )),
@@ -841,17 +809,7 @@ pub(super) fn trait_member_type(
             Ok(compound(
                 TypeForm::Array,
                 [
-                    trait_member_type(
-                        declarations,
-                        files,
-                        owner_parameters,
-                        signature_parameters,
-                        *element_type,
-                        owner_path,
-                        regions,
-                        result,
-                        depth + 1,
-                    )?,
+                    trait_member_type(ctx, *element_type, regions, result, depth + 1)?,
                     compound(ArrayLengthForm::ConstExpression, [encoded]),
                 ],
             ))

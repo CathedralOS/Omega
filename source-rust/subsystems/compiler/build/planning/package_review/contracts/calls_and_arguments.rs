@@ -1,6 +1,12 @@
 // Static type rendering and callable argument projection for reviewed package contracts.
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct MachineCallMode {
+    pub(super) public_contract: bool,
+    pub(super) allow_proof_result: bool,
+}
+
 impl<'a> Scope<'a> {
     pub(super) fn render_contract_static_type(
         &self,
@@ -27,12 +33,14 @@ impl<'a> Scope<'a> {
                     count: 0,
                 };
                 return super::super::traits::trait_member_type(
-                    declarations,
-                    files,
-                    owner_params,
-                    type_params,
+                    super::super::traits::TraitMemberTypeContext {
+                        declarations,
+                        files,
+                        owner_parameters: owner_params,
+                        signature_parameters: type_params,
+                        owner_path: public_owner.unwrap_or(""),
+                    },
                     argument.type_reference,
-                    public_owner.unwrap_or(""),
                     &mut regions,
                     false,
                     0,
@@ -429,11 +437,13 @@ impl<'a> Scope<'a> {
                 let (expr, _) = self.machine_call_inner(
                     declarations,
                     files,
-                    self.public_owner().is_some(),
                     handle,
                     call,
+                    MachineCallMode {
+                        public_contract: self.public_owner().is_some(),
+                        allow_proof_result: true,
+                    },
                     depth,
-                    true,
                 )?;
                 Ok(expr)
             }
@@ -476,11 +486,13 @@ impl<'a> Scope<'a> {
         let (expr, carrier) = self.machine_call_inner(
             declarations,
             files,
-            public_contract,
             handle,
             call,
+            MachineCallMode {
+                public_contract,
+                allow_proof_result: false,
+            },
             depth,
-            false,
         )?;
         Ok((
             expr,
@@ -488,21 +500,23 @@ impl<'a> Scope<'a> {
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn machine_call_inner(
         &self,
         declarations: &PackageDeclarations,
         files: &SourceMap,
-        public_contract: bool,
         handle: ExpressionHandle,
         call: &syntax_trees::expression::TableCallExpression,
+        mode: MachineCallMode,
         depth: usize,
-        allow_proof_result: bool,
     ) -> Result<(Expression, Option<OperandType>), Vec<Diagnostic>> {
         use language_core::data_layout_queries::DataLayoutQueryKind;
         use review_evidence::record::{
             PackageReviewContractCallTarget, PackageReviewLayoutQueryKind,
         };
+        let MachineCallMode {
+            public_contract,
+            allow_proof_result,
+        } = mode;
 
         if depth > 64 {
             return Err(unavailable("the checked named target of a contract call"));

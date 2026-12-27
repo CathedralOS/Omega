@@ -878,31 +878,27 @@ pub(super) fn project(
         &policy.representations,
         &candidates_by_conformance,
     )?;
-    let projected_native = super::provider_review::native_bindings::project(
+    let review_ctx = super::providers::ProviderReviewContext {
         declarations,
         files,
         module,
-        &reviewed_services,
+        reviewed_services: &reviewed_services,
+        build_identity: &build_identity,
+        exact_toolchain_sources: input.sources().exact_toolchain_sources(),
+        package,
+        target,
+    };
+    let projected_native = super::provider_review::native_bindings::project(
+        review_ctx,
         &selected_representations,
         providers,
-        &build_identity,
-        input.sources().exact_toolchain_sources(),
-        package,
-        target,
     )?;
     let (selected_plans, _provided_services) = super::providers::selected_provider_plans(
-        declarations,
-        files,
-        module,
+        review_ctx,
         checked,
         providers,
-        &reviewed_services,
         &projected_native,
-        &build_identity,
         &selected.callable_identity,
-        input.sources().exact_toolchain_sources(),
-        package,
-        target,
     )?;
     let exports = provider_exports(
         module,
@@ -2644,12 +2640,14 @@ fn data_shape(
             return Err(unavailable("a mathematical field"));
         }
         let canonical = super::traits::trait_member_type(
-            declarations,
-            files,
-            &[],
-            raw_parameters,
+            super::traits::TraitMemberTypeContext {
+                declarations,
+                files,
+                owner_parameters: &[],
+                signature_parameters: raw_parameters,
+                owner_path: &identity.path,
+            },
             field.type_reference,
-            &identity.path,
             &mut lifetimes,
             false,
             0,

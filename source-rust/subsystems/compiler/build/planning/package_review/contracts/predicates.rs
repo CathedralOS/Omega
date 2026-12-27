@@ -277,12 +277,14 @@ impl<'a> Scope<'a> {
                         let rendered =
                             if !owner_parameters.is_empty() || !type_parameters.is_empty() {
                                 super::super::traits::trait_member_type(
-                                    declarations,
-                                    files,
-                                    owner_parameters,
-                                    type_parameters,
+                                    super::super::traits::TraitMemberTypeContext {
+                                        declarations,
+                                        files,
+                                        owner_parameters,
+                                        signature_parameters: type_parameters,
+                                        owner_path: public_owner.unwrap_or(""),
+                                    },
                                     arg_ref,
-                                    public_owner.unwrap_or(""),
                                     &mut regions,
                                     false,
                                     0,
