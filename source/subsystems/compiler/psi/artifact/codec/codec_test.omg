@@ -221,12 +221,96 @@ machine slices_eq(
     }
 }
 
+// A 47-byte envelope and an 80-byte header leave one alignment byte.
+// The first machine has two ABI callers. Neither machine has proof records.
+machine check_proof_ledger()
+    crashes? Trap
+{
+    mutable artifact: [u8; 497];
+    let semantic: [u8; 12] = "PSITERM\0\x4a\x01\x8f\0";
+    let bare: |env|::EnvelopeEncodeResult = |env|::envelope_encode(@semantic[..], "", false, "", false, "", @mutable artifact[..]);
+    require_ok(bare.status == |env|::ENV_OK && bare.written == 47);
+    require_ok(|bytes|::write_bytes(@mutable artifact[..], 47, "PSIALN\0\0").ok);
+    artifact[55] = 2;
+    artifact[59] = 2;
+    artifact[128] = 1;
+    artifact[256] = 2;
+    artifact[388] = 2;
+    artifact[392] = 2;
+    artifact[400] = 1;
+    require_ok(|bytes|::write_bytes(@mutable artifact[..], 416, "PSIOEVD\0\x02\0\x8f\0").ok);
+    mutable encoder: |de|::DomainDigestEncoder;
+    |de|::dde_init(@mutable encoder, "psi-terminal-semantic-fingerprint\0");
+    |de|::dde_bytes(@mutable encoder, @semantic[..]);
+    let fingerprint: [u8; 32] = |de|::dde_finish(@encoder);
+    require_ok(|bytes|::write_bytes(@mutable artifact[..], 428, @fingerprint[..]).ok);
+    sign(@mutable artifact);
+    let good: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..], |cm|::default_load_limits());
+    require_ok(good.status == |env|::ENV_OK && good.slices.semantic_len == 12);
+    let short: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..496], |cm|::default_load_limits());
+    require_ok(short.status == |env|::ENV_TRAILING_BYTES);
+    mutable limits: |cm|::PsiLoadLimits = |cm|::default_load_limits();
+    limits.work_units = 496;
+    let exhausted: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..], limits);
+    require_ok(exhausted.status == |env|::ENV_LOAD_WORK_EXHAUSTED);
+    // The final commitment includes opaque compiler and declaration IDs.
+    artifact[63] = 1;
+    let broken: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..], |cm|::default_load_limits());
+    require_ok(broken.status == |env|::ENV_TRAILING_BYTES);
+    artifact[63] = 0;
+    // Recompute the commitment so each rejection depends on the decoder.
+    reject_edit(@mutable artifact, 55, 1);
+    reject_edit(@mutable artifact, 127, 1);
+    reject_edit(@mutable artifact, 128, 2);
+    reject_edit(@mutable artifact, 208, 1);
+    reject_edit(@mutable artifact, 264, 1);
+    reject_edit(@mutable artifact, 268, 1);
+    reject_edit(@mutable artifact, 384, 1);
+    reject_edit(@mutable artifact, 388, 3);
+    reject_edit(@mutable artifact, 400, 0);
+    reject_edit(@mutable artifact, 400, 2);
+    reject_edit(@mutable artifact, 412, 1);
+    reject_edit(@mutable artifact, 416, 0);
+    reject_edit(@mutable artifact, 464, 1);
+    // Change the semantic bytes alone, leaving the receipt's subject stale.
+    reject_edit(@mutable artifact, 35, 0);
+
+    machine sign(
+        bytes: @mutable [u8; 497]
+    )
+        crashes? Trap
+    {
+        mutable digest: |de|::DomainDigestEncoder;
+        |de|::dde_init(@mutable digest, "");
+        |de|::dde_raw(@mutable digest, @bytes[..465]);
+        let value: [u8; 32] = |de|::dde_finish(@digest);
+        require_ok(|bytes|::write_bytes(@mutable bytes[..], 465, @value[..]).ok);
+    }
+
+    machine reject_edit(
+        bytes: @mutable [u8; 497],
+        index: u64,
+        value: u8
+    )
+        requires index < 465
+        crashes? Trap
+    {
+        let original: u8 = bytes[index];
+        bytes[index] = value;
+        sign(bytes);
+        let result: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bytes[..], |cm|::default_load_limits());
+        require_ok(result.status == |env|::ENV_TRAILING_BYTES);
+        bytes[index] = original;
+    }
+}
+
 public machine test_envelope_publication_and_limits(
     bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
     crashes? Trap
 {
+    check_proof_ledger();
     let sem_arr: [u8; 19] = "semantic-payload-01";
     let opt_arr: [u8; 7] = "opt-rec";
     let dbg_arr: [u8; 13] = "dbg-map-bytes";
@@ -12149,10 +12233,10 @@ public machine pack_fixture(
     mutable page: |prefix|::PageScratch;
     require_ok(names < proofs && proofs < machines && machines < length && length <= data.length);
     let written: u64 = |compact|::write(
-        @data [..names],
-        @data [names..proofs],
-        @data [proofs..machines],
-        @data [machines..length],
+        @data[..names],
+        @data[names..proofs],
+        @data[proofs..machines],
+        @data[machines..length],
         @mutable parents[..],
         @mutable blocks[..],
         @mutable operations[..],
@@ -12180,7 +12264,7 @@ public machine pack_seals(
             mutable output: [u8; 2048];
             require_ok(end >= 48 && end <= data.length);
             let length: u64 = |packed_table|::write(
-                @data [48..end],
+                @data[48..end],
                 @mutable output[..],
                 @mutable page.dictionary[..],
                 @mutable page.model[..],

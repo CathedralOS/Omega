@@ -79,7 +79,7 @@ public machine read(
     mutable metadata: |publication|::PublishedEntryMetadata;
     mutable goals: [|evidence|::GoalLink; 1];
     mutable storage: |expanded|::Storage;
-    mutable evidence_rows: [u8; 163840];
+    mutable evidence_rows: [u8; |expanded|::CAPACITY];
     read_with_declarations(bytes, budget, identities, declaration_scratch, @mutable metadata, @mutable goals[..0], @mutable storage, @mutable evidence_rows[..])
 }
 

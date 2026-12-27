@@ -3,6 +3,7 @@
 use {wire}/codec_bytes.omg as cb;
 use {wire}/cursor.omg as cur;
 use publication/closed_module.omg as cm;
+use proof_ledger.omg as ledger;
 
 public const ARTIFACT_FORMAT_MARKER: u16 = 4u16;
 // Fixed header prefix when has_debug == false: magic (8) + marker (2) + semantic_len (8) + opt_len (8) + has_debug (1) + pub_len (8).
@@ -107,7 +108,8 @@ machine check_artifact_magic(
     bytes: @[u8],
     start: u64
 ) -> bool8
-    requires start <= bytes.length && bytes.length - start >= 8u64 {
+    requires start <= bytes.length && bytes.length - start >= 8u64
+{
     let slice: @[u8] = @bytes[start..start + 8u64];
     slice[0u64] == 80u8 && slice[1u64] == 83u8 && slice[2u64] == 73u8 && slice[3u64] == 65u8 && slice[4u64] == 82u8 && slice[5u64] == 84u8 && slice[6u64] == 0u8
         && slice[7u64] == 0u8
@@ -542,8 +544,14 @@ public machine envelope_decode_within(
         pub_len: u64
     ) -> EnvelopeDecodeResult {
         let remaining: u64 = |cur|::cursor_remaining(encoded, cursor);
-        match remaining != 0u64 {
-            true ->
+        let suffix: |ledger|::Status = match {
+            remaining == 0 -> |ledger|::Status::Valid,
+            remaining > encoded.length || sem_start > encoded.length || sem_len > encoded.length - sem_start -> |ledger|::Status::Invalid,
+            _ -> |ledger|::verify(encoded, encoded.length - remaining, @encoded[sem_start..sem_start + sem_len], acct)
+        };
+        match suffix {
+            |ledger|::Status::ResourceLimit -> decode_err(ENV_LOAD_WORK_EXHAUSTED, snap_acct(acct)),
+            |ledger|::Status::Invalid ->
                 EnvelopeDecodeResult {
                     status: ENV_TRAILING_BYTES,
                     unsupported_marker: 0u16,
@@ -552,7 +560,7 @@ public machine envelope_decode_within(
                     account: snap_acct(acct),
                     slices: empty_slices()
                 },
-            _ -> {
+            |ledger|::Status::Valid -> {
                 // Pay for parsing and canonical re-encoding of companion sections
                 // before reading them (`2 * companion_bytes`).
                 let c0: u64 = saturating_add_u64(opt_len, dbg_len);

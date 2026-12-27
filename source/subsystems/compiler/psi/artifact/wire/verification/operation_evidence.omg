@@ -1,3 +1,5 @@
+use codecs/sections/structure/expanded_module.omg as expanded;
+use {omega}/language/core/collections/byte_observation.omg as bytes_le;
 use {psi_packed_tables}/packed.omg;
 use {psi_packed_tables}/varint.omg;
 // Rust verification/obligation_evidence.rs. Receipt checks the companion
@@ -43,7 +45,7 @@ public machine read(
     work: @mutable |loading|::LoadAccount
 ) -> Receipt {
     mutable page: |prefix|::PageScratch;
-    mutable rows: [u8; 163840];
+    mutable rows: [u8; |expanded|::CAPACITY];
     read_packed(bytes, module, scratch, goals, work, @mutable rows[..], @mutable page.dictionary[..], @mutable page.model[..], @mutable page.stream[..])
 }
 
@@ -59,6 +61,48 @@ public machine read_packed(
     dictionary: @mutable [u32],
     model: @mutable [u32],
     stream: @mutable [u8]
+) -> Receipt {
+    read_bundle(bytes, module, scratch, goals, work, rows, dictionary, model, stream, "")
+}
+
+// A proof ledger is never an execution index. The unindexed reader enforces
+// strict (machine, obligation) order. Each seal must also belong to the range
+// of records declared by its owner in the aligned machine table.
+public machine read_candidates(
+    bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    machines: @[u8],
+    work: @mutable |loading|::LoadAccount
+) -> Receipt {
+    mutable scratch: [|prefix|::IdentitySlot; 0] = [];
+    mutable goals: [GoalLink; 0] = [];
+    mutable page: |prefix|::PageScratch;
+    mutable rows: [u8; |expanded|::CAPACITY];
+    read_bundle(
+        bytes,
+        module,
+        @mutable scratch[..],
+        @mutable goals[..],
+        work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..],
+        machines
+    )
+}
+
+machine read_bundle(
+    bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [GoalLink],
+    work: @mutable |loading|::LoadAccount,
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    machines: @[u8]
 ) -> Receipt {
     mutable position: |cursor|::Cursor = |cursor|::cursor_new();
     let magic: [u8; 8] = "PSIOEVD\0";
@@ -81,7 +125,7 @@ public machine read_packed(
                     let end: u64 = decoded.length;
                     transition !decoded.ok || decoded.next != table.length || end != size.value || end > rows.length {
                         true -> Receipt::Invalid,
-                        false -> receive_rows(@rows[..end], 0, seals, scratch, goals, work)
+                        false -> receive_rows(@rows[..end], machines, seals, scratch, goals, work)
                     }
                 }
             }
@@ -91,13 +135,13 @@ public machine read_packed(
 
 machine receive_rows(
     bytes: @[u8],
-    offset: u64,
+    machines: @[u8],
     count: u64,
     scratch: @mutable [|prefix|::IdentitySlot],
     goals: @mutable [GoalLink],
     work: @mutable |loading|::LoadAccount
 ) -> Receipt {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
     mutable enc: |digest|::DomainDigestEncoder;
     mutable proof_scratch: |contracts|::ProofFramedScratch;
     let size: u64 = index_size(count, scratch.length);
@@ -105,7 +149,19 @@ machine receive_rows(
     let status: u8 = match size <= scratch.length && charge(work, size) {
         true -> {
             clear_index(@mutable scratch[..size], goals, 0);
-            read_seals(bytes, @mutable reader, @mutable enc, @mutable proof_scratch, @mutable scratch[..size], goals, @mutable previous, work, count)
+            read_seals(
+                bytes,
+                @mutable reader,
+                @mutable enc,
+                @mutable proof_scratch,
+                @mutable scratch[..size],
+                goals,
+                @mutable previous,
+                work,
+                machines,
+                count,
+                count
+            )
         },
         false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG
     };
@@ -149,6 +205,37 @@ machine matches_digest(
     |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start, length: 32 }, expected)
 }
 
+machine owns_record(
+    machines: @[u8],
+    owner: u64,
+    ordinal: u64
+) -> bool8 {
+    transition {
+        owner == 0 || owner > machines.length / 128 -> false,
+        _ -> {
+            let offset: u64 = (owner - 1) *% 128;
+            transition offset <= machines.length {
+                false -> false,
+                true -> includes(@machines[offset..], ordinal)
+            }
+        }
+    }
+
+    machine includes(
+        row: @[u8],
+        record: u64
+    ) -> bool8 {
+        transition row.length >= 128 {
+            false -> false,
+            true -> {
+                let first: u64 = |bytes_le|::load_u32_le(row, 8) as u64;
+                let length: u64 = |bytes_le|::load_u32_le(row, 12) as u64;
+                record >= first && record -% first < length
+            }
+        }
+    }
+}
+
 machine read_seals(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
@@ -158,8 +245,11 @@ machine read_seals(
     goals: @mutable [GoalLink],
     previous: @mutable |prefix|::IdentitySlot,
     work: @mutable |loading|::LoadAccount,
+    machines: @[u8],
+    count: u64,
     remaining: u64
 ) -> u8
+    requires remaining <= count
     terminates by remaining
 {
     let start: u64 = reader.offset;
@@ -171,6 +261,7 @@ machine read_seals(
             let end: u64 = reader.offset;
             transition {
                 status != |codec|::CODEC_OK -> status,
+                machines.length != 0 && !owns_record(machines, previous.start, count - remaining) -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                 end < start || end > bytes.length || bytes.length - end < 32 -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
                     // The fingerprint binds the little-endian u64 length and the
@@ -182,7 +273,7 @@ machine read_seals(
                         false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                         true -> {
                             reader.offset = end + 32;
-                            read_seals(bytes, reader, enc, proof_scratch, slots, goals, previous, work, remaining - 1)
+                            read_seals(bytes, reader, enc, proof_scratch, slots, goals, previous, work, machines, count, remaining - 1)
                         }
                     }
                 }
