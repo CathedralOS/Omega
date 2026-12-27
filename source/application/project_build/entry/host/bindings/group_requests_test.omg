@@ -541,17 +541,9 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 |storage|::catalog_structural_types_prefix(@b.session_buffers.catalog_bufs, 5),
                 @b.vm
             ));
-            match true {
-                true -> {
-                    mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@b.vm, 0);
-
-                    tmp_v.root_id = host.original.root;
-
-                    |fixtures|::set_tmp_place(@mutable b.vm, 0, tmp_v);
-                },
-
-                false -> {}
-            };
+            mutable tmp_v_1: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@b.vm, 0);
+            tmp_v_1.root_id = host.original.root;
+            |fixtures|::set_tmp_place(@mutable b.vm, 0, tmp_v_1);
             check(!|adapter|::configure(
                 @mutable host,
                 @mutable b.session_buffers.activation,
@@ -561,17 +553,9 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 |storage|::catalog_structural_types_prefix(@b.session_buffers.catalog_bufs, 5),
                 @b.vm
             ));
-            match true {
-                true -> {
-                    mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@b.vm, 0);
-
-                    tmp_v.root_id = root;
-
-                    |fixtures|::set_tmp_place(@mutable b.vm, 0, tmp_v);
-                },
-
-                false -> {}
-            };
+            mutable tmp_v_2: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@b.vm, 0);
+            tmp_v_2.root_id = root;
+            |fixtures|::set_tmp_place(@mutable b.vm, 0, tmp_v_2);
             let nul: [u8; 4] = [97u8, 0u8, 98u8, 99u8];
             check(!|adapter|::configure(
                 @mutable host,
@@ -709,29 +693,13 @@ machine check_full_tag_pool(
     check(|adapter|::retain_tag(@mutable tags, 1, "unit", vm));
     check(!|adapter|::retain_tag(@mutable tags, 0, "unit", vm));
     check(!|adapter|::retain_tag(@mutable tags, 1, "unix", vm));
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
-
-            tmp_v.access = |tags|::ACCESS_MUTABLE_BORROW;
-
-            |fixtures|::set_tmp_place(vm, 1, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_3: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
+    tmp_v_3.access = |tags|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::set_tmp_place(vm, 1, tmp_v_3);
     check(!|adapter|::retain_tag(@mutable tags, 1, "unit", vm));
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
-
-            tmp_v.access = |tags|::ACCESS_SHARED_BORROW;
-
-            |fixtures|::set_tmp_place(vm, 1, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_4: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
+    tmp_v_4.access = |tags|::ACCESS_SHARED_BORROW;
+    |fixtures|::set_tmp_place(vm, 1, tmp_v_4);
     check(tags.count == 1 && tags.used == tags.bytes.length);
 }
 
@@ -759,75 +727,27 @@ machine exercise_engine(
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(1));
     |fixtures|::set_tmp_scalar(vm, 1, |values|::u64_val(0));
     |fixtures|::set_tmp_scalar(vm, 2, |values|::u64_val(2));
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
-
-            tmp_v.access = |tags|::ACCESS_SHARED_BORROW;
-
-            |fixtures|::set_tmp_place(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_5: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    tmp_v_5.access = |tags|::ACCESS_SHARED_BORROW;
+    |fixtures|::set_tmp_place(vm, 0, tmp_v_5);
     check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
-
-            tmp_v.access = |tags|::ACCESS_MUTABLE_BORROW;
-
-            |fixtures|::set_tmp_place(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
-    match true {
-        true -> {
-            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
-
-            tmp_v.hi = 1;
-
-            |fixtures|::set_tmp_scalar(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_6: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    tmp_v_6.access = |tags|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::set_tmp_place(vm, 0, tmp_v_6);
+    mutable tmp_v_7: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    tmp_v_7.hi = 1;
+    |fixtures|::set_tmp_scalar(vm, 0, tmp_v_7);
     check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    match true {
-        true -> {
-            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
-
-            tmp_v.hi = 0;
-
-            |fixtures|::set_tmp_scalar(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
-    match true {
-        true -> {
-            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 1);
-
-            tmp_v.width_bits = 32;
-
-            |fixtures|::set_tmp_scalar(vm, 1, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_8: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    tmp_v_8.hi = 0;
+    |fixtures|::set_tmp_scalar(vm, 0, tmp_v_8);
+    mutable tmp_v_9: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 1);
+    tmp_v_9.width_bits = 32;
+    |fixtures|::set_tmp_scalar(vm, 1, tmp_v_9);
     check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    match true {
-        true -> {
-            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 1);
-
-            tmp_v.width_bits = 64;
-
-            |fixtures|::set_tmp_scalar(vm, 1, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_10: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 1);
+    tmp_v_10.width_bits = 64;
+    |fixtures|::set_tmp_scalar(vm, 1, tmp_v_10);
     |fixtures|::set_tmp_scalar(vm, 2, |values|::bool_val(true));
     check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     |fixtures|::set_tmp_scalar(vm, 2, |values|::u64_val(2));
@@ -873,81 +793,33 @@ machine exercise_expectations(
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(3));
     check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(1));
-    match true {
-        true -> {
-            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
-
-            tmp_v.hi = 1;
-
-            |fixtures|::set_tmp_scalar(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_11: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    tmp_v_11.hi = 1;
+    |fixtures|::set_tmp_scalar(vm, 0, tmp_v_11);
     check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    match true {
-        true -> {
-            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
-
-            tmp_v.hi = 0;
-
-            |fixtures|::set_tmp_scalar(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
-
-            tmp_v.len = 1;
-
-            |fixtures|::set_tmp_place(vm, 1, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_12: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    tmp_v_12.hi = 0;
+    |fixtures|::set_tmp_scalar(vm, 0, tmp_v_12);
+    mutable tmp_v_13: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
+    tmp_v_13.len = 1;
+    |fixtures|::set_tmp_place(vm, 1, tmp_v_13);
     check(!|adapter|::configure(host, act_bufs, invocation, setting, "x", rows, vm));
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
-
-            tmp_v.len = 0;
-
-            |fixtures|::set_tmp_place(vm, 1, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_14: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
+    tmp_v_14.len = 0;
+    |fixtures|::set_tmp_place(vm, 1, tmp_v_14);
     check(|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     |fixtures|::set_byte(vm, 1, 65u8);
     vm.byte_arena_used = 1;
     check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(2));
     |fixtures|::set_tmp_place(vm, 2, |fixtures|::vm_tmp_place(vm, 1));
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 2);
-
-            tmp_v.access = |tags|::ACCESS_MUTABLE_BORROW;
-
-            |fixtures|::set_tmp_place(vm, 2, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_15: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 2);
+    tmp_v_15.access = |tags|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::set_tmp_place(vm, 2, tmp_v_15);
     check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 2);
-
-            tmp_v.access = |tags|::ACCESS_SHARED_BORROW;
-
-            |fixtures|::set_tmp_place(vm, 2, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_16: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 2);
+    tmp_v_16.access = |tags|::ACCESS_SHARED_BORROW;
+    |fixtures|::set_tmp_place(vm, 2, tmp_v_16);
     check(|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
 }
 
@@ -987,52 +859,20 @@ machine exercise(
         }
     );
     check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
-
-            tmp_v.path = |storage|::path_append(path, |storage|::SEG_KIND_FIELD, 61);
-
-            |fixtures|::set_tmp_place(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_17: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    tmp_v_17.path = |storage|::path_append(path, |storage|::SEG_KIND_FIELD, 61);
+    |fixtures|::set_tmp_place(vm, 0, tmp_v_17);
     check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
-
-            tmp_v.path = path;
-
-            |fixtures|::set_tmp_place(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
-
-            tmp_v.access = |tags|::ACCESS_MUTABLE_BORROW;
-
-            |fixtures|::set_tmp_place(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_18: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    tmp_v_18.path = path;
+    |fixtures|::set_tmp_place(vm, 0, tmp_v_18);
+    mutable tmp_v_19: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    tmp_v_19.access = |tags|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::set_tmp_place(vm, 0, tmp_v_19);
     check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
-
-            tmp_v.access = |tags|::ACCESS_SHARED_BORROW;
-
-            |fixtures|::set_tmp_place(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_20: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    tmp_v_20.access = |tags|::ACCESS_SHARED_BORROW;
+    |fixtures|::set_tmp_place(vm, 0, tmp_v_20);
     check(|adapter|::dispatch(host, act_bufs, 10, vm) in |tickets|::Result::Refused);
     check(host.issued == 0);
     match |adapter|::respond(host, act_bufs, 9, vm) {
@@ -1056,29 +896,13 @@ machine exercise(
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(0));
     check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
     vm.waiting.serial = 9;
-    match true {
-        true -> {
-            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
-
-            tmp_v.width_bits = 32;
-
-            |fixtures|::set_tmp_scalar(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_21: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    tmp_v_21.width_bits = 32;
+    |fixtures|::set_tmp_scalar(vm, 0, tmp_v_21);
     check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
-    match true {
-        true -> {
-            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
-
-            tmp_v.width_bits = 64;
-
-            |fixtures|::set_tmp_scalar(vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_22: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    tmp_v_22.width_bits = 64;
+    |fixtures|::set_tmp_scalar(vm, 0, tmp_v_22);
     vm.waiting.call.scoped_reference = false;
     check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
     vm.waiting.call.scoped_reference = true;

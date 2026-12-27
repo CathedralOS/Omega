@@ -86,10 +86,7 @@ machine ordinary_with_pairs_large(
         |db|::CreateOutcome::<bool8>::Ok { buffer as owned_paired } -> {
             mutable paired: |db|::DynamicBuffer<bool8> = move owned_paired;
             let paired_slice: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable paired);
-            let found: u64 = match sites.length <= paired_slice.length {
-                false -> 0,
-                true -> ordinary_with_pairs_in(publication, sites, requested, count, pair_count, paired_slice)
-            };
+            let found: u64 = ordinary_with_pairs_in(publication, sites, requested, count, pair_count, paired_slice);
             |db|::release::<bool8>(move paired);
             found
         }
