@@ -637,8 +637,8 @@ fn build_loop_function(
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             structural_block_parameters: Vec::new(),

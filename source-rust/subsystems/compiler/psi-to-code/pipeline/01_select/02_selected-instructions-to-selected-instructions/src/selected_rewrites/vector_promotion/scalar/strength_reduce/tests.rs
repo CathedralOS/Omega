@@ -46,8 +46,8 @@ fn collect_vreg_gpr_and_uses_counts_entry_defined_vregs() {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             local_storage_slots: vec![],
@@ -149,8 +149,8 @@ fn collect_vreg_gpr_and_uses_marks_spill_address_and_spill_slots_used_and_pinned
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             local_storage_slots: vec![SelectedLocalStorageSlot {

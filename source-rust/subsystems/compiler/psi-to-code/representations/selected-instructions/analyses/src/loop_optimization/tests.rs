@@ -512,8 +512,8 @@ mod probe_diagnostics {
                 machine: MachineId::new(7).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance {
-                    operations: Vec::new(),
-                    edges: Vec::new(),
+                    operations: std::sync::Arc::from([]),
+                    edges: std::sync::Arc::from([]),
                 },
                 structural: None,
                 structural_block_parameters: Vec::new(),

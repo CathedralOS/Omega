@@ -580,7 +580,9 @@ mod tests {
         let sum_val = ValueId::new(31).unwrap();
 
         let contracts = Arc::make_mut(&mut caller.contracts);
-        contracts.provenance.operations.extend([lit_op, add_op]);
+        let mut ops = contracts.provenance.operations.to_vec();
+        ops.extend([lit_op, add_op]);
+        contracts.provenance.operations = ops.into();
         contracts.virtual_registers.extend([
             VirtualRegister {
                 id: lit_reg,
@@ -783,7 +785,9 @@ mod tests {
         let ext_val = ValueId::new(31).unwrap();
 
         let contracts = Arc::make_mut(&mut caller.contracts);
-        contracts.provenance.operations.extend([lit_op, ext_op]);
+        let mut ops = contracts.provenance.operations.to_vec();
+        ops.extend([lit_op, ext_op]);
+        contracts.provenance.operations = ops.into();
         contracts.virtual_registers.extend([
             VirtualRegister {
                 id: lit_reg,
@@ -979,7 +983,9 @@ mod tests {
         let copy2_val = ValueId::new(41).unwrap();
 
         let contracts = Arc::make_mut(&mut caller.contracts);
-        contracts.provenance.operations.extend([copy_op, copy2_op]);
+        let mut ops = contracts.provenance.operations.to_vec();
+        ops.extend([copy_op, copy2_op]);
+        contracts.provenance.operations = ops.into();
         contracts.virtual_registers.extend([
             VirtualRegister {
                 id: copy_reg,
@@ -1676,8 +1682,8 @@ mod tests {
                     machine: MachineId::new(1).unwrap(),
                     attachment: None,
                     provenance: TerminalPsiProvenance {
-                        operations: Vec::new(),
-                        edges: Vec::new(),
+                        operations: std::sync::Arc::from([]),
+                        edges: std::sync::Arc::from([]),
                     },
                     structural: None,
                     structural_block_parameters: Vec::new(),

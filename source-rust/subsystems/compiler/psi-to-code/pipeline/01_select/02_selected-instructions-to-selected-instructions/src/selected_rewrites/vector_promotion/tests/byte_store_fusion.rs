@@ -79,7 +79,9 @@ fn big_endian_stores(
             [base, byte],
         );
         let operation = OperationId::new(u64::from(lane) + 1).unwrap();
-        function.provenance.operations.push(operation);
+        let mut ops = function.provenance.operations.to_vec();
+        ops.push(operation);
+        function.provenance.operations = ops.into();
         store.provenance.operations.push(operation);
         function.memory_accesses.push(SelectedMemoryAccess {
             instruction: store.id,
@@ -139,7 +141,7 @@ fn reversed_word_store_retains_each_byte_write_and_its_evidence() {
         }
         assert_eq!(function.memory_accesses, expected);
         assert_eq!(store.provenance.operations.len(), usize::from(byte_size));
-        for operation in &function.provenance.operations {
+        for operation in function.provenance.operations.iter() {
             assert!(store.provenance.operations.contains(operation));
         }
     }

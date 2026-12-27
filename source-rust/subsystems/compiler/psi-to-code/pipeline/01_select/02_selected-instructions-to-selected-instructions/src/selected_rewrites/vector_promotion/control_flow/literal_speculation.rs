@@ -863,8 +863,8 @@ mod tests {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance {
-                    operations: vec![],
-                    edges: vec![],
+                    operations: std::sync::Arc::from([]),
+                    edges: std::sync::Arc::from([]),
                 },
                 structural: None,
                 local_storage_slots: vec![],

@@ -197,8 +197,8 @@ fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
             provenance: TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             ..empty_contracts(MachineId::new(1).unwrap(), vregs)
         }),
@@ -418,8 +418,8 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
             provenance: TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             ..empty_contracts(MachineId::new(1).unwrap(), vregs)
         }),
@@ -909,8 +909,8 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance {
-                    operations: vec![],
-                    edges: vec![],
+                    operations: std::sync::Arc::from([]),
+                    edges: std::sync::Arc::from([]),
                 },
                 structural: Some(LegalizedStructuralContract {
                     result: None,

@@ -14,8 +14,8 @@ fn fragment() -> FunctionFragment {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: target_vocabulary::TerminalPsiProvenance {
-            operations: vec![],
-            edges: vec![],
+            operations: std::sync::Arc::from([]),
+            edges: std::sync::Arc::from([]),
         },
         byte_count: 12,
         bytes: vec![0x90; 12],
@@ -160,8 +160,8 @@ fn indexed_argument_extent_handles_large_out_of_order_fragments() {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: target_vocabulary::TerminalPsiProvenance {
-            operations: vec![],
-            edges: vec![],
+            operations: std::sync::Arc::from([]),
+            edges: std::sync::Arc::from([]),
         },
         byte_count: 140,
         bytes: vec![0x90; 140],

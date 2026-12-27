@@ -1168,8 +1168,8 @@ mod tests {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance {
-                    operations: Vec::new(),
-                    edges: Vec::new(),
+                    operations: std::sync::Arc::from([]),
+                    edges: std::sync::Arc::from([]),
                 },
                 structural: None,
                 local_storage_slots: vec![SelectedLocalStorageSlot {

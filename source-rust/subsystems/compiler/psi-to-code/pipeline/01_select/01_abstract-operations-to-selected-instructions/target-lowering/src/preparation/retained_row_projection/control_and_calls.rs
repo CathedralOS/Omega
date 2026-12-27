@@ -392,7 +392,7 @@ fn retained_terminator_projects_without_a_body_and_audit_refuses_changed_evidenc
         parameters: Vec::new(),
         result: None,
     });
-    target.functions[0].provenance.edges = vec![edge(1)];
+    target.functions[0].provenance.edges = vec![edge(1)].into();
     let unit = reconstruct_psi_optimization_unit_seed(&plan, WorkScheduleIdentity::new(1).unwrap())
         .unwrap();
     let projected = crate::preparation::legalization::control::project(

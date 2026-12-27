@@ -18,7 +18,7 @@ use calling_conventions::ValueShape;
 use semantic_vocabulary::{IntegerSign, PlaceId, ScalarType, ValueId};
 use target_operations::{
     ScalarAbiValue, TargetBooleanExpression, TargetIntegerExpression, TargetScalarExpression,
-    TargetUnitOperation, TargetUnitScalarHomeRequirement, TerminalPsiProvenance,
+    TargetUnitOperation, TargetUnitScalarHomeRequirement,
 };
 
 pub(crate) fn lower<'a>(
@@ -804,7 +804,7 @@ fn record_view_result<'a>(
     live: &mut LiveDefinitions<'a>,
     machine: semantic_vocabulary::MachineId,
     structural_types: &StructuralTypeLookup<'_>,
-    provenance: &mut TerminalPsiProvenance,
+    provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
     psi_operation: semantic_vocabulary::OperationId,
     result: &'a terminal_psi::StructuralOperationResult,
 ) -> Result<(), LoweringError> {

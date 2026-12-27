@@ -3,14 +3,21 @@
 
 use super::LiveDefinitions;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use target_operations::{TargetUnitOperation, TerminalPsiProvenance};
+use semantic_vocabulary::{EdgeId, OperationId};
+use target_operations::TargetUnitOperation;
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ProvenanceBuilder {
+    pub(crate) operations: Vec<OperationId>,
+    pub(crate) edges: Vec<EdgeId>,
+}
 
 pub(crate) type RowParts<'s, 'a> = (
     &'a optimization_unit::PsiOptimizationFunction,
     &'a StructuralTypeLookup<'a>,
     &'s mut LiveDefinitions<'a>,
     &'s mut Vec<TargetUnitOperation>,
-    &'s mut TerminalPsiProvenance,
+    &'s mut ProvenanceBuilder,
 );
 
 pub(crate) type RowView<'s, 'a> = (
@@ -18,7 +25,7 @@ pub(crate) type RowView<'s, 'a> = (
     &'a StructuralTypeLookup<'a>,
     &'s LiveDefinitions<'a>,
     &'s mut Vec<TargetUnitOperation>,
-    &'s mut TerminalPsiProvenance,
+    &'s mut ProvenanceBuilder,
 );
 
 pub(crate) struct RowSite<'s, 'a> {
@@ -27,7 +34,7 @@ pub(crate) struct RowSite<'s, 'a> {
     pub(crate) types: &'a StructuralTypeLookup<'a>, // Unit structural type and layout catalog.
     pub(crate) live: &'s mut LiveDefinitions<'a>, // Dominator-scoped and flow-sensitive live state.
     pub(crate) operations: &'s mut Vec<TargetUnitOperation>, // Output buffer for the current basic block.
-    pub(crate) provenance: &'s mut TerminalPsiProvenance, // Psi operation/edge provenance recorded for this block.
+    pub(crate) provenance: &'s mut ProvenanceBuilder, // Psi operation/edge provenance recorded for this block.
 }
 
 impl<'s, 'a> RowSite<'s, 'a> {
@@ -37,7 +44,7 @@ impl<'s, 'a> RowSite<'s, 'a> {
         types: &'a StructuralTypeLookup<'a>,
         live: &'s mut LiveDefinitions<'a>,
         operations: &'s mut Vec<TargetUnitOperation>,
-        provenance: &'s mut TerminalPsiProvenance,
+        provenance: &'s mut ProvenanceBuilder,
     ) -> Self {
         Self {
             function,

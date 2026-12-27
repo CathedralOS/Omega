@@ -42,8 +42,8 @@ fn effect() -> EffectLink {
 
 fn provenance() -> TerminalPsiProvenance {
     TerminalPsiProvenance {
-        operations: Vec::new(),
-        edges: Vec::new(),
+        operations: std::sync::Arc::from([]),
+        edges: std::sync::Arc::from([]),
     }
 }
 

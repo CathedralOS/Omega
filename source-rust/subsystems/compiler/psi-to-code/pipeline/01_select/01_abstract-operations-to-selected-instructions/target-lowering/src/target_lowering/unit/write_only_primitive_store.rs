@@ -12,7 +12,6 @@ use target_operations::TargetStructuralArgumentSource;
 use target_operations::TargetUnitWriteOnlyPrimitiveStoreSource;
 use target_operations::{
     TargetStructuralParameter, TargetUnitOperation, TargetUnitScalarHomeRequirement,
-    TerminalPsiProvenance,
 };
 use terminal_psi::StructuralAccess;
 
@@ -32,7 +31,7 @@ pub(crate) fn lower_write_only_primitive_store(
     block_value: Option<target_operations::TargetScalarBlockValue>,
     scalar_sources: &crate::target_lowering::control_flow::scalar_sources::ScalarSources<'_>,
     operations: &mut Vec<TargetUnitOperation>,
-    provenance: &mut TerminalPsiProvenance,
+    provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<(), LoweringError> {
     let AbstractOperation::WriteOnlyPrimitiveStore {
         psi_operation,

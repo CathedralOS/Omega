@@ -384,11 +384,13 @@ fn slp_nested_tree_retains_every_scalar_operation() {
         store.operands[1].virtual_register = result;
         rows.push(store);
     }
+    let mut provenance_ops = function.provenance.operations.to_vec();
     for (index, row) in rows.iter_mut().enumerate() {
         let operation = OperationId::new(index as u64 + 1).unwrap();
-        function.provenance.operations.push(operation);
+        provenance_ops.push(operation);
         row.provenance.operations.push(operation);
     }
+    function.provenance.operations = provenance_ops.into();
     function.blocks[0].instructions = rows;
     renumber_function(&mut function);
     run(&mut function, &environment, X86FeatureSet::EMPTY);
@@ -404,7 +406,10 @@ fn slp_nested_tree_retains_every_scalar_operation() {
         .flat_map(|row| row.provenance.operations.iter().copied())
         .collect::<Vec<_>>();
     operations.sort_unstable();
-    assert_eq!(operations, function.provenance.operations);
+    assert_eq!(
+        operations.as_slice(),
+        function.provenance.operations.as_ref()
+    );
 }
 
 #[test]
@@ -415,6 +420,7 @@ fn slp_rehomes_scalar_memory_evidence() {
         register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
             .unwrap();
     let mut function = scalar_map(&environment, 4, 16, false);
+    let mut provenance_ops = function.provenance.operations.to_vec();
     for lane in 0..4u32 {
         let operation = OperationId::new(u64::from(lane) + 1).unwrap();
         let load = &mut function.blocks[0].instructions[lane as usize * 4];
@@ -423,7 +429,7 @@ fn slp_rehomes_scalar_memory_evidence() {
             .values
             .push(ValueId::new(10 + u64::from(lane)).unwrap());
         let instruction = load.id;
-        function.provenance.operations.push(operation);
+        provenance_ops.push(operation);
         function.memory_accesses.push(SelectedMemoryAccess {
             instruction,
             origin: SelectedMemoryAccessOrigin::Operation(operation),
@@ -435,6 +441,7 @@ fn slp_rehomes_scalar_memory_evidence() {
             },
         });
     }
+    function.provenance.operations = provenance_ops.into();
     run(&mut function, &environment, X86FeatureSet::EMPTY);
     let first = &function.blocks[0].instructions[0];
     assert_eq!(first.kind, Kind::PackedLoad128 { byte_offset: 0 });

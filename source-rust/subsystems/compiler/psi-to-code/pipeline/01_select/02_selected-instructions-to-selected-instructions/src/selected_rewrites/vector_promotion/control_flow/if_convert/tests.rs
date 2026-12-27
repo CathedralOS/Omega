@@ -183,8 +183,8 @@ fn test_function(
             machine: semantic_vocabulary::MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: Vec::new(),
-                edges: Vec::new(),
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             local_storage_slots: Vec::new(),

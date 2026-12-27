@@ -33,7 +33,7 @@ use target::{Architecture, NativeTarget, ObjectFormat};
 use target_operations::{
     BoundaryByteSequenceArgument, BoundaryRealization, BoundarySettlementBinding,
     TargetStructuralParameter, TargetUnitOperation, TargetUnitScalarCallArgument,
-    TargetUnitScalarHomeRequirement, TerminalPsiProvenance,
+    TargetUnitScalarHomeRequirement,
 };
 use terminal_psi::{BoundaryMachineResult, StructuralTypeDeclaration};
 
@@ -59,7 +59,7 @@ pub(crate) fn lower_boundary_call(
         (OperationId, StructuralTypeDeclaration, Vec<u8>),
     >,
     operations: &mut Vec<TargetUnitOperation>,
-    provenance: &mut TerminalPsiProvenance,
+    provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<(), LoweringError> {
     #[allow(
         clippy::wildcard_enum_match_arm,

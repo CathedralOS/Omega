@@ -209,8 +209,8 @@ pub fn target_plan(
                 result: function.result.structural().cloned(),
             }),
             provenance: TerminalPsiProvenance {
-                operations: Vec::new(),
-                edges: Vec::new(),
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             graph: TargetControlGraph {
                 structural_types: plan.structural_types.clone(),

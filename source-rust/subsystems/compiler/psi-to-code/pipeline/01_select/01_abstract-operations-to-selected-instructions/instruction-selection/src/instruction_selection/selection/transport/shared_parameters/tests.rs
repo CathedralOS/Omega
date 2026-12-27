@@ -486,8 +486,8 @@ fn build_cyclic_address_function(
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance {
-                operations: Vec::new(),
-                edges: vec![e01, e02, e12, e21, e23, e_ret],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([e01, e02, e12, e21, e23, e_ret]),
             },
             structural: None,
             structural_block_parameters: vec![
@@ -727,8 +727,8 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance {
-                operations: Vec::new(),
-                edges: vec![e01, e12, e21, e23, e_ret],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([e01, e12, e21, e23, e_ret]),
             },
             structural: None,
             structural_block_parameters: vec![

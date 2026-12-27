@@ -91,8 +91,8 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
             machine: semantic_vocabulary::MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             local_storage_slots: vec![],
@@ -272,8 +272,8 @@ fn inlined_callee_access_with_colliding_place_id_never_reuses_or_skips_write_int
             machine: caller_machine,
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             local_storage_slots: vec![],

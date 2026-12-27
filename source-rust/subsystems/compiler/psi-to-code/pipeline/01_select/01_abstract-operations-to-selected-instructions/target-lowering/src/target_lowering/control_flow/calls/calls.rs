@@ -47,7 +47,7 @@ pub(crate) fn lower_no_normal(
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     live: &LiveDefinitions<'_>,
     operations: &[TargetUnitOperation],
-    provenance: &mut target_operations::TerminalPsiProvenance,
+    provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<target_operations::TargetControlTerminator, LoweringError> {
     let AbstractOperation::InvokeNoNormal {
         psi_edge,

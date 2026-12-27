@@ -38,8 +38,8 @@ fn fixture() -> SelectedFunction {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: vec![operation],
-                edges: vec![edge],
+                operations: std::sync::Arc::from([operation]),
+                edges: std::sync::Arc::from([edge]),
             },
             structural: None,
             structural_block_parameters: vec![],
