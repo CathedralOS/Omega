@@ -9,17 +9,25 @@ public X64Poll satisfies |poll|::PollHost {
     machine in_progress(
         status: i32
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         status == -10035
     }
 
     machine connection_status(
         socket: u64
     ) -> |net|::NetworkUnitOutcome
-        reaches |authority|::Network {
+        reaches |authority|::Network
+    {
         mutable error: i32 = -1;
         mutable length: u32 = 4;
-        transition socket > 0 && |windows_poll_io|::TcpIo::socket_error(socket, 65535, 4103, @mutable error, @mutable length) == 0 && length == 4 {
+        let outcome: |net|::NetworkUnitOutcome = match socket > 0 && |windows_poll_io|::TcpIo::socket_error(
+                socket,
+                65535,
+                4103,
+                @mutable error,
+                @mutable length
+            ) == 0 && length == 4 {
             true ->
                 match {
                     error == 0 -> |net|::NetworkUnitOutcome::Ok,
@@ -27,14 +35,16 @@ public X64Poll satisfies |poll|::PollHost {
                     _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
                 },
             false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-        }
+        };
+        outcome
     }
 
     machine no_delay(
         socket: u64,
         enabled: bool8
     ) -> bool8
-        reaches |authority|::Network {
+        reaches |authority|::Network
+    {
         let flag: i32 = match enabled {
             true -> 1,
             false -> 0
@@ -45,7 +55,8 @@ public X64Poll satisfies |poll|::PollHost {
     machine end_send(
         socket: u64
     ) -> bool8
-        reaches |authority|::NetworkSend {
+        reaches |authority|::NetworkSend
+    {
         socket > 0 && |windows_poll_io|::TcpIo::shutdown(socket, 1) == 0
     }
 
@@ -53,11 +64,13 @@ public X64Poll satisfies |poll|::PollHost {
         socket: u64,
         mode: @mutable u32
     ) -> bool8
-        reaches |authority|::Network {
-        transition socket > 0 {
+        reaches |authority|::Network
+    {
+        let outcome: bool8 = match socket > 0 {
             true -> |windows_poll_io|::X64Io::ioctl(socket, 2147772030, mode) == 0,
             false -> false
-        }
+        };
+        outcome
     }
 
     machine poll(
@@ -66,7 +79,8 @@ public X64Poll satisfies |poll|::PollHost {
     ) -> |net|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
-        reaches |authority|::Network {
+        reaches |authority|::Network
+    {
         let status: i32 = blocks? |windows_poll_io|::X64Io::poll(slots, timeout_ms as i32);
         poll_result(status, slots.length)
     }
@@ -76,17 +90,25 @@ public Arm64Poll satisfies |poll|::PollHost {
     machine in_progress(
         status: i32
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         status == -10035
     }
 
     machine connection_status(
         socket: u64
     ) -> |net|::NetworkUnitOutcome
-        reaches |authority|::Network {
+        reaches |authority|::Network
+    {
         mutable error: i32 = -1;
         mutable length: u32 = 4;
-        transition socket > 0 && |windows_poll_io|::TcpIo::socket_error(socket, 65535, 4103, @mutable error, @mutable length) == 0 && length == 4 {
+        let outcome: |net|::NetworkUnitOutcome = match socket > 0 && |windows_poll_io|::TcpIo::socket_error(
+                socket,
+                65535,
+                4103,
+                @mutable error,
+                @mutable length
+            ) == 0 && length == 4 {
             true ->
                 match {
                     error == 0 -> |net|::NetworkUnitOutcome::Ok,
@@ -94,14 +116,16 @@ public Arm64Poll satisfies |poll|::PollHost {
                     _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
                 },
             false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-        }
+        };
+        outcome
     }
 
     machine no_delay(
         socket: u64,
         enabled: bool8
     ) -> bool8
-        reaches |authority|::Network {
+        reaches |authority|::Network
+    {
         let flag: i32 = match enabled {
             true -> 1,
             false -> 0
@@ -112,7 +136,8 @@ public Arm64Poll satisfies |poll|::PollHost {
     machine end_send(
         socket: u64
     ) -> bool8
-        reaches |authority|::NetworkSend {
+        reaches |authority|::NetworkSend
+    {
         socket > 0 && |windows_poll_io|::TcpIo::shutdown(socket, 1) == 0
     }
 
@@ -120,11 +145,13 @@ public Arm64Poll satisfies |poll|::PollHost {
         socket: u64,
         mode: @mutable u32
     ) -> bool8
-        reaches |authority|::Network {
-        transition socket > 0 {
+        reaches |authority|::Network
+    {
+        let outcome: bool8 = match socket > 0 {
             true -> |windows_poll_io|::Arm64Io::ioctl(socket, 2147772030, mode) == 0,
             false -> false
-        }
+        };
+        outcome
     }
 
     machine poll(
@@ -133,7 +160,8 @@ public Arm64Poll satisfies |poll|::PollHost {
     ) -> |net|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
-        reaches |authority|::Network {
+        reaches |authority|::Network
+    {
         let status: i32 = blocks? |windows_poll_io|::Arm64Io::poll(slots, timeout_ms as i32);
         poll_result(status, slots.length)
     }
@@ -143,9 +171,10 @@ machine poll_result(
     status: i32,
     capacity: u64
 ) -> |net|::TransferOutcome {
-    transition {
+    let outcome: |net|::TransferOutcome = match {
         status < 0 -> |net|::TransferOutcome::Error { kind: |adapter|::socket_error() },
         status >= 0 && (status as u64) <= capacity -> |net|::TransferOutcome::Ok { count: status as u64 },
         _ -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-    }
+    };
+    outcome
 }

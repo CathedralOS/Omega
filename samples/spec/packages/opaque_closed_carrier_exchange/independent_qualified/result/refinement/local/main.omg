@@ -40,10 +40,10 @@ machine observe(
 machine main()
     reaches |renamed|::AddressParts, |renamed|::AddressBridge
     crashes? Trap {
-    transition observe() {
+    match observe() {
         true -> done(),
         _ -> failed()
-    }
+    };
 
     machine done() {
     }

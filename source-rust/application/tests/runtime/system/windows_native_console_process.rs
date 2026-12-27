@@ -118,13 +118,14 @@ terminates? {
             },
             _ -> false
         };
-        match sent && ok_exit && n <= 512 {
+        let outcome: bool8 = match sent && ok_exit && n <= 512 {
             true -> {
                 |console|::Console::write(@buf[0..n]);
                 true
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -136,14 +137,14 @@ terminates? {
     let ok1: bool8 = blocks? run_cmd_echo("set /p input= && echo %CATHEDRAL_TEST_VAR%^|%TEMP%", @env_custom[..]);
     let env_override: [@[u8]; 1] = ["TEMP=omega-custom-temp"];
     let ok2: bool8 = blocks? run_cmd_echo("set /p input= && echo %TEMP%", @env_override[..]);
-    transition ok1 && ok2 {
+    match ok1 && ok2 {
         true -> {
             |proc_exit|::ProcessExit::exit_process(0);
         },
         false -> {
             |proc_exit|::ProcessExit::exit_process(1);
         }
-    }
+    };
 }
 "#;
 

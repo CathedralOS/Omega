@@ -67,7 +67,7 @@ public data ReferenceGraphEdgeOutcome [copy] {
 public machine validate_byte_view_array_window_capture(
     spec: ByteViewArrayWindowSpec
 ) -> u32 {
-    match spec.is_whole_u8_array {
+    let outcome: u32 = match spec.is_whole_u8_array {
         false -> RESIDENCE_ERR_UNSUPPORTED_GEOMETRY,
         true ->
             match spec.access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW || spec.window_length > U64_MAXIMUM - spec.window_offset {
@@ -84,13 +84,14 @@ public machine validate_byte_view_array_window_capture(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_raw_byte_view_capture(
     spec: RawByteViewSpec
 ) -> u32 {
-    match spec.has_allocation_identity {
+    let outcome: u32 = match spec.has_allocation_identity {
         false -> RESIDENCE_ERR_IDENTITY_EXHAUSTED,
         true ->
             match spec.access != RESIDENCE_ACCESS_SHARED_BORROW {
@@ -105,7 +106,8 @@ public machine validate_raw_byte_view_capture(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_raw_resident_cells(
@@ -114,8 +116,9 @@ machine scan_raw_resident_cells(
     cell_count: u64
 ) -> u32
     requires cell_index <= cell_count
-    terminates by cell_count - cell_index {
-    match cell_index == cell_count {
+    terminates by cell_count - cell_index
+{
+    let outcome: u32 = match cell_index == cell_count {
         true -> RESIDENCE_OK,
         false ->
             match cell_index >= cells.length {
@@ -128,7 +131,8 @@ machine scan_raw_resident_cells(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_raw_byte_view_resident_response(
@@ -139,7 +143,7 @@ public machine validate_raw_byte_view_resident_response(
     owner_found: bool8,
     cells: @[RawResidentCellObservation]
 ) -> u32 {
-    match backings_count != values_count || endpoints_count != 0u64 || access != RESIDENCE_ACCESS_SHARED_BORROW || !owner_found || values_count > cells.length {
+    transition backings_count != values_count || endpoints_count != 0u64 || access != RESIDENCE_ACCESS_SHARED_BORROW || !owner_found || values_count > cells.length {
         true -> RESIDENCE_ERR_MALFORMED,
         false -> scan_raw_resident_cells(cells, 0u64, values_count)
     }
@@ -153,8 +157,9 @@ machine segments_match_prefix(
     prefix_length: u64
 ) -> bool8
     requires compared_count <= prefix_length
-    terminates by prefix_length - compared_count {
-    match compared_count == prefix_length {
+    terminates by prefix_length - compared_count
+{
+    let outcome: bool8 = match compared_count == prefix_length {
         true -> true,
         false ->
             match compared_count > U64_MAXIMUM - prefix_start_index || compared_count > U64_MAXIMUM - target_start_index {
@@ -172,7 +177,8 @@ machine segments_match_prefix(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_enclosing_original_roots(
@@ -188,8 +194,9 @@ machine scan_enclosing_original_roots(
     best_path_length: u64
 ) -> RootSelectionResult
     requires entry_index <= root_count
-    terminates by root_count - entry_index {
-    match entry_index == root_count || entry_index >= roots.length {
+    terminates by root_count - entry_index
+{
+    let outcome: RootSelectionResult = match entry_index == root_count || entry_index >= roots.length {
         true -> RootSelectionResult {
                 found: best_found,
                 selected_entry_index: best_entry_index,
@@ -230,7 +237,8 @@ machine scan_enclosing_original_roots(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_shortest_enclosing_original_root(
@@ -242,7 +250,7 @@ public machine select_shortest_enclosing_original_root(
     source_path_length: u64
 ) -> RootSelectionResult {
     let source_in_bounds: bool8 = source_path_start_index <= segments.length && source_path_length <= segments.length - source_path_start_index;
-    match root_count <= roots.length && source_in_bounds {
+    transition root_count <= roots.length && source_in_bounds {
         false -> RootSelectionResult { .. },
         true ->
             scan_enclosing_original_roots(
@@ -270,14 +278,15 @@ public machine validate_original_root_consistency(
     next_structural_type_id: u64,
     is_component_borrowed_address: bool8
 ) -> u32 {
-    match is_component_borrowed_address {
+    let outcome: u32 = match is_component_borrowed_address {
         true -> RESIDENCE_ERR_COMPONENT_LOAN_DENIED,
         false ->
             match !has_previous_root || (previous_namespace_id == next_namespace_id && previous_allocation_id == next_allocation_id && previous_structural_type_id == next_structural_type_id) {
                 true -> RESIDENCE_OK,
                 false -> RESIDENCE_ERR_MALFORMED
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_original_scalar_encoding(
@@ -287,7 +296,7 @@ public machine validate_original_scalar_encoding(
     is_array_backed: bool8,
     cell_scalar_type_id: u32
 ) -> u32 {
-    match !has_encoding {
+    let outcome: u32 = match !has_encoding {
         true -> RESIDENCE_OK,
         false ->
             match encoding_view_type_id != encoding_source_type_id {
@@ -298,7 +307,8 @@ public machine validate_original_scalar_encoding(
                         false -> RESIDENCE_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine active_types_contain(
@@ -308,15 +318,17 @@ machine active_types_contain(
     candidate_type_id: u64
 ) -> bool8
     requires active_index <= active_count
-    terminates by active_count - active_index {
-    match active_index == active_count || active_index >= active_type_ids.length {
+    terminates by active_count - active_index
+{
+    let outcome: bool8 = match active_index == active_count || active_index >= active_type_ids.length {
         true -> false,
         false ->
             match active_type_ids[active_index] == candidate_type_id {
                 true -> true,
                 false -> active_types_contain(active_type_ids, active_index + 1u64, active_count, candidate_type_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_capture_graph_reference_edge(
@@ -327,7 +339,7 @@ public machine validate_capture_graph_reference_edge(
     declared_child_access: u32,
     resolved_child_type_matches: bool8
 ) -> ReferenceGraphEdgeOutcome {
-    match active_count > active_type_ids.length {
+    let outcome: ReferenceGraphEdgeOutcome = match active_count > active_type_ids.length {
         true -> ReferenceGraphEdgeOutcome {
                 status: RESIDENCE_ERR_MALFORMED,
                 effective_child_access: RESIDENCE_ACCESS_SHARED_BORROW
@@ -363,7 +375,8 @@ public machine validate_capture_graph_reference_edge(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data ZeroedByteCellCaptureOutcome [copy] {
@@ -384,7 +397,7 @@ public machine validate_runtime_byte_cell_capture(
     selected_type_matches: bool8,
     encoding_matches_u8: bool8
 ) -> ZeroedByteCellCaptureOutcome {
-    match !selected_type_matches || !encoding_matches_u8 {
+    let outcome: ZeroedByteCellCaptureOutcome = match !selected_type_matches || !encoding_matches_u8 {
         true -> ZeroedByteCellCaptureOutcome { status: RESIDENCE_ERR_MALFORMED, .. },
         false ->
             match has_materialized_storage {
@@ -399,7 +412,8 @@ public machine validate_runtime_byte_cell_capture(
                         false -> ZeroedByteCellCaptureOutcome { status: RESIDENCE_ERR_MALFORMED, .. }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const ARRAY_HOME_COMPONENT: u32 = 0u32;
@@ -457,7 +471,7 @@ public machine validate_original_byte_array_owner(
     has_runtime_byte_payload: bool8,
     runtime_enclosing_owner_ok: bool8
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         array_home_kind == ARRAY_HOME_COMPONENT -> RESIDENCE_ERR_COMPONENT_LOAN_DENIED,
         array_home_kind == ARRAY_HOME_FRAME ->
             match has_staged_identity && has_frame_array_payload {
@@ -474,7 +488,8 @@ public machine validate_original_byte_array_owner(
                     }
             },
         _ -> RESIDENCE_ERR_MALFORMED
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalExecution::original_storage_owner` fallback precedence and
@@ -487,7 +502,7 @@ public machine resolve_original_storage_owner(
     live_reference_actual_type_matches: bool8,
     live_reference_path_empty: bool8
 ) -> OriginalOwnerResolution {
-    transition {
+    let outcome: OriginalOwnerResolution = match {
         has_enclosing_root -> OriginalOwnerResolution { status: RESIDENCE_OK, source_kind: OWNER_SOURCE_ROOT },
         has_owned_allocation ->
             match owned_allocation_path_empty {
@@ -522,7 +537,8 @@ public machine resolve_original_storage_owner(
                 status: RESIDENCE_ERR_UNSUPPORTED_GEOMETRY,
                 source_kind: OWNER_SOURCE_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalExecution::original_storage_request` root selection and
@@ -557,7 +573,7 @@ public machine resolve_original_storage_request_root(
 public machine validate_original_scalar_capture(
     spec: OriginalScalarCaptureSpec
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         spec.has_encoding && spec.encoding_view_type_id != spec.encoding_source_type_id -> RESIDENCE_ERR_CODEC_MISMATCH,
         spec.capture_kind == SCALAR_CAPTURE_STRUCTURAL_BYTE_ARRAY ->
             match !spec.has_payload_or_array || !spec.projection_or_type_matches || !spec.has_cell {
@@ -588,7 +604,8 @@ public machine validate_original_scalar_capture(
                     }
             },
         _ -> RESIDENCE_ERR_MALFORMED
-    }
+    };
+    outcome
 }
 
 // Mirrors `BoundaryStorageInputs::prepare_original_storage` per-request response shape checks
@@ -631,7 +648,7 @@ public machine validate_capture_graph_node(
     has_opaque_leaf: bool8,
     projection_type_matches_backing: bool8
 ) -> u32 {
-    match access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW {
+    let outcome: u32 = match access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW {
         true -> RESIDENCE_ERR_MALFORMED,
         false ->
             match access == RESIDENCE_ACCESS_MUTABLE_BORROW && !owner_qualifications_covered {
@@ -642,7 +659,8 @@ public machine validate_capture_graph_node(
                         false -> RESIDENCE_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data PrepareOriginalResponseEntry [copy] {
@@ -689,7 +707,7 @@ public machine validate_prepare_original_storage_responses(
     existing_raw_cells: @[RawByteCellKeyEntry],
     staged_raw_cells: @[RawByteCellKeyEntry]
 ) -> u32 {
-    match returned_count != requests.length {
+    let outcome: u32 = match returned_count != requests.length {
         true -> RESIDENCE_ERR_MALFORMED,
         false -> {
             let req_status: u32 = scan_responses(requests, 0u64);
@@ -698,15 +716,17 @@ public machine validate_prepare_original_storage_responses(
                 false -> scan_staged_raw_cells(existing_raw_cells, staged_raw_cells, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_responses(
         requests: @[PrepareOriginalResponseEntry],
         index: u64
     ) -> u32
         requires index <= requests.length
-        terminates by requests.length - index {
-        transition index < requests.length {
+        terminates by requests.length - index
+    {
+        let outcome: u32 = match index < requests.length {
             false -> RESIDENCE_OK,
             true -> {
                 let entry: PrepareOriginalResponseEntry = requests[index];
@@ -728,7 +748,8 @@ public machine validate_prepare_original_storage_responses(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_cell_against_table(
@@ -738,8 +759,9 @@ public machine validate_prepare_original_storage_responses(
         index: u64
     ) -> u32
         requires limit <= table.length && index <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: u32 = match index < limit {
             false -> RESIDENCE_OK,
             true -> {
                 let existing: RawByteCellKeyEntry = table[index];
@@ -752,7 +774,8 @@ public machine validate_prepare_original_storage_responses(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_staged_raw_cells(
@@ -761,8 +784,9 @@ public machine validate_prepare_original_storage_responses(
         index: u64
     ) -> u32
         requires index <= staged_raw_cells.length
-        terminates by staged_raw_cells.length - index {
-        transition index < staged_raw_cells.length {
+        terminates by staged_raw_cells.length - index
+    {
+        let outcome: u32 = match index < staged_raw_cells.length {
             false -> RESIDENCE_OK,
             true -> {
                 let candidate: RawByteCellKeyEntry = staged_raw_cells[index];
@@ -778,7 +802,8 @@ public machine validate_prepare_original_storage_responses(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -797,8 +822,9 @@ public machine validate_original_storage_roots_batch(
         index: u64
     ) -> u32
         requires limit <= table.length && index <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: u32 = match index < limit {
             false -> RESIDENCE_OK,
             true -> {
                 let prev: StagedOriginalRootEntry = table[index];
@@ -822,7 +848,8 @@ public machine validate_original_storage_roots_batch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_staged(
@@ -831,8 +858,9 @@ public machine validate_original_storage_roots_batch(
         index: u64
     ) -> u32
         requires index <= staged_roots.length
-        terminates by staged_roots.length - index {
-        transition index < staged_roots.length {
+        terminates by staged_roots.length - index
+    {
+        let outcome: u32 = match index < staged_roots.length {
             false -> RESIDENCE_OK,
             true -> {
                 let candidate: StagedOriginalRootEntry = staged_roots[index];
@@ -853,7 +881,8 @@ public machine validate_original_storage_roots_batch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -864,10 +893,11 @@ public machine validate_original_loan_buffer_attachments(
     buffer_argument_indices: @[u64],
     out_attached_buffers: @mutable [u64]
 ) -> LoanAttachmentResult {
-    match preflight_requests(requests, buffer_argument_indices, 0u64, 0u64, out_attached_buffers.length) {
+    let outcome: LoanAttachmentResult = match preflight_requests(requests, buffer_argument_indices, 0u64, 0u64, out_attached_buffers.length) {
         false -> LoanAttachmentResult { status: RESIDENCE_ERR_MALFORMED, attached_count: 0u64 },
         true -> scan_requests(requests, buffer_argument_indices, 0u64, out_attached_buffers, 0u64)
-    }
+    };
+    outcome
 
     machine find_buffer(
         buffer_argument_indices: @[u64],
@@ -875,15 +905,17 @@ public machine validate_original_loan_buffer_attachments(
         index: u64
     ) -> u64
         requires index <= buffer_argument_indices.length
-        terminates by buffer_argument_indices.length - index {
-        transition index < buffer_argument_indices.length {
+        terminates by buffer_argument_indices.length - index
+    {
+        let outcome: u64 = match index < buffer_argument_indices.length {
             false -> buffer_argument_indices.length,
             true ->
                 match buffer_argument_indices[index] == argument_index {
                     true -> index,
                     false -> find_buffer(buffer_argument_indices, argument_index, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine preflight_requests(
@@ -894,8 +926,9 @@ public machine validate_original_loan_buffer_attachments(
         capacity: u64
     ) -> bool8
         requires index <= requests.length && attached_count <= capacity
-        terminates by requests.length - index {
-        transition index < requests.length {
+        terminates by requests.length - index
+    {
+        let outcome: bool8 = match index < requests.length {
             false -> true,
             true -> {
                 let req: LoanAttachmentRequest = requests[index];
@@ -910,7 +943,8 @@ public machine validate_original_loan_buffer_attachments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_requests(
@@ -921,8 +955,9 @@ public machine validate_original_loan_buffer_attachments(
         attached_count: u64
     ) -> LoanAttachmentResult
         requires index <= requests.length && attached_count <= out_attached_buffers.length
-        terminates by requests.length - index {
-        transition index < requests.length {
+        terminates by requests.length - index
+    {
+        let outcome: LoanAttachmentResult = match index < requests.length {
             false -> LoanAttachmentResult { status: RESIDENCE_OK, attached_count: attached_count },
             true -> {
                 let req: LoanAttachmentRequest = requests[index];
@@ -940,6 +975,7 @@ public machine validate_original_loan_buffer_attachments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

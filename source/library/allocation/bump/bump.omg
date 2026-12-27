@@ -7,7 +7,8 @@ use main.omg as backing;
 // `region::no_wrap`, and an empty tail keeps a valid representable base.
 public data Bump [linear]
     requires self.remaining == self.tail.length, self.remaining <= self.capacity, embed(self.base) + embed(self.capacity) <= address::Bound, self.tail.length == 0
-        || embed(self.tail.base) + embed(self.tail.length) == embed(self.base) + embed(self.capacity) {
+        || embed(self.tail.base) + embed(self.tail.length) == embed(self.base) + embed(self.capacity)
+{
     tail: |backing|::VacantStorage;
     remaining: u64;
     base: address;
@@ -17,7 +18,8 @@ public data Bump [linear]
 public machine open(
     whole: |backing|::VacantStorage
 ) -> Bump
-    ensures result.base == whole.base, result.tail.base == whole.base, result.capacity == whole.length, result.remaining == whole.length {
+    ensures result.base == whole.base, result.tail.base == whole.base, result.capacity == whole.length, result.remaining == whole.length
+{
     let base: address = whole.base;
     let capacity: u64 = whole.length;
     Bump {
@@ -40,10 +42,11 @@ public machine try_allocate(
     length: u64
 ) -> Attempt {
     let available: u64 = strategy.remaining;
-    transition length <= available {
+    let outcome: Attempt = match length <= available {
         true -> Attempt::Allocated { allocation: allocate(strategy, length, available) },
         _ -> Attempt::Exhausted
-    }
+    };
+    outcome
 }
 
 // Records the split position so adjacent issued extents can be merged back
@@ -57,7 +60,8 @@ public machine allocate(
     ensures strategy.remaining == available - length, strategy.tail.length == available - length, result.base == old(strategy.tail.base), result.length == length, length != 0
         || strategy.tail.base == result.base, strategy.tail.length == 0
         || embed(strategy.tail.base) == embed(result.base) + embed(length), available == 0
-        || embed(result.base) + embed(available) == embed(strategy.base) + embed(strategy.capacity) {
+        || embed(result.base) + embed(available) == embed(strategy.base) + embed(strategy.capacity)
+{
     let tail: |backing|::VacantStorage = move strategy.tail;
     let parts: |range|::VacantExtentParts = |range|::split_extent(move tail, length);
     let { taken, rest } = move parts;
@@ -71,14 +75,16 @@ public machine check_remaining(
     previous: u64,
     length: u64
 )
-    requires length <= previous, remaining == previous - length {
+    requires length <= previous, remaining == previous - length
+{
 }
 
 public machine check_extent_length(
     extent: @|backing|::VacantStorage,
     expected: u64
 )
-    requires extent.length == expected {
+    requires extent.length == expected
+{
 }
 
 // Releasing a bump allocation does not rewind the cursor: the caller keeps
@@ -93,7 +99,8 @@ public machine release(
     strategy: Bump,
     returned: |backing|::VacantStorage
 ) -> Released
-    ensures result.strategy.tail.length == strategy.tail.length, result.strategy.remaining == strategy.remaining, result.strategy.base == strategy.base, result.strategy.capacity == strategy.capacity, result.retired_storage.base == returned.base, result.retired_storage.length == returned.length {
+    ensures result.strategy.tail.length == strategy.tail.length, result.strategy.remaining == strategy.remaining, result.strategy.base == strategy.base, result.strategy.capacity == strategy.capacity, result.retired_storage.base == returned.base, result.retired_storage.length == returned.length
+{
     Released { strategy: move strategy, retired_storage: move returned }
 }
 
@@ -106,7 +113,8 @@ public machine reset(
     retired: |backing|::VacantStorage
 ) -> Bump
     requires retired.base == strategy.base, embed(retired.length) + embed(strategy.remaining) == embed(strategy.capacity)
-    ensures result.remaining == strategy.capacity, result.capacity == strategy.capacity, result.base == strategy.base {
+    ensures result.remaining == strategy.capacity, result.capacity == strategy.capacity, result.base == strategy.base
+{
     let { tail, remaining as _, base, capacity } = move strategy;
     let whole: |backing|::VacantStorage = |range|::merge_extents(move retired, move tail);
     Bump {

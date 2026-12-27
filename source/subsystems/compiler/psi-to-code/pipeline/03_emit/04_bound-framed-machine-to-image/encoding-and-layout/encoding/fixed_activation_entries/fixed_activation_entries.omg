@@ -76,7 +76,7 @@ public machine push_byte(
         false -> {
             buffer.ok = false;
         }
-    }
+    };
 }
 
 public machine push_u32_le(
@@ -96,7 +96,7 @@ public machine read_u32_le(
     buffer: CodeBuf,
     offset: u64
 ) -> u32 {
-    match buffer.len > MAX_BUF || offset > MAX_BUF - 4u64 || offset + 4u64 > buffer.len {
+    let outcome: u32 = match buffer.len > MAX_BUF || offset > MAX_BUF - 4u64 || offset + 4u64 > buffer.len {
         true -> 0u32,
         false -> {
             let b0: u32 = buffer.bytes[offset] as u32;
@@ -105,7 +105,8 @@ public machine read_u32_le(
             let b3: u32 = (buffer.bytes[offset + 3u64] as u32) << 24u32;
             b0 | b1 | b2 | b3
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u32_le(
@@ -138,7 +139,7 @@ public machine patch_x86_forward(
     requires buffer.len <= MAX_BUF
     ensures buffer.len <= MAX_BUF
 {
-    match offset > MAX_BUF - 4u64 {
+    let outcome: bool8 = match offset > MAX_BUF - 4u64 {
         true -> false,
         false ->
             match offset + 4u64 > buffer.len {
@@ -158,7 +159,8 @@ public machine patch_x86_forward(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of SysV `expect_phase` / `set_phase` (`rdi`) and Win64 (`rcx`).
@@ -251,7 +253,7 @@ machine emit_aarch64_mov_hw(
     let shift: u64 = (hw as u64) * 16u64;
     let chunk: u32 = ((imm >> shift) & 0xffffu64) as u32;
     let should_emit: bool8 = chunk != 0u32 || (hw == 3u32 && !emitted);
-    match should_emit {
+    let outcome: bool8 = match should_emit {
         true -> {
             let operation: u32 = match emitted {
                 false -> 0xd2800000u32,
@@ -262,7 +264,8 @@ machine emit_aarch64_mov_hw(
             true
         },
         false -> emitted
-    }
+    };
+    outcome
 }
 
 public machine emit_aarch64_mov_imm64(
@@ -294,7 +297,7 @@ public machine emit_aarch64_mem_u64(
     requires rn < 32u32
     ensures buffer.len <= MAX_BUF
 {
-    match (offset & 7u32) != 0u32 {
+    let outcome: bool8 = match (offset & 7u32) != 0u32 {
         true -> false,
         false -> {
             let scaled: u32 = offset / 8u32;
@@ -319,7 +322,8 @@ public machine emit_aarch64_mem_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_aarch64_expect_phase(
@@ -332,7 +336,7 @@ public machine emit_aarch64_expect_phase(
     requires owner_reg < 32u32
     ensures buffer.len <= MAX_BUF
 {
-    match phase_offset >= 4096u32 {
+    let outcome: bool8 = match phase_offset >= 4096u32 {
         true -> false,
         false -> {
             push_u32_le(buffer, 0x39400000u32 | (phase_offset << 10u32) | (owner_reg << 5u32) | 9u32);
@@ -341,7 +345,8 @@ public machine emit_aarch64_expect_phase(
             push_u32_le(buffer, 0xd4200000u32);
             buffer.ok
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of AArch64 `patch_branch19` and `patch_branch26` (forward & backward).
@@ -353,7 +358,7 @@ public machine patch_aarch64_branch19(
     requires buffer.len <= MAX_BUF
     ensures buffer.len <= MAX_BUF
 {
-    match offset > MAX_BUF - 4u64 || (offset & 3u64) != 0u64 || (destination & 3u64) != 0u64 {
+    let outcome: bool8 = match offset > MAX_BUF - 4u64 || (offset & 3u64) != 0u64 || (destination & 3u64) != 0u64 {
         true -> false,
         false ->
             match offset + 4u64 > buffer.len {
@@ -386,7 +391,8 @@ public machine patch_aarch64_branch19(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine patch_aarch64_branch26(
@@ -397,7 +403,7 @@ public machine patch_aarch64_branch26(
     requires buffer.len <= MAX_BUF
     ensures buffer.len <= MAX_BUF
 {
-    match offset > MAX_BUF - 4u64 || (offset & 3u64) != 0u64 || (destination & 3u64) != 0u64 {
+    let outcome: bool8 = match offset > MAX_BUF - 4u64 || (offset & 3u64) != 0u64 || (destination & 3u64) != 0u64 {
         true -> false,
         false ->
             match offset + 4u64 > buffer.len {
@@ -430,7 +436,8 @@ public machine patch_aarch64_branch26(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of split-switch stub frame geometry for x86-64 SysV, Win64, and AArch64.
@@ -446,7 +453,7 @@ public machine plan_split_switch_frame(
         word_copies: 0u64,
         byte_copies: 0u64
     };
-    match outgoing_copy_bytes > 0x00ffffffu64 {
+    let outcome: SplitSwitchPlan = match outgoing_copy_bytes > 0x00ffffffu64 {
         true -> invalid,
         false -> {
             let word_copies: u64 = outgoing_copy_bytes >> 3u64;
@@ -499,7 +506,8 @@ public machine plan_split_switch_frame(
                 _ -> invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of prepare / split-step backing-buffer alignment and capacity checks.
@@ -510,7 +518,7 @@ public machine check_prepare_backing(
     required_bytes: u64
 ) -> PrepareCheckResult {
     let rejected: PrepareCheckResult = PrepareCheckResult { accepted: false, aligned_owner: 0u64, remaining_bytes: 0u64 };
-    match base == 0u64 || alignment == 0u64 || (alignment & (alignment - 1u64)) != 0u64 {
+    let outcome: PrepareCheckResult = match base == 0u64 || alignment == 0u64 || (alignment & (alignment - 1u64)) != 0u64 {
         true -> rejected,
         false ->
             match base > MAX_U64 - length {
@@ -540,7 +548,8 @@ public machine check_prepare_backing(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Reference phase/lease transition model matching the generated x86-64 and AArch64 stubs.
@@ -552,7 +561,7 @@ public machine apply_resume(
 ) -> bool8 {
     let ok: bool8 = permit_anchor != 0u64 && hdr.phase == |control|::PHASE_PARKED && hdr.pending_publication == permit_anchor && hdr.reply_type == reply_type
         && hdr.reply_size == reply_size && hdr.lease_tag == 0u64;
-    match ok {
+    let outcome: bool8 = match ok {
         false -> false,
         true -> {
             hdr.phase = |control|::PHASE_READY;
@@ -560,7 +569,8 @@ public machine apply_resume(
             hdr.reply_destination = 0u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine apply_open_lease(
@@ -571,13 +581,14 @@ public machine apply_open_lease(
 ) -> bool8 {
     let ok: bool8 = permit_anchor != 0u64 && hdr.phase == |control|::PHASE_PARKED && hdr.pending_publication == permit_anchor && hdr.reply_type == reply_type
         && hdr.lease_tag == lease_tag;
-    match ok {
+    let outcome: bool8 = match ok {
         false -> false,
         true -> {
             hdr.phase = |control|::PHASE_LEASED;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine apply_resume_lease(
@@ -587,7 +598,7 @@ public machine apply_resume_lease(
     lease_tag: u64
 ) -> bool8 {
     let ok: bool8 = hdr.phase == |control|::PHASE_LEASED && hdr.reply_type == reply_type && hdr.reply_size == reply_size && hdr.lease_tag == lease_tag;
-    match ok {
+    let outcome: bool8 = match ok {
         false -> false,
         true -> {
             hdr.phase = |control|::PHASE_READY;
@@ -598,7 +609,8 @@ public machine apply_resume_lease(
             hdr.execution_stack_top = 0u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 public data SliceEmitResult [copy] {
@@ -623,7 +635,7 @@ public machine slice_read_u32_le(
     out: @[u8],
     offset: u64
 ) -> u32 {
-    match out.length >= 4u64 && offset <= out.length - 4u64 {
+    transition out.length >= 4u64 && offset <= out.length - 4u64 {
         false -> 0u32,
         true -> (out[offset] as u32) | ((out[offset + 1u64] as u32) << 8u32) | ((out[offset + 2u64] as u32) << 16u32) | ((out[offset + 3u64] as u32) << 24u32)
     }
@@ -634,13 +646,14 @@ machine slice_push_u32(
     current: SliceEmitResult,
     insn: u32
 ) -> SliceEmitResult {
-    match !current.ok || out.length < 4u64 || current.len > out.length - 4u64 {
+    let outcome: SliceEmitResult = match !current.ok || out.length < 4u64 || current.len > out.length - 4u64 {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> {
             slice_write_u32_le(out, current.len, insn);
             SliceEmitResult { ok: true, len: current.len + 4u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_patch_branch19(
@@ -648,7 +661,7 @@ machine slice_patch_branch19(
     offset: u64,
     destination: u64
 ) -> bool8 {
-    match (offset & 3u64) != 0u64 || (destination & 3u64) != 0u64 || out.length < 4u64 || offset > out.length - 4u64 {
+    let outcome: bool8 = match (offset & 3u64) != 0u64 || (destination & 3u64) != 0u64 || out.length < 4u64 || offset > out.length - 4u64 {
         true -> false,
         false -> {
             let base: u32 = slice_read_u32_le(@out[..], offset);
@@ -677,7 +690,8 @@ machine slice_patch_branch19(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_mov_imm64_hw(
@@ -691,7 +705,7 @@ machine slice_mov_imm64_hw(
     requires hw <= 4u32
     terminates by 4u32 - hw
 {
-    transition hw < 4u32 {
+    let outcome: SliceEmitResult = match hw < 4u32 {
         false -> current,
         true -> {
             let shift: u64 = (hw * 16u32) as u64;
@@ -708,7 +722,8 @@ machine slice_mov_imm64_hw(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_mov_imm64(
@@ -728,7 +743,7 @@ machine slice_ldr_u64(
     offset: u32
 ) -> SliceEmitResult {
     let imm12: u32 = offset >> 3u32;
-    match !current.ok || (offset & 7u32) != 0u32 || imm12 >= 4096u32 {
+    transition !current.ok || (offset & 7u32) != 0u32 || imm12 >= 4096u32 {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> slice_push_u32(out, current, 0xf9400000u32 | ((imm12 & 0xfffu32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32))
     }
@@ -742,7 +757,7 @@ machine slice_str_u64(
     offset: u32
 ) -> SliceEmitResult {
     let imm12: u32 = offset >> 3u32;
-    match !current.ok || (offset & 7u32) != 0u32 || imm12 >= 4096u32 {
+    transition !current.ok || (offset & 7u32) != 0u32 || imm12 >= 4096u32 {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> slice_push_u32(out, current, 0xf9000000u32 | ((imm12 & 0xfffu32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32))
     }
@@ -755,7 +770,7 @@ machine slice_ldrb_u8(
     rn: u32,
     offset: u32
 ) -> SliceEmitResult {
-    match !current.ok || offset >= 4096u32 {
+    transition !current.ok || offset >= 4096u32 {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> slice_push_u32(out, current, 0x39400000u32 | (offset << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32))
     }
@@ -768,7 +783,7 @@ machine slice_strb_u8(
     rn: u32,
     offset: u32
 ) -> SliceEmitResult {
-    match !current.ok || offset >= 4096u32 {
+    transition !current.ok || offset >= 4096u32 {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> slice_push_u32(out, current, 0x39000000u32 | (offset << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32))
     }
@@ -842,7 +857,7 @@ public machine encode_aarch64_open_lease(
     let failure: u64 = s17.len;
     let s18: SliceEmitResult = slice_mov_imm64(out, s17, 0u32, 0u64);
     let s19: SliceEmitResult = slice_push_u32(out, s18, 0xd65f03c0u32);
-    match !s19.ok {
+    let outcome: SliceEmitResult = match !s19.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let null_owner_branch_patched: bool8 = slice_patch_branch19(out, null_owner, failure);
@@ -857,7 +872,8 @@ public machine encode_aarch64_open_lease(
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aarch64.rs::encode_resume_lease`.
@@ -900,7 +916,7 @@ public machine encode_aarch64_resume_lease(
     let s23: SliceEmitResult = slice_push_u32(out, s22, 0xd65f03c0u32);
     let trap: u64 = s23.len;
     let s24: SliceEmitResult = slice_push_u32(out, s23, 0xd4200000u32);
-    match !s24.ok {
+    let outcome: SliceEmitResult = match !s24.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let copy_loop_back_branch_patched: bool8 = slice_patch_branch19(out, back, copy_loop);
@@ -913,7 +929,8 @@ public machine encode_aarch64_resume_lease(
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aarch64.rs::encode_resume`.
@@ -962,7 +979,7 @@ public machine encode_aarch64_resume(
     let failure: u64 = s26.len;
     let s27: SliceEmitResult = slice_mov_imm64(out, s26, 0u32, 0u64);
     let s28: SliceEmitResult = slice_push_u32(out, s27, 0xd65f03c0u32);
-    match !s28.ok {
+    let outcome: SliceEmitResult = match !s28.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let copy_loop_back_branch_patched: bool8 = slice_patch_branch19(out, back, copy_loop);
@@ -979,7 +996,8 @@ public machine encode_aarch64_resume(
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aarch64.rs::encode_prepare`.
@@ -991,7 +1009,7 @@ public machine encode_aarch64_prepare(
     argument_bytes: u32,
     out: @mutable [u8]
 ) -> SliceEmitResult {
-    match alignment == 0u32 || (alignment & (alignment - 1u32)) != 0u32 {
+    let outcome: SliceEmitResult = match alignment == 0u32 || (alignment & (alignment - 1u32)) != 0u32 {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let s0: SliceEmitResult = SliceEmitResult { ok: true, len: 0u64 };
@@ -1070,7 +1088,8 @@ public machine encode_aarch64_prepare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data StepCoreEmitResult [copy] {
@@ -1094,7 +1113,7 @@ machine slice_ldr_d(
     offset: u32
 ) -> SliceEmitResult {
     let imm12: u32 = offset >> 3u32;
-    match !current.ok || (offset & 7u32) != 0u32 || imm12 >= 4096u32 {
+    transition !current.ok || (offset & 7u32) != 0u32 || imm12 >= 4096u32 {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> slice_push_u32(out, current, 0xfd400000u32 | ((imm12 & 0xfffu32) << 10u32) | ((rn & 31u32) << 5u32) | (dt & 31u32))
     }
@@ -1108,7 +1127,7 @@ machine slice_str_d(
     offset: u32
 ) -> SliceEmitResult {
     let imm12: u32 = offset >> 3u32;
-    match !current.ok || (offset & 7u32) != 0u32 || imm12 >= 4096u32 {
+    transition !current.ok || (offset & 7u32) != 0u32 || imm12 >= 4096u32 {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> slice_push_u32(out, current, 0xfd000000u32 | ((imm12 & 0xfffu32) << 10u32) | ((rn & 31u32) << 5u32) | (dt & 31u32))
     }
@@ -1125,7 +1144,7 @@ machine context_gprs_loop(
     requires index <= 12u32
     terminates by 12u32 - index
 {
-    transition index < 12u32 {
+    let outcome: SliceEmitResult = match index < 12u32 {
         false -> current,
         true -> {
             let delta: u32 = 8u32 * (1u32 + index);
@@ -1142,7 +1161,8 @@ machine context_gprs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine context_dregs_loop(
@@ -1156,7 +1176,7 @@ machine context_dregs_loop(
     requires index <= 8u32
     terminates by 8u32 - index
 {
-    transition index < 8u32 {
+    let outcome: SliceEmitResult = match index < 8u32 {
         false -> current,
         true -> {
             let delta: u32 = 8u32 * index;
@@ -1173,7 +1193,8 @@ machine context_dregs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aarch64.rs::context`: saves/restores SP, x19..=x30, d8..=d15, and
@@ -1186,7 +1207,7 @@ public machine slice_aarch64_context(
     offset: u32,
     load: bool8
 ) -> SliceEmitResult {
-    match offset > 0xffffffffu32 - layout.vector_offset || offset > 0xffffffffu32 - layout.fp_control_offset {
+    let outcome: SliceEmitResult = match offset > 0xffffffffu32 - layout.vector_offset || offset > 0xffffffffu32 - layout.fp_control_offset {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> {
             let s1: SliceEmitResult = match load {
@@ -1213,7 +1234,8 @@ public machine slice_aarch64_context(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aarch64.rs::encode_step_core`.
@@ -1243,10 +1265,11 @@ public machine encode_aarch64_step_core(
     let resume_entry: u64 = s15.len;
     let s16: SliceEmitResult = slice_aarch64_context(out, s15, 0u32, layout, layout.worker_context, true);
     let s17: SliceEmitResult = slice_push_u32(out, s16, 0xd65f03c0u32);
-    match s17.ok && slice_patch_branch19(out, resume_branch, resume_entry) {
+    let outcome: StepCoreEmitResult = match s17.ok && slice_patch_branch19(out, resume_branch, resume_entry) {
         true -> StepCoreEmitResult { ok: true, len: s17.len, worker_call: worker_call },
         false -> StepCoreEmitResult { ok: false, len: 0u64, worker_call: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aarch64.rs::encode_park`.
@@ -1306,14 +1329,15 @@ machine split_switch_word_copies_loop(
     requires offset <= copy_bytes
     terminates by copy_bytes - offset
 {
-    transition copy_bytes - offset >= 8u32 {
+    let outcome: SliceEmitResult = match copy_bytes - offset >= 8u32 {
         false -> split_switch_byte_copies_loop(out, current, copy_bytes, offset),
         true -> {
             let length: SliceEmitResult = slice_ldr_u64(out, current, 11u32, 10u32, offset);
             let state: SliceEmitResult = slice_str_u64(out, length, 11u32, 9u32, offset);
             split_switch_word_copies_loop(out, state, copy_bytes, offset + 8u32)
         }
-    }
+    };
+    outcome
 }
 
 machine split_switch_byte_copies_loop(
@@ -1325,14 +1349,15 @@ machine split_switch_byte_copies_loop(
     requires offset <= copy_bytes
     terminates by copy_bytes - offset
 {
-    transition offset < copy_bytes {
+    let outcome: SliceEmitResult = match offset < copy_bytes {
         false -> current,
         true -> {
             let length: SliceEmitResult = slice_ldrb_u8(out, current, 11u32, 10u32, offset);
             let state: SliceEmitResult = slice_strb_u8(out, length, 11u32, 9u32, offset);
             split_switch_byte_copies_loop(out, state, copy_bytes, offset + 1u32)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aarch64.rs::encode_aarch64_split_switch_stub`.
@@ -1343,7 +1368,7 @@ public machine encode_aarch64_split_switch_stub(
 ) -> SplitSwitchStubResult {
     let fail_res: SplitSwitchStubResult = SplitSwitchStubResult { ok: false, len: 0u64, direct_jump: 0u64, switched_call: 0u64 };
     let plan: SplitSwitchPlan = plan_split_switch_frame(ARCH_AARCH64, outgoing_copy_bytes as u64);
-    match !plan.ok || plan.frame_bytes > 0xffffffffu64 || plan.saved_sp_offset > 0xffffffffu64 || plan.saved_lr_offset > 0xffffffffu64 {
+    let outcome: SplitSwitchStubResult = match !plan.ok || plan.frame_bytes > 0xffffffffu64 || plan.saved_sp_offset > 0xffffffffu64 || plan.saved_lr_offset > 0xffffffffu64 {
         true -> fail_res,
         false -> {
             let frame: u32 = plan.frame_bytes as u32;
@@ -1380,7 +1405,8 @@ public machine encode_aarch64_split_switch_stub(
                 false -> fail_res
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_push_u8(
@@ -1388,13 +1414,14 @@ machine slice_push_u8(
     current: SliceEmitResult,
     byte: u8
 ) -> SliceEmitResult {
-    match !current.ok || current.len >= out.length {
+    let outcome: SliceEmitResult = match !current.ok || current.len >= out.length {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> {
             out[current.len] = byte;
             SliceEmitResult { ok: true, len: current.len + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_push_u64_le(
@@ -1415,13 +1442,14 @@ machine slice_push_bytes_loop(
     requires index <= source.length
     terminates by source.length - index
 {
-    transition index < source.length {
+    let outcome: SliceEmitResult = match index < source.length {
         false -> current,
         true -> {
             let next: SliceEmitResult = slice_push_u8(out, current, source[index]);
             slice_push_bytes_loop(source, out, next, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine slice_x86_patch_forward(
@@ -1429,7 +1457,7 @@ machine slice_x86_patch_forward(
     offset: u64,
     destination: u64
 ) -> bool8 {
-    match out.length < 4u64 || offset > out.length - 4u64 || destination < offset + 4u64 {
+    let outcome: bool8 = match out.length < 4u64 || offset > out.length - 4u64 || destination < offset + 4u64 {
         true -> false,
         false -> {
             let disp: u64 = destination - (offset + 4u64);
@@ -1441,7 +1469,8 @@ machine slice_x86_patch_forward(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `isa_x86_64::encode_x86_64_pointer_memory` (8-byte GPR load/store,
@@ -1454,7 +1483,7 @@ public machine slice_x86_pointer_word(
     offset: u32,
     load: bool8
 ) -> SliceEmitResult {
-    match !current.ok || register >= 16u8 || base >= 16u8 || offset > 0x7fffffffu32 {
+    let outcome: SliceEmitResult = match !current.ok || register >= 16u8 || base >= 16u8 || offset > 0x7fffffffu32 {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> {
             let rex: u8 = 0x48u8 | (((register >> 3u8) & 1u8) << 2u8) | ((base >> 3u8) & 1u8);
@@ -1487,7 +1516,8 @@ public machine slice_x86_pointer_word(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_x86_sysv_compare_phase(
@@ -1529,7 +1559,7 @@ public machine slice_x86_sysv_context(
     offset: u32,
     load: bool8
 ) -> SliceEmitResult {
-    match offset > 0x7fffff00u32 {
+    let outcome: SliceEmitResult = match offset > 0x7fffff00u32 {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> {
             let sp_op: u8 = match load {
@@ -1562,7 +1592,8 @@ public machine slice_x86_sysv_context(
             let s15: SliceEmitResult = slice_push_u8(out, s14, x87_modrm);
             slice_push_u32(out, s15, offset + |control|::X87_CONTROL)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_sysv_step_core`.
@@ -1595,10 +1626,11 @@ public machine encode_x86_sysv_step_core(
     let resume_entry: u64 = s15.len;
     let s16: SliceEmitResult = slice_x86_sysv_context(out, s15, |control|::WORKER_CONTEXT, true);
     let s17: SliceEmitResult = slice_push_u8(out, s16, 0xc3u8);
-    match s17.ok && slice_x86_patch_forward(out, resume_offset, resume_entry) {
+    let outcome: StepCoreEmitResult = match s17.ok && slice_x86_patch_forward(out, resume_offset, resume_entry) {
         true -> StepCoreEmitResult { ok: true, len: s17.len, worker_call: worker_call },
         false -> StepCoreEmitResult { ok: false, len: 0u64, worker_call: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_park`.
@@ -1709,7 +1741,7 @@ public machine encode_x86_sysv_open_lease(
     let failure: u64 = s21.len;
     let fail_ret: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
     let s22: SliceEmitResult = slice_push_bytes_loop(@fail_ret[..], out, s21, 0u64);
-    match !s22.ok {
+    let outcome: SliceEmitResult = match !s22.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let first_param: bool8 = slice_x86_patch_forward(out, null_owner, failure);
@@ -1723,7 +1755,8 @@ public machine encode_x86_sysv_open_lease(
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_resume_lease`.
@@ -1767,7 +1800,7 @@ public machine encode_x86_sysv_resume_lease(
     let trap: u64 = s22.len;
     let ud2: [u8; 2] = [0x0fu8, 0x0bu8];
     let s23: SliceEmitResult = slice_push_bytes_loop(@ud2[..], out, s22, 0u64);
-    match !s23.ok {
+    let outcome: SliceEmitResult = match !s23.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let first_param: bool8 = slice_x86_patch_forward(out, wrong_type, trap);
@@ -1778,7 +1811,8 @@ public machine encode_x86_sysv_resume_lease(
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_resume`.
@@ -1833,7 +1867,7 @@ public machine encode_x86_sysv_resume(
     let failure: u64 = s28.len;
     let fail_ret: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
     let s29: SliceEmitResult = slice_push_bytes_loop(@fail_ret[..], out, s28, 0u64);
-    match !s29.ok {
+    let outcome: SliceEmitResult = match !s29.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let first_param: bool8 = slice_x86_patch_forward(out, null_anchor, failure);
@@ -1847,7 +1881,8 @@ public machine encode_x86_sysv_resume(
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine x86_split_switch_word_copies_loop(
@@ -1860,7 +1895,7 @@ machine x86_split_switch_word_copies_loop(
     requires offset <= copy_bytes && shadow <= 32u32 && copy_bytes <= 0x7fffff00u32
     terminates by copy_bytes - offset
 {
-    transition copy_bytes - offset >= 8u32 {
+    let outcome: SliceEmitResult = match copy_bytes - offset >= 8u32 {
         false -> x86_split_switch_byte_copies_loop(out, current, shadow, copy_bytes, offset),
         true -> {
             let src_off: u32 = 8u32 + shadow + offset;
@@ -1873,7 +1908,8 @@ machine x86_split_switch_word_copies_loop(
             let s4: SliceEmitResult = slice_push_u32(out, s3, dst_off);
             x86_split_switch_word_copies_loop(out, s4, shadow, copy_bytes, offset + 8u32)
         }
-    }
+    };
+    outcome
 }
 
 machine x86_split_switch_byte_copies_loop(
@@ -1886,7 +1922,7 @@ machine x86_split_switch_byte_copies_loop(
     requires offset <= copy_bytes && shadow <= 32u32 && copy_bytes <= 0x7fffff00u32
     terminates by copy_bytes - offset
 {
-    transition offset < copy_bytes {
+    let outcome: SliceEmitResult = match offset < copy_bytes {
         false -> current,
         true -> {
             let src_off: u32 = 8u32 + shadow + offset;
@@ -1899,7 +1935,8 @@ machine x86_split_switch_byte_copies_loop(
             let s4: SliceEmitResult = slice_push_u32(out, s3, dst_off);
             x86_split_switch_byte_copies_loop(out, s4, shadow, copy_bytes, offset + 1u32)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_x86_64_split_switch_stub` (SysV and Win64).
@@ -1915,7 +1952,7 @@ public machine encode_x86_64_split_switch_stub(
         false -> ARCH_X86_64_SYSV
     };
     let plan: SplitSwitchPlan = plan_split_switch_frame(arch, outgoing_copy_bytes as u64);
-    match !plan.ok || outgoing_copy_bytes > 0x7fffff00u32 || plan.frame_bytes > 0x7fffffffu64 || plan.saved_sp_offset > 0x7fffffffu64 {
+    let outcome: SplitSwitchStubResult = match !plan.ok || outgoing_copy_bytes > 0x7fffff00u32 || plan.frame_bytes > 0x7fffffffu64 || plan.saved_sp_offset > 0x7fffffffu64 {
         true -> fail_res,
         false -> {
             let shadow: u32 = match win64 {
@@ -1955,7 +1992,8 @@ public machine encode_x86_64_split_switch_stub(
                 false -> fail_res
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_prepare` (SysV x86-64).
@@ -1966,7 +2004,7 @@ public machine encode_x86_sysv_prepare(
     argument_bytes: u32,
     out: @mutable [u8]
 ) -> SliceEmitResult {
-    match alignment == 0u32 || (alignment & (alignment - 1u32)) != 0u32 {
+    let outcome: SliceEmitResult = match alignment == 0u32 || (alignment & (alignment - 1u32)) != 0u32 {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let align_m1: u32 = alignment - 1u32;
@@ -2049,7 +2087,8 @@ public machine encode_x86_sysv_prepare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine win64_context_xmms_loop(
@@ -2062,7 +2101,7 @@ machine win64_context_xmms_loop(
     requires index <= 10u32 && vec_base <= 0x7ffff000u32
     terminates by 10u32 - index
 {
-    transition index < 10u32 {
+    let outcome: SliceEmitResult = match index < 10u32 {
         false -> current,
         true -> {
             let register: u8 = (6u32 + index) as u8;
@@ -2081,7 +2120,8 @@ machine win64_context_xmms_loop(
             let s3: SliceEmitResult = slice_push_u32(out, s2, member);
             win64_context_xmms_loop(out, s3, vec_base, load, index + 1u32)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_win64_context` (RSP, RBX, RBP, RDI, RSI,
@@ -2093,7 +2133,7 @@ public machine slice_x86_win64_context(
     offset: u32,
     load: bool8
 ) -> SliceEmitResult {
-    match offset > 0x7ffe0000u32 || layout.fp_control_offset > 0x10000u32 || layout.vector_offset > 0x10000u32 {
+    let outcome: SliceEmitResult = match offset > 0x7ffe0000u32 || layout.fp_control_offset > 0x10000u32 || layout.vector_offset > 0x10000u32 {
         true -> SliceEmitResult { ok: false, len: current.len },
         false -> {
             let sp_op: u8 = match load {
@@ -2127,7 +2167,8 @@ public machine slice_x86_win64_context(
             let s13: SliceEmitResult = slice_push_u32(out, s12, offset + layout.fp_control_offset + 4u32);
             win64_context_xmms_loop(out, s13, offset + layout.vector_offset, load, 0u32)
         }
-    }
+    };
+    outcome
 }
 
 machine slice_x86_win64_compare_phase(
@@ -2208,10 +2249,11 @@ public machine encode_x86_win64_step_core(
     let resume_entry: u64 = s15.len;
     let s16: SliceEmitResult = slice_x86_win64_context(out, s15, layout, layout.worker_context, true);
     let s17: SliceEmitResult = slice_push_u8(out, s16, 0xc3u8);
-    match s17.ok && slice_x86_patch_forward(out, resume_offset, resume_entry) {
+    let outcome: StepCoreEmitResult = match s17.ok && slice_x86_patch_forward(out, resume_offset, resume_entry) {
         true -> StepCoreEmitResult { ok: true, len: s17.len, worker_call: worker_call },
         false -> StepCoreEmitResult { ok: false, len: 0u64, worker_call: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_win64_prepare`.
@@ -2223,7 +2265,7 @@ public machine encode_x86_win64_prepare(
     argument_bytes: u32,
     out: @mutable [u8]
 ) -> SliceEmitResult {
-    match alignment == 0u32 || (alignment & (alignment - 1u32)) != 0u32 {
+    let outcome: SliceEmitResult = match alignment == 0u32 || (alignment & (alignment - 1u32)) != 0u32 {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let align_m1: u32 = alignment - 1u32;
@@ -2304,7 +2346,8 @@ public machine encode_x86_win64_prepare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_win64_park`.
@@ -2419,7 +2462,7 @@ public machine encode_x86_win64_open_lease(
     let failure: u64 = s21.len;
     let fail_ret: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
     let s22: SliceEmitResult = slice_push_bytes_loop(@fail_ret[..], out, s21, 0u64);
-    match !s22.ok {
+    let outcome: SliceEmitResult = match !s22.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let first_param: bool8 = slice_x86_patch_forward(out, null_owner, failure);
@@ -2433,7 +2476,8 @@ public machine encode_x86_win64_open_lease(
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_win64_resume_lease`.
@@ -2478,7 +2522,7 @@ public machine encode_x86_win64_resume_lease(
     let trap: u64 = s24.len;
     let ud2: [u8; 2] = [0x0fu8, 0x0bu8];
     let s25: SliceEmitResult = slice_push_bytes_loop(@ud2[..], out, s24, 0u64);
-    match !s25.ok {
+    let outcome: SliceEmitResult = match !s25.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let first_param: bool8 = slice_x86_patch_forward(out, wrong_type, trap);
@@ -2489,7 +2533,8 @@ public machine encode_x86_win64_resume_lease(
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_win64_resume`.
@@ -2544,7 +2589,7 @@ public machine encode_x86_win64_resume(
     let failure: u64 = s29.len;
     let fail_ret: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
     let s30: SliceEmitResult = slice_push_bytes_loop(@fail_ret[..], out, s29, 0u64);
-    match !s30.ok {
+    let outcome: SliceEmitResult = match !s30.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
             let first_param: bool8 = slice_x86_patch_forward(out, null_anchor, failure);
@@ -2558,7 +2603,8 @@ public machine encode_x86_win64_resume(
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_split_step` core (up to the reject tail,
@@ -2575,7 +2621,7 @@ public machine encode_x86_sysv_split_step_core(
         true -> 16u32,
         false -> execution_alignment
     };
-    match execution_stack_bytes != 0u32 && (eff_align & (eff_align - 1u32)) != 0u32 {
+    let outcome: StepCoreEmitResult = match execution_stack_bytes != 0u32 && (eff_align & (eff_align - 1u32)) != 0u32 {
         true -> fail_res,
         false -> {
             mutable rej0: u64 = 0u64;
@@ -2695,7 +2741,8 @@ public machine encode_x86_sysv_split_step_core(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_activation.rs::encode_win64_split_step` core.
@@ -2712,7 +2759,7 @@ public machine encode_x86_win64_split_step_core(
         true -> 16u32,
         false -> execution_alignment
     };
-    match execution_stack_bytes != 0u32 && (eff_align & (eff_align - 1u32)) != 0u32 {
+    let outcome: StepCoreEmitResult = match execution_stack_bytes != 0u32 && (eff_align & (eff_align - 1u32)) != 0u32 {
         true -> fail_res,
         false -> {
             mutable rej0: u64 = 0u64;
@@ -2835,5 +2882,6 @@ public machine encode_x86_win64_split_step_core(
                 }
             }
         }
-    }
+    };
+    outcome
 }

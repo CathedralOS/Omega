@@ -28,7 +28,8 @@ public trait ProgramStorageTests {
 public data ProgramStorageTestFn = machine(bufs: @mutable ProgramStorageTestBufs) crashes? Trap;
 
 public machine with_program_storage_bufs<const Test: ProgramStorageTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ProgramStorageTestBufs;
     Test(@mutable bufs);
 }
@@ -36,7 +37,8 @@ public machine with_program_storage_bufs<const Test: ProgramStorageTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -46,7 +48,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -55,7 +58,8 @@ public machine test_structural_case_dispatch_and_payload_transport(
     bufs: @mutable ProgramStorageTestBufs
 )
     satisfies ProgramStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let local_with_place: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_local(3u32, true, 42u64);
     let local_no_place: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_local(4u32, false, 0u64);
     let borrowed: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_borrowed(99u64, 7u32, 24u32);
@@ -112,7 +116,8 @@ public machine test_selected_functions_dense_ids_and_paged_sharing(
     bufs: @mutable ProgramStorageTestBufs
 )
     satisfies ProgramStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.fn_header = |sf|::SelectedFunctionHeader {
         machine_id: 1u64,
         entry_block: 0u32,
@@ -254,8 +259,9 @@ machine push_payload_bindings(
 )
     requires index <= count && count <= payloads.length && count <= 1000u64
     crashes? Trap
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             let binding: |sc|::SelectedCasePayloadBinding = |sc|::SelectedCasePayloadBinding {
                 field_id: index,
@@ -271,7 +277,7 @@ machine push_payload_bindings(
             push_payload_bindings(edge, payloads, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_dense_blocks(
@@ -280,14 +286,15 @@ machine fill_dense_blocks(
     count: u64
 )
     requires index <= count && count <= block_ids.length && count <= 1000u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             block_ids[index] = index as u32;
             fill_dense_blocks(block_ids, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_dense_vregs(
@@ -296,8 +303,9 @@ machine fill_dense_vregs(
     count: u64
 )
     requires index <= count && count <= vregs.length && count <= 1000u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             vregs[index] = |sf|::VRegDescriptor {
                 id: index as u32,
@@ -311,7 +319,7 @@ machine fill_dense_vregs(
             fill_dense_vregs(vregs, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_sorted_param_blocks(
@@ -320,14 +328,15 @@ machine fill_sorted_param_blocks(
     count: u64
 )
     requires index <= count && count <= param_blocks.length && count <= 1000u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             param_blocks[index] = |sf|::StructuralBlockParamEntry { block_id: index * 2u64 + 1u64, row_count: index + 1u64 };
             fill_sorted_param_blocks(param_blocks, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine push_many_functions(
@@ -339,14 +348,15 @@ machine push_many_functions(
 )
     requires index <= count && count <= 1000u64
     crashes? Trap
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             require_true(|sf|::functions_table_push_slice(tbl, page_metas, entries, 1000u64 + index));
             push_many_functions(tbl, page_metas, entries, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine copy_page_metas(
@@ -356,8 +366,9 @@ machine copy_page_metas(
     count: u64
 )
     requires index <= count && count <= destination.length && count <= source.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = |sf|::FunctionPageMeta {
                 page_storage_id: source[index].page_storage_id,
@@ -366,7 +377,7 @@ machine copy_page_metas(
             copy_page_metas(destination, source, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine copy_entries(
@@ -376,8 +387,9 @@ machine copy_entries(
     count: u64
 )
     requires index <= count && count <= destination.length && count <= source.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = |sf|::FunctionSlotRef {
                 machine_id: source[index].machine_id,
@@ -386,14 +398,15 @@ machine copy_entries(
             copy_entries(destination, source, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_structural_case_and_selected_functions_slices_beyond_legacy_caps(
     _bufs: @mutable ProgramStorageTestBufs
 )
     satisfies ProgramStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Structural case edge slice: push 24 bindings (> CASE_MAX_PAYLOADS = 16).
     mutable case_header: |sc|::SelectedStructuralCaseEdgeHeader;
     mutable case_payloads: [|sc|::SelectedCasePayloadBinding; 24];

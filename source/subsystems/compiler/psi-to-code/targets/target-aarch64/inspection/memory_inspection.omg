@@ -63,7 +63,7 @@ machine empty_transfers(
 machine inc_counter(
     value: u64
 ) -> u64 {
-    match value < 18446744073709551615u64 {
+    transition value < 18446744073709551615u64 {
         true -> value + 1u64,
         false -> value
     }
@@ -73,7 +73,8 @@ machine word_at_offset(
     bytes: @[u8],
     byte_offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && byte_offset <= bytes.length - 4u64 {
+    requires bytes.length >= 4u64 && byte_offset <= bytes.length - 4u64
+{
     |codec|::u32_from_le_bytes(bytes[byte_offset], bytes[byte_offset + 1u64], bytes[byte_offset + 2u64], bytes[byte_offset + 3u64])
 }
 
@@ -81,8 +82,9 @@ machine bucket_width_bytes(
     bucket: u64
 ) -> i64
     requires bucket < 6u64
-    ensures result >= 1i64 && result <= 32i64 {
-    match bucket {
+    ensures result >= 1i64 && result <= 32i64
+{
+    transition bucket {
         0u64 -> 1i64,
         1u64 -> 2i64,
         2u64 -> 4i64,
@@ -95,7 +97,7 @@ machine bucket_width_bytes(
 machine backward_branch_distance(
     instruction_word: u32
 ) -> OptDistance {
-    transition {
+    let outcome: OptDistance = match {
         (instruction_word & 0xfc000000u32) == 0x14000000u32 -> {
             // Unconditional B imm26 (signed 26-bit word offset).
             let imm26: u32 = instruction_word & 0x03ffffffu32;
@@ -121,7 +123,8 @@ machine backward_branch_distance(
             }
         },
         _ -> OptDistance { some: false, distance: 0u64 }
-    }
+    };
+    outcome
 }
 
 machine retains_register(
@@ -137,16 +140,16 @@ machine is_repeat_candidate(
 ) -> bool8 {
     // Unsigned offsets and non-updating pairs have a stable effective address.
     let is_pair: bool8 = (store_word & 0x3b800000u32) == 0x29000000u32;
-    transition !is_pair && (store_word & 0x3b000000u32) != 0x39000000u32 {
+    let outcome: bool8 = match !is_pair && (store_word & 0x3b000000u32) != 0x39000000u32 {
         true -> false,
         false -> {
-            transition previous_word == store_word {
+            match previous_word == store_word {
                 true -> true,
                 false -> {
-                    transition previous_word != (store_word | (1u32 << 22u32)) {
+                    match previous_word != (store_word | (1u32 << 22u32)) {
                         true -> false,
                         false -> {
-                            transition (store_word & (1u32 << 26u32)) != 0u32 {
+                            match (store_word & (1u32 << 26u32)) != 0u32 {
                                 true -> true,
                                 false -> {
                                     // A load into the base changes the following address. Loading into
@@ -162,24 +165,26 @@ machine is_repeat_candidate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine classify_transfer(
     instruction_word: u32
 ) -> TransferClass
-    ensures result.bucket < 6u64 {
+    ensures result.bucket < 6u64
+{
     let is_vector: bool8 = (instruction_word & (1u32 << 26u32)) != 0u32;
     let is_zero_first: bool8 = !is_vector && (instruction_word & 31u32) == 31u32;
     let size_field: u64 = ((instruction_word >> 30u32) & 3u32) as u64;
     let class_bits: u32 = instruction_word & 0x3b000000u32;
 
-    transition {
+    let outcome: TransferClass = match {
         class_bits == 0x28000000u32 || class_bits == 0x29000000u32 -> {
             // Pair address modes include non-temporal, pre-indexed, and post-indexed.
             let is_load: bool8 = (instruction_word & (1u32 << 22u32)) != 0u32;
             let both_zero: bool8 = is_zero_first && ((instruction_word >> 10u32) & 31u32) == 31u32;
-            transition {
+            match {
                 is_vector && size_field <= 2u64 -> {
                     let pair_bucket: u64 = match size_field {
                         0u64 -> 3u64,
@@ -214,11 +219,11 @@ machine classify_transfer(
         class_bits == 0x39000000u32 || class_bits == 0x38000000u32 -> {
             // Exclude atomic and authenticated forms from the register offset class.
             let is_excluded_reg_offset: bool8 = (instruction_word & (1u32 << 24u32)) == 0u32 && (instruction_word & (1u32 << 21u32)) != 0u32 && (instruction_word & 0xc00u32) != 0x800u32;
-            transition is_excluded_reg_offset {
+            match is_excluded_reg_offset {
                 true -> TransferClass { some: false, is_load: false, bucket: 0u64, is_zero: false },
                 false -> {
                     let opcode_bits: u32 = (instruction_word >> 22u32) & 3u32;
-                    transition is_vector && opcode_bits >= 2u32 {
+                    match is_vector && opcode_bits >= 2u32 {
                         true -> {
                             match size_field == 0u64 {
                                 true -> TransferClass {
@@ -231,7 +236,7 @@ machine classify_transfer(
                             }
                         },
                         false -> {
-                            transition (size_field == 3u64 && opcode_bits >= 2u32) || (size_field == 2u64 && opcode_bits == 3u32) {
+                            match (size_field == 3u64 && opcode_bits >= 2u32) || (size_field == 2u64 && opcode_bits == 3u32) {
                                 true -> TransferClass { some: false, is_load: false, bucket: 0u64, is_zero: false },
                                 false -> {
                                     let scalar_bucket: u64 = match size_field {
@@ -254,7 +259,8 @@ machine classify_transfer(
             }
         },
         _ -> TransferClass { some: false, is_load: false, bucket: 0u64, is_zero: false }
-    }
+    };
+    outcome
 }
 
 machine range_less_than(
@@ -277,14 +283,16 @@ machine append_store_range(
     entry: StoreByteRange
 ) -> RangeInsertResult
     requires count <= ranges.length
-    ensures result.count <= ranges.length {
-    transition count >= ranges.length {
+    ensures result.count <= ranges.length
+{
+    let outcome: RangeInsertResult = match count >= ranges.length {
         true -> RangeInsertResult { ok: false, count: count },
         false -> {
             ranges[count] = entry;
             RangeInsertResult { ok: true, count: count + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 // Sort recorded store byte ranges with an O(N) already-sorted fast path and
@@ -293,10 +301,11 @@ machine sort_store_byte_ranges(
     ranges: @mutable [StoreByteRange],
     count: u64
 )
-    requires count <= ranges.length {
-    transition count > 1u64 {
+    requires count <= ranges.length
+{
+    match count > 1u64 {
         true -> {
-            transition ranges_are_sorted(@ranges[..], count, 1u64) {
+            match ranges_are_sorted(@ranges[..], count, 1u64) {
                 true -> {},
                 false -> {
                     heapify_ranges(ranges, count, count / 2u64);
@@ -305,7 +314,7 @@ machine sort_store_byte_ranges(
             }
         },
         false -> {}
-    }
+    };
 
     machine ranges_are_sorted(
         entries: @[StoreByteRange],
@@ -313,12 +322,13 @@ machine sort_store_byte_ranges(
         index: u64
     ) -> bool8
         requires count <= entries.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
-                transition index > 0u64 {
+                match index > 0u64 {
                     true -> {
-                        transition !range_less_than(entries[index], entries[index - 1u64]) {
+                        match !range_less_than(entries[index], entries[index - 1u64]) {
                             true -> ranges_are_sorted(entries, count, index + 1u64),
                             false -> false
                         }
@@ -327,7 +337,8 @@ machine sort_store_byte_ranges(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine sift_down_ranges(
@@ -336,9 +347,10 @@ machine sort_store_byte_ranges(
         heap_len: u64
     )
         requires heap_len <= entries.length && root < heap_len
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
                 let left: u64 = heap_len - rem_after_left;
@@ -363,7 +375,7 @@ machine sort_store_byte_ranges(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine heapify_ranges(
@@ -372,15 +384,16 @@ machine sort_store_byte_ranges(
         remaining: u64
     )
         requires count <= entries.length && remaining <= count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let index: u64 = remaining - 1u64;
                 sift_down_ranges(entries, index, count);
                 heapify_ranges(entries, count, index)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_ranges(
@@ -388,8 +401,9 @@ machine sort_store_byte_ranges(
         end: u64
     )
         requires end <= entries.length
-        terminates by end {
-        transition end > 1u64 {
+        terminates by end
+    {
+        match end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
                 let max_entry: StoreByteRange = entries[0u64];
@@ -399,7 +413,7 @@ machine sort_store_byte_ranges(
                 extract_ranges(entries, last)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -410,8 +424,9 @@ machine record_store_range(
     range_count: u64
 ) -> RangeInsertResult
     requires range_count <= range_scratch.length && width_bytes >= 1i64 && width_bytes <= 32i64
-    ensures result.count <= range_scratch.length {
-    transition {
+    ensures result.count <= range_scratch.length
+{
+    let outcome: RangeInsertResult = match {
         (instruction_word & 0x3b000000u32) == 0x39000000u32 -> {
             let byte_offset: i64 = (((instruction_word >> 10u32) & 4095u32) as i64) * width_bytes;
             append_store_range(range_scratch, range_count, StoreByteRange { start_offset: byte_offset, end_offset: byte_offset + width_bytes })
@@ -426,7 +441,8 @@ machine record_store_range(
             append_store_range(range_scratch, range_count, StoreByteRange { start_offset: byte_offset, end_offset: byte_offset + width_bytes })
         },
         _ -> RangeInsertResult { ok: false, count: range_count }
-    }
+    };
+    outcome
 }
 
 machine sum_distinct_sorted_ranges(
@@ -438,8 +454,9 @@ machine sum_distinct_sorted_ranges(
     accumulated: u64
 ) -> u64
     requires range_count <= ranges.length && range_index <= range_count
-    terminates by range_count - range_index {
-    transition range_index < range_count {
+    terminates by range_count - range_index
+{
+    let outcome: u64 = match range_index < range_count {
         true -> {
             let entry: StoreByteRange = ranges[range_index];
             let effective_start: i64 = match has_end && current_end > entry.start_offset {
@@ -461,20 +478,22 @@ machine sum_distinct_sorted_ranges(
             sum_distinct_sorted_ranges(ranges, range_count, range_index + 1u64, true, next_end, next_accumulated)
         },
         false -> accumulated
-    }
+    };
+    outcome
 }
 
 public machine inspect_aarch64_memory_transfers(
     bytes: @[u8],
     range_scratch: @mutable [StoreByteRange]
 ) -> MemoryTransfers {
-    transition (bytes.length % 4u64) != 0u64 {
+    let outcome: MemoryTransfers = match (bytes.length % 4u64) != 0u64 {
         true -> empty_transfers(false),
         false -> {
             mutable totals: MemoryTransfers = empty_transfers(true);
             walk_words(bytes, 0u64, false, 0u32, @mutable totals, range_scratch, 0u64, false, 0u64, 0u32, false, 0u64, true)
         }
-    }
+    };
+    outcome
 
     machine walk_words(
         bytes: @[u8],
@@ -492,13 +511,14 @@ public machine inspect_aarch64_memory_transfers(
         one_base: bool8
     ) -> MemoryTransfers
         requires byte_offset <= bytes.length && range_count <= range_scratch.length
-        terminates by bytes.length - byte_offset {
-        transition bytes.length - byte_offset >= 4u64 {
+        terminates by bytes.length - byte_offset
+    {
+        let outcome: MemoryTransfers = match bytes.length - byte_offset >= 4u64 {
             true -> {
                 let word_index: u64 = byte_offset / 4u64;
                 let next_byte_offset: u64 = byte_offset + 4u64;
                 let instruction_word: u32 = word_at_offset(bytes, byte_offset);
-                transition (instruction_word & 0x0a000000u32) != 0x08000000u32 {
+                match (instruction_word & 0x0a000000u32) != 0x08000000u32 {
                     true -> {
                         let back: OptDistance = backward_branch_distance(instruction_word);
                         let covers_zero: bool8 = back.some && has_last_zero && word_index >= last_zero_index && (word_index - last_zero_index) <= back.distance
@@ -527,7 +547,7 @@ public machine inspect_aarch64_memory_transfers(
                     },
                     false -> {
                         let classified: TransferClass = classify_transfer(instruction_word);
-                        transition !classified.some {
+                        match !classified.some {
                             true -> {
                                 totals.unclassified = inc_counter(totals.unclassified);
                                 walk_words(
@@ -547,7 +567,7 @@ public machine inspect_aarch64_memory_transfers(
                                 )
                             },
                             false -> {
-                                transition classified.is_load {
+                                match classified.is_load {
                                     true -> {
                                         totals.loads[classified.bucket] = inc_counter(totals.loads[classified.bucket]);
                                         walk_words(
@@ -647,6 +667,7 @@ public machine inspect_aarch64_memory_transfers(
                     unclassified: totals.unclassified
                 }
             }
-        }
+        };
+        outcome
     }
 }

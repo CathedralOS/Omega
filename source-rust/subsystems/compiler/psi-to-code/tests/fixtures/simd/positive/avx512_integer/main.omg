@@ -15,10 +15,10 @@ public trait GuardChecks {
 public machine guarded()
     satisfies GuardChecks::compare
     crashes? Trap {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx512bw) {
+    match |x86|::cpu_supports(|x86|::Feature::Avx512bw) {
         true -> main(),
         false -> check_shifts()
-    }
+    };
 }
 
 public trait ShiftChecks {

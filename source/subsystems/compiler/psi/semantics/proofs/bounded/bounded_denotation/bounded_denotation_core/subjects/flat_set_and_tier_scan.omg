@@ -90,9 +90,10 @@ machine flat_u64_next_slot(
     bucket_count: u64
 ) -> u64
     requires slot < bucket_count
-    ensures result < bucket_count {
+    ensures result < bucket_count
+{
     let next: u64 = slot + 1u64;
-    match next == bucket_count {
+    transition next == bucket_count {
         true -> 0u64,
         false -> next
     }
@@ -103,14 +104,15 @@ machine zero_u64_buckets(
     index: u64
 )
     requires index <= buckets.length
-    terminates by buckets.length - index {
-    transition index == buckets.length {
+    terminates by buckets.length - index
+{
+    match index == buckets.length {
         true -> {},
         false -> {
             buckets[index] = 0u64;
             zero_u64_buckets(buckets, index + 1u64)
         }
-    }
+    };
 }
 
 machine inline_contains_loop(
@@ -120,15 +122,17 @@ machine inline_contains_loop(
     index: u64
 ) -> bool8
     requires byte_length <= keys.length && index <= byte_length
-    terminates by byte_length - index {
-    match index == byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index == byte_length {
         true -> false,
         false ->
             match keys[index] == key {
                 true -> true,
                 false -> inline_contains_loop(keys, byte_length, key, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine table_probe_contains_slice(
@@ -140,8 +144,9 @@ machine table_probe_contains_slice(
     remaining: u64
 ) -> bool8
     requires byte_length <= keys.length && slot < buckets.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false -> {
             let stored: u64 = buckets[slot];
@@ -156,7 +161,8 @@ machine table_probe_contains_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine flat_u64_set_contains_slices(
@@ -165,7 +171,7 @@ public machine flat_u64_set_contains_slices(
     hdr: FlatU64SetHeader,
     key: u64
 ) -> bool8 {
-    match hdr.len > keys.length {
+    let outcome: bool8 = match hdr.len > keys.length {
         true -> false,
         false ->
             match hdr.spilled {
@@ -179,7 +185,8 @@ public machine flat_u64_set_contains_slices(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bucket_insert_entry_slice(
@@ -189,8 +196,9 @@ machine bucket_insert_entry_slice(
     remaining: u64
 ) -> bool8
     requires slot < buckets.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false ->
             match buckets[slot] == 0u64 {
@@ -200,7 +208,8 @@ machine bucket_insert_entry_slice(
                 },
                 false -> bucket_insert_entry_slice(buckets, entry_index_plus_one, flat_u64_next_slot(slot, buckets.length), remaining - 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine spill_populate_buckets_loop(
@@ -210,8 +219,9 @@ machine spill_populate_buckets_loop(
     index: u64
 ) -> bool8
     requires index <= byte_length && byte_length <= keys.length && byte_length < 18446744073709551615u64 && buckets.length > 0u64
-    terminates by byte_length - index {
-    match index == byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index == byte_length {
         true -> true,
         false -> {
             let start: u64 = flat_u64_hash(keys[index]) % buckets.length;
@@ -220,7 +230,8 @@ machine spill_populate_buckets_loop(
                 true -> spill_populate_buckets_loop(keys, byte_length, buckets, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine table_probe_insert_slice(
@@ -232,8 +243,9 @@ machine table_probe_insert_slice(
     remaining: u64
 ) -> FlatU64InsertSliceResult
     requires byte_length <= keys.length && slot < buckets.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: FlatU64InsertSliceResult = match remaining == 0u64 {
         true -> FlatU64InsertSliceResult { ok: false, inserted: false, len: byte_length, spilled: true },
         false -> {
             let stored: u64 = buckets[slot];
@@ -261,7 +273,8 @@ machine table_probe_insert_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine flat_u64_set_insert_slices(
@@ -270,7 +283,7 @@ public machine flat_u64_set_insert_slices(
     hdr: FlatU64SetHeader,
     key: u64
 ) -> FlatU64InsertSliceResult {
-    match hdr.len > keys.length {
+    let outcome: FlatU64InsertSliceResult = match hdr.len > keys.length {
         true -> FlatU64InsertSliceResult {
                 ok: false,
                 inserted: false,
@@ -317,13 +330,14 @@ public machine flat_u64_set_insert_slices(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine tier_rank(
     tier: IntegerTheoryTier
 ) -> u8 {
-    match tier {
+    transition tier {
         IntegerTheoryTier::None -> 0u8,
         IntegerTheoryTier::Core -> 1u8,
         IntegerTheoryTier::Order -> 2u8,
@@ -358,10 +372,11 @@ machine bump_base_tier(
     prev: IntegerTheoryTier,
     next: IntegerTheoryTier
 ) -> IntegerTheoryTier {
-    match tier_rank(next) > tier_rank(prev) {
+    let outcome: IntegerTheoryTier = match tier_rank(next) > tier_rank(prev) {
         true -> next,
         false -> prev
-    }
+    };
+    outcome
 }
 
 // Mirrors `bounded_denotation.rs::TierNeeds::need` 1:1.
@@ -369,7 +384,7 @@ public machine tier_needs_need(
     needs: TierNeeds,
     next: IntegerTheoryTier
 ) -> TierNeeds {
-    match next {
+    let outcome: TierNeeds = match next {
         IntegerTheoryTier::None -> needs,
         IntegerTheoryTier::Core ->
             TierNeeds {
@@ -435,14 +450,15 @@ public machine tier_needs_need(
                 ieee_arith: needs.ieee_arith,
                 ieee_div_sqrt: true
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `bounded_denotation.rs::TierNeeds::resolve` 1:1.
 public machine tier_needs_resolve(
     needs: TierNeeds
 ) -> IntegerTheoryTier {
-    match needs.ieee_div_sqrt || (needs.ieee_arith && (needs.div || needs.bitwise)) {
+    let outcome: IntegerTheoryTier = match needs.ieee_div_sqrt || (needs.ieee_arith && (needs.div || needs.bitwise)) {
         true -> IntegerTheoryTier::IeeeDivSqrt,
         false ->
             match needs.ieee_arith {
@@ -461,7 +477,8 @@ public machine tier_needs_resolve(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_proof_dag_slice_loop(
@@ -476,8 +493,9 @@ machine scan_proof_dag_slice_loop(
     rem_unvisited: u64
 ) -> DagScanSliceResult
     requires stack_len <= stack.length && stack_len <= 4611686018427387900u64 && rem_unvisited <= 4611686018427387900u64
-    terminates by 2u64 * rem_unvisited + stack_len {
-    match stack_len == 0u64 {
+    terminates by 2u64 * rem_unvisited + stack_len
+{
+    let outcome: DagScanSliceResult = match stack_len == 0u64 {
         true -> DagScanSliceResult {
                 ok: true,
                 tier: tier_needs_resolve(needs),
@@ -614,7 +632,8 @@ machine scan_proof_dag_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed DAG tier scan matching `bounded_denotation.rs::required_integer_theory_tier`.
@@ -627,7 +646,7 @@ public machine scan_proof_dag_tier_with_scratch(
     visited_hdr: @mutable FlatU64SetHeader,
     stack: @mutable [u64]
 ) -> DagScanSliceResult {
-    match stack.length == 0u64 || nodes.length > 4611686018427387900u64 {
+    let outcome: DagScanSliceResult = match stack.length == 0u64 || nodes.length > 4611686018427387900u64 {
         true -> DagScanSliceResult {
                 ok: false,
                 tier: IntegerTheoryTier::None,
@@ -637,7 +656,8 @@ public machine scan_proof_dag_tier_with_scratch(
             stack[0u64] = root;
             scan_proof_dag_slice_loop(nodes, visited_keys, visited_buckets, visited_hdr, stack, 1u64, tier_needs_new(), 0u64, nodes.length)
         }
-    }
+    };
+    outcome
 }
 
 data BfsExpandResult [copy] {
@@ -661,8 +681,9 @@ machine bfs_expand_edges_slice(
 ) -> BfsExpandResult
     requires tail <= queue_node.length && tail <= queue_hops.length && edge_idx <= edges.length
     ensures result.tail <= queue_node.length && result.tail <= queue_hops.length
-    terminates by edges.length - edge_idx {
-    match edge_idx == edges.length {
+    terminates by edges.length - edge_idx
+{
+    let outcome: BfsExpandResult = match edge_idx == edges.length {
         true -> BfsExpandResult { ok: true, tail: tail },
         false -> {
             let edge: IdentityEdge = edges[edge_idx];
@@ -726,7 +747,8 @@ machine bfs_expand_edges_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bfs_loop_slice(
@@ -742,8 +764,9 @@ machine bfs_loop_slice(
     seen_hdr: @mutable FlatU64SetHeader
 ) -> PathSearchSliceResult
     requires head <= queue_node.length && tail <= queue_node.length && tail <= queue_hops.length
-    terminates by queue_node.length - head {
-    match head >= tail {
+    terminates by queue_node.length - head
+{
+    let outcome: PathSearchSliceResult = match head >= tail {
         true -> PathSearchSliceResult { ok: true, found: false, hops: 0u64, cached_failure: false },
         false -> {
             let at: u32 = queue_node[head];
@@ -771,7 +794,8 @@ machine bfs_loop_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed IdentityGraph BFS with fail-closed overflow detection:
@@ -791,7 +815,7 @@ public machine identity_graph_find_path_with_scratch(
 ) -> PathSearchSliceResult {
     let packed: u64 = flat_u64_pack_pair(start, end);
     let failed_snap: FlatU64SetHeader = FlatU64SetHeader { len: failed_hdr.len, spilled: failed_hdr.spilled };
-    match flat_u64_set_contains_slices(failed_keys, failed_buckets, failed_snap, packed) {
+    let selected_outcome: PathSearchSliceResult = match flat_u64_set_contains_slices(failed_keys, failed_buckets, failed_snap, packed) {
         true -> PathSearchSliceResult { ok: true, found: false, hops: 0u64, cached_failure: true },
         false ->
             match start == end {
@@ -845,7 +869,8 @@ public machine identity_graph_find_path_with_scratch(
                         }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors `bounded_denotation.rs::required_integer_theory_tier` for

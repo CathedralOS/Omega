@@ -62,16 +62,16 @@ public machine emit_borrow_at(
     scalar_width_bytes: u8,
     scalar_signed: bool8
 ) -> bool8 {
-    transition dst_slot_ptr_reg >= 32u8 || address_reg >= 32u8 {
+    let outcome: bool8 = match dst_slot_ptr_reg >= 32u8 || address_reg >= 32u8 {
         true -> false,
         false -> {
-            transition {
+            match {
                 kind == ALPHA_BORROW_AT_STRUCTURAL -> {
                     |tape|::pair(table, out, |tape|::STORE, dst_slot_ptr_reg, address_reg);
                     true
                 },
                 kind == ALPHA_BORROW_AT_SCALAR -> {
-                    transition |bytes|::byte_seq_width_valid(scalar_width_bytes) {
+                    match |bytes|::byte_seq_width_valid(scalar_width_bytes) {
                         false -> false,
                         true -> {
                             |tape|::pair(table, out, |tape|::MOV, 12u8, dst_slot_ptr_reg);
@@ -87,7 +87,8 @@ public machine emit_borrow_at(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20141` `UpgradeMutability`: upgrades a shared structural reference
@@ -104,10 +105,10 @@ public machine emit_upgrade_mutability(
     kind: u8,
     src_is_local_ref_slot: bool8
 ) -> bool8 {
-    transition dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 {
+    let outcome: bool8 = match dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 {
         true -> false,
         false -> {
-            transition {
+            match {
                 kind == ALPHA_UPGRADE_STRUCTURAL_REF -> {
                     |tape|::pair(table, out, |tape|::MOV, 12u8, dst_slot_ptr_reg);
                     |tape|::pair(table, out, |tape|::MOV, 13u8, src_ptr_reg);
@@ -125,7 +126,8 @@ public machine emit_upgrade_mutability(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20221` `EstablishActivationClaim`: validates the fixed two-case sum
@@ -149,13 +151,13 @@ public machine emit_establish_activation_claim(
     let max_u32: u64 = 4294967295u64;
     let invalid_geom: bool8 = dst_ptr_reg >= 32u8 || committed_reg >= 32u8 || tag_byte_size != 4u8 || sum_byte_size > max_u32 - 7u64 || bound > max_u32
         || tag_byte_offset > sum_byte_size || sum_byte_size - tag_byte_offset < 4u64 || descriptor_offset > sum_byte_size || sum_byte_size - descriptor_offset < 16u64;
-    transition invalid_geom {
+    let outcome: bool8 = match invalid_geom {
         true -> false,
         false -> {
             let backing_offset: u64 = ((sum_byte_size + 7u64) / 8u64) * 8u64;
             let payload_offset: u64 = backing_offset + 8u64;
             let total: u64 = payload_offset + bound;
-            transition total > max_u32 {
+            match total > max_u32 {
                 true -> false,
                 false -> {
                     |tape|::pair(table, out, |tape|::MOV, 32u8, dst_ptr_reg);
@@ -204,7 +206,8 @@ public machine emit_establish_activation_claim(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine activation_claim_field_offsets_valid(
@@ -215,17 +218,19 @@ machine activation_claim_field_offsets_valid(
 ) -> bool8
     requires count <= field_offsets.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false -> {
             let offset: u64 = field_offsets[index];
-            transition offset > sum_byte_size || sum_byte_size - offset < 16u64 {
+            match offset > sum_byte_size || sum_byte_size - offset < 16u64 {
                 true -> false,
                 false -> activation_claim_field_offsets_valid(field_offsets, count, sum_byte_size, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_activation_claim_fields_loop(
@@ -238,12 +243,13 @@ machine emit_activation_claim_fields_loop(
 ) -> bool8
     requires count <= field_offsets.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false -> {
             let offset: u64 = field_offsets[index];
-            transition offset > 18446744073709551599u64 || offset > sum_byte_size || sum_byte_size - offset < 16u64 {
+            match offset > 18446744073709551599u64 || offset > sum_byte_size || sum_byte_size - offset < 16u64 {
                 true -> false,
                 false -> {
                     emit_store_u64_at(table, out, 32u8, offset, 14u8);
@@ -252,7 +258,8 @@ machine emit_activation_claim_fields_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20221` `SplitActivationClaim` / `MergeActivationClaim`: reads
@@ -274,14 +281,14 @@ public machine emit_divide_activation_claim(
 ) -> bool8 {
     let invalid_header: bool8 = dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || tag_byte_size != 4u8 || tag_byte_offset > sum_byte_size || sum_byte_size - tag_byte_offset < 4u64
         || field_offsets.length == 0u64;
-    transition invalid_header {
+    let outcome: bool8 = match invalid_header {
         true -> false,
         false -> {
             let count: u64 = match is_split {
                 true -> field_offsets.length,
                 false -> 1u64
             };
-            transition !activation_claim_field_offsets_valid(field_offsets, count, sum_byte_size, 0u64) {
+            match !activation_claim_field_offsets_valid(field_offsets, count, sum_byte_size, 0u64) {
                 true -> false,
                 false -> {
                     |tape|::pair(table, out, |tape|::MOV, 32u8, dst_ptr_reg);
@@ -310,7 +317,8 @@ public machine emit_divide_activation_claim(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20221` `ReleaseActivationClaim`: frame-backed storage is reclaimed
@@ -353,7 +361,7 @@ public machine emit_establish_storage_reference(
 ) -> bool8 {
     let invalid_args: bool8 = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || byte_offset_reg >= 32u8 || (dst_writable && src_readonly) || (is_scalar_ref
         && !|bytes|::byte_seq_width_valid(scalar_width_bytes));
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
@@ -374,7 +382,8 @@ public machine emit_establish_storage_reference(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20252` `establish_access_reference`: establishes an `OrdinaryRam`
@@ -401,7 +410,7 @@ public machine emit_establish_access_reference(
     let valid_kind: bool8 = backing_kind == ALPHA_ACCESS_REF_ORDINARY_RAM || backing_kind == ALPHA_ACCESS_REF_RESIDENT;
     let invalid_args: bool8 = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || !valid_kind || (dst_writable && src_readonly) || (is_scalar_ref
         && !|bytes|::byte_seq_width_valid(scalar_width_bytes));
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
@@ -420,7 +429,8 @@ public machine emit_establish_access_reference(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -447,13 +457,14 @@ public machine emit_reference_geometry_address(
     byte_offset: u64,
     dst_ptr_reg: u8
 ) -> bool8 {
-    match |structural|::emit_case_base_address(table, out, base_ptr_reg, pointer_slots, indices, dst_ptr_reg) {
+    let outcome: bool8 = match |structural|::emit_case_base_address(table, out, base_ptr_reg, pointer_slots, indices, dst_ptr_reg) {
         false -> false,
         true -> {
             |views|::emit_flush_static_offset(table, out, dst_ptr_reg, byte_offset);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `isa-alpha/selection.rs` `emit_accessor_access` (`AccessorTransfer::Scalar`):
@@ -474,12 +485,12 @@ public machine emit_accessor_scalar_access(
     replacement_reg: u8,
     dst_reg: u8
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP || |mem|::atomic_width_bits(width_bytes) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP || |mem|::atomic_width_bits(width_bytes) == 0u16 {
         true -> false,
         false -> {
             let returns_old: bool8 = op_kind != ALPHA_ACCESSOR_WRITE;
             let writes: bool8 = op_kind == ALPHA_ACCESSOR_WRITE || op_kind == ALPHA_ACCESSOR_SWAP;
-            transition (returns_old && dst_reg >= 32u8) || (writes && replacement_reg >= 32u8) {
+            match (returns_old && dst_reg >= 32u8) || (writes && replacement_reg >= 32u8) {
                 true -> false,
                 false -> {
                     match emit_reference_geometry_address(table, out, base_ptr_reg, pointer_slots, indices, byte_offset, 15u8) {
@@ -493,7 +504,7 @@ public machine emit_accessor_scalar_access(
                                 true -> |structural|::emit_structural_scalar_field_read(table, out, 15u8, 0u64, width_bytes, signed, dst_reg),
                                 false -> true
                             };
-                            transition !read_ok {
+                            match !read_ok {
                                 true -> false,
                                 false -> {
                                     match writes {
@@ -507,7 +518,8 @@ public machine emit_accessor_scalar_access(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `isa-alpha/selection.rs` `emit_accessor_access` (`AccessorTransfer::Structural`):
@@ -533,8 +545,8 @@ public machine emit_accessor_structural_access(
 ) -> bool8 {
     let returns_old: bool8 = op_kind != ALPHA_ACCESSOR_WRITE;
     let writes: bool8 = op_kind == ALPHA_ACCESSOR_WRITE || op_kind == ALPHA_ACCESSOR_SWAP;
-    transition !stable_observation || base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP || (returns_old && displaced_ptr_reg >= 32u8) || (writes
-            && replacement_base_ptr_reg >= 32u8) {
+    let outcome: bool8 = match !stable_observation || base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP || (returns_old && displaced_ptr_reg >= 32u8)
+            || (writes && replacement_base_ptr_reg >= 32u8) {
         true -> false,
         false ->
             match emit_reference_geometry_address(table, out, base_ptr_reg, pointer_slots, indices, byte_offset, 15u8) {
@@ -566,7 +578,8 @@ public machine emit_accessor_structural_access(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -593,8 +606,9 @@ machine emit_follow_resident_pointer_offsets_step(
     dst_ptr_reg: u8
 )
     requires index <= pointer_offsets.length
-    terminates by pointer_offsets.length - index {
-    transition index == pointer_offsets.length {
+    terminates by pointer_offsets.length - index
+{
+    match index == pointer_offsets.length {
         true -> {},
         false -> {
             let offset: u64 = pointer_offsets[index];
@@ -608,7 +622,7 @@ machine emit_follow_resident_pointer_offsets_step(
             |tape|::pair(table, out, |tape|::LOAD, dst_ptr_reg, dst_ptr_reg);
             emit_follow_resident_pointer_offsets_step(table, out, pointer_offsets, index + 1u64, dst_ptr_reg)
         }
-    }
+    };
 }
 
 machine emit_follow_resident_pointer_offsets(
@@ -639,13 +653,13 @@ public machine emit_core_resident_store(
     byte_offset: u64,
     byte_size: u64
 ) -> bool8 {
-    transition address_reg >= 32u8 {
+    let outcome: bool8 = match address_reg >= 32u8 {
         true -> false,
         false -> {
-            transition {
+            match {
                 source_kind == ALPHA_CORE_RESIDENT_VALUE_SCALAR -> {
                     let valid_width: bool8 = byte_size == 1u64 || byte_size == 2u64 || byte_size == 4u64 || byte_size == 8u64;
-                    transition value_or_src_reg >= 32u8 || !valid_width {
+                    match value_or_src_reg >= 32u8 || !valid_width {
                         true -> false,
                         false -> {
                             |tape|::pair(table, out, |tape|::MOV, 32u8, address_reg);
@@ -657,10 +671,10 @@ public machine emit_core_resident_store(
                     }
                 },
                 source_kind == ALPHA_CORE_RESIDENT_VALUE_STRUCTURAL -> {
-                    transition value_or_src_reg >= 32u8 {
+                    match value_or_src_reg >= 32u8 {
                         true -> false,
                         false -> {
-                            transition byte_size == 0u64 {
+                            match byte_size == 0u64 {
                                 true -> true,
                                 false -> {
                                     |tape|::pair(table, out, |tape|::MOV, 32u8, address_reg);
@@ -681,7 +695,7 @@ public machine emit_core_resident_store(
                     }
                 },
                 source_kind == ALPHA_CORE_RESIDENT_VALUE_ZERO_BYTES -> {
-                    transition length_reg >= 32u8 {
+                    match length_reg >= 32u8 {
                         true -> false,
                         false -> {
                             |tape|::pair(table, out, |tape|::MOV, 32u8, address_reg);
@@ -715,7 +729,7 @@ public machine emit_core_resident_store(
                     }
                 },
                 source_kind == ALPHA_CORE_RESIDENT_VALUE_COPY_BYTES -> {
-                    transition value_or_src_reg >= 32u8 || length_reg >= 32u8 {
+                    match value_or_src_reg >= 32u8 || length_reg >= 32u8 {
                         true -> false,
                         false -> {
                             |tape|::pair(table, out, |tape|::MOV, 32u8, address_reg);
@@ -756,7 +770,8 @@ public machine emit_core_resident_store(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `isa-alpha/selection/dispatch/references.rs` `core_resident_load`:
@@ -771,10 +786,10 @@ public machine emit_core_resident_load(
     value_offset: u64,
     value_byte_size: u64
 ) -> bool8 {
-    transition dst_slot_ptr_reg >= 32u8 || address_reg >= 32u8 {
+    let outcome: bool8 = match dst_slot_ptr_reg >= 32u8 || address_reg >= 32u8 {
         true -> false,
         false -> {
-            transition value_byte_size == 0u64 {
+            match value_byte_size == 0u64 {
                 true -> true,
                 false -> {
                     |tape|::pair(table, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
@@ -792,7 +807,8 @@ public machine emit_core_resident_load(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `isa-alpha/selection/dispatch/references.rs` `core_resident_project`:
@@ -819,7 +835,7 @@ public machine emit_core_resident_project(
     let is_slice: bool8 = address_source_kind == ALPHA_CORE_RESIDENT_ADDR_SLICE;
     let invalid_args: bool8 = dst_slot_ptr_reg >= 32u8 || src_reg >= 32u8 || address_source_kind > ALPHA_CORE_RESIDENT_ADDR_PLACE || (is_slice
         && count_reg >= 32u8) || (is_slice && has_scalar_codec) || (has_scalar_codec && |mem|::atomic_width_bits(scalar_width_bytes) == 0u16);
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
@@ -874,5 +890,6 @@ public machine emit_core_resident_project(
             };
             true
         }
-    }
+    };
+    outcome
 }

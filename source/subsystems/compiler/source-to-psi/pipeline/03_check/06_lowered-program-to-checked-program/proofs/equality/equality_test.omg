@@ -15,8 +15,9 @@ machine assert_true(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -72,7 +73,8 @@ machine make_lam(
 
 public machine test_single_pass_abstraction_under_binders()
     satisfies EqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|abs|::TermNode; 64];
     // 0: f, 1: a, 2: b, 3: Two, 4: f(a) [target]
     // 5: Var(0), 6: f(f(a)), 7: f(f(a))(Var(0)), 8: lam(Two, 7), 9: (lam)(f(a))
@@ -144,12 +146,13 @@ public machine test_single_pass_abstraction_under_binders()
             assert_true(unch.handle == 10u64);
             assert_true(unch.next_len == total_len);
         }
-    }
+    };
 }
 
 public machine test_summands_counting_and_budget_guard()
     satisfies EqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|abs|::TermNode; 32];
     // 0: add, 1: mul, 2: a, 3: b, 4: c, 5: d, 6: e
     nodes[0u64] = make_const(10u64);
@@ -228,7 +231,8 @@ public machine test_summands_counting_and_budget_guard()
 
 public machine test_expansion_attempts_one_way_and_mutual()
     satisfies EqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable offsets: [u64; 8];
     mutable entries: [u64; 16];
     mutable one_way_scratch: [u64; 8];
@@ -308,7 +312,8 @@ public machine test_expansion_attempts_one_way_and_mutual()
 
 public machine test_ac_flatten_commute_and_canonicalize()
     satisfies EqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|abs|::TermNode; 64];
     // 0: op(+), 1: a(key=10), 2: b(key=20), 3: c(key=30), 4: d(key=40)
     nodes[0u64] = make_const(100u64);
@@ -372,12 +377,13 @@ public machine test_ac_flatten_commute_and_canonicalize()
             assert_true(assoc_only.commute_swaps == 0u64);
             assert_true(ops_buf[0u64] == 3u64 && ops_buf[1u64] == 1u64 && ops_buf[2u64] == 4u64 && ops_buf[3u64] == 2u64);
         }
-    }
+    };
 }
 
 public machine test_abstraction_and_rearrangement_fail_closed()
     satisfies EqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unknown TermNode kind (> TERM_TWO) must fail closed in structural equality, shift_term, and abstracted.
     mutable nodes: [|abs|::TermNode; 32];
     mutable eq_stack: [|abs|::EqPair; 64];
@@ -485,7 +491,8 @@ public machine test_abstraction_and_rearrangement_fail_closed()
 
 public machine test_wired_equality_entrypoints()
     satisfies EqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|ep|::equality_preorder_weight(0u64) >= 1u64);
     assert_true(|ep|::equality_preorder_weight(2u64) < |ep|::equality_preorder_weight(1u64));
     let within: |rear|::SummandCountResult = |rear|::SummandCountResult { ok: true, count: 4u64 };
@@ -504,8 +511,9 @@ machine fill_one_way_distribution_laws(
     one_way_count: u64
 )
     requires one_way_count <= laws.length && law_index <= one_way_count
-    terminates by one_way_count - law_index {
-    transition law_index < one_way_count {
+    terminates by one_way_count - law_index
+{
+    match law_index < one_way_count {
         false -> {},
         true -> {
             laws[law_index] = |rear|::DistributionLaw {
@@ -516,12 +524,13 @@ machine fill_one_way_distribution_laws(
             };
             fill_one_way_distribution_laws(laws, law_index + 1u64, one_way_count)
         }
-    }
+    };
 }
 
 public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
     satisfies EqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 40 one-way laws + 2 mutual laws = 42 laws (> legacy 32 one-way cap).
     mutable laws: [|rear|::DistributionLaw; 42];
     fill_one_way_distribution_laws(@mutable laws[..], 0u64, 40u64);
@@ -676,14 +685,15 @@ machine dirty_bool_buf_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = true;
             dirty_bool_buf_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_apply_chain_loop(
@@ -693,14 +703,15 @@ machine fill_apply_chain_loop(
     end_idx: u64
 )
     requires end_idx <= nodes.length && index >= 1u64 && index <= end_idx
-    terminates by end_idx - index {
-    transition index < end_idx {
+    terminates by end_idx - index
+{
+    match index < end_idx {
         false -> {},
         true -> {
             nodes[index] = make_app(fn_node, index - 1u64);
             fill_apply_chain_loop(nodes, fn_node, index + 1u64, end_idx)
         }
-    }
+    };
 }
 
 machine fill_diamond_term_dag_loop(
@@ -709,19 +720,21 @@ machine fill_diamond_term_dag_loop(
     end_idx: u64
 )
     requires end_idx <= nodes.length && index >= 1u64 && index <= end_idx
-    terminates by end_idx - index {
-    transition index < end_idx {
+    terminates by end_idx - index
+{
+    match index < end_idx {
         false -> {},
         true -> {
             nodes[index] = make_app(index - 1u64, index - 1u64);
             fill_diamond_term_dag_loop(nodes, index + 1u64, end_idx)
         }
-    }
+    };
 }
 
 public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction()
     satisfies EqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. O(1) bitshift preorder_weight / postorder_weight exact values.
     assert_true(|abs|::preorder_weight(30u64) == 1u64);
     assert_true(|abs|::preorder_weight(29u64) == 3u64);
@@ -841,7 +854,8 @@ public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction(
 
 public machine test_canonicalize_ac_operands_sorted_fast_path_and_reverse_swaps()
     satisfies EqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|abs|::TermNode; 64];
     // 0: op (+), 1..4: operands with payloads 10, 20, 30, 40
     nodes[0u64] = make_const(1u64);

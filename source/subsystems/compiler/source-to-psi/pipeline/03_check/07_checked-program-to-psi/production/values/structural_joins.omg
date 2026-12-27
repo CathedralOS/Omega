@@ -36,9 +36,9 @@ public machine parameter(
         true -> |types|::type_data_a(@typed.pool, ty),
         false -> ty
     };
-    transition |storage|::declare(resolved, typed, program, storage_type, exclusive, map, input) {
+    let outcome: |projection|::Place = match |storage|::declare(resolved, typed, program, storage_type, exclusive, map, input) {
         |storage|::Declaration::Ready { id } -> {
-            transition {
+            match {
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length -> invalid,
                 !eligible(input.structural_types[id - 1], exclusive) -> invalid,
                 _ ->
@@ -54,7 +54,8 @@ public machine parameter(
             }
         },
         _ -> invalid
-    }
+    };
+    outcome
 }
 
 machine eligible(
@@ -73,14 +74,15 @@ machine index_extensions(
     flow: @mutable |cleanup|::ParameterFlow
 ) -> bool8 {
     let end: u64 = input.block_ext_count;
-    transition {
+    let outcome: bool8 = match {
         end > input.block_exts.length || flow.indexed_extensions > end -> false,
         !index_rows(input, base, |dyn|::as_mut_slice::<|cleanup|::BlockState>(@mutable flow.blocks), flow.indexed_extensions, end) -> false,
         _ -> {
             flow.indexed_extensions = end;
             true
         }
-    }
+    };
+    outcome
 
     machine index_rows(
         input: @|codec|::CanonicalPublishInput,
@@ -90,14 +92,15 @@ machine index_extensions(
         end: u64
     ) -> bool8
         requires slot <= end && end <= input.block_exts.length
-        terminates by end - slot {
-        transition slot == end {
+        terminates by end - slot
+    {
+        let outcome: bool8 = match slot == end {
             true -> true,
             false -> {
                 let ext: |codec|::PublishedBlockExt = input.block_exts[slot];
                 let block: u64 = ext.block_slot as u64;
                 let offset: u64 = block -| base;
-                transition {
+                match {
                     block < base || offset >= blocks.length || block >= input.blocks.count || block >= input.blocks.rows.length -> false,
                     _ -> {
                         blocks[offset].extension = slot + 1;
@@ -105,7 +108,7 @@ machine index_extensions(
                             |scalar|::ScalarExit::Jump { successor } -> successor.target,
                             _ -> 0
                         };
-                        transition {
+                        match {
                             target == 0 || ext.struct_arg_count != 1 -> index_rows(input, base, blocks, slot + 1, end),
                             target > blocks.length -> false,
                             _ -> {
@@ -117,7 +120,8 @@ machine index_extensions(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -131,9 +135,10 @@ machine arrivals(
     count: u64,
     left: u64
 ) -> bool8
-    terminates by left {
+    terminates by left
+{
     let slot: u64 = (first +| left) -| 1;
-    transition {
+    let outcome: bool8 = match {
         left == 0 -> true,
         slot >= program.blocks.length -> false,
         _ -> {
@@ -144,13 +149,14 @@ machine arrivals(
                 true -> row.term_val_a as u64,
                 false -> 0
             };
-            transition {
+            match {
                 (jump || branch) && !check_edge(program, places, blocks, first, count, row.term_target_true as u64, source) -> false,
                 branch && !check_edge(program, places, blocks, first, count, row.term_target_false as u64, 0) -> false,
                 _ -> arrivals(program, places, blocks, first, count, left - 1)
             }
         }
-    }
+    };
+    outcome
 
     machine check_edge(
         program: @|ir|::LoweredProgram,
@@ -162,12 +168,12 @@ machine arrivals(
         source: u64
     ) -> bool8 {
         let offset: u64 = (target -| 1) -| first;
-        transition {
+        let outcome: bool8 = match {
             target <= first || offset >= count || offset >= blocks.length || target > program.blocks.length -> false,
             _ -> {
                 let row: |ir|::LoweredBlock = |ir|::blocks_at(program, target -1);
                 let at: u64 = row.inst_start as u64;
-                transition {
+                match {
                     row.inst_count == 0 || at >= program.insts.length || at >= places.length || |ir|::insts_at(program, at).op != |ir|::OP_BLOCK_PARAM || places[at].id == 0 ->
                         true,
                     source == 0 || source > program.insts.length || source > program.inst_count as u64 -> false,
@@ -178,7 +184,8 @@ machine arrivals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -194,7 +201,7 @@ public machine argument(
     let source: u64 = row.term_val_a as u64;
     let arg: u64 = input.struct_arg_count;
     let ext: u64 = input.block_ext_count;
-    transition {
+    let outcome: bool8 = match {
         source == 0 || source > program.insts.length || source > places.length || target == 0 || target > program.blocks.length -> false,
         arg >= input.struct_args.length || ext >= input.block_exts.length || input.blocks.count >= input.blocks.rows.length -> false,
         _ -> {
@@ -204,7 +211,7 @@ public machine argument(
             let instruction: |ir|::LoweredInst = |ir|::insts_at(program, source - 1);
             let exclusive: bool8 = exclusive_integer(typed, instruction.type_id as u32);
             let key: u64 = (instruction.type_id as u64) -| 1;
-            transition {
+            match {
                 dest.inst_count == 0 || at >= program.insts.length || |ir|::insts_at(program, at).op != |ir|::OP_BLOCK_PARAM -> false,
                 |ir|::insts_at(program, at).type_id != |ir|::insts_at(program, source - 1).type_id -> false,
                 value.id == 0 || value.storage == 0 -> false,
@@ -232,7 +239,8 @@ public machine argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Append block parameters after all machine-parameter cleanup has been
@@ -247,13 +255,14 @@ public machine finish(
     input: @mutable |codec|::CanonicalPublishInput,
     flow: @mutable |cleanup|::ParameterFlow
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         first > program.blocks.length || count > program.blocks.length - first -> false,
         output > input.blocks.rows.length || count > input.blocks.rows.length - output -> false,
         !index_extensions(input, output, flow) -> false,
         !arrivals(program, places, |dyn|::as_mut_slice::<|cleanup|::BlockState>(@mutable flow.blocks), first, count, count) -> false,
         _ -> visit(program, first, count, output, layout, places, input, |dyn|::as_slice::<|cleanup|::BlockState>(@flow.blocks), 0)
-    }
+    };
+    outcome
 
     machine visit(
         program: @|ir|::LoweredProgram,
@@ -267,16 +276,17 @@ public machine finish(
         offset: u64
     ) -> bool8
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         let current: u64 = first +| offset;
         let emitted: u64 = |boolean_edges|::block_id(layout, offset +| 1);
-        transition {
+        let outcome: bool8 = match {
             offset >= count -> true,
             current >= program.blocks.length -> false,
             _ -> {
                 let row: |ir|::LoweredBlock = |ir|::blocks_at(program, current);
                 let at: u64 = row.inst_start as u64;
-                transition {
+                match {
                     row.inst_count == 0 || at >= program.insts.length || at >= places.length || |ir|::insts_at(program, at).op != |ir|::OP_BLOCK_PARAM || places[at].id == 0 ->
                         visit(program, first, count, output, layout, places, input, blocks, offset + 1),
                     offset >= blocks.length || !blocks[offset].arrival || emitted == 0 || emitted > blocks.length -> false,
@@ -284,7 +294,8 @@ public machine finish(
                     _ -> visit(program, first, count, output, layout, places, input, blocks, offset + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -300,7 +311,7 @@ machine attach(
         true -> count,
         false -> extension - 1
     };
-    transition {
+    let outcome: bool8 = match {
         place.storage == 0 || place.storage > input.structural_type_count || place.storage > input.structural_types.length -> false,
         at >= input.structural_params.length || ext >= input.block_exts.length || block_id >= input.blocks.rows.length -> false,
         _ -> {
@@ -323,7 +334,8 @@ machine attach(
             input.block_exts[ext].struct_param_count = 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Every owned predecessor marks its argument with this output block's
@@ -340,7 +352,7 @@ public machine receive(
     let start: u64 = flow.entry_used;
     let split: u64 = start +| roots.inherited.count +| 1;
     let end: u64 = split +| roots.inherited.count;
-    transition {
+    let outcome: bool8 = match {
         place.id == 0 -> true,
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> false,
         input.structural_types[storage - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> true,
@@ -355,7 +367,7 @@ public machine receive(
             let marks: @mutable [|cleanup|::PlaceUse] = |dyn|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
             mutable kept: |cleanup|::InheritedLocals = |cleanup|::InheritedLocals { start: start, count: 1 };
             mutable retired: |cleanup|::InheritedLocals = |cleanup|::InheritedLocals { start: split, count: 0 };
-            transition {
+            match {
                 target >= blocks.length || start >= entries.length -> false,
                 !incoming(input, blocks, marks, slot, blocks[target].incoming, blocks.length, false) -> false,
                 !partition(entries, roots.inherited, @marks[..], slot, @mutable kept, @mutable retired, 0) -> false,
@@ -368,24 +380,26 @@ public machine receive(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine incoming_argument(
     input: @|codec|::CanonicalPublishInput,
     extension: u64
 ) -> u64 {
-    transition extension == 0 || extension > input.block_ext_count || extension > input.block_exts.length {
+    let outcome: u64 = match extension == 0 || extension > input.block_ext_count || extension > input.block_exts.length {
         true -> 0,
         false -> {
             let arg: u64 = input.block_exts[extension - 1].first_struct_arg as u64;
-            transition {
+            match {
                 arg >= input.struct_arg_count || arg >= input.struct_args.length -> 0,
                 input.struct_args[arg].access != |tags|::ACCESS_OWNED -> 0,
                 _ -> input.struct_args[arg].place_id
             }
         }
-    }
+    };
+    outcome
 }
 
 machine incoming(
@@ -397,14 +411,15 @@ machine incoming(
     left: u64,
     found: bool8
 ) -> bool8
-    terminates by left {
-    transition {
+    terminates by left
+{
+    let outcome: bool8 = match {
         edge == 0 -> found,
         edge > blocks.length || left == 0 -> false,
         _ -> {
             let block: |cleanup|::BlockState = blocks[edge - 1];
             let source: u64 = incoming_argument(input, block.extension);
-            transition {
+            match {
                 source == 0 -> incoming(input, blocks, marks, epoch, block.previous, left - 1, found),
                 source > marks.length -> false,
                 _ -> {
@@ -413,7 +428,8 @@ machine incoming(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition(
@@ -426,19 +442,20 @@ machine partition(
     index: u64
 ) -> bool8
     requires index <= inherited.count
-    terminates by inherited.count - index {
+    terminates by inherited.count - index
+{
     let slot: u64 = inherited.start +| index;
-    transition {
+    let outcome: bool8 = match {
         index == inherited.count -> true,
         slot >= entries.length -> false,
         _ -> {
             let place: u64 = entries[slot] as u64;
             let next: u64 = kept.start +| kept.count;
             let at: u64 = retired.start +| retired.count;
-            transition {
+            match {
                 place == 0 || place > marks.length -> false,
                 marks[place - 1].join == epoch -> {
-                    transition at < entries.length {
+                    match at < entries.length {
                         false -> false,
                         true -> {
                             entries[at] = entries[slot];
@@ -455,7 +472,8 @@ machine partition(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine settle_span(
@@ -479,17 +497,19 @@ machine settle(
     edge: u64,
     left: u64
 ) -> bool8
-    terminates by left {
-    transition {
+    terminates by left
+{
+    let outcome: bool8 = match {
         edge == 0 -> true,
         edge > blocks.length || left == 0 -> false,
         _ -> {
             let block: |cleanup|::BlockState = blocks[edge - 1];
             let source: u64 = incoming_argument(input, block.extension);
-            transition source != 0 && !|cleanup|::settle_edge(input, retired, source, block.extension -| 1) {
+            match source != 0 && !|cleanup|::settle_edge(input, retired, source, block.extension -| 1) {
                 true -> false,
                 false -> settle(input, blocks, retired, block.previous, left - 1)
             }
         }
-    }
+    };
+    outcome
 }

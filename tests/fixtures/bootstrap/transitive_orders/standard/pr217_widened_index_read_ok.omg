@@ -18,14 +18,15 @@ machine pick_second(
                 && type_refs[arg_pool[pos + 1u64] as u64].tag == 1u8
                 && type_refs[arg_pool[pos + 1u64] as u64].symbol != 0u32
     };
-    match !ok1 {
+    let outcome: u32 = match !ok1 {
         true -> 0u32,
         _ ->
             match arg_len == 2u32 && pos + 1u64 < arg_pool.length {
                 true -> type_refs[arg_pool[pos + 1u64] as u64].symbol,
                 _ -> 0u32
             }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
@@ -35,7 +36,7 @@ public machine main() -> u8 {
         TypeRef { tag: 1u8, symbol: 42u32 }
     ];
     let sym: u32 = pick_second(@pool[..], @refs[..], 0u32, 2u32);
-    match sym == 42u32 {
+    transition sym == 42u32 {
         true -> 42u8,
         false -> 1u8
     }

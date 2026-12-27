@@ -87,7 +87,7 @@ public data WorkEntry [copy] {
 public machine materialize_boolean_kind(
     cond: u8
 ) -> u8 {
-    match cond {
+    transition cond {
         0u8 -> MAT_BOOL_EQUAL,
         1u8 -> MAT_BOOL_NOT_EQUAL,
         2u8 -> MAT_BOOL_U64_LT,
@@ -119,8 +119,9 @@ public machine is_untied_row(
         idx: u64
     ) -> bool8
         requires operands.length == arity && arity >= 1u64 && idx <= arity
-        terminates by arity - idx {
-        match idx >= arity {
+        terminates by arity - idx
+    {
+        let outcome: bool8 = match idx >= arity {
             true -> true,
             false -> {
                 let spec: EmitOperandSpec = operands[idx];
@@ -134,7 +135,8 @@ public machine is_untied_row(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -162,7 +164,7 @@ public machine checked_arithmetic_kind(
     let same_bin: bool8 = checked.kind == emitted.kind && checked.left_class == emitted.left_class && checked.right_class == emitted.right_class;
     let match_direct: bool8 = checked.left_class == emitted.left_class && has_right_const;
     let match_swap: bool8 = checked.right_class == emitted.left_class && has_left_const;
-    match checked.kind {
+    let outcome: CheckedArithMatch = match checked.kind {
         1u8 ->
             match same_bin {
                 true ->
@@ -253,7 +255,8 @@ public machine checked_arithmetic_kind(
                     }
             },
         _ -> none
-    }
+    };
+    outcome
 }
 
 // Mirrors `emit_rows.rs::integer_value_to_u64`.
@@ -262,7 +265,7 @@ public machine integer_value_to_u64(
     unsigned_val: u128,
     signed_val: i128
 ) -> U64Opt {
-    match !is_signed {
+    let outcome: U64Opt = match !is_signed {
         true ->
             match unsigned_val <= 18446744073709551615u128 {
                 true -> U64Opt { valid: true, value: unsigned_val as u64 },
@@ -283,7 +286,8 @@ public machine integer_value_to_u64(
                 },
                 false -> U64Opt { valid: false, value: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine alloc_inst_id(
@@ -303,7 +307,7 @@ public machine alloc_scratch_vreg(
     out_len: @mutable u64
 ) -> bool8 {
     let cur_len: u64 = $out_len;
-    match cur_len >= out_records.length {
+    let outcome: bool8 = match cur_len >= out_records.length {
         true -> false,
         false -> {
             let id: u32 = $next_vreg_id;
@@ -322,7 +326,8 @@ public machine alloc_scratch_vreg(
             $out_len = cur_len +| 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `emit_rows.rs::merge_provenance_into`: deduplicates u64 IDs and
@@ -332,7 +337,7 @@ public machine merge_unique_u64_into(
     target_len: @mutable u64,
     source: @[u64]
 ) -> bool8 {
-    match $target_len > target.length {
+    transition $target_len > target.length {
         true -> false,
         false -> merge_loop(target, target_len, source, 0u64)
     }
@@ -344,15 +349,17 @@ public machine merge_unique_u64_into(
         idx: u64
     ) -> bool8
         requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        match idx >= count {
+        terminates by count - idx
+    {
+        let outcome: bool8 = match idx >= count {
             true -> false,
             false ->
                 match buf[idx] == needle {
                     true -> true,
                     false -> contains_u64(buf, count, needle, idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine merge_loop(
@@ -362,8 +369,9 @@ public machine merge_unique_u64_into(
         idx: u64
     ) -> bool8
         requires $dst_len <= dst.length && idx <= src.length
-        terminates by src.length - idx {
-        match idx >= src.length {
+        terminates by src.length - idx
+    {
+        let outcome: bool8 = match idx >= src.length {
             true -> true,
             false -> {
                 let item: u64 = src[idx];
@@ -381,7 +389,8 @@ public machine merge_unique_u64_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -390,7 +399,7 @@ public machine merge_work_entries_into(
     target_len: @mutable u64,
     source: @[WorkEntry]
 ) -> bool8 {
-    match $target_len > target.length {
+    transition $target_len > target.length {
         true -> false,
         false -> merge_loop(target, target_len, source, 0u64)
     }
@@ -402,15 +411,17 @@ public machine merge_work_entries_into(
         idx: u64
     ) -> u64
         requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        match idx >= count {
+        terminates by count - idx
+    {
+        let outcome: u64 = match idx >= count {
             true -> count,
             false ->
                 match buf[idx].site == site {
                     true -> idx,
                     false -> find_site(buf, count, site, idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine merge_loop(
@@ -420,8 +431,9 @@ public machine merge_work_entries_into(
         idx: u64
     ) -> bool8
         requires $dst_len <= dst.length && idx <= src.length
-        terminates by src.length - idx {
-        match idx >= src.length {
+        terminates by src.length - idx
+    {
+        let outcome: bool8 = match idx >= src.length {
             true -> true,
             false -> {
                 let entry: WorkEntry = src[idx];
@@ -443,6 +455,7 @@ public machine merge_work_entries_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

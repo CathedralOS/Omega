@@ -30,7 +30,7 @@ machine producer_at(
         src1: 0u32,
         shift_count: 0u8
     };
-    match index < producers.length {
+    let outcome: |cp|::ProducerEntry = match index < producers.length {
         true -> {
             let producer: |cp|::ProducerEntry = producers[index];
             match producer.stamp == generation && producer.tag == tag {
@@ -39,7 +39,8 @@ machine producer_at(
             }
         },
         false -> empty
-    }
+    };
+    outcome
 }
 
 machine blend_order(
@@ -54,7 +55,7 @@ machine blend_order(
     let right: |cp|::ProducerEntry = producer_at(producers, masked.src1, generation, PACKED_XOR);
     let left_matches: bool8 = left.tag == PACKED_XOR && (left.src0 == base || left.src1 == base);
     let right_matches: bool8 = right.tag == PACKED_XOR && (right.src0 == base || right.src1 == base);
-    match masked.tag == PACKED_AND && (left_matches || right_matches) {
+    let outcome: BitopRewrite = match masked.tag == PACKED_AND && (left_matches || right_matches) {
         true -> {
             let diff: |cp|::ProducerEntry = match left_matches {
                 true -> left,
@@ -85,7 +86,8 @@ machine blend_order(
             }
         },
         false -> unchanged(row)
-    }
+    };
+    outcome
 }
 
 machine clear_order(
@@ -98,7 +100,7 @@ machine clear_order(
     let diff: |cp|::ProducerEntry = producer_at(producers, inverted, generation, PACKED_XOR);
     let left: |cp|::ProducerEntry = producer_at(producers, diff.src0, generation, PACKED_INTEGER_EQ);
     let right: |cp|::ProducerEntry = producer_at(producers, diff.src1, generation, PACKED_INTEGER_EQ);
-    match diff.tag == PACKED_XOR && (left.tag == PACKED_INTEGER_EQ || right.tag == PACKED_INTEGER_EQ) {
+    let outcome: BitopRewrite = match diff.tag == PACKED_XOR && (left.tag == PACKED_INTEGER_EQ || right.tag == PACKED_INTEGER_EQ) {
         true -> {
             let mask: u32 = match left.tag == PACKED_INTEGER_EQ {
                 true -> diff.src1,
@@ -121,7 +123,8 @@ machine clear_order(
             }
         },
         false -> unchanged(row)
-    }
+    };
+    outcome
 }
 
 machine unchanged(
@@ -146,7 +149,8 @@ public machine fold_packed_bitop(
     generation: u32
 ) -> BitopRewrite
     requires generation != 0u32
-    requires position != NO_TRANSFER {
+    requires position != NO_TRANSFER
+{
     let destination: u64 = row.dst as u64;
     let empty: |cp|::ProducerEntry = |cp|::ProducerEntry {
         stamp: 0u32,
@@ -156,7 +160,7 @@ public machine fold_packed_bitop(
         src1: 0u32,
         shift_count: 0u8
     };
-    match !is_aarch64 || row.multi_def_any {
+    let outcome: BitopRewrite = match !is_aarch64 || row.multi_def_any {
         true -> {
             match destination < producers.length {
                 true -> {
@@ -207,5 +211,6 @@ public machine fold_packed_bitop(
             };
             rewrite
         }
-    }
+    };
+    outcome
 }

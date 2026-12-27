@@ -16,9 +16,15 @@ requires remaining <= 2
 terminates by remaining -> |nat|::Nat::Descending in 0..=2
 {
     mutable updated_remaining: u64 = remaining;
-    transition ready(@mutable updated_remaining) {
-        true -> retain_counted::<Count>(selected, previous(updated_remaining)),
+    let selected_branch: bool8 = ready(@mutable updated_remaining);
+    transition selected_branch {
+        true -> retain_counted_advance(selected, remaining, selected_branch, updated_remaining),
         false -> selected
     }
+
+    machine retain_counted_advance(selected: Counted<'storage, Count>, remaining: u64, selected_branch: bool8, updated_remaining: u64) -> Counted<'storage, Count>
+requires remaining <= 2
+terminates by remaining -> |nat|::Nat::Descending in 0..=2
+        requires selected_branch { retain_counted::<Count>(selected, previous(updated_remaining)) }
 }
 machine main() {}

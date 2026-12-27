@@ -36,7 +36,8 @@ public trait BinaryDivisionTests {
 machine require_true(
     value: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition value {
         true -> {},
         false -> {
@@ -49,7 +50,8 @@ const WHOLE: [u64; 0] = [];
 
 public machine test_verify_division_laws_and_signed_examples()
     satisfies IntegerSignatureTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 131072];
     mutable decls: [|tw|::Declaration; 184];
     mutable slots: [|rm|::RemapSlot; 512];
@@ -131,7 +133,8 @@ machine equation(
 
 public machine test_verify_integer_theory()
     satisfies IntegerSignatureTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 131072];
     mutable decls: [|tw|::Declaration; 184];
     mutable slots: [|rm|::RemapSlot; 512];
@@ -201,7 +204,7 @@ public machine test_verify_integer_theory()
     levels[2] = initial[2];
     mutable checked_entries: [|tw|::SignatureEntry; 184];
     let count: u64 = arena.term_count;
-    transition count <= 131072 {
+    match count <= 131072 {
         false -> {
             crash Trap;
         },
@@ -232,12 +235,13 @@ public machine test_verify_integer_theory()
             );
             require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == 28);
         }
-    }
+    };
 }
 
 public machine test_verify_binary_order_arithmetic_and_conversions()
     satisfies BinarySignatureTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 131072];
     mutable decls: [|tw|::Declaration; 139];
     mutable slots: [|rm|::RemapSlot; 512];
@@ -348,7 +352,7 @@ public machine test_verify_binary_order_arithmetic_and_conversions()
     levels[2] = initial[2];
     mutable checked_entries: [|tw|::SignatureEntry; 139];
     let total_count: u64 = arena.term_count;
-    transition total_count <= 131072 {
+    match total_count <= 131072 {
         false -> {
             crash Trap;
         },
@@ -366,7 +370,7 @@ public machine test_verify_binary_order_arithmetic_and_conversions()
             );
             require_true(all.status == |tc|::TYPE_OK);
         }
-    }
+    };
 
     machine repeat_bit(
         arena: @mutable |ints|::IntegerProofState,
@@ -375,20 +379,23 @@ public machine test_verify_binary_order_arithmetic_and_conversions()
         head: u32,
         count: u32
     ) -> u32
-        terminates by count {
-        transition count == 0 {
+        terminates by count
+    {
+        let outcome: u32 = match count == 0 {
             true -> head,
             false -> {
                 let value: u32 = |ints|::term_apply(arena, terms, bit, head);
                 repeat_bit(arena, terms, bit, value, count - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_verify_signed_bitwise_operations()
     satisfies BitwiseSignatureTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 131072];
     mutable decls: [|tw|::Declaration; 48];
     mutable slots: [|rm|::RemapSlot; 512];
@@ -429,7 +436,7 @@ public machine test_verify_signed_bitwise_operations()
     levels[2] = initial[2];
     mutable checked_entries: [|tw|::SignatureEntry; 48];
     let count: u64 = arena.term_count;
-    transition count <= 131072 {
+    match count <= 131072 {
         false -> {
             crash Trap;
         },
@@ -447,7 +454,7 @@ public machine test_verify_signed_bitwise_operations()
             );
             require_true(all.status == |tc|::TYPE_OK);
         }
-    }
+    };
 }
 
 machine check_bits(
@@ -469,7 +476,8 @@ machine check_bits(
 
 public machine test_verify_bitwise_laws()
     satisfies BitwiseSignatureTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 131072];
     mutable decls: [|tw|::Declaration; 228];
     mutable slots: [|rm|::RemapSlot; 512];
@@ -503,7 +511,8 @@ public machine test_verify_bitwise_laws()
 
 public machine test_verify_binary_division_and_square_root()
     satisfies BinaryDivisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 131072];
     mutable decls: [|tw|::Declaration; 245];
     mutable slots: [|rm|::RemapSlot; 512];
@@ -549,7 +558,8 @@ public machine test_verify_binary_division_and_square_root()
 
 public machine test_ieee_keys_and_order_laws()
     satisfies IeeeSignatureTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 131072];
     mutable decls: [|tw|::Declaration; 118];
     mutable slots: [|rm|::RemapSlot; 512];
@@ -634,7 +644,8 @@ machine verify_and_reject<const N: u64>(
     prefixes: @[u64]
 )
     crashes? Trap
-    requires N > 0 {
+    requires N > 0
+{
     mutable levels: [|lv|::LevelNode; 1024];
     let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
     levels[0] = initial[0];
@@ -643,7 +654,7 @@ machine verify_and_reject<const N: u64>(
     mutable entries: [|tw|::SignatureEntry; N];
     require_true(arena.declaration_count == N && arena.term_count <= terms.length);
     let count: u64 = arena.term_count;
-    transition count <= 4294967295 {
+    match count <= 4294967295 {
         false -> {
             crash Trap;
         },
@@ -663,12 +674,13 @@ machine verify_and_reject<const N: u64>(
             );
             require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == last);
         }
-    }
+    };
 }
 
 public machine test_ieee_narrow_widen_32()
     satisfies IeeeSignatureTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 131072];
     mutable decls: [|tw|::Declaration; 149];
     mutable slots: [|rm|::RemapSlot; 512];
@@ -717,18 +729,19 @@ machine verify_layers(
 ) -> |spe|::SignatureCheckResult
     crashes? Trap
     requires index <= prefixes.length && start <= decls.length
-    terminates by prefixes.length - index {
-    transition index < prefixes.length {
+    terminates by prefixes.length - index
+{
+    let outcome: |spe|::SignatureCheckResult = match index < prefixes.length {
         false -> |blocks|::verify_signature(terms, count, decls, start, levels, level_count, entries),
         true -> {
             let end: u64 = prefixes[index];
-            transition end < decls.length {
+            match end < decls.length {
                 false -> {
                     crash Trap;
                 },
                 true -> {
                     let layer: @[|tw|::Declaration] = @decls[..end];
-                    transition start < layer.length {
+                    match start < layer.length {
                         false -> {
                             crash Trap;
                         },
@@ -741,12 +754,14 @@ machine verify_layers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_ieee_division_and_square_root()
     satisfies IeeeSignatureTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 131072];
     mutable decls: [|tw|::Declaration; 378];
     mutable slots: [|rm|::RemapSlot; 512];

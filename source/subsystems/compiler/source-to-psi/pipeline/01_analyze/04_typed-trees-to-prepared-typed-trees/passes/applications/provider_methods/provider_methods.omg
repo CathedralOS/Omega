@@ -62,13 +62,14 @@ machine provider_row_less(
     left_row: ProviderRow,
     right_row: ProviderRow
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         symbol_less(left_row.requirement, right_row.requirement) -> true,
         !symbol_equal(left_row.requirement, right_row.requirement) -> false,
         symbol_less(left_row.provider, right_row.provider) -> true,
         !symbol_equal(left_row.provider, right_row.provider) -> false,
         _ -> symbol_less(left_row.member, right_row.member)
-    }
+    };
+    outcome
 }
 
 machine provider_row_equal(
@@ -105,15 +106,17 @@ machine is_providers_strictly_sorted_loop(
     last_index: u64
 ) -> bool8
     requires check_index <= last_index, last_index < rows.length
-    terminates by last_index - check_index {
-    transition check_index < last_index {
+    terminates by last_index - check_index
+{
+    let outcome: bool8 = match check_index < last_index {
         false -> true,
         true ->
             match provider_row_less(rows[check_index], rows[check_index + 1u64]) {
                 false -> false,
                 true -> is_providers_strictly_sorted_loop(rows, check_index + 1u64, last_index)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_providers(
@@ -122,9 +125,10 @@ machine sift_down_providers(
     root_index: u64
 )
     requires heap_len <= rows.length, root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_len - tail_count;
@@ -138,7 +142,7 @@ machine sift_down_providers(
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && provider_row_less(rows[root_index], rows[largest_child]) {
+            match heap_len - largest_child < heap_len - root_index && provider_row_less(rows[root_index], rows[largest_child]) {
                 true -> {
                     let saved_root: ProviderRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
@@ -149,7 +153,7 @@ machine sift_down_providers(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_providers_heap(
@@ -158,15 +162,16 @@ machine build_providers_heap(
     remaining: u64
 )
     requires row_count <= rows.length, remaining <= row_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_providers(rows, row_count, node_index);
             build_providers_heap(rows, row_count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_providers_heap(
@@ -174,8 +179,9 @@ machine extract_providers_heap(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_row: ProviderRow = rows[0u64];
@@ -185,21 +191,22 @@ machine extract_providers_heap(
             extract_providers_heap(rows, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_providers_heapsort(
     rows: @mutable [ProviderRow],
     row_count: u64
 )
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     match row_count <= 1u64 {
         true -> {},
         false -> {
             build_providers_heap(rows, row_count, row_count / 2u64);
             extract_providers_heap(rows, row_count)
         }
-    }
+    };
 }
 
 machine dedup_sorted_providers_loop(
@@ -210,8 +217,9 @@ machine dedup_sorted_providers_loop(
 ) -> u64
     requires read_index <= row_count, row_count <= rows.length, write_count > 0u64, write_count <= read_index
     ensures result > 0u64, result <= row_count
-    terminates by row_count - read_index {
-    transition read_index < row_count {
+    terminates by row_count - read_index
+{
+    let outcome: u64 = match read_index < row_count {
         false -> write_count,
         true -> {
             let candidate_row: ProviderRow = rows[read_index];
@@ -225,7 +233,8 @@ machine dedup_sorted_providers_loop(
             };
             dedup_sorted_providers_loop(rows, read_index + 1u64, row_count, next_write)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `sort_and_dedup_providers` + `requirement_bounds`.
@@ -234,8 +243,9 @@ public machine prepare_provider_rows(
     raw_count: u64
 ) -> ProviderEnvelope
     requires raw_count <= rows.length
-    ensures result.row_count <= raw_count {
-    match raw_count == 0u64 {
+    ensures result.row_count <= raw_count
+{
+    let outcome: ProviderEnvelope = match raw_count == 0u64 {
         true -> ProviderEnvelope {
                 row_count: 0u64,
                 min_requirement_index: 4294967295u32,
@@ -261,7 +271,8 @@ public machine prepare_provider_rows(
                 max_requirement_index: rows[unique_count - 1u64].requirement.arena_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_requirement_loop(
@@ -272,8 +283,9 @@ machine lower_bound_requirement_loop(
 ) -> u64
     requires low_index <= rows.length, remaining_span <= rows.length - low_index
     ensures result <= rows.length
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span > 0u64 {
         false -> low_index,
         true -> {
             let remaining_minus_one: u64 = remaining_span - 1u64;
@@ -289,7 +301,8 @@ machine lower_bound_requirement_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_matching_requirement_loop(
@@ -300,15 +313,17 @@ machine count_matching_requirement_loop(
     matched_count: u64
 ) -> u64
     requires scan_index <= row_count, row_count <= rows.length, matched_count <= scan_index
-    terminates by row_count - scan_index {
-    transition scan_index < row_count {
+    terminates by row_count - scan_index
+{
+    let outcome: u64 = match scan_index < row_count {
         false -> matched_count,
         true ->
             match symbol_equal(rows[scan_index].requirement, requirement) {
                 false -> matched_count,
                 true -> count_matching_requirement_loop(rows, scan_index + 1u64, row_count, requirement, matched_count + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `SelectedMethods::provider_rows_for`: O(1) validity and requirement
@@ -318,8 +333,9 @@ public machine find_provider_rows_for_requirement(
     envelope: ProviderEnvelope,
     requirement: SymbolKey
 ) -> ProviderRange
-    requires envelope.row_count <= rows.length {
-    match {
+    requires envelope.row_count <= rows.length
+{
+    let outcome: ProviderRange = match {
         !requirement.valid || envelope.row_count == 0u64 -> ProviderRange { start_index: 0u64, row_count: 0u64 },
         requirement.arena_index < envelope.min_requirement_index || requirement.arena_index > envelope.max_requirement_index ->
             ProviderRange { start_index: 0u64, row_count: 0u64 },
@@ -334,7 +350,8 @@ public machine find_provider_rows_for_requirement(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -378,15 +395,17 @@ machine find_inline_prepared_pair_loop(
     entry_index: u64
 ) -> bool8
     requires count <= entries.length && entry_index <= count
-    terminates by count - entry_index {
-    match entry_index < count {
+    terminates by count - entry_index
+{
+    let outcome: bool8 = match entry_index < count {
         false -> false,
         true ->
             match prepared_pair_equal(entries[entry_index], pair) {
                 true -> true,
                 false -> find_inline_prepared_pair_loop(entries, count, pair, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_open_prepared_pair_loop(
@@ -396,8 +415,9 @@ machine lookup_open_prepared_pair_loop(
     remaining_probes: u64
 ) -> bool8
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by remaining_probes {
-    match remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: bool8 = match remaining_probes == 0u64 {
         true -> false,
         false -> {
             let current: PreparedPairSlot = slots[slot_index];
@@ -416,7 +436,8 @@ machine lookup_open_prepared_pair_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepared_pair_set_contains(
@@ -424,7 +445,7 @@ public machine prepared_pair_set_contains(
     overflow_slots: @[PreparedPairSlot],
     pair: PreparedPair
 ) -> bool8 {
-    match set.spilled {
+    let outcome: bool8 = match set.spilled {
         false -> {
             let current_inline: u64 = match set.inline_count <= INLINE_PREPARED_PAIR_LIMIT {
                 true -> set.inline_count,
@@ -442,7 +463,8 @@ public machine prepared_pair_set_contains(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const PREPARED_PAIR_INSERT_DUPLICATE: u8 = 0u8;
@@ -454,8 +476,9 @@ machine clear_prepared_pair_slots_loop(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    transition slots.length >= 4u64 && slot_index <= slots.length - 4u64 {
+    terminates by slots.length - slot_index
+{
+    match slots.length >= 4u64 && slot_index <= slots.length - 4u64 {
         true -> {
             slots[slot_index].occupied = false;
             slots[slot_index + 1u64].occupied = false;
@@ -464,7 +487,7 @@ machine clear_prepared_pair_slots_loop(
             clear_prepared_pair_slots_loop(slots, slot_index + 4u64)
         },
         false -> {
-            transition slot_index < slots.length {
+            match slot_index < slots.length {
                 true -> {
                     slots[slot_index].occupied = false;
                     clear_prepared_pair_slots_loop(slots, slot_index + 1u64)
@@ -472,7 +495,7 @@ machine clear_prepared_pair_slots_loop(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine insert_open_prepared_pair_loop(
@@ -482,8 +505,9 @@ machine insert_open_prepared_pair_loop(
     remaining_probes: u64
 ) -> u8
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by remaining_probes {
-    match remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: u8 = match remaining_probes == 0u64 {
         true -> PREPARED_PAIR_INSERT_FULL,
         false -> {
             let current: PreparedPairSlot = slots[slot_index];
@@ -505,14 +529,16 @@ machine insert_open_prepared_pair_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_open_prepared_pair(
     slots: @mutable [PreparedPairSlot],
     pair: PreparedPair
 ) -> u8
-    requires slots.length > 0u64 {
+    requires slots.length > 0u64
+{
     let slot_count: u64 = slots.length;
     let start_slot: u64 = prepared_pair_hash(pair) % slot_count;
     insert_open_prepared_pair_loop(slots, pair, start_slot, slot_count)
@@ -525,8 +551,9 @@ machine spill_inline_prepared_pairs_loop(
     entry_index: u64
 ) -> bool8
     requires slots.length > 0u64 && count <= entries.length && entry_index <= count
-    terminates by count - entry_index {
-    match entry_index < count {
+    terminates by count - entry_index
+{
+    let outcome: bool8 = match entry_index < count {
         false -> true,
         true -> {
             let status: u8 = insert_open_prepared_pair(slots, entries[entry_index]);
@@ -535,7 +562,8 @@ machine spill_inline_prepared_pairs_loop(
                 false -> spill_inline_prepared_pairs_loop(entries, count, slots, entry_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_occupied_prepared_pair_slots_loop(
@@ -545,8 +573,9 @@ machine count_occupied_prepared_pair_slots_loop(
 ) -> u64
     requires slot_index <= slots.length && occupied_count <= slot_index
     ensures result <= slots.length
-    terminates by slots.length - slot_index {
-    transition slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    let outcome: u64 = match slot_index < slots.length {
         false -> occupied_count,
         true -> {
             let next_count: u64 = match slots[slot_index].occupied {
@@ -555,7 +584,8 @@ machine count_occupied_prepared_pair_slots_loop(
             };
             count_occupied_prepared_pair_slots_loop(slots, slot_index + 1u64, next_count)
         }
-    }
+    };
+    outcome
 }
 
 machine copy_occupied_prepared_pair_slots_loop(
@@ -564,8 +594,9 @@ machine copy_occupied_prepared_pair_slots_loop(
     slot_index: u64
 ) -> bool8
     requires new_slots.length > 0u64 && slot_index <= old_slots.length
-    terminates by old_slots.length - slot_index {
-    transition slot_index < old_slots.length {
+    terminates by old_slots.length - slot_index
+{
+    let outcome: bool8 = match slot_index < old_slots.length {
         false -> true,
         true -> {
             let entry: PreparedPairSlot = old_slots[slot_index];
@@ -580,7 +611,8 @@ machine copy_occupied_prepared_pair_slots_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Rehashes a spilled `PreparedPairSet` into a caller-owned `new_slots` slice of any
@@ -592,7 +624,7 @@ public machine prepared_pair_set_rehash_into(
     old_slots: @[PreparedPairSlot],
     new_slots: @mutable [PreparedPairSlot]
 ) -> bool8 {
-    match set.spilled {
+    let outcome: bool8 = match set.spilled {
         false -> true,
         true -> {
             let needed: u64 = count_occupied_prepared_pair_slots_loop(old_slots, 0u64, 0u64);
@@ -611,7 +643,8 @@ public machine prepared_pair_set_rehash_into(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepared_pair_set_insert(
@@ -619,7 +652,7 @@ public machine prepared_pair_set_insert(
     overflow_slots: @mutable [PreparedPairSlot],
     pair: PreparedPair
 ) -> u8 {
-    match set.spilled {
+    let outcome: u8 = match set.spilled {
         false -> {
             let current_inline: u64 = match set.inline_count <= INLINE_PREPARED_PAIR_LIMIT {
                 true -> set.inline_count,
@@ -684,7 +717,8 @@ public machine prepared_pair_set_insert(
                     status
                 }
             }
-    }
+    };
+    outcome
 }
 
 public data ProviderScanCache [copy] {
@@ -701,7 +735,7 @@ public machine should_rescan_provider_applications(
     cache: ProviderScanCache,
     current_applied_signatures_revision: u64
 ) -> bool8 {
-    match provider_count == 0u64 {
+    transition provider_count == 0u64 {
         true -> false,
         false -> providers_grew || !cache.has_scanned_revision || cache.last_applied_signatures_revision != current_applied_signatures_revision
     }
@@ -714,8 +748,9 @@ public machine next_provider_requirement_group(
     group_start_index: u64,
     row_count: u64
 ) -> ProviderRange
-    requires group_start_index <= row_count, row_count <= rows.length {
-    match group_start_index < row_count {
+    requires group_start_index <= row_count, row_count <= rows.length
+{
+    let outcome: ProviderRange = match group_start_index < row_count {
         false -> ProviderRange { start_index: group_start_index, row_count: 0u64 },
         true -> {
             let requirement: SymbolKey = rows[group_start_index].requirement;
@@ -724,5 +759,6 @@ public machine next_provider_requirement_group(
                 row_count: count_matching_requirement_loop(rows, group_start_index, row_count, requirement, 0u64)
             }
         }
-    }
+    };
+    outcome
 }

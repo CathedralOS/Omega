@@ -24,7 +24,7 @@ machine record_branch_patch(
     cond_code: u8
 ) -> bool8 {
     let slot: u64 = workspace.patch_count;
-    transition slot < patch_text_offsets.length && slot < patch_target_blocks.length && slot < patch_kinds.length && slot < patch_cond_codes.length {
+    let outcome: bool8 = match slot < patch_text_offsets.length && slot < patch_target_blocks.length && slot < patch_kinds.length && slot < patch_cond_codes.length {
         false -> false,
         true -> {
             patch_text_offsets[slot] = text_offset;
@@ -34,7 +34,8 @@ machine record_branch_patch(
             workspace.patch_count = slot + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine find_block_text_offset(
@@ -44,21 +45,23 @@ machine find_block_text_offset(
     block_count: u64,
     target_block_id: u64
 ) -> u64
-    requires block_count <= block_ids.length && block_count <= block_offsets.length {
+    requires block_count <= block_ids.length && block_count <= block_offsets.length
+{
     // Offsets are function-relative. A forward edge beyond the emitted
     // prefix must remain pending even if a previous function filled that row.
     let base: u64 = workspace.block_base;
-    transition {
+    let outcome: u64 = match {
         !workspace.dense_prefix -> scan(block_ids, block_offsets, 0u64, block_count, target_block_id),
         target_block_id <= base -> |text|::INVALID_OFFSET,
         _ -> {
             let slot: u64 = (target_block_id - 1) - base;
-            transition slot < block_count && slot < block_offsets.length {
+            match slot < block_count && slot < block_offsets.length {
                 true -> block_offsets[slot],
                 false -> |text|::INVALID_OFFSET
             }
         }
-    }
+    };
+    outcome
 
     machine scan(
         bids: @[u64],
@@ -68,15 +71,17 @@ machine find_block_text_offset(
         wanted_id: u64
     ) -> u64
         requires index <= limit && limit <= bids.length && limit <= boffs.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: u64 = match index < limit {
             true ->
                 match bids[index] == wanted_id {
                     true -> boffs[index],
                     false -> scan(bids, boffs, index + 1u64, limit, wanted_id)
                 },
             false -> |text|::INVALID_OFFSET
-        }
+        };
+        outcome
     }
 }
 
@@ -87,7 +92,7 @@ machine arm_displacement_fits(
     target: u64,
     reach: u64
 ) -> bool8 {
-    match {
+    transition {
         (site & 3) != 0 || (target & 3) != 0 -> false,
         target >= site -> target -site < reach,
         _ -> site - target <= reach
@@ -99,7 +104,7 @@ machine branch_fits(
     site: u64,
     target: u64
 ) -> bool8 {
-    match {
+    transition {
         kind == PATCH_X86_REL32 -> true,
         kind == PATCH_ARM64_B26 -> arm_displacement_fits(site, target, 134217728),
         kind == PATCH_ARM64_TB14 -> arm_displacement_fits(site, target, 32768),
@@ -119,7 +124,8 @@ machine apply_branch_patches(
     patch_cond_codes: @[u8],
     block_count: u64
 ) -> bool8
-    requires block_count <= block_ids.length && block_count <= block_offsets.length {
+    requires block_count <= block_ids.length && block_count <= block_offsets.length
+{
     let pcount: u64 = workspace.patch_count;
     transition pcount > patch_text_offsets.length || pcount > patch_target_blocks.length || pcount > patch_kinds.length || pcount > patch_cond_codes.length {
         true -> false,
@@ -159,8 +165,9 @@ machine apply_branch_patches(
             && limit <= pconds.length
             && bcount <= bids.length
             && bcount <= boffs.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit {
             false -> true,
             true -> {
                 let patch_off: u64 = ptoffs[index];
@@ -169,7 +176,7 @@ machine apply_branch_patches(
                 let cond_code: u8 = pconds[index];
                 let target_off: u64 = find_block_text_offset(ws, bids, boffs, bcount, target_blk);
                 let text_len: u64 = text_store.length;
-                transition target_off >= text_len || text_len < 4u64 || patch_off > text_len - 4u64 || patch_off > 18446744073709551611u64 || !branch_fits(
+                match target_off >= text_len || text_len < 4u64 || patch_off > text_len - 4u64 || patch_off > 18446744073709551611u64 || !branch_fits(
                         kind,
                         patch_off,
                         target_off
@@ -220,8 +227,8 @@ machine apply_branch_patches(
                                 |opcodes|::ARM64_OPC_BCOND | (delta_words << 5u32) | ((cond_code & 15u8) as u32)
                             }
                         };
-                        transition patch_off <= 18446744073709551611u64 && patch_off < text_store.length && patch_off + 1u64 < text_store.length
-                                && patch_off + 2u64 < text_store.length && patch_off + 3u64 < text_store.length {
+                        match patch_off <= 18446744073709551611u64 && patch_off < text_store.length && patch_off + 1u64 < text_store.length && patch_off + 2u64 < text_store.length
+                                && patch_off + 3u64 < text_store.length {
                             false -> false,
                             true -> {
                                 text_store[patch_off] = (word & 255u32) as u8;
@@ -234,7 +241,8 @@ machine apply_branch_patches(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -247,7 +255,7 @@ machine record_call_patch(
     outgoing_bytes: u64
 ) -> bool8 {
     let slot: u64 = workspace.call_patch_count;
-    transition text_offset <= 4294967295u64 && slot < call_patch_offsets.length && slot < calls.length && |hosted_stack|::record_call(
+    let outcome: bool8 = match text_offset <= 4294967295u64 && slot < call_patch_offsets.length && slot < calls.length && |hosted_stack|::record_call(
             @mutable workspace.current_frame,
             calls,
             slot,
@@ -260,7 +268,8 @@ machine record_call_patch(
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine find_function_text_offset(
@@ -269,7 +278,8 @@ machine find_function_text_offset(
     count: u64,
     wanted: u64
 ) -> u64
-    requires count <= functions.length && count <= offsets.length {
+    requires count <= functions.length && count <= offsets.length
+{
     transition wanted > 0u64 && wanted <= count && functions[wanted - 1u64].machine_id == wanted {
         true -> offsets[wanted - 1u64] as u64,
         false -> search(functions, offsets, 0, count, wanted)
@@ -284,8 +294,9 @@ machine find_function_text_offset(
     ) -> u64
         requires start <= functions.length && span <= functions.length - start
         requires start <= offsets.length && span <= offsets.length - start
-        terminates by span {
-        match span == 0 {
+        terminates by span
+    {
+        let outcome: u64 = match span == 0 {
             true -> |text|::INVALID_OFFSET,
             false -> {
                 let last: u64 = span - 1;
@@ -295,7 +306,7 @@ machine find_function_text_offset(
                     true -> {
                         let middle: u64 = start + half;
                         let id: u64 = functions[middle].machine_id;
-                        transition {
+                        match {
                             id < wanted -> search(functions, offsets, middle + 1, last - half, wanted),
                             id > wanted -> search(functions, offsets, start, half, wanted),
                             _ -> offsets[middle] as u64
@@ -303,7 +314,8 @@ machine find_function_text_offset(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -317,7 +329,8 @@ machine apply_call_patches(
     function_count: u64,
     architecture: u8
 ) -> bool8
-    requires function_count <= functions.length && function_count <= function_offsets.length {
+    requires function_count <= functions.length && function_count <= function_offsets.length
+{
     let count: u64 = workspace.call_patch_count;
     transition {
         count > call_patch_offsets.length || count > calls.length -> false,
@@ -335,16 +348,18 @@ machine apply_call_patches(
         limit: u64
     ) -> bool8
         requires index <= limit && limit <= patch_offsets.length && limit <= calls.length && functions.length == offsets.length
-        terminates by limit - index {
-        transition {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match {
             index == limit -> true,
             _ -> {
                 let callee: u64 = find_function_text_offset(functions, offsets, functions.length, calls[index].target);
-                transition {
+                match {
                     callee == |text|::INVALID_OFFSET || !|image_emission|::resolve_direct_call(arch, text, patch_offsets[index] as u64, callee) -> false,
                     _ -> patch_loop(text, functions, offsets, patch_offsets, calls, arch, index + 1, limit)
                 }
             }
-        }
+        };
+        outcome
     }
 }

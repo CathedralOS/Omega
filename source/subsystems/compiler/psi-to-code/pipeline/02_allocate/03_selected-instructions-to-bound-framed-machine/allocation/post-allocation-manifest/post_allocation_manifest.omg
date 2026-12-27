@@ -79,12 +79,13 @@ data SpillScanResult [copy] {
 public machine popcount_u64(
     value: u64
 ) -> u64
-    ensures result <= 64u64 {
+    ensures result <= 64u64
+{
     let x1: u64 = (value & 0x5555555555555555u64) +% ((value >> 1u64) & 0x5555555555555555u64);
     let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
     let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
     let sum: u64 = (x3 *% 0x0101010101010101u64) >> 56u64;
-    match sum <= 64u64 {
+    transition sum <= 64u64 {
         true -> sum,
         false -> 64u64
     }
@@ -97,8 +98,9 @@ machine has_u16_loop(
     index: u64
 ) -> bool8
     requires byte_length <= buffer.length && index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true -> {
             match buffer[index] == target {
@@ -106,7 +108,8 @@ machine has_u16_loop(
                 false -> has_u16_loop(buffer, byte_length, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Counts distinct physical view IDs using a 128-bit inline fast path (two u64 masks)
@@ -120,8 +123,9 @@ machine count_distinct_views_loop(
     overflow_len: u64
 ) -> DistinctViewCount
     requires index <= assigned_views.length && overflow_len <= overflow_scratch.length && overflow_len <= index
-    terminates by assigned_views.length - index {
-    match index < assigned_views.length {
+    terminates by assigned_views.length - index
+{
+    let outcome: DistinctViewCount = match index < assigned_views.length {
         false -> {
             let lo_cnt: u64 = popcount_u64(lo_mask);
             let hi_cnt: u64 = popcount_u64(hi_mask);
@@ -162,7 +166,8 @@ machine count_distinct_views_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_runtime_spill_loop(
@@ -171,8 +176,9 @@ machine scan_runtime_spill_loop(
     seen_spill: bool8
 ) -> SpillScanResult
     requires index <= transformations.length
-    terminates by transformations.length - index {
-    match index < transformations.length {
+    terminates by transformations.length - index
+{
+    let outcome: SpillScanResult = match index < transformations.length {
         false -> SpillScanResult { ok: true, realized: seen_spill },
         true -> {
             let tag: u8 = transformations[index];
@@ -181,7 +187,8 @@ machine scan_runtime_spill_loop(
                 false -> scan_runtime_spill_loop(transformations, index + 1u64, seen_spill || tag == TRANS_RUNTIME_SPILL)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reject_manifest(
@@ -206,7 +213,7 @@ public machine reconstruct_manifest_statistics(
 ) -> ManifestStatistics {
     let roots_ok: bool8 = roots.legality_selected_id == roots.ranges_selected_id && roots.homes_selected_id == roots.ranges_selected_id && roots.homes_env_id == roots.legality_env_id
         && roots.homes_avail_id == roots.legality_avail_id && roots.homes_func_count == roots.ranges_func_count && roots.homes_func_count == roots.legality_func_count;
-    match roots_ok {
+    let outcome: ManifestStatistics = match roots_ok {
         false -> reject_manifest(MANIFEST_ROOT_MISMATCH),
         true -> {
             match roots.entry_transition_count != 0u64 {
@@ -239,7 +246,8 @@ public machine reconstruct_manifest_statistics(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Flat first-insert record matching `use_reloads.entry(original_id).or_insert(reloaded)`.
@@ -250,9 +258,10 @@ public machine record_first_use_reload(
     reload_vreg: u32
 ) -> RecordUseReloadResult
     requires byte_length <= entries.length
-    ensures result.len <= entries.length {
+    ensures result.len <= entries.length
+{
     let existing: SlotLookupOutcome = lookup_use_reload_loop(entries, byte_length, inst_id, 0u64);
-    match existing.found {
+    let outcome: RecordUseReloadResult = match existing.found {
         true -> RecordUseReloadResult { ok: true, len: byte_length },
         false -> {
             match byte_length < entries.length {
@@ -263,7 +272,8 @@ public machine record_first_use_reload(
                 false -> RecordUseReloadResult { ok: false, len: byte_length }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_use_reload_loop(
@@ -272,8 +282,9 @@ machine lookup_use_reload_loop(
     inst_id: u32,
     index: u64
 ) -> SlotLookupOutcome
-    requires byte_length <= entries.length && index <= byte_length {
-    match index == 0u64 && byte_length > 0u64 {
+    requires byte_length <= entries.length && index <= byte_length
+{
+    let outcome: SlotLookupOutcome = match index == 0u64 && byte_length > 0u64 {
         true -> {
             let id64: u64 = inst_id as u64;
             match id64 > 0u64 && id64 - 1u64 < byte_length && entries[id64 - 1u64].inst_id == inst_id {
@@ -298,7 +309,8 @@ machine lookup_use_reload_loop(
             }
         },
         false -> scan(entries, byte_length, inst_id, index)
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[UseReloadEntry],
@@ -307,8 +319,9 @@ machine lookup_use_reload_loop(
         position: u64
     ) -> SlotLookupOutcome
         requires limit <= rows.length && position <= limit
-        terminates by limit - position {
-        match position < limit {
+        terminates by limit - position
+    {
+        let outcome: SlotLookupOutcome = match position < limit {
             false -> SlotLookupOutcome { found: false, reload_vreg: 0u32 },
             true -> {
                 let entry: UseReloadEntry = rows[position];
@@ -317,7 +330,8 @@ machine lookup_use_reload_loop(
                     false -> scan(rows, limit, wanted, position + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -331,8 +345,9 @@ machine resolve_structural_reload_loop(
     found_vreg: u32
 ) -> SlotLookupOutcome
     requires byte_length <= entries.length && index <= load_ids.length
-    terminates by load_ids.length - index {
-    match index < load_ids.length {
+    terminates by load_ids.length - index
+{
+    let outcome: SlotLookupOutcome = match index < load_ids.length {
         false -> SlotLookupOutcome { found: has_found, reload_vreg: found_vreg },
         true -> {
             let hit: SlotLookupOutcome = lookup_use_reload_loop(entries, byte_length, load_ids[index], 0u64);
@@ -351,7 +366,8 @@ machine resolve_structural_reload_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_structural_use_reload(
@@ -359,6 +375,7 @@ public machine resolve_structural_use_reload(
     byte_length: u64,
     load_ids: @[u32]
 ) -> SlotLookupOutcome
-    requires byte_length <= entries.length {
+    requires byte_length <= entries.length
+{
     resolve_structural_reload_loop(entries, byte_length, load_ids, 0u64, false, 0u32)
 }

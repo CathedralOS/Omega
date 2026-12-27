@@ -52,16 +52,18 @@ machine find_rep_by_quotient_step(
 ) -> u64
     requires representation_index <= representation_count
     requires representation_count <= representations.length
-    terminates by representation_count - representation_index {
-    transition representation_index == representation_count {
+    terminates by representation_count - representation_index
+{
+    let outcome: u64 = match representation_index == representation_count {
         true -> representation_count,
         false -> {
-            transition representations[representation_index].quotient == quotient_id {
+            match representations[representation_index].quotient == quotient_id {
                 true -> representation_index,
                 false -> find_rep_by_quotient_step(representations, representation_index + 1u64, representation_count, quotient_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_quotient_representation(
@@ -69,7 +71,8 @@ public machine find_quotient_representation(
     representation_count: u64,
     quotient_id: u64
 ) -> u64
-    requires representation_count <= representations.length {
+    requires representation_count <= representations.length
+{
     find_rep_by_quotient_step(representations, 0u64, representation_count, quotient_id)
 }
 
@@ -78,13 +81,15 @@ public machine adaptation_matches_representation(
     reps: @[TerminalQuotientRepresentation],
     reps_len: u64
 ) -> bool8
-    requires reps_len <= reps.length {
+    requires reps_len <= reps.length
+{
     let rep_idx: u64 = adaptation.representation as u64;
-    transition rep_idx < reps_len {
+    let outcome: bool8 = match rep_idx < reps_len {
         false -> false,
         true -> {
             let rep: TerminalQuotientRepresentation = reps[rep_idx];
             (adaptation.source_type == rep.quotient && adaptation.result_type == rep.carrier) || (adaptation.source_type == rep.carrier && adaptation.result_type == rep.quotient)
         }
-    }
+    };
+    outcome
 }

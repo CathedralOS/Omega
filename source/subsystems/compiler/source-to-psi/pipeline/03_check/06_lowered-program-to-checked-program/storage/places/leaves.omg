@@ -114,8 +114,9 @@ machine path_eq(
     requires path_len <= path.length
     requires t_start <= t_end && t_end <= target.length
     requires index <= path_len
-    terminates by path_len - index {
-    match path_len != t_end - t_start {
+    terminates by path_len - index
+{
+    let outcome: bool8 = match path_len != t_end - t_start {
         true -> false,
         false ->
             match index < path_len {
@@ -126,7 +127,8 @@ machine path_eq(
                         true -> path_eq(path, path_len, target, t_start, t_end, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine path_in_table(
@@ -139,23 +141,24 @@ machine path_in_table(
 ) -> bool8
     requires path_len <= path.length
     requires entry_idx <= entry_count && entry_count < offsets.length
-    terminates by entry_count - entry_idx {
-    match entry_idx < entry_count {
+    terminates by entry_count - entry_idx
+{
+    let outcome: bool8 = match entry_idx < entry_count {
         false -> false,
         true -> {
             let state: u64 = offsets[entry_idx];
             let entry: u64 = offsets[entry_idx + 1u64];
-            let hit: bool8 = match
-            state <= entry && entry <= segs.length {
-                false -> false, true -> path_eq(path, path_len, segs, state, entry, 0u64)
-            }
-            ;
+            let hit: bool8 = match state <= entry && entry <= segs.length {
+                false -> false,
+                true -> path_eq(path, path_len, segs, state, entry, 0u64)
+            };
             match hit {
                 true -> true,
                 false -> path_in_table(path, path_len, offsets, segs, entry_idx + 1u64, entry_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 data InlineStepOut {
@@ -228,8 +231,9 @@ machine inline_step_enter_type(
     pending_type: u64
 ) -> InlineStepOut
     requires decls.length <= memo.length
-    requires sp <= stack.length {
-    match pending_type < decls.length {
+    requires sp <= stack.length
+{
+    let outcome: InlineStepOut = match pending_type < decls.length {
         false -> inline_step_stop(|lin|::STATUS_FOREIGN_IDENTITY, false),
         true -> {
             let declaration: TypeDecl = decls[pending_type];
@@ -289,7 +293,8 @@ machine inline_step_enter_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_inline_memo_true(
@@ -297,13 +302,14 @@ machine mark_inline_memo_true(
     memo: @mutable [u8],
     owner_type: u64
 )
-    requires decls_len <= memo.length {
+    requires decls_len <= memo.length
+{
     match owner_type < decls_len {
         true -> {
             memo[owner_type] = MEMO_TRUE;
         },
         false -> {}
-    }
+    };
 }
 
 machine inline_step_frame(
@@ -317,10 +323,11 @@ machine inline_step_frame(
     child_ok: bool8
 ) -> InlineStepOut
     requires decls_len <= memo.length
-    requires sp > 0u64 && sp <= stack.length {
+    requires sp > 0u64 && sp <= stack.length
+{
     let top_idx: u64 = sp - 1u64;
     let frame: InlineFrame = stack[top_idx];
-    match {
+    let outcome: InlineStepOut = match {
         has_child_res && !child_ok -> inline_step_child_result(top_idx, false),
         frame.kind == IFRAME_ARRAY_WAIT -> {
             mark_inline_memo_true(decls_len, memo, frame.owner_type);
@@ -378,7 +385,8 @@ machine inline_step_frame(
             mark_inline_memo_true(decls_len, memo, frame.owner_type);
             inline_step_child_result(top_idx, true)
         }
-    }
+    };
+    outcome
 }
 
 // Tail-recursive flat-stack DFS for `inline_array_element`.
@@ -399,8 +407,9 @@ machine inline_dfs_step(
 ) -> InlineCheckResult
     requires decls.length <= memo.length
     requires sp <= stack.length
-    terminates by steps_remaining {
-    match {
+    terminates by steps_remaining
+{
+    let outcome: InlineCheckResult = match {
         steps_remaining == 0u64 -> InlineCheckResult { status: |lin|::STATUS_OK, is_inline: false },
         !has_pending && sp == 0u64 -> InlineCheckResult { status: |lin|::STATUS_OK, is_inline: child_ok },
         _ -> {
@@ -427,7 +436,8 @@ machine inline_dfs_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine inline_array_element_into(
@@ -438,7 +448,8 @@ public machine inline_array_element_into(
     memo: @mutable [u8],
     stack: @mutable [InlineFrame]
 ) -> InlineCheckResult
-    requires decls.length <= memo.length {
+    requires decls.length <= memo.length
+{
     inline_dfs_step(decls, fields, cases, memo, stack, 0u64, true, elem_type, false, false, 1048576u64)
 }
 
@@ -448,14 +459,15 @@ machine zero_memo(
     end: u64
 )
     requires at <= end && end <= memo.length
-    terminates by end - at {
+    terminates by end - at
+{
     match at < end {
         false -> {},
         true -> {
             memo[at] = MEMO_UNKNOWN;
             zero_memo(memo, at + 1u64, end)
         }
-    }
+    };
 }
 
 machine visit_leaf(
@@ -467,7 +479,8 @@ machine visit_leaf(
     accumulator: LeafWalkResult
 ) -> LeafWalkResult
     requires path_len <= path_buf.length
-    requires target_count < target_offsets.length {
+    requires target_count < target_offsets.length
+{
     let now_matched: bool8 = match accumulator.matched {
         true -> true,
         false -> path_in_table(path_buf, path_len, target_offsets, target_segs, 0u64, target_count)
@@ -541,8 +554,9 @@ machine walk_step_type_frame(
     requires est_count < est_offsets.length
     requires target_count < target_offsets.length
     requires top_idx < sp && sp <= stack.length
-    requires frame.path_depth <= path_buf.length {
-    match frame.elem_type < decls.length {
+    requires frame.path_depth <= path_buf.length
+{
+    let outcome: WalkStepOut = match frame.elem_type < decls.length {
         false -> walk_step_stop(|lin|::STATUS_FOREIGN_IDENTITY, accumulator),
         true -> {
             let declaration: TypeDecl = decls[frame.elem_type];
@@ -621,7 +635,8 @@ machine walk_step_type_frame(
                 _ -> walk_step_stop(|lin|::STATUS_FOREIGN_IDENTITY, accumulator)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_step_array_frame(
@@ -632,8 +647,9 @@ machine walk_step_array_frame(
     frame: WalkFrame,
     accumulator: LeafWalkResult
 ) -> WalkStepOut
-    requires top_idx < sp && sp <= stack.length {
-    match {
+    requires top_idx < sp && sp <= stack.length
+{
+    let outcome: WalkStepOut = match {
         !(frame.cur < frame.end) -> walk_step_continue(top_idx, accumulator),
         !(frame.path_depth < path_buf.length && sp < stack.length) -> walk_step_stop(|lin|::STATUS_BUFFER_TOO_SMALL, accumulator),
         _ -> {
@@ -658,7 +674,8 @@ machine walk_step_array_frame(
             };
             walk_step_continue(sp + 1u64, accumulator)
         }
-    }
+    };
+    outcome
 }
 
 machine walk_step_sum_cases_frame(
@@ -671,8 +688,9 @@ machine walk_step_sum_cases_frame(
     frame: WalkFrame,
     accumulator: LeafWalkResult
 ) -> WalkStepOut
-    requires top_idx < sp && sp <= stack.length {
-    match frame.case_cur < frame.case_end && frame.case_end <= cases.length {
+    requires top_idx < sp && sp <= stack.length
+{
+    let outcome: WalkStepOut = match frame.case_cur < frame.case_end && frame.case_end <= cases.length {
         false -> walk_step_continue(top_idx, accumulator),
         true -> {
             let count: CaseDecl = cases[frame.case_cur];
@@ -703,7 +721,8 @@ machine walk_step_sum_cases_frame(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_step_field_frame(
@@ -719,8 +738,9 @@ machine walk_step_field_frame(
     accumulator: LeafWalkResult
 ) -> WalkStepOut
     requires target_count < target_offsets.length
-    requires top_idx < sp && sp <= stack.length {
-    match {
+    requires top_idx < sp && sp <= stack.length
+{
+    let outcome: WalkStepOut = match {
         !(frame.cur < frame.end && frame.end <= fields.length) && frame.kind == WFRAME_SUM_DIRECT -> {
             stack[top_idx] = WalkFrame {
                 kind: WFRAME_SUM_CASES,
@@ -770,7 +790,8 @@ machine walk_step_field_frame(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Tail-recursive flat-stack leaf walk (`leaves.rs::any_leaf` / `leaves_of` / `field_leaves` / `array_leaves`).
@@ -796,8 +817,9 @@ machine walk_stack_step(
     requires est_count < est_offsets.length
     requires target_count < target_offsets.length
     requires sp <= stack.length
-    terminates by steps_remaining {
-    match {
+    terminates by steps_remaining
+{
+    let outcome: LeafWalkResult = match {
         sp == 0u64 -> accumulator,
         steps_remaining == 0u64 -> walk_result_err(|lin|::STATUS_BUFFER_TOO_SMALL, accumulator),
         _ -> {
@@ -857,7 +879,8 @@ machine walk_stack_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `leaves.rs::any_leaf` using caller-owned mutable path buffer,
@@ -882,14 +905,15 @@ public machine walk_any_leaf_into(
     requires initial_len <= path_buf.length
     requires decls.length <= memo.length
     requires est_count < est_offsets.length
-    requires target_count < target_offsets.length {
+    requires target_count < target_offsets.length
+{
     zero_memo(memo, 0u64, decls.length);
     let init: LeafWalkResult = LeafWalkResult {
         status: |lin|::STATUS_OK,
         matched: false,
         visited_count: 0u64
     };
-    match {
+    let outcome: LeafWalkResult = match {
         shape.kind == PLACE_SHAPE_LEAF -> visit_leaf(@path_buf[..], initial_len, target_offsets, target_segs, target_count, init),
         walk_stack.length == 0u64 -> walk_result_err(|lin|::STATUS_BUFFER_TOO_SMALL, init),
         shape.kind == PLACE_SHAPE_ARRAY_WINDOW && !(shape.b <= shape.c) -> walk_result_err(|lin|::STATUS_FOREIGN_IDENTITY, init),
@@ -1001,5 +1025,6 @@ public machine walk_any_leaf_into(
             }
         },
         _ -> walk_result_err(|lin|::STATUS_FOREIGN_IDENTITY, init)
-    }
+    };
+    outcome
 }

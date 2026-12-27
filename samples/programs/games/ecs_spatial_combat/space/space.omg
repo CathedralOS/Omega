@@ -78,10 +78,16 @@ public machine sweep(
             },
         false -> cell + stride
     };
-    transition {
-        remaining == 0 || next_cell >= 30 -> (cell),
-        stride == 1 && cell / 6 != next_cell / 6 -> (cell),
-        |path|::wall(next_cell) || occupied(grid, positions, next_cell) -> (cell),
+    let chosen_arm: u32 = match {
+        remaining == 0 || next_cell >= 30 -> 0u32,
+        stride == 1 && cell / 6 != next_cell / 6 -> 1u32,
+        |path|::wall(next_cell) || occupied(grid, positions, next_cell) -> 2u32,
+        _ -> 3u32,
+    };
+    transition chosen_arm {
+        0u32 -> (cell),
+        1u32 -> (cell),
+        2u32 -> (cell),
         _ -> sweep(grid, positions, next_cell, stride, backward, remaining - 1)
     }
 }

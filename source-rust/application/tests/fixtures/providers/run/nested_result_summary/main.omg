@@ -24,10 +24,10 @@ Evaluator satisfies SelectedEvaluate {
 }
 
 machine main() crashes? Trap {
-    transition SelectedEvaluate::evaluate(0u64) == 0i32 {
+    match SelectedEvaluate::evaluate(0u64) == 0i32 {
         true -> done(),
         _ -> failed()
-    }
+    };
     machine done() {}
     machine failed() crashes Trap { crash Trap; }
 }

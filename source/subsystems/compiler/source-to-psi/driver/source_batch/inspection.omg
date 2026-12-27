@@ -71,7 +71,7 @@ public machine publish_for_inspection(
     // recorded Psi selection agrees with that policy before exposing the
     // full selection identity, which excludes the module fingerprint.
     let effective: |choices|::OptimizationSelections = |choices|::opt_selections_empty();
-    transition published.result.ok && published.optimization_mask == |choices|::opt_selections_psi_mask(effective) {
+    let outcome: InspectionArtifact = match published.result.ok && published.optimization_mask == |choices|::opt_selections_psi_mask(effective) {
         false ->
             InspectionArtifact {
                 diagnostic_step: workspace.publication.diagnostic_step,
@@ -91,7 +91,8 @@ public machine publish_for_inspection(
                 ..
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine named(
@@ -122,6 +123,7 @@ public machine pack_display_names_growing(
     starts: @mutable |dyn|::DynamicBuffer<u64>,
     lengths: @mutable |dyn|::DynamicBuffer<u64>
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |selection|::pack_growing(@checked.resolved, @checked.lowered, bytes, starts, lengths)
 }

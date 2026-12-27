@@ -1,12 +1,13 @@
 machine main(
 ) -> u8 {
-    transition false {
+    let outcome: u8 = match false {
         true -> {
             let helper: u8 = 7;
             helper()
         },
         _ -> 42
-    }
+    };
+    outcome
     machine helper(
     ) -> u8 {
         42

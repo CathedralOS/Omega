@@ -118,7 +118,7 @@ public machine arrival_for_edge(
     term: TerminatorInfo,
     edge: u64
 ) -> ArrivalMatch {
-    match term.kind == TERM_JUMP {
+    let outcome: ArrivalMatch = match term.kind == TERM_JUMP {
         true ->
             match term.edge0 == edge {
                 true -> ArrivalMatch {
@@ -152,7 +152,8 @@ public machine arrival_for_edge(
                     },
                 false -> ArrivalMatch { found: false, target: 0u64, arg_start: 0u64, arg_end: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 machine predicate_row_step(
@@ -161,15 +162,17 @@ machine predicate_row_step(
     index: u64
 ) -> u64
     requires index <= inv_blocks.length
-    terminates by inv_blocks.length - index {
-    match index < inv_blocks.length {
+    terminates by inv_blocks.length - index
+{
+    let outcome: u64 = match index < inv_blocks.length {
         false -> INVALID_ID,
         true ->
             match inv_blocks[index] == block {
                 true -> index,
                 false -> predicate_row_step(inv_blocks, block, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `scope::predicate_row` (`inv_blocks[k] == block` for `BlockInvariant { block }`).
@@ -186,7 +189,7 @@ machine block_dominates(
     owner: u64,
     destination: u64
 ) -> bool8 {
-    match has_doms && owner < doms.length && destination < doms.length {
+    transition has_doms && owner < doms.length && destination < doms.length {
         false -> false,
         true -> dom_dominates(doms[owner], doms[destination])
     }
@@ -200,7 +203,7 @@ public machine available_place(
     destination: u64,
     place: u64
 ) -> bool8 {
-    match place < places.length {
+    let outcome: bool8 = match place < places.length {
         false -> false,
         true -> {
             let root: PlaceRootInfo = places[place];
@@ -217,7 +220,8 @@ public machine available_place(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `scope::available_value`.
@@ -229,7 +233,7 @@ public machine available_value(
     block: u64,
     value: u64
 ) -> bool8 {
-    match value < values.length {
+    let outcome: bool8 = match value < values.length {
         false -> false,
         true -> {
             let row: ValueRowInfo = values[value];
@@ -256,7 +260,8 @@ public machine available_value(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine non_storage_value_in_scope(
@@ -265,7 +270,7 @@ machine non_storage_value_in_scope(
     block: u64,
     row: ValueRowInfo
 ) -> bool8 {
-    match row.origin_kind == VAL_BLOCK_PARAM {
+    let outcome: bool8 = match row.origin_kind == VAL_BLOCK_PARAM {
         true -> row.owner_block == block || block_dominates(doms, has_doms, row.owner_block, block),
         false ->
             match row.origin_kind == VAL_OPERATION && row.scalar_kind == SCALAR_BOOL {
@@ -277,7 +282,8 @@ machine non_storage_value_in_scope(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine contains_u64(
@@ -286,15 +292,17 @@ machine contains_u64(
     index: u64
 ) -> bool8
     requires index <= array.length
-    terminates by array.length - index {
-    match index < array.length {
+    terminates by array.length - index
+{
+    let outcome: bool8 = match index < array.length {
         false -> false,
         true ->
             match array[index] == target {
                 true -> true,
                 false -> contains_u64(array, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine value_in_scope(
@@ -306,14 +314,15 @@ machine value_in_scope(
     entry_reads: @[u64],
     val_id: u64
 ) -> bool8 {
-    match val_id == INVALID_ID {
+    let outcome: bool8 = match val_id == INVALID_ID {
         true -> true,
         false ->
             match contains_u64(entry_reads, val_id, 0u64) {
                 true -> true,
                 false -> available_value(places, values, doms, has_doms, block, val_id)
             }
-    }
+    };
+    outcome
 }
 
 machine scalar_leaf_in_scope(
@@ -330,14 +339,15 @@ machine scalar_leaf_in_scope(
         false -> false,
         true -> value_in_scope(places, values, doms, has_doms, block, entry_reads, node.val1)
     };
-    match v1_ok {
+    let outcome: bool8 = match v1_ok {
         false -> false,
         true ->
             match node.has_place {
                 false -> true,
                 true -> available_place(places, doms, has_doms, block, node.place_root)
             }
-    }
+    };
+    outcome
 }
 
 machine push_children_to_stack(
@@ -350,14 +360,16 @@ machine push_children_to_stack(
     requires at <= end && end <= children.length
     requires sp <= stack.length
     ensures result <= stack.length
-    terminates by end - at {
-    match at < end && sp < stack.length {
+    terminates by end - at
+{
+    let outcome: u64 = match at < end && sp < stack.length {
         false -> sp,
         true -> {
             stack[sp] = children[at];
             push_children_to_stack(children, at + 1u64, end, stack, sp + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 data ScopeStepResult {
@@ -378,8 +390,9 @@ machine step_in_scope_node(
     top: u64
 ) -> ScopeStepResult
     requires top <= stack.length
-    ensures result.next_sp <= stack.length {
-    match node.kind == PROP_TRUTH || node.kind == PROP_FALSEHOOD {
+    ensures result.next_sp <= stack.length
+{
+    let outcome: ScopeStepResult = match node.kind == PROP_TRUTH || node.kind == PROP_FALSEHOOD {
         true -> ScopeStepResult { ok: true, next_sp: top },
         false ->
             match node.kind == PROP_SCALAR_FACT {
@@ -400,7 +413,8 @@ machine step_in_scope_node(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine in_scope_stack_step(
@@ -417,8 +431,9 @@ machine in_scope_stack_step(
     steps_remaining: u64
 ) -> bool8
     requires sp <= stack.length
-    terminates by steps_remaining {
-    match sp == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: bool8 = match sp == 0u64 {
         true -> true,
         false ->
             match steps_remaining == 0u64 {
@@ -451,7 +466,8 @@ machine in_scope_stack_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `scope::in_scope` with zero-stack leaf fast path and caller-owned DFS stack.
@@ -467,7 +483,7 @@ public machine in_scope_into(
     root_node: u64,
     stack: @mutable [u64]
 ) -> bool8 {
-    match root_node < nodes.length {
+    let outcome: bool8 = match root_node < nodes.length {
         false -> false,
         true -> {
             let node: PropNode = nodes[root_node];
@@ -487,7 +503,8 @@ public machine in_scope_into(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_asc_is_sorted(
@@ -498,15 +515,17 @@ machine u64_asc_is_sorted(
     requires count <= array.length
     requires index >= 1u64
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match array[index - 1u64] <= array[index] {
                 false -> false,
                 true -> u64_asc_is_sorted(array, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64_asc(
@@ -515,9 +534,10 @@ machine sift_down_u64_asc(
     root_index: u64
 )
     requires heap_count <= array.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -532,7 +552,7 @@ machine sift_down_u64_asc(
                 },
                 false -> left_child
             };
-            transition heap_count - largest_child < heap_count - root_index && array[root_index] < array[largest_child] {
+            match heap_count - largest_child < heap_count - root_index && array[root_index] < array[largest_child] {
                 true -> {
                     let saved_root: u64 = array[root_index];
                     array[root_index] = array[largest_child];
@@ -542,7 +562,7 @@ machine sift_down_u64_asc(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_u64_asc_heap(
@@ -552,15 +572,16 @@ machine build_u64_asc_heap(
 )
     requires heap_count <= array.length
     requires remaining <= heap_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
             sift_down_u64_asc(array, heap_count, root);
             build_u64_asc_heap(array, heap_count, root)
         }
-    }
+    };
 }
 
 machine drain_u64_asc_heap(
@@ -568,8 +589,9 @@ machine drain_u64_asc_heap(
     remaining: u64
 )
     requires remaining <= array.length
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         false -> {},
         true -> {
             let last: u64 = remaining - 1u64;
@@ -579,7 +601,7 @@ machine drain_u64_asc_heap(
             sift_down_u64_asc(array, last, 0u64);
             drain_u64_asc_heap(array, last)
         }
-    }
+    };
 }
 
 machine sort_u64_asc(
@@ -587,7 +609,8 @@ machine sort_u64_asc(
     _idx: u64,
     count: u64
 )
-    requires count <= array.length {
+    requires count <= array.length
+{
     match count <= 1u64 {
         true -> {},
         false ->
@@ -598,7 +621,7 @@ machine sort_u64_asc(
                     drain_u64_asc_heap(array, count);
                 }
             }
-    }
+    };
 }
 
 machine dedup_u64_sorted(
@@ -609,8 +632,9 @@ machine dedup_u64_sorted(
 ) -> u64
     requires read_at <= count && write_at <= read_at && count <= array.length
     ensures result <= count
-    terminates by count - read_at {
-    match read_at < count {
+    terminates by count - read_at
+{
+    let outcome: u64 = match read_at < count {
         false -> write_at,
         true -> {
             let value: u64 = array[read_at];
@@ -626,12 +650,14 @@ machine dedup_u64_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine truth_connective_result(
 ) -> ConnectiveResult
-    ensures result.child_count == 0u64 {
+    ensures result.child_count == 0u64
+{
     ConnectiveResult { kind: PROP_TRUTH, single_node: INVALID_ID, child_count: 0u64 }
 }
 
@@ -650,8 +676,9 @@ machine flatten_connective_step(
 ) -> ConnectiveResult
     requires sp <= stack.length && f_len <= flat.length
     ensures result.child_count <= flat.length
-    terminates by steps_remaining {
-    match sp == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: ConnectiveResult = match sp == 0u64 {
         true -> {
             match f_len > 1u64 {
                 true -> {
@@ -722,7 +749,8 @@ machine flatten_connective_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data FlattenStepResult {
@@ -747,8 +775,9 @@ machine step_flatten_connective_node(
     requires top <= stack.length
     requires f_len <= flat.length
     ensures result.next_sp <= stack.length
-    ensures result.next_f_len <= flat.length {
-    match node.kind == zero_kind {
+    ensures result.next_f_len <= flat.length
+{
+    let outcome: FlattenStepResult = match node.kind == zero_kind {
         true -> FlattenStepResult { status: 1u8, next_sp: top, next_f_len: f_len },
         false ->
             match node.kind == unit_kind {
@@ -775,7 +804,8 @@ machine step_flatten_connective_node(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine normalize_single_part(
@@ -790,9 +820,10 @@ machine normalize_single_part(
     stack: @mutable [u64]
 ) -> ConnectiveResult
     requires parts.length == 1u64
-    ensures result.child_count <= flat_out.length {
+    ensures result.child_count <= flat_out.length
+{
     let only_node_index: u64 = parts[0u64];
-    match only_node_index < nodes.length {
+    let outcome: ConnectiveResult = match only_node_index < nodes.length {
         false -> truth_connective_result(),
         true -> {
             let only_node: PropNode = nodes[only_node_index];
@@ -843,7 +874,8 @@ machine normalize_single_part(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `scope::connective` with caller-owned DFS stack: flattens nested
@@ -858,7 +890,8 @@ public machine normalize_connective_into(
     flat_out: @mutable [u64],
     stack: @mutable [u64]
 ) -> ConnectiveResult
-    ensures result.child_count <= flat_out.length {
+    ensures result.child_count <= flat_out.length
+{
     let unit_kind: u8 = match conjunction {
         true -> PROP_TRUTH,
         false -> PROP_FALSEHOOD
@@ -871,7 +904,7 @@ public machine normalize_connective_into(
         true -> PROP_CONJUNCTION,
         false -> PROP_DISJUNCTION
     };
-    match parts.length == 0u64 {
+    let outcome: ConnectiveResult = match parts.length == 0u64 {
         true -> ConnectiveResult { kind: unit_kind, single_node: INVALID_ID, child_count: 0u64 },
         false ->
             match parts.length == 1u64 {
@@ -885,7 +918,8 @@ public machine normalize_connective_into(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Two-pointer O(S + L) sorted intersection: retains elements in `shared[0..s_len]`
@@ -903,8 +937,9 @@ machine intersect_sorted_step(
     requires s_read <= s_len && s_write <= s_read && s_len <= shared.length
     requires l_read <= l_len && l_len <= leaves.length
     ensures result <= s_len
-    terminates by steps_remaining {
-    match s_read < s_len && l_read < l_len && steps_remaining > 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: u64 = match s_read < s_len && l_read < l_len && steps_remaining > 0u64 {
         false -> s_write,
         true -> {
             let sv: u64 = shared[s_read];
@@ -921,7 +956,8 @@ machine intersect_sorted_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_arm_conjuncts_step(
@@ -935,8 +971,9 @@ machine collect_arm_conjuncts_step(
 ) -> u64
     requires sp <= stack.length && o_len <= out.length
     ensures result <= out.length
-    terminates by steps_remaining {
-    match sp == 0u64 || steps_remaining == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: u64 = match sp == 0u64 || steps_remaining == 0u64 {
         true -> o_len,
         false -> {
             let top: u64 = sp - 1u64;
@@ -962,7 +999,8 @@ machine collect_arm_conjuncts_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_sorted_conjuncts(
@@ -972,8 +1010,9 @@ machine collect_sorted_conjuncts(
     out: @mutable [u64],
     stack: @mutable [u64]
 ) -> u64
-    ensures result <= out.length {
-    match stack.length == 0u64 {
+    ensures result <= out.length
+{
+    let outcome: u64 = match stack.length == 0u64 {
         true -> 0u64,
         false -> {
             stack[0u64] = arm_node;
@@ -986,7 +1025,8 @@ machine collect_sorted_conjuncts(
                 false -> raw
             }
         }
-    }
+    };
+    outcome
 }
 
 machine intersect_all_arms_step(
@@ -1003,8 +1043,9 @@ machine intersect_all_arms_step(
     requires arm_idx <= arm_count && arm_count <= arms.length
     requires s_len <= shared.length
     ensures result <= shared.length
-    terminates by arm_count - arm_idx {
-    match arm_idx < arm_count && s_len > 0u64 {
+    terminates by arm_count - arm_idx
+{
+    let outcome: u64 = match arm_idx < arm_count && s_len > 0u64 {
         false -> s_len,
         true -> {
             let l_len: u64 = collect_sorted_conjuncts(nodes, children, arms[arm_idx], leaves, stack);
@@ -1015,7 +1056,8 @@ machine intersect_all_arms_step(
             let next_s: u64 = intersect_sorted_step(shared, 0u64, 0u64, s_len, leaves, 0u64, l_len, merge_budget);
             intersect_all_arms_step(nodes, children, arms, arm_idx + 1u64, arm_count, shared, next_s, stack, leaves)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `scope::joined_predicate` common-conjunct factoring across arrival arms
@@ -1032,9 +1074,10 @@ public machine factor_joined_predicate_into(
     leaves: @mutable [u64]
 ) -> JoinedPredicateResult
     ensures result.arm_count <= arms_out.length
-    ensures result.common_count <= common_out.length {
+    ensures result.common_count <= common_out.length
+{
     let disj: ConnectiveResult = normalize_connective_into(nodes, children, arrivals, false, arms_out, stack);
-    match disj.kind == PROP_DISJUNCTION && disj.child_count >= 2u64 {
+    let outcome: JoinedPredicateResult = match disj.kind == PROP_DISJUNCTION && disj.child_count >= 2u64 {
         false -> JoinedPredicateResult {
                 kind: disj.kind,
                 common_count: 0u64,
@@ -1059,7 +1102,8 @@ public machine factor_joined_predicate_into(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_rename_target(
@@ -1068,15 +1112,17 @@ machine find_rename_target(
     index: u64
 ) -> u64
     requires index <= renaming.length
-    terminates by renaming.length - index {
-    match index < renaming.length {
+    terminates by renaming.length - index
+{
+    let outcome: u64 = match index < renaming.length {
         false -> val_id,
         true ->
             match renaming[index].from_val == val_id {
                 true -> renaming[index].to_val,
                 false -> find_rename_target(renaming, val_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `scope::rename_if_changed` on a scalar-fact node:
@@ -1090,7 +1136,7 @@ public machine rename_leaf_if_changed(
     node: PropNode,
     renaming: @[RenamePair]
 ) -> RenameLeafResult {
-    match renaming.length == 0u64 || node.kind != PROP_SCALAR_FACT {
+    let outcome: RenameLeafResult = match renaming.length == 0u64 || node.kind != PROP_SCALAR_FACT {
         true -> RenameLeafResult { changed: false, node: node },
         false -> {
             let n0: u64 = match node.val0 == INVALID_ID {
@@ -1119,5 +1165,6 @@ public machine rename_leaf_if_changed(
                     }
             }
         }
-    }
+    };
+    outcome
 }

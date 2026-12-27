@@ -16,12 +16,17 @@ machine insert_handles(page: @mutable [u64], used: u32, expressions: @[u64]) -> 
         terminates by exprs.length - index
     {
         transition index < exprs.length {
-            true -> {
-                output[index] = exprs[index];
-                append(output, exprs, index + 1u64)
-            },
+            true -> append_advance(output, exprs, index),
             false -> {}
         }
+
+        machine append_advance(output: @mutable [u64], exprs: @[u64], index: u64)
+        requires index <= exprs.length, exprs.length <= output.length
+        terminates by exprs.length - index
+            requires index < exprs.length {
+                output[index] = exprs[index];
+                append(output, exprs, index + 1u64)
+            }
     }
 }
 

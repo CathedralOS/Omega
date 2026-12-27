@@ -27,20 +27,22 @@ machine plus(a: Peano, b: Peano) -> Peano
 satisfies Semiring2<Peano>::add
 terminates by a
 {
-    transition a {
+    let outcome: Peano = match a {
         Peano::Zero -> (b),
         Peano::Succ { pred } -> Peano::Succ { pred: plus(pred, b) }
-    }
+    };
+    outcome
 }
 
 machine times(a: Peano, b: Peano) -> Peano
 satisfies Semiring2<Peano>::mul
 terminates by a
 {
-    transition a {
+    let outcome: Peano = match a {
         Peano::Zero -> Peano::Zero,
         Peano::Succ { pred } -> plus(b, times(pred, b))
-    }
+    };
+    outcome
 }
 
 // Declared above the associativity law it leans on: a proof may regroup under

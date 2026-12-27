@@ -28,16 +28,18 @@ public machine round_up_alignment(
     bytes: i64
 ) -> i64
     requires bytes >= -CONTEXT_MAX_ABS && bytes <= CONTEXT_MAX_ABS
-    ensures result >= -CONTEXT_MAX_ABS - 16i64 && result <= CONTEXT_MAX_ABS + 16i64 {
+    ensures result >= -CONTEXT_MAX_ABS - 16i64 && result <= CONTEXT_MAX_ABS + 16i64
+{
     let remaining: i64 = bytes % CONTEXT_ALIGNMENT;
-    match remaining == 0i64 {
+    let outcome: i64 = match remaining == 0i64 {
         true -> bytes,
         false ->
             match bytes > 0i64 {
                 true -> bytes + (CONTEXT_ALIGNMENT - remaining),
                 false -> bytes - remaining
             }
-    }
+    };
+    outcome
 }
 
 machine place_body(
@@ -45,8 +47,9 @@ machine place_body(
     bytes: i64
 ) -> i64
     requires bytes >= -CONTEXT_MAX_ABS && bytes <= CONTEXT_MAX_ABS
-    ensures result >= -CONTEXT_MAX_ABS - 16i64 && result <= CONTEXT_MAX_ABS + 16i64 {
-    match function_alignment {
+    ensures result >= -CONTEXT_MAX_ABS - 16i64 && result <= CONTEXT_MAX_ABS + 16i64
+{
+    transition function_alignment {
         true -> round_up_alignment(bytes),
         false -> bytes
     }
@@ -70,7 +73,8 @@ public machine predict_joint_placement(
         && model.single1.body1 >= -CONTEXT_MAX_ABS
         && model.single1.body1 <= CONTEXT_MAX_ABS
         && model.single2.body2 >= -CONTEXT_MAX_ABS
-        && model.single2.body2 <= CONTEXT_MAX_ABS {
+        && model.single2.body2 <= CONTEXT_MAX_ABS
+{
     let d0: i64 = match (mask & 1u64) != 0u64 {
         true -> place_body(model.function_alignment, model.single0.body0) - place_body(model.function_alignment, model.ordinary.body0),
         false -> 0i64
@@ -107,7 +111,8 @@ public machine predict_joint_text(
         && model.single2.placed <= 268435456i64
         && placement >= -268435456i64
         && placement <= 268435456i64
-    ensures result <= 16u64 {
+    ensures result <= 16u64
+{
     walk_slacks(model, placement, 0u64, 0u64, out_predictions)
 
     machine predict_for_slack(
@@ -123,7 +128,8 @@ public machine predict_joint_text(
             && placed >= -268435456i64
             && placed <= 268435456i64
             && slack >= 0i64
-            && slack < CONTEXT_ALIGNMENT {
+            && slack < CONTEXT_ALIGNMENT
+    {
         let delta: i64 = placed - ordinary_placed - slack;
         ordinary_text + round_up_alignment(delta)
     }
@@ -135,15 +141,17 @@ public machine predict_joint_text(
         index: u64
     ) -> bool8
         requires byte_length <= values.length && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> false,
             true ->
                 match values[index] == target {
                     true -> true,
                     false -> contains_i64(values, byte_length, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_slacks(
@@ -170,8 +178,9 @@ public machine predict_joint_text(
             && count <= 16u64
             && count <= slack
         ensures result <= 16u64
-        terminates by 16u64 - slack {
-        transition slack < 16u64 {
+        terminates by 16u64 - slack
+    {
+        let outcome: u64 = match slack < 16u64 {
             false -> count,
             true -> {
                 let slack_i64: i64 = slack as i64;
@@ -192,6 +201,7 @@ public machine predict_joint_text(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

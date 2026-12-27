@@ -13,8 +13,9 @@ public trait CombinatorTests {
 machine expect(
     ok: bool8
 )
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -51,7 +52,8 @@ machine pair(
 
 public machine equality_order_translation()
     satisfies CombinatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|graph|::Cell; 7] = [
         term(64u32),
         term(64u32),
@@ -80,7 +82,8 @@ public machine equality_order_translation()
 
 public machine structural_implication_scope()
     satisfies CombinatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|graph|::Cell; 9] = [
         term(32u32),
         term(32u32),
@@ -105,7 +108,8 @@ public machine structural_implication_scope()
 
 public machine exhaustive_arms_and_strict_cycle()
     satisfies CombinatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|graph|::Cell; 9] = [
         term(64u32),
         term(64u32),
@@ -129,7 +133,8 @@ public machine exhaustive_arms_and_strict_cycle()
 
 public machine opposite_boolean()
     satisfies CombinatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|graph|::Cell; 6] = [
         term(0u32),
         term(0u32),
@@ -148,7 +153,8 @@ public machine opposite_boolean()
 // explored disjunction may make a missing proof succeed.
 public machine exhausted_split()
     satisfies CombinatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|graph|::Cell; 6] = [
         term(32u32),
         term(32u32),
@@ -169,7 +175,8 @@ public machine exhausted_split()
 
 public machine modular_translation()
     satisfies CombinatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|graph|::Cell; 4] = [
         term(8u32),
         term(8u32),
@@ -191,7 +198,8 @@ public machine modular_translation()
 
 public machine conjunction_before_disjunction_split()
     satisfies CombinatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Active root disjunction `D0 = (u < v) || (w < t)` sits at index 14.
     // Each conjunct assumes one arm of `D0`, eliminating it so `cases = 2`
     // remains available for `D1 = (a < b) || (a == b)` -> `a <= c`.
@@ -226,7 +234,8 @@ public machine conjunction_before_disjunction_split()
 
 public machine unit_disjunction_eliminates_false_arm()
     satisfies CombinatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|graph|::Cell; 6] = [
         term(64u32),
         term(64u32),
@@ -254,7 +263,8 @@ public machine unit_disjunction_eliminates_false_arm()
 
 public machine pruned_rows_cannot_prove_or_contradict()
     satisfies CombinatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|graph|::Cell; 5] = [
         term(64u32),
         term(64u32),
@@ -285,7 +295,8 @@ public machine pruned_rows_cannot_prove_or_contradict()
 
 public machine vacuous_implication_triggers_modus_ponens()
     satisfies CombinatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|graph|::Cell; 7] = [
         term(64u32),
         term(64u32),
@@ -307,7 +318,8 @@ public machine vacuous_implication_triggers_modus_ponens()
 
 public machine matching_literal_definitions_close_later_disjunct()
     satisfies CombinatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0: left, 1: right, 2: zero, 3: one, 4: nine
     // 5: left == zero (premise), 6: right == zero (premise)
     // 7: left == nine, 8: left == right, 9: left == left

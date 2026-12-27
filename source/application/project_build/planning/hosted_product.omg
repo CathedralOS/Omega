@@ -26,11 +26,12 @@ public machine capture_entry(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |bound|::select_imports(inputs, inputs_pool, roots, workspace, plan_buffers) {
+    crashes? Abort
+{
+    let outcome: |bound|::Member = match |bound|::select_imports(inputs, inputs_pool, roots, workspace, plan_buffers) {
         |bound|::Imports::Failed { reason } -> |bound|::Member::Failed { reason: reason },
         |bound|::Imports::Selected { primary, size } -> {
-            transition {
+            match {
                 workspace.capture_failed -> |bound|::Member::Failed { reason: |bound|::Preparation::ReadFailed },
                 workspace.files.used != 0 && (workspace.frozen != frozen || workspace.file_count != size || !|bound|::same_members(workspace, |db|::as_slice::<u8>(@$bound_pool), 0)) ->
                     |bound|::Member::Failed { reason: |bound|::Preparation::PathChanged },
@@ -41,5 +42,6 @@ public machine capture_entry(
                 _ -> |bound|::captured(primary, size, frozen, workspace, checked)
             }
         }
-    }
+    };
+    outcome
 }

@@ -92,14 +92,15 @@ public machine require_closed_callable(
     crash_axis: u64,
     has_crash_routes: bool8
 ) -> u64 {
-    match !axes_closed || !has_authored_reach_ceiling {
+    let outcome: u64 = match !axes_closed || !has_authored_reach_ceiling {
         true -> CB_REJECT,
         false ->
             match (crash_axis == CRASH_AXIS_NONE && !has_crash_routes) || (crash_axis == CRASH_AXIS_ROUTES && has_crash_routes) {
                 true -> CB_OK,
                 false -> CB_FOREIGN
             }
-    }
+    };
+    outcome
 }
 
 machine find_contract_by_identity_loop(
@@ -111,15 +112,17 @@ machine find_contract_by_identity_loop(
     requires count <= contracts.length
     requires index <= count
     ensures result <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> count,
         true ->
             match contracts[index].identity_hash == identity_hash {
                 true -> index,
                 false -> find_contract_by_identity_loop(contracts, count, identity_hash, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_callable_type(
@@ -127,8 +130,9 @@ public machine resolve_callable_type(
     contracts: @mutable [CallableContractRow],
     contract_count: u64
 ) -> CallableTypeResult
-    requires contract_count <= contracts.length {
-    match !input.source_valid {
+    requires contract_count <= contracts.length
+{
+    let outcome: CallableTypeResult = match !input.source_valid {
         true -> CallableTypeResult {
                 status: CB_FOREIGN,
                 contract_id: 0u64,
@@ -241,7 +245,8 @@ public machine resolve_callable_type(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_selection_loop(
@@ -253,8 +258,9 @@ machine find_selection_loop(
     requires count <= descriptors.length
     requires index <= count
     ensures result <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> count,
         true -> {
             let row: MachineSelectionRow = descriptors[index];
@@ -266,7 +272,8 @@ machine find_selection_loop(
                 false -> find_selection_loop(descriptors, count, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lower_machine_value(
@@ -274,10 +281,11 @@ public machine lower_machine_value(
     descriptors: @mutable [MachineSelectionRow],
     descriptor_count: u64
 ) -> MachineValueResult
-    requires descriptor_count <= descriptors.length {
+    requires descriptor_count <= descriptors.length
+{
     let invalid_basic: bool8 = !input.type_ref_valid || !input.is_callable_type || !input.selected_valid || input.has_const_literal || input.has_evidence_projection
         || (input.has_selected_app && !input.value_app_valid) || (input.conformance_valid && !input.requirement_valid);
-    match invalid_basic {
+    let outcome: MachineValueResult = match invalid_basic {
         true -> MachineValueResult {
                 status: CB_FOREIGN,
                 descriptor_id: 0u64,
@@ -348,5 +356,6 @@ public machine lower_machine_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }

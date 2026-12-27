@@ -48,7 +48,7 @@ machine admits(
     peer: Operand,
     bitwise: bool8
 ) -> Operand {
-    match peer {
+    let outcome: Operand = match peer {
         Operand::Integer { carrier } ->
             match |numbers|::landed_admits_i128(carrier, value) {
                 true -> peer,
@@ -60,7 +60,8 @@ machine admits(
                 true -> Operand::Unavailable
             },
         _ -> Operand::Unavailable
-    }
+    };
+    outcome
 }
 
 machine combine(
@@ -68,7 +69,7 @@ machine combine(
     right: Operand,
     bitwise: bool8
 ) -> Operand {
-    match left {
+    let outcome: Operand = match left {
         Operand::Literal { value } -> admits(value, right, bitwise),
         Operand::Integer { carrier } ->
             match right {
@@ -91,7 +92,8 @@ machine combine(
                 _ -> Operand::Unavailable
             },
         _ -> Operand::Unavailable
-    }
+    };
+    outcome
 }
 
 machine arithmetic(
@@ -99,7 +101,7 @@ machine arithmetic(
     left: Operand,
     right: Operand
 ) -> Operand {
-    match operator {
+    transition operator {
         |syntax|::BinaryOperator::Add -> combine(left, right, false),
         |syntax|::BinaryOperator::Subtract -> combine(left, right, false),
         |syntax|::BinaryOperator::Multiply -> combine(left, right, false),
@@ -119,7 +121,7 @@ machine child(
     generation: u32,
     work: @[Work]
 ) -> Read {
-    match handle.arena_index > 0 && handle.generation == generation {
+    let outcome: Read = match handle.arena_index > 0 && handle.generation == generation {
         false -> failed(),
         true -> {
             let index: u64 = (handle.arena_index - 1) as u64;
@@ -130,7 +132,8 @@ machine child(
                 _ -> Read::Need { index: index }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary(
@@ -138,7 +141,7 @@ machine binary(
     generation: u32,
     work: @[Work]
 ) -> Read {
-    match expr.negation || expr.policy != |policy|::ARITH_EXACT {
+    let outcome: Read = match expr.negation || expr.policy != |policy|::ARITH_EXACT {
         true -> failed(),
         false -> {
             let lhs: Read = child(expr.left, generation, work);
@@ -153,7 +156,8 @@ machine binary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unary(
@@ -162,7 +166,7 @@ machine unary(
     work: @[Work]
 ) -> Read {
     let source: Read = child(expr.operand, generation, work);
-    match source {
+    let outcome: Read = match source {
         Read::Need { .. } -> source,
         Read::Done { operand } ->
             match expr.operator {
@@ -178,7 +182,8 @@ machine unary(
                     },
                 |syntax|::UnaryOperator::Dereference -> failed()
             }
-    }
+    };
+    outcome
 }
 
 machine intrinsic(
@@ -189,7 +194,7 @@ machine intrinsic(
     work: @[Work]
 ) -> Read {
     let first: |page|::PageHandle = call.arguments.start;
-    match {
+    let outcome: Read = match {
         call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.machine_arguments.count != 0 || call.evidence_arguments.count != 0 ->
             failed(),
         call.arguments.count != 1 || first.arena_index == 0 || first.generation != generation -> failed(),
@@ -216,13 +221,14 @@ machine intrinsic(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bound(
     binding: Resolution
 ) -> Read {
-    match binding {
+    let outcome: Read = match binding {
         Resolution::AddressBound -> Read::Done { operand: Operand::MathematicalInteger },
         Resolution::Binding { operand } ->
             match operand {
@@ -237,7 +243,8 @@ machine bound(
                 _ -> failed()
             },
         _ -> failed()
-    }
+    };
+    outcome
 }
 
 machine literal(
@@ -248,14 +255,15 @@ machine literal(
         true -> -mag,
         false -> mag
     };
-    match {
+    let outcome: Read = match {
         value.is_large -> failed(),
         !value.has_landing -> Read::Done { operand: Operand::Literal { value: number } },
         value.landing.domain != |policy|::ARITH_EXACT || !|numbers|::landed_admits_i128(value.landing.landed_type, number) -> failed(),
         _ -> Read::Done {
                 operand: Operand::Integer { carrier: value.landing.landed_type }
             }
-    }
+    };
+    outcome
 }
 
 machine inspect(
@@ -267,7 +275,7 @@ machine inspect(
     arguments: @[|page|::PageHandle],
     work: @[Work]
 ) -> Read {
-    match node {
+    let outcome: Read = match node {
         |syntax|::ExpressionNode::Name { .. } -> bound(binding),
         |syntax|::ExpressionNode::Member { .. } -> bound(binding),
         |syntax|::ExpressionNode::Call { slot as call_slot } ->
@@ -307,7 +315,8 @@ machine inspect(
                 }
             },
         _ -> failed()
-    }
+    };
+    outcome
 }
 
 machine clear(
@@ -315,14 +324,15 @@ machine clear(
     count: u64
 )
     requires count <= work.length
-    terminates by count {
+    terminates by count
+{
     match count > 0 {
         false -> {},
         true -> {
             work[count - 1] = Work { operand: Operand::Unavailable, .. };
             clear(work, count - 1)
         }
-    }
+    };
 }
 
 // A node is first visited once and resumed at most once per child.
@@ -339,8 +349,9 @@ machine walk(
     steps: u128
 ) -> Operand
     requires nodes.length == work.length && nodes.length <= bindings.length
-    terminates by steps {
-    match {
+    terminates by steps
+{
+    let outcome: Operand = match {
         steps == 0u128 || current >= nodes.length -> Operand::Unavailable,
         _ -> {
             work[current].active = true;
@@ -368,7 +379,8 @@ machine walk(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine review_operand(
@@ -381,7 +393,7 @@ public machine review_operand(
     root: |page|::PageHandle,
     work: @mutable [Work]
 ) -> Operand {
-    match root.generation == generation && root.arena_index > 0 && nodes.length <= work.length && nodes.length <= bindings.length {
+    let outcome: Operand = match root.generation == generation && root.arena_index > 0 && nodes.length <= work.length && nodes.length <= bindings.length {
         false -> Operand::Unavailable,
         true -> {
             let index: u64 = (root.arena_index - 1) as u64;
@@ -394,5 +406,6 @@ public machine review_operand(
                 }
             }
         }
-    }
+    };
+    outcome
 }

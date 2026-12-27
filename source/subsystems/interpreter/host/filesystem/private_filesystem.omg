@@ -18,15 +18,17 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine mode_bits(
     mode: i64
 ) -> u32
-    reaches none {
+    reaches none
+{
     (mode & 4095i64) as u32
 }
 
 machine i64_bits(
     value: i64
 ) -> u64
-    reaches none {
-    match value >= 0i64 {
+    reaches none
+{
+    transition value >= 0i64 {
         true -> value as u64,
         false -> 18446744073709551615u64 - ((-1i64 - value) as u64)
     }
@@ -35,8 +37,9 @@ machine i64_bits(
 machine u64_to_i64_clamp(
     value: u64
 ) -> i64
-    reaches none {
-    match value <= 9223372036854775807u64 {
+    reaches none
+{
+    transition value <= 9223372036854775807u64 {
         true -> value as i64,
         false -> 9223372036854775807i64
     }
@@ -269,7 +272,8 @@ data AllocSlot [copy] {
 public machine create(
     abi: u8
 ) -> CreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition abi <= ABI_DARWIN_ARM64 {
         false -> CreateOutcome::Failed,
         true -> allocate_nodes(abi)
@@ -278,25 +282,29 @@ public machine create(
     machine allocate_nodes(
         target_abi: u8
     ) -> CreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |db|::allocate::<Node>(16u64) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: CreateOutcome = match |db|::allocate::<Node>(16u64) {
             |db|::CreateOutcome::Failed -> CreateOutcome::Failed,
             |db|::CreateOutcome::Ok { buffer as nodes_buf } -> allocate_free_nodes(target_abi, nodes_buf)
-        }
+        };
+        outcome
     }
 
     machine allocate_free_nodes(
         target_abi: u8,
         nodes_buf: |db|::DynamicBuffer<Node>
     ) -> CreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |db|::allocate::<u64>(16u64) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: CreateOutcome = match |db|::allocate::<u64>(16u64) {
             |db|::CreateOutcome::Failed -> {
                 |db|::release::<Node>(move nodes_buf);
                 CreateOutcome::Failed
             },
             |db|::CreateOutcome::Ok { buffer as free_nodes_buf } -> allocate_entries(target_abi, nodes_buf, free_nodes_buf)
-        }
+        };
+        outcome
     }
 
     machine allocate_entries(
@@ -304,15 +312,17 @@ public machine create(
         nodes_buf: |db|::DynamicBuffer<Node>,
         free_nodes_buf: |db|::DynamicBuffer<u64>
     ) -> CreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |db|::allocate::<DirEntry>(16u64) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: CreateOutcome = match |db|::allocate::<DirEntry>(16u64) {
             |db|::CreateOutcome::Failed -> {
                 |db|::release::<u64>(move free_nodes_buf);
                 |db|::release::<Node>(move nodes_buf);
                 CreateOutcome::Failed
             },
             |db|::CreateOutcome::Ok { buffer as entries_buf } -> allocate_names(target_abi, nodes_buf, free_nodes_buf, entries_buf)
-        }
+        };
+        outcome
     }
 
     machine allocate_names(
@@ -321,8 +331,9 @@ public machine create(
         free_nodes_buf: |db|::DynamicBuffer<u64>,
         entries_buf: |db|::DynamicBuffer<DirEntry>
     ) -> CreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |db|::allocate::<u8>(256u64) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: CreateOutcome = match |db|::allocate::<u8>(256u64) {
             |db|::CreateOutcome::Failed -> {
                 |db|::release::<DirEntry>(move entries_buf);
                 |db|::release::<u64>(move free_nodes_buf);
@@ -330,7 +341,8 @@ public machine create(
                 CreateOutcome::Failed
             },
             |db|::CreateOutcome::Ok { buffer as names_buf } -> allocate_payload(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf)
-        }
+        };
+        outcome
     }
 
     machine allocate_payload(
@@ -340,8 +352,9 @@ public machine create(
         entries_buf: |db|::DynamicBuffer<DirEntry>,
         names_buf: |db|::DynamicBuffer<u8>
     ) -> CreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |db|::allocate::<u8>(256u64) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: CreateOutcome = match |db|::allocate::<u8>(256u64) {
             |db|::CreateOutcome::Failed -> {
                 |db|::release::<u8>(move names_buf);
                 |db|::release::<DirEntry>(move entries_buf);
@@ -351,7 +364,8 @@ public machine create(
             },
             |db|::CreateOutcome::Ok { buffer as payload_buf } ->
                 allocate_descriptions(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf, payload_buf)
-        }
+        };
+        outcome
     }
 
     machine allocate_descriptions(
@@ -362,8 +376,9 @@ public machine create(
         names_buf: |db|::DynamicBuffer<u8>,
         payload_buf: |db|::DynamicBuffer<u8>
     ) -> CreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |db|::allocate::<Description>(16u64) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: CreateOutcome = match |db|::allocate::<Description>(16u64) {
             |db|::CreateOutcome::Failed -> {
                 |db|::release::<u8>(move payload_buf);
                 |db|::release::<u8>(move names_buf);
@@ -374,7 +389,8 @@ public machine create(
             },
             |db|::CreateOutcome::Ok { buffer as descs_buf } ->
                 allocate_free_descriptions(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf, payload_buf, descs_buf)
-        }
+        };
+        outcome
     }
 
     machine allocate_free_descriptions(
@@ -386,8 +402,9 @@ public machine create(
         payload_buf: |db|::DynamicBuffer<u8>,
         descs_buf: |db|::DynamicBuffer<Description>
     ) -> CreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |db|::allocate::<u64>(16u64) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: CreateOutcome = match |db|::allocate::<u64>(16u64) {
             |db|::CreateOutcome::Failed -> {
                 |db|::release::<Description>(move descs_buf);
                 |db|::release::<u8>(move payload_buf);
@@ -399,7 +416,8 @@ public machine create(
             },
             |db|::CreateOutcome::Ok { buffer as free_descs_buf } ->
                 allocate_guests(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf, payload_buf, descs_buf, free_descs_buf)
-        }
+        };
+        outcome
     }
 
     machine allocate_guests(
@@ -412,8 +430,9 @@ public machine create(
         descs_buf: |db|::DynamicBuffer<Description>,
         free_descs_buf: |db|::DynamicBuffer<u64>
     ) -> CreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |db|::allocate::<GuestSlot>(16u64) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: CreateOutcome = match |db|::allocate::<GuestSlot>(16u64) {
             |db|::CreateOutcome::Failed -> {
                 |db|::release::<u64>(move free_descs_buf);
                 |db|::release::<Description>(move descs_buf);
@@ -426,7 +445,8 @@ public machine create(
             },
             |db|::CreateOutcome::Ok { buffer as guests_buf } ->
                 allocate_locks(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf, payload_buf, descs_buf, free_descs_buf, guests_buf)
-        }
+        };
+        outcome
     }
 
     machine allocate_locks(
@@ -440,8 +460,9 @@ public machine create(
         free_descs_buf: |db|::DynamicBuffer<u64>,
         guests_buf: |db|::DynamicBuffer<GuestSlot>
     ) -> CreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |db|::allocate::<LockHolder>(16u64) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: CreateOutcome = match |db|::allocate::<LockHolder>(16u64) {
             |db|::CreateOutcome::Failed -> {
                 |db|::release::<GuestSlot>(move guests_buf);
                 |db|::release::<u64>(move free_descs_buf);
@@ -455,7 +476,8 @@ public machine create(
             },
             |db|::CreateOutcome::Ok { buffer as locks_buf } ->
                 seed_root(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf, payload_buf, descs_buf, free_descs_buf, guests_buf, locks_buf)
-        }
+        };
+        outcome
     }
 
     machine seed_root(
@@ -470,7 +492,8 @@ public machine create(
         guests_buf: |db|::DynamicBuffer<GuestSlot>,
         locks_buf: |db|::DynamicBuffer<LockHolder>
     ) -> CreateOutcome
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable fs: PrivateFilesystem = PrivateFilesystem {
             abi: target_abi,
             stored_bytes: 0u64,
@@ -515,20 +538,22 @@ public machine create(
         let ok_in: bool8 = |db|::push_in_place::<GuestSlot>(@mutable fs.guests, std_slot);
         let ok_out: bool8 = |db|::push_in_place::<GuestSlot>(@mutable fs.guests, std_slot);
         let ok_err: bool8 = |db|::push_in_place::<GuestSlot>(@mutable fs.guests, std_slot);
-        match ok_root && ok_in && ok_out && ok_err {
+        let outcome: CreateOutcome = match ok_root && ok_in && ok_out && ok_err {
             true -> CreateOutcome::Ok { filesystem: move fs },
             false -> {
                 release(move fs);
                 CreateOutcome::Failed
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine release(
     fs: PrivateFilesystem
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         abi as _,
         stored_bytes as _,
@@ -561,14 +586,16 @@ public machine select_abi(
     fs: @mutable PrivateFilesystem,
     abi: u8
 ) -> bool8
-    reaches none {
-    match abi <= ABI_DARWIN_ARM64 {
+    reaches none
+{
+    let outcome: bool8 = match abi <= ABI_DARWIN_ARM64 {
         true -> {
             fs.abi = abi;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine set_clock(
@@ -576,36 +603,41 @@ public machine set_clock(
     seconds: i64,
     nanoseconds: i64
 ) -> bool8
-    reaches none {
-    match nanoseconds >= 0i64 && nanoseconds <= 999999999i64 {
+    reaches none
+{
+    let outcome: bool8 = match nanoseconds >= 0i64 && nanoseconds <= 999999999i64 {
         true -> {
             fs.clock_sec = seconds;
             fs.clock_nsec = nanoseconds;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine live_node_count(
     fs: @PrivateFilesystem
 ) -> u64
-    reaches none {
+    reaches none
+{
     |db|::len::<Node>(@fs.nodes) -| |db|::len::<u64>(@fs.free_nodes)
 }
 
 public machine stored_byte_count(
     fs: @PrivateFilesystem
 ) -> u64
-    reaches none {
+    reaches none
+{
     fs.stored_bytes
 }
 
 public machine metadata_extent(
     fs: @PrivateFilesystem
 ) -> u64
-    reaches none {
-    match fs.abi == ABI_LINUX_ARM64 {
+    reaches none
+{
+    transition fs.abi == ABI_LINUX_ARM64 {
         true -> 128u64,
         false -> 144u64
     }
@@ -615,15 +647,17 @@ public machine models_standard(
     fs: @PrivateFilesystem,
     guest_fd: i32
 ) -> bool8
-    reaches none {
-    match guest_fd < 0i32 {
+    reaches none
+{
+    let outcome: bool8 = match guest_fd < 0i32 {
         true -> false,
         false -> {
             let slot_index: u64 = guest_fd as u64;
             let view: @[GuestSlot] = |db|::as_slice::<GuestSlot>(@fs.guests);
             slot_index < view.length && view[slot_index].kind == GUEST_STANDARD
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -642,13 +676,30 @@ machine copy_bytes_loop(
     requires dst_offset <= destination.length && count <= destination.length - dst_offset
     requires src_offset <= source.length && count <= source.length - src_offset
     reaches none
-    terminates by count - cursor {
+    terminates by count - cursor
+{
     transition cursor < count {
         false -> {},
-        true -> {
-            destination[dst_offset + cursor] = source[src_offset + cursor];
-            copy_bytes_loop(destination, dst_offset, source, src_offset, count, cursor + 1u64)
-        }
+        true -> copy_bytes_loop_advance(destination, dst_offset, source, src_offset, count, cursor)
+    }
+
+    machine copy_bytes_loop_advance(
+        destination: @mutable [u8],
+        dst_offset: u64,
+        source: @[u8],
+        src_offset: u64,
+        count: u64,
+        cursor: u64
+    )
+        requires cursor <= count
+        requires dst_offset <= destination.length && count <= destination.length - dst_offset
+        requires src_offset <= source.length && count <= source.length - src_offset
+        reaches none
+        terminates by count - cursor
+        requires cursor < count
+    {
+        destination[dst_offset + cursor] = source[src_offset + cursor];
+        copy_bytes_loop(destination, dst_offset, source, src_offset, count, cursor + 1u64)
     }
 }
 
@@ -661,13 +712,27 @@ machine zero_bytes_loop(
     requires cursor <= count
     requires offset <= destination.length && count <= destination.length - offset
     reaches none
-    terminates by count - cursor {
+    terminates by count - cursor
+{
     transition cursor < count {
         false -> {},
-        true -> {
-            destination[offset + cursor] = 0u8;
-            zero_bytes_loop(destination, offset, count, cursor + 1u64)
-        }
+        true -> zero_bytes_loop_advance(destination, offset, count, cursor)
+    }
+
+    machine zero_bytes_loop_advance(
+        destination: @mutable [u8],
+        offset: u64,
+        count: u64,
+        cursor: u64
+    )
+        requires cursor <= count
+        requires offset <= destination.length && count <= destination.length - offset
+        reaches none
+        terminates by count - cursor
+        requires cursor < count
+    {
+        destination[offset + cursor] = 0u8;
+        zero_bytes_loop(destination, offset, count, cursor + 1u64)
     }
 }
 
@@ -684,7 +749,8 @@ machine compare_bytes_loop(
     requires right_offset <= right.length && right_len <= right.length - right_offset
     requires cursor <= left_len && cursor <= right_len
     reaches none
-    terminates by left_len - cursor {
+    terminates by left_len - cursor
+{
     transition {
         cursor == left_len && cursor == right_len -> 0i8,
         cursor == left_len -> -1i8,
@@ -703,15 +769,17 @@ machine bytes_eq(
     right_offset: u64,
     right_len: u64
 ) -> bool8
-    reaches none {
-    match left_len != right_len {
+    reaches none
+{
+    let outcome: bool8 = match left_len != right_len {
         true -> false,
         false ->
             match left_offset <= left.length && left_len <= left.length - left_offset && right_offset <= right.length && right_len <= right.length - right_offset {
                 false -> false,
                 true -> compare_bytes_loop(left, left_offset, left_len, right, right_offset, right_len, 0u64) == 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine contains_nul(
@@ -720,14 +788,26 @@ machine contains_nul(
 ) -> bool8
     requires cursor <= bytes.length
     reaches none
-    terminates by bytes.length - cursor {
+    terminates by bytes.length - cursor
+{
     transition cursor < bytes.length {
         false -> false,
-        true ->
-            match bytes[cursor] == 0u8 {
-                true -> true,
-                false -> contains_nul(bytes, cursor + 1u64)
-            }
+        true -> contains_nul_advance(bytes, cursor)
+    }
+
+    machine contains_nul_advance(
+        bytes: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor
+        requires cursor < bytes.length
+    {
+        transition bytes[cursor] == 0u8 {
+            true -> true,
+            false -> contains_nul(bytes, cursor + 1u64)
+        }
     }
 }
 
@@ -736,12 +816,13 @@ machine put_u16_le(
     offset: u64,
     value: u16
 )
-    reaches none {
-    transition offset <= buffer.length {
+    reaches none
+{
+    match offset <= buffer.length {
         false -> {},
         true -> {
             let window: @mutable [u8] = @mutable buffer[offset..];
-            transition window.length >= 2u64 {
+            match window.length >= 2u64 {
                 false -> {},
                 true -> {
                     window[0u64] = (value & 255u16) as u8;
@@ -749,7 +830,7 @@ machine put_u16_le(
                 }
             }
         }
-    }
+    };
 }
 
 machine put_u32_le(
@@ -757,12 +838,13 @@ machine put_u32_le(
     offset: u64,
     value: u32
 )
-    reaches none {
-    transition offset <= buffer.length {
+    reaches none
+{
+    match offset <= buffer.length {
         false -> {},
         true -> {
             let window: @mutable [u8] = @mutable buffer[offset..];
-            transition window.length >= 4u64 {
+            match window.length >= 4u64 {
                 false -> {},
                 true -> {
                     window[0u64] = (value & 255u32) as u8;
@@ -772,7 +854,7 @@ machine put_u32_le(
                 }
             }
         }
-    }
+    };
 }
 
 machine put_u64_le(
@@ -780,12 +862,13 @@ machine put_u64_le(
     offset: u64,
     value: u64
 )
-    reaches none {
-    transition offset <= buffer.length {
+    reaches none
+{
+    match offset <= buffer.length {
         false -> {},
         true -> {
             let window: @mutable [u8] = @mutable buffer[offset..];
-            transition window.length >= 8u64 {
+            match window.length >= 8u64 {
                 false -> {},
                 true -> {
                     window[0u64] = (value & 255u64) as u8;
@@ -799,19 +882,20 @@ machine put_u64_le(
                 }
             }
         }
-    }
+    };
 }
 
 machine get_i64_le(
     buffer: @[u8],
     offset: u64
 ) -> i64
-    reaches none {
-    transition offset <= buffer.length {
+    reaches none
+{
+    let outcome: i64 = match offset <= buffer.length {
         false -> 0i64,
         true -> {
             let window: @[u8] = @buffer[offset..];
-            transition window.length >= 8u64 {
+            match window.length >= 8u64 {
                 false -> 0i64,
                 true -> {
                     let b0: u64 = window[0u64] as u64;
@@ -830,14 +914,16 @@ machine get_i64_le(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_directory_node(
     fs: @PrivateFilesystem,
     node_id: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
     node_id < nodes_view.length && nodes_view[node_id].kind == NODE_KIND_DIRECTORY
 }
@@ -848,7 +934,8 @@ machine permits(
     node_id: u64,
     bit: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
     let mask: u32 = (bit & 7u32) * 64u32;
     node_id < nodes_view.length && nodes_view[node_id].kind != NODE_KIND_FREE && (nodes_view[node_id].permissions & mask) != 0u32
@@ -858,8 +945,9 @@ machine description_of(
     fs: @PrivateFilesystem,
     guest_fd: i32
 ) -> AllocSlot
-    reaches none {
-    match guest_fd < 0i32 {
+    reaches none
+{
+    let outcome: AllocSlot = match guest_fd < 0i32 {
         true -> AllocSlot { ok: false, index: NONE_INDEX },
         false -> {
             let slot: u64 = guest_fd as u64;
@@ -869,16 +957,18 @@ machine description_of(
                 false -> AllocSlot { ok: false, index: NONE_INDEX }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine node_of(
     fs: @PrivateFilesystem,
     guest_fd: i32
 ) -> AllocSlot
-    reaches none {
+    reaches none
+{
     let desc_slot: AllocSlot = description_of(fs, guest_fd);
-    match desc_slot.ok {
+    let outcome: AllocSlot = match desc_slot.ok {
         false -> AllocSlot { ok: false, index: NONE_INDEX },
         true -> {
             let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
@@ -887,15 +977,17 @@ machine node_of(
                 false -> AllocSlot { ok: false, index: NONE_INDEX }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine directory_operand_node(
     fs: @PrivateFilesystem,
     at_fd: i32
 ) -> AllocSlot
-    reaches none {
-    match at_fd == LINUX_AT_FDCWD {
+    reaches none
+{
+    transition at_fd == LINUX_AT_FDCWD {
         true -> AllocSlot { ok: true, index: ROOT_NODE },
         false -> node_of(fs, at_fd)
     }
@@ -904,9 +996,10 @@ machine directory_operand_node(
 machine has_free_guest_slot(
     fs: @PrivateFilesystem
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let guests_view: @[GuestSlot] = |db|::as_slice::<GuestSlot>(@fs.guests);
-    match guests_view.length < DESCRIPTOR_LIMIT {
+    transition guests_view.length < DESCRIPTOR_LIMIT {
         true -> true,
         false -> scan_free(guests_view, 0u64)
     }
@@ -917,14 +1010,26 @@ machine has_free_guest_slot(
     ) -> bool8
         requires cursor <= guests.length
         reaches none
-        terminates by guests.length - cursor {
+        terminates by guests.length - cursor
+    {
         transition cursor < guests.length {
             false -> false,
-            true ->
-                match guests[cursor].kind == GUEST_FREE {
-                    true -> true,
-                    false -> scan_free(guests, cursor + 1u64)
-                }
+            true -> scan_free_advance(guests, cursor)
+        }
+
+        machine scan_free_advance(
+            guests: @[GuestSlot],
+            cursor: u64
+        ) -> bool8
+            requires cursor <= guests.length
+            reaches none
+            terminates by guests.length - cursor
+            requires cursor < guests.length
+        {
+            transition guests[cursor].kind == GUEST_FREE {
+                true -> true,
+                false -> scan_free(guests, cursor + 1u64)
+            }
         }
     }
 }
@@ -935,14 +1040,26 @@ machine find_free_guest_slot(
 ) -> u64
     requires cursor <= guests.length
     reaches none
-    terminates by guests.length - cursor {
+    terminates by guests.length - cursor
+{
     transition cursor < guests.length {
         false -> NONE_INDEX,
-        true ->
-            match guests[cursor].kind == GUEST_FREE {
-                true -> cursor,
-                false -> find_free_guest_slot(guests, cursor + 1u64)
-            }
+        true -> find_free_guest_slot_advance(guests, cursor)
+    }
+
+    machine find_free_guest_slot_advance(
+        guests: @[GuestSlot],
+        cursor: u64
+    ) -> u64
+        requires cursor <= guests.length
+        reaches none
+        terminates by guests.length - cursor
+        requires cursor < guests.length
+    {
+        transition guests[cursor].kind == GUEST_FREE {
+            true -> cursor,
+            false -> find_free_guest_slot(guests, cursor + 1u64)
+        }
     }
 }
 
@@ -950,9 +1067,10 @@ machine allocate_guest(
     fs: @mutable PrivateFilesystem,
     description_id: u64
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let existing: u64 = find_free_guest_slot(|db|::as_slice::<GuestSlot>(@fs.guests), 0u64);
-    match existing != NONE_INDEX {
+    let outcome: i64 = match existing != NONE_INDEX {
         true -> {
             let guests_mut: @mutable [GuestSlot] = |db|::as_mut_slice::<GuestSlot>(@mutable fs.guests);
             match existing < guests_mut.length && existing <= 9223372036854775807u64 {
@@ -984,7 +1102,8 @@ machine allocate_guest(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine open_description(
@@ -994,9 +1113,10 @@ machine open_description(
     writable: bool8,
     append: bool8
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
-    match node_id < nodes_mut.length && nodes_mut[node_id].kind != NODE_KIND_FREE {
+    let outcome: i64 = match node_id < nodes_mut.length && nodes_mut[node_id].kind != NODE_KIND_FREE {
         false -> 0i64 - EBADF,
         true -> {
             nodes_mut[node_id].descriptions = nodes_mut[node_id].descriptions +| 1u64;
@@ -1032,7 +1152,8 @@ machine open_description(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine remove_lock_holder(
@@ -1040,7 +1161,8 @@ machine remove_lock_holder(
     node_id: u64,
     description_id: u64
 )
-    reaches none {
+    reaches none
+{
     let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
     match node_id < nodes_view.length && nodes_view[node_id].kind != NODE_KIND_FREE {
         false -> {},
@@ -1061,7 +1183,7 @@ machine remove_lock_holder(
                 false -> {}
             };
         }
-    }
+    };
 
     machine unlink_lock(
         fs: @mutable PrivateFilesystem,
@@ -1072,43 +1194,71 @@ machine remove_lock_holder(
         steps: u64
     ) -> u64
         reaches none
-        terminates by steps {
+        terminates by steps
+    {
         transition curr == NONE_INDEX || steps == 0u64 {
             true -> head,
-            false -> {
-                let locks_view: @[LockHolder] = |db|::as_slice::<LockHolder>(@fs.locks);
-                match curr < locks_view.length && locks_view[curr].in_use {
-                    false ->
-                        match prev == NONE_INDEX {
-                            true -> NONE_INDEX,
-                            false -> head
-                        },
-                    true -> {
-                        let next_slot: u64 = locks_view[curr].next;
-                        let matches_target: bool8 = locks_view[curr].description_id == target_desc;
-                        match matches_target {
-                            true -> {
-                                let old_free: u64 = fs.free_lock_head;
-                                let locks_mut: @mutable [LockHolder] = |db|::as_mut_slice::<LockHolder>(@mutable fs.locks);
-                                locks_mut[curr] = LockHolder { in_use: false, description_id: 0u64, next: old_free };
-                                fs.free_lock_head = curr;
-                                match prev == NONE_INDEX {
-                                    true -> next_slot,
-                                    false -> {
-                                        match prev < locks_mut.length {
-                                            true -> {
-                                                locks_mut[prev].next = next_slot;
-                                            },
-                                            false -> {}
-                                        };
-                                        head
-                                    }
-                                }
-                            },
-                            false -> unlink_lock(fs, head, curr, next_slot, target_desc, steps - 1u64)
-                        }
-                    }
+            false -> unlink_lock_advance(fs, head, prev, curr, target_desc, steps)
+        }
+
+        machine unlink_lock_advance(
+            fs: @mutable PrivateFilesystem,
+            head: u64,
+            prev: u64,
+            curr: u64,
+            target_desc: u64,
+            steps: u64
+        ) -> u64
+            reaches none
+            terminates by steps
+            requires steps > 0u64
+        {
+            let locks_view: @[LockHolder] = |db|::as_slice::<LockHolder>(@fs.locks);
+            transition {
+                curr >= locks_view.length || !locks_view[curr].in_use -> missing(head, prev),
+                locks_view[curr].description_id == target_desc -> unlink_current(fs, head, prev, curr, locks_view[curr].next),
+                _ -> unlink_lock(fs, head, curr, locks_view[curr].next, target_desc, steps - 1u64)
+            }
+
+            machine missing(
+                head: u64,
+                prev: u64
+            ) -> u64
+                reaches none
+            {
+                transition prev == NONE_INDEX {
+                    true -> NONE_INDEX,
+                    false -> head
                 }
+            }
+
+            machine unlink_current(
+                fs: @mutable PrivateFilesystem,
+                head: u64,
+                prev: u64,
+                curr: u64,
+                next_slot: u64
+            ) -> u64
+                requires curr < fs.locks.length
+                reaches none
+            {
+                let old_free: u64 = fs.free_lock_head;
+                let locks_mut: @mutable [LockHolder] = |db|::as_mut_slice::<LockHolder>(@mutable fs.locks);
+                locks_mut[curr] = LockHolder { in_use: false, description_id: 0u64, next: old_free };
+                fs.free_lock_head = curr;
+                let outcome: u64 = match prev == NONE_INDEX {
+                    true -> next_slot,
+                    false -> {
+                        match prev < locks_mut.length {
+                            true -> {
+                                locks_mut[prev].next = next_slot;
+                            },
+                            false -> {}
+                        };
+                        head
+                    }
+                };
+                outcome
             }
         }
     }
@@ -1118,7 +1268,8 @@ machine release_node(
     fs: @mutable PrivateFilesystem,
     node_id: u64
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
     match node_id != ROOT_NODE && node_id < nodes_view.length && nodes_view[node_id].kind != NODE_KIND_FREE {
         false -> {},
@@ -1149,14 +1300,15 @@ machine release_node(
                 }
             }
         }
-    }
+    };
 }
 
 machine close_description(
     fs: @mutable PrivateFilesystem,
     description_id: u64
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
     match description_id < descs_view.length && descs_view[description_id].in_use {
         false -> {},
@@ -1189,15 +1341,16 @@ machine close_description(
                 }
             }
         }
-    }
+    };
 }
 
 machine insert_node(
     fs: @mutable PrivateFilesystem,
     node: Node
 ) -> AllocSlot
-    reaches |vm|::OsPageMemory {
-    match live_node_count(fs) >= NODE_LIMIT {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AllocSlot = match live_node_count(fs) >= NODE_LIMIT {
         true -> AllocSlot { ok: false, index: NONE_INDEX },
         false -> {
             let free_len: u64 = |db|::len::<u64>(@fs.free_nodes);
@@ -1223,7 +1376,8 @@ machine insert_node(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1237,12 +1391,14 @@ machine find_dir_entry(
     name_start: u64,
     name_len: u64
 ) -> AllocSlot
-    reaches none {
+    reaches none
+{
     let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-    match directory < nodes_view.length && nodes_view[directory].kind == NODE_KIND_DIRECTORY {
+    let outcome: AllocSlot = match directory < nodes_view.length && nodes_view[directory].kind == NODE_KIND_DIRECTORY {
         false -> AllocSlot { ok: false, index: NONE_INDEX },
         true -> scan(fs, nodes_view[directory].first_entry, name_buf, name_start, name_len, |db|::len::<DirEntry>(@fs.entries))
-    }
+    };
+    outcome
 
     machine scan(
         fs: @PrivateFilesystem,
@@ -1253,30 +1409,40 @@ machine find_dir_entry(
         steps: u64
     ) -> AllocSlot
         reaches none
-        terminates by steps {
+        terminates by steps
+    {
         transition curr == NONE_INDEX || steps == 0u64 {
             true -> AllocSlot { ok: false, index: NONE_INDEX },
-            false -> {
-                let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
-                let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
-                match curr < entries_view.length && entries_view[curr].in_use {
-                    false -> AllocSlot { ok: false, index: NONE_INDEX },
-                    true -> {
-                        let entry: DirEntry = entries_view[curr];
-                        match entry.name_offset <= names_view.length && entry.name_len <= names_view.length - entry.name_offset && name_start <= name_buf.length
-                                && name_len <= name_buf.length - name_start {
-                            false -> AllocSlot { ok: false, index: NONE_INDEX },
-                            true -> {
-                                let ord: i8 = compare_bytes_loop(names_view, entry.name_offset, entry.name_len, name_buf, name_start, name_len, 0u64);
-                                match ord {
-                                    0i8 -> AllocSlot { ok: true, index: entry.node_id },
-                                    1i8 -> AllocSlot { ok: false, index: NONE_INDEX },
-                                    _ -> scan(fs, entry.next, name_buf, name_start, name_len, steps - 1u64)
-                                }
-                            }
-                        }
-                    }
-                }
+            false -> scan_advance(fs, curr, name_buf, name_start, name_len, steps)
+        }
+
+        machine scan_advance(
+            fs: @PrivateFilesystem,
+            curr: u64,
+            name_buf: @[u8],
+            name_start: u64,
+            name_len: u64,
+            steps: u64
+        ) -> AllocSlot
+            reaches none
+            terminates by steps
+            requires steps > 0u64
+        {
+            let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
+            let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
+            let entry: DirEntry = match curr < entries_view.length {
+                true -> entries_view[curr],
+                false -> DirEntry { in_use: false, .. }
+            };
+            let ord: i8 = match entry.in_use && entry.name_offset <= names_view.length && entry.name_len <= names_view.length - entry.name_offset
+                    && name_start <= name_buf.length && name_len <= name_buf.length - name_start {
+                true -> compare_bytes_loop(names_view, entry.name_offset, entry.name_len, name_buf, name_start, name_len, 0u64),
+                false -> 1i8
+            };
+            transition ord {
+                0i8 -> AllocSlot { ok: true, index: entry.node_id },
+                1i8 -> AllocSlot { ok: false, index: NONE_INDEX },
+                _ -> scan(fs, entry.next, name_buf, name_start, name_len, steps - 1u64)
             }
         }
     }
@@ -1289,9 +1455,10 @@ machine can_link_entry(
     name_start: u64,
     name_len: u64
 ) -> i64
-    reaches none {
+    reaches none
+{
     let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-    match directory < nodes_view.length && nodes_view[directory].kind == NODE_KIND_DIRECTORY {
+    let outcome: i64 = match directory < nodes_view.length && nodes_view[directory].kind == NODE_KIND_DIRECTORY {
         false -> ENOTDIR,
         true ->
             match find_dir_entry(fs, directory, name_buf, name_start, name_len).ok {
@@ -1302,7 +1469,8 @@ machine can_link_entry(
                         false -> 0i64
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine link_entry(
@@ -1313,9 +1481,10 @@ machine link_entry(
     name_len: u64,
     child_node: u64
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let check_err: i64 = can_link_entry(fs, directory, name_buf, name_start, name_len);
-    match check_err != 0i64 {
+    let outcome: i64 = match check_err != 0i64 {
         true -> check_err,
         false ->
             match name_start <= name_buf.length && name_len <= name_buf.length - name_start {
@@ -1334,7 +1503,8 @@ machine link_entry(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine alloc_dir_entry(
         fs: @mutable PrivateFilesystem,
@@ -1342,7 +1512,8 @@ machine link_entry(
         name_len: u64,
         node_id: u64
     ) -> AllocSlot
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let entry: DirEntry = DirEntry {
             in_use: true,
             name_offset: name_offset,
@@ -1351,7 +1522,7 @@ machine link_entry(
             next: NONE_INDEX
         };
         let free_head: u64 = fs.free_entry_head;
-        match free_head != NONE_INDEX {
+        let outcome: AllocSlot = match free_head != NONE_INDEX {
             true -> {
                 let entries_mut: @mutable [DirEntry] = |db|::as_mut_slice::<DirEntry>(@mutable fs.entries);
                 match free_head < entries_mut.length {
@@ -1371,7 +1542,8 @@ machine link_entry(
                     false -> AllocSlot { ok: false, index: NONE_INDEX }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_insert_sorted(
@@ -1381,9 +1553,10 @@ machine link_entry(
         new_name_off: u64,
         new_name_len: u64
     ) -> i64
-        reaches none {
+        reaches none
+    {
         let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-        match directory < nodes_view.length {
+        let outcome: i64 = match directory < nodes_view.length {
             false -> ENOSPC,
             true -> {
                 let head: u64 = nodes_view[directory].first_entry;
@@ -1404,7 +1577,8 @@ machine link_entry(
                     false -> ENOSPC
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine splice_entry_at(
@@ -1414,7 +1588,8 @@ machine link_entry(
         new_entry: u64,
         after_entry: u64
     ) -> u64
-        reaches none {
+        reaches none
+    {
         let entries_mut: @mutable [DirEntry] = |db|::as_mut_slice::<DirEntry>(@mutable fs.entries);
         match new_entry < entries_mut.length {
             true -> {
@@ -1422,7 +1597,7 @@ machine link_entry(
             },
             false -> {}
         };
-        match prev == NONE_INDEX {
+        let outcome: u64 = match prev == NONE_INDEX {
             true -> new_entry,
             false -> {
                 match prev < entries_mut.length {
@@ -1433,7 +1608,8 @@ machine link_entry(
                 };
                 head
             }
-        }
+        };
+        outcome
     }
 
     machine insert_sorted_link(
@@ -1447,37 +1623,42 @@ machine link_entry(
         steps: u64
     ) -> u64
         reaches none
-        terminates by steps {
+        terminates by steps
+    {
         transition curr == NONE_INDEX || steps == 0u64 {
             true -> splice_entry_at(fs, head, prev, new_entry, NONE_INDEX),
-            false -> {
-                let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
-                let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
-                match curr < entries_view.length && entries_view[curr].in_use {
-                    false -> splice_entry_at(fs, head, prev, new_entry, NONE_INDEX),
-                    true -> {
-                        let cur_entry: DirEntry = entries_view[curr];
-                        match cur_entry.name_offset <= names_view.length && cur_entry.name_len <= names_view.length - cur_entry.name_offset && new_name_off <= names_view.length
-                                && new_name_len <= names_view.length - new_name_off {
-                            false -> splice_entry_at(fs, head, prev, new_entry, curr),
-                            true -> {
-                                let ord: i8 = compare_bytes_loop(
-                                    names_view,
-                                    new_name_off,
-                                    new_name_len,
-                                    names_view,
-                                    cur_entry.name_offset,
-                                    cur_entry.name_len,
-                                    0u64
-                                );
-                                match ord < 0i8 {
-                                    true -> splice_entry_at(fs, head, prev, new_entry, curr),
-                                    false -> insert_sorted_link(fs, head, curr, cur_entry.next, new_entry, new_name_off, new_name_len, steps - 1u64)
-                                }
-                            }
-                        }
-                    }
-                }
+            false -> insert_sorted_link_advance(fs, head, prev, curr, new_entry, new_name_off, new_name_len, steps)
+        }
+
+        machine insert_sorted_link_advance(
+            fs: @mutable PrivateFilesystem,
+            head: u64,
+            prev: u64,
+            curr: u64,
+            new_entry: u64,
+            new_name_off: u64,
+            new_name_len: u64,
+            steps: u64
+        ) -> u64
+            reaches none
+            terminates by steps
+            requires steps > 0u64
+        {
+            let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
+            let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
+            let entry: DirEntry = match curr < entries_view.length {
+                true -> entries_view[curr],
+                false -> DirEntry { in_use: false, .. }
+            };
+            let insert_before: bool8 = match entry.in_use && entry.name_offset <= names_view.length && entry.name_len <= names_view.length - entry.name_offset
+                    && new_name_off <= names_view.length && new_name_len <= names_view.length - new_name_off {
+                false -> true,
+                true -> compare_bytes_loop(names_view, new_name_off, new_name_len, names_view, entry.name_offset, entry.name_len, 0u64) < 0i8
+            };
+            transition {
+                !entry.in_use -> splice_entry_at(fs, head, prev, new_entry, NONE_INDEX),
+                insert_before -> splice_entry_at(fs, head, prev, new_entry, curr),
+                _ -> insert_sorted_link(fs, head, curr, entry.next, new_entry, new_name_off, new_name_len, steps - 1u64)
             }
         }
     }
@@ -1490,9 +1671,10 @@ machine unlink_entry(
     name_start: u64,
     name_len: u64
 ) -> AllocSlot
-    reaches none {
+    reaches none
+{
     let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-    match directory < nodes_view.length && nodes_view[directory].kind == NODE_KIND_DIRECTORY {
+    let outcome: AllocSlot = match directory < nodes_view.length && nodes_view[directory].kind == NODE_KIND_DIRECTORY {
         false -> AllocSlot { ok: false, index: NONE_INDEX },
         true -> {
             let head: u64 = nodes_view[directory].first_entry;
@@ -1529,7 +1711,8 @@ machine unlink_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine remove_link(
         fs: @mutable PrivateFilesystem,
@@ -1543,40 +1726,70 @@ machine unlink_entry(
         steps: u64
     ) -> u64
         reaches none
-        terminates by steps {
+        terminates by steps
+    {
         transition curr == NONE_INDEX || steps == 0u64 {
             true -> head,
-            false -> {
-                let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
-                let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
-                match curr < entries_view.length && entries_view[curr].in_use {
-                    false -> head,
-                    true -> {
-                        let entry: DirEntry = entries_view[curr];
-                        match bytes_eq(names_view, entry.name_offset, entry.name_len, name_buf, name_start, name_len) {
+            false -> remove_link_advance(fs, head, prev, curr, name_buf, name_start, name_len, removed_out, steps)
+        }
+
+        machine remove_link_advance(
+            fs: @mutable PrivateFilesystem,
+            head: u64,
+            prev: u64,
+            curr: u64,
+            name_buf: @[u8],
+            name_start: u64,
+            name_len: u64,
+            removed_out: @mutable u64,
+            steps: u64
+        ) -> u64
+            reaches none
+            terminates by steps
+            requires steps > 0u64
+        {
+            let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
+            let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
+            let entry: DirEntry = match curr < entries_view.length {
+                true -> entries_view[curr],
+                false -> DirEntry { in_use: false, .. }
+            };
+            let found: bool8 = entry.in_use && bytes_eq(names_view, entry.name_offset, entry.name_len, name_buf, name_start, name_len);
+            transition {
+                curr >= fs.entries.length || !entry.in_use -> head,
+                found -> remove_current(fs, head, prev, curr, removed_out, entry),
+                _ -> remove_link(fs, head, curr, entry.next, name_buf, name_start, name_len, removed_out, steps - 1u64)
+            }
+
+            machine remove_current(
+                fs: @mutable PrivateFilesystem,
+                head: u64,
+                prev: u64,
+                curr: u64,
+                removed_out: @mutable u64,
+                entry: DirEntry
+            ) -> u64
+                requires curr < fs.entries.length
+                reaches none
+            {
+                $removed_out = entry.node_id;
+                let old_free: u64 = fs.free_entry_head;
+                let entries_mut: @mutable [DirEntry] = |db|::as_mut_slice::<DirEntry>(@mutable fs.entries);
+                entries_mut[curr] = DirEntry { in_use: false, next: old_free, .. };
+                fs.free_entry_head = curr;
+                let outcome: u64 = match prev == NONE_INDEX {
+                    true -> entry.next,
+                    false -> {
+                        match prev < entries_mut.length {
                             true -> {
-                                $removed_out = entry.node_id;
-                                let old_free: u64 = fs.free_entry_head;
-                                let entries_mut: @mutable [DirEntry] = |db|::as_mut_slice::<DirEntry>(@mutable fs.entries);
-                                entries_mut[curr] = DirEntry { in_use: false, next: old_free, .. };
-                                fs.free_entry_head = curr;
-                                match prev == NONE_INDEX {
-                                    true -> entry.next,
-                                    false -> {
-                                        match prev < entries_mut.length {
-                                            true -> {
-                                                entries_mut[prev].next = entry.next;
-                                            },
-                                            false -> {}
-                                        };
-                                        head
-                                    }
-                                }
+                                entries_mut[prev].next = entry.next;
                             },
-                            false -> remove_link(fs, head, curr, entry.next, name_buf, name_start, name_len, removed_out, steps - 1u64)
-                        }
+                            false -> {}
+                        };
+                        head
                     }
-                }
+                };
+                outcome
             }
         }
     }
@@ -1591,10 +1804,11 @@ machine resize_node(
     node_id: u64,
     new_len: u64
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let stored: u64 = fs.stored_bytes;
     let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-    match node_id < nodes_view.length && nodes_view[node_id].kind == NODE_KIND_FILE {
+    let outcome: i64 = match node_id < nodes_view.length && nodes_view[node_id].kind == NODE_KIND_FILE {
         false -> EINVAL,
         true -> {
             let total_count: Node = nodes_view[node_id];
@@ -1615,7 +1829,8 @@ machine resize_node(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine apply_resize(
         fs: @mutable PrivateFilesystem,
@@ -1624,8 +1839,9 @@ machine resize_node(
         new_len: u64,
         grown: u64
     ) -> i64
-        reaches |vm|::OsPageMemory {
-        match new_len <= count.data_cap {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: i64 = match new_len <= count.data_cap {
             true -> {
                 match new_len > count.data_len {
                     true -> {
@@ -1668,7 +1884,8 @@ machine resize_node(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_existing(
@@ -1682,14 +1899,30 @@ machine resize_node(
         requires src_off <= buffer.length && count <= buffer.length - src_off
         requires dst_off <= buffer.length && count <= buffer.length - dst_off
         reaches none
-        terminates by count - cursor {
+        terminates by count - cursor
+    {
         transition cursor < count {
             false -> {},
-            true -> {
-                let byte_val: u8 = buffer[src_off + cursor];
-                buffer[dst_off + cursor] = byte_val;
-                copy_existing(buffer, src_off, dst_off, count, cursor + 1u64)
-            }
+            true -> copy_existing_advance(buffer, src_off, dst_off, count, cursor)
+        }
+
+        machine copy_existing_advance(
+            buffer: @mutable [u8],
+            src_off: u64,
+            dst_off: u64,
+            count: u64,
+            cursor: u64
+        )
+            requires cursor <= count
+            requires src_off <= buffer.length && count <= buffer.length - src_off
+            requires dst_off <= buffer.length && count <= buffer.length - dst_off
+            reaches none
+            terminates by count - cursor
+            requires cursor < count
+        {
+            let byte_val: u8 = buffer[src_off + cursor];
+            buffer[dst_off + cursor] = byte_val;
+            copy_existing(buffer, src_off, dst_off, count, cursor + 1u64)
         }
     }
 
@@ -1701,11 +1934,12 @@ machine resize_node(
         data_cap: u64,
         grown: u64
     ) -> i64
-        reaches none {
+        reaches none
+    {
         let now_sec: i64 = fs.clock_sec;
         let now_nsec: i64 = fs.clock_nsec;
         let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
-        match node_id < nodes_mut.length {
+        let outcome: i64 = match node_id < nodes_mut.length {
             true -> {
                 nodes_mut[node_id].data_offset = data_offset;
                 nodes_mut[node_id].data_len = data_len;
@@ -1718,7 +1952,8 @@ machine resize_node(
                 0i64
             },
             false -> EINVAL
-        }
+        };
+        outcome
     }
 }
 
@@ -1731,7 +1966,8 @@ machine is_dot(
     start: u64,
     byte_length: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     byte_length == 1u64 && start < buffer.length && buffer[start] == 46u8
 }
 
@@ -1740,22 +1976,24 @@ machine is_dotdot(
     start: u64,
     byte_length: u64
 ) -> bool8
-    reaches none {
-    transition byte_length == 2u64 {
+    reaches none
+{
+    let outcome: bool8 = match byte_length == 2u64 {
         false -> false,
         true -> {
-            transition start <= buffer.length {
+            match start <= buffer.length {
                 false -> false,
                 true -> {
                     let tail: @[u8] = @buffer[start..];
-                    transition tail.length >= 2u64 {
+                    match tail.length >= 2u64 {
                         false -> false,
                         true -> tail[0u64] == 46u8 && tail[1u64] == 46u8
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_slashes(
@@ -1765,14 +2003,27 @@ machine skip_slashes(
     requires position <= path.length
     ensures result >= position && result <= path.length
     reaches none
-    terminates by path.length - position {
+    terminates by path.length - position
+{
     transition position < path.length {
         false -> position,
-        true ->
-            match path[position] == 47u8 {
-                true -> skip_slashes(path, position + 1u64),
-                false -> position
-            }
+        true -> skip_slashes_advance(path, position)
+    }
+
+    machine skip_slashes_advance(
+        path: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= path.length
+        ensures result >= position && result <= path.length
+        reaches none
+        terminates by path.length - position
+        requires position < path.length
+    {
+        transition path[position] == 47u8 {
+            true -> skip_slashes(path, position + 1u64),
+            false -> position
+        }
     }
 }
 
@@ -1783,14 +2034,27 @@ machine scan_component_end(
     requires position <= path.length
     ensures result >= position && result <= path.length
     reaches none
-    terminates by path.length - position {
+    terminates by path.length - position
+{
     transition position < path.length {
         false -> position,
-        true ->
-            match path[position] == 47u8 {
-                true -> position,
-                false -> scan_component_end(path, position + 1u64)
-            }
+        true -> scan_component_end_advance(path, position)
+    }
+
+    machine scan_component_end_advance(
+        path: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= path.length
+        ensures result >= position && result <= path.length
+        reaches none
+        terminates by path.length - position
+        requires position < path.length
+    {
+        transition path[position] == 47u8 {
+            true -> position,
+            false -> scan_component_end(path, position + 1u64)
+        }
     }
 }
 
@@ -1801,12 +2065,13 @@ machine decode_step_on_bytes(
     position: u64
 ) -> FrameStep
     requires position < bytes.length
-    reaches none {
+    reaches none
+{
     let comp_end: u64 = scan_component_end(bytes, position);
     let comp_len: u64 = comp_end - position;
     let after_slashes: u64 = skip_slashes(bytes, comp_end);
     let is_last: bool8 = after_slashes == bytes.length;
-    match {
+    let outcome: FrameStep = match {
         comp_len > NAME_MAX -> FrameStep { errno: ENAMETOOLONG, .. },
         !is_directory_node(fs, curr_dir) -> FrameStep { errno: ENOTDIR, .. },
         !permits(fs, curr_dir, 1u32) -> FrameStep { errno: EACCES, .. },
@@ -1837,7 +2102,8 @@ machine decode_step_on_bytes(
                 node_id: next_lookup.index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_path(
@@ -1847,14 +2113,15 @@ machine walk_path(
     final_policy: u8,
     depth: @mutable u64
 ) -> PathWalkResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let base_dir: u64 = match path.length > 0u64 && path[0u64] == 47u8 {
         true -> ROOT_NODE,
         false -> start_dir
     };
     let trailing_slash: bool8 = path.length > 0u64 && path[path.length - 1u64] == 47u8;
     let first_start: u64 = skip_slashes(path, 0u64);
-    match first_start == path.length {
+    let outcome: PathWalkResult = match first_start == path.length {
         true ->
             PathWalkResult {
                 errno: 0i64,
@@ -1866,7 +2133,7 @@ machine walk_path(
                 trailing_slash: trailing_slash
             },
         false -> {
-            transition |db|::allocate::<PendingFrame>(16u64) {
+            match |db|::allocate::<PendingFrame>(16u64) {
                 |db|::CreateOutcome::Failed -> PathWalkResult { errno: ENOSPC, .. },
                 |db|::CreateOutcome::Ok { buffer as init_frames } -> {
                     mutable frames: |db|::DynamicBuffer<PendingFrame> = move init_frames;
@@ -1893,7 +2160,8 @@ machine walk_path(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine walk_drive(
         fs: @PrivateFilesystem,
@@ -1904,49 +2172,96 @@ machine walk_path(
         fuel: u64
     ) -> PathWalkResult
         reaches |vm|::OsPageMemory
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel == 0u64 {
             true -> PathWalkResult { errno: ELOOP, .. },
-            false -> {
-                let frame_count: u64 = |db|::len::<PendingFrame>(@($frames));
-                transition frame_count == 0u64 {
-                    true ->
-                        PathWalkResult {
-                            errno: 0i64,
-                            parent: curr_dir,
-                            name_start: 0u64,
-                            name_len: 0u64,
-                            found: true,
-                            node_id: curr_dir,
-                            trailing_slash: false
-                        },
-                    false -> {
-                        let frame: PendingFrame = |db|::as_slice::<PendingFrame>(@($frames))[frame_count - 1u64];
-                        |db|::truncate::<PendingFrame>(frames, frame_count - 1u64);
-                        let has_more_frames: bool8 = frame_count > 1u64;
-                        match frame.pos >= frame.length {
-                            true -> walk_finish_empty(fs, path, curr_dir, frame, has_more_frames, frames, depth, fuel - 1u64),
-                            false -> {
-                                let step: FrameStep = match frame.from_payload {
-                                    false ->
-                                        match frame.base_offset <= path.length && frame.length <= path.length - frame.base_offset && frame.pos < frame.length {
-                                            true -> decode_step_on_bytes(fs, curr_dir, @path[frame.base_offset..frame.base_offset + frame.length], frame.pos),
-                                            false -> FrameStep { errno: EINVAL, .. }
-                                        },
-                                    true -> {
-                                        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
-                                        match frame.base_offset <= p_view.length && frame.length <= p_view.length - frame.base_offset && frame.pos < frame.length {
-                                            true -> decode_step_on_bytes(fs, curr_dir, @p_view[frame.base_offset..frame.base_offset + frame.length], frame.pos),
-                                            false -> FrameStep { errno: EINVAL, .. }
-                                        }
-                                    }
-                                };
-                                match step.errno != 0i64 {
-                                    true -> PathWalkResult { errno: step.errno, .. },
-                                    false -> walk_resolved(fs, path, curr_dir, frame, step, has_more_frames, frames, depth, fuel - 1u64)
-                                }
+            false -> walk_drive_finish(fs, path, curr_dir, frames, depth, fuel)
+        }
+
+        machine walk_drive_finish(
+            fs: @PrivateFilesystem,
+            path: @[u8],
+            curr_dir: u64,
+            frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+            depth: @mutable u64,
+            fuel: u64
+        ) -> PathWalkResult
+            reaches |vm|::OsPageMemory
+            terminates by fuel
+            requires fuel > 0u64
+        {
+            let frame_count: u64 = |db|::len::<PendingFrame>(@($frames));
+            transition frame_count == 0u64 {
+                true ->
+                    PathWalkResult {
+                        errno: 0i64,
+                        parent: curr_dir,
+                        name_start: 0u64,
+                        name_len: 0u64,
+                        found: true,
+                        node_id: curr_dir,
+                        trailing_slash: false
+                    },
+                false -> walk_drive_step_2(fs, path, curr_dir, frames, depth, fuel, frame_count)
+            }
+
+            machine walk_drive_step_2(
+                fs: @PrivateFilesystem,
+                path: @[u8],
+                curr_dir: u64,
+                frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                depth: @mutable u64,
+                fuel: u64,
+                frame_count: u64
+            ) -> PathWalkResult
+                reaches |vm|::OsPageMemory
+                terminates by fuel
+                requires fuel > 0u64
+                requires frame_count > 0u64 && frame_count == frames.length
+            {
+                let frame: PendingFrame = |db|::as_slice::<PendingFrame>(@($frames))[frame_count - 1u64];
+                |db|::truncate::<PendingFrame>(frames, frame_count - 1u64);
+                let has_more_frames: bool8 = frame_count > 1u64;
+                transition frame.pos >= frame.length {
+                    true -> walk_finish_empty(fs, path, curr_dir, frame, has_more_frames, frames, depth, fuel - 1u64),
+                    false -> walk_drive_step_3(fs, path, curr_dir, frames, depth, fuel, frame_count, has_more_frames, frame)
+                }
+
+                machine walk_drive_step_3(
+                    fs: @PrivateFilesystem,
+                    path: @[u8],
+                    curr_dir: u64,
+                    frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                    depth: @mutable u64,
+                    fuel: u64,
+                    frame_count: u64,
+                    has_more_frames: bool8,
+                    frame: PendingFrame
+                ) -> PathWalkResult
+                    reaches |vm|::OsPageMemory
+                    terminates by fuel
+                    requires fuel > 0u64
+                    requires frame_count > 0u64
+                    requires frame.pos < frame.length
+                {
+                    let step: FrameStep = match frame.from_payload {
+                        false ->
+                            match frame.base_offset <= path.length && frame.length <= path.length - frame.base_offset && frame.pos < frame.length {
+                                true -> decode_step_on_bytes(fs, curr_dir, @path[frame.base_offset..frame.base_offset + frame.length], frame.pos),
+                                false -> FrameStep { errno: EINVAL, .. }
+                            },
+                        true -> {
+                            let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                            match frame.base_offset <= p_view.length && frame.length <= p_view.length - frame.base_offset && frame.pos < frame.length {
+                                true -> decode_step_on_bytes(fs, curr_dir, @p_view[frame.base_offset..frame.base_offset + frame.length], frame.pos),
+                                false -> FrameStep { errno: EINVAL, .. }
                             }
                         }
+                    };
+                    transition step.errno != 0i64 {
+                        true -> PathWalkResult { errno: step.errno, .. },
+                        false -> walk_resolved(fs, path, curr_dir, frame, step, has_more_frames, frames, depth, fuel - 1u64)
                     }
                 }
             }
@@ -1965,42 +2280,115 @@ machine walk_path(
         fuel: u64
     ) -> PathWalkResult
         reaches |vm|::OsPageMemory
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel == 0u64 {
             true -> PathWalkResult { errno: ELOOP, .. },
-            false -> {
-                let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-                let is_symlink: bool8 = step.found && step.node_id < nodes_view.length && nodes_view[step.node_id].kind == NODE_KIND_SYMLINK;
-                let follow_final: bool8 = match frame.final_policy {
-                    0u8 -> true,
-                    1u8 -> frame.trailing_slash,
-                    _ -> false
-                };
-                let must_follow: bool8 = is_symlink && (!step.is_last || has_more_frames || follow_final);
-                match must_follow {
-                    true -> walk_push_symlink(fs, path, curr_dir, frame, step.next_pos, step.is_last, step.node_id, frames, depth, fuel - 1u64),
-                    false ->
-                        match step.is_last {
-                            false ->
-                                match !step.found {
-                                    true -> PathWalkResult { errno: ENOENT, .. },
-                                    false -> {
-                                        let cont: PendingFrame = PendingFrame {
-                                            from_payload: frame.from_payload,
-                                            base_offset: frame.base_offset,
-                                            length: frame.length,
-                                            pos: step.next_pos,
-                                            trailing_slash: frame.trailing_slash,
-                                            final_policy: frame.final_policy
-                                        };
-                                        match |db|::push_in_place::<PendingFrame>(frames, cont) {
-                                            false -> PathWalkResult { errno: ENOSPC, .. },
-                                            true -> walk_drive(fs, path, step.node_id, frames, depth, fuel - 1u64)
-                                        }
-                                    }
-                                },
-                            true -> walk_finish_last(fs, path, curr_dir, frame, step, has_more_frames, frames, depth, fuel - 1u64)
+            false -> walk_resolved_finish(fs, path, curr_dir, frame, step, has_more_frames, frames, depth, fuel)
+        }
+
+        machine walk_resolved_finish(
+            fs: @PrivateFilesystem,
+            path: @[u8],
+            curr_dir: u64,
+            frame: PendingFrame,
+            step: FrameStep,
+            has_more_frames: bool8,
+            frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+            depth: @mutable u64,
+            fuel: u64
+        ) -> PathWalkResult
+            reaches |vm|::OsPageMemory
+            terminates by fuel
+            requires fuel > 0u64
+        {
+            let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+            let is_symlink: bool8 = step.found && step.node_id < nodes_view.length && nodes_view[step.node_id].kind == NODE_KIND_SYMLINK;
+            let follow_final: bool8 = match frame.final_policy {
+                0u8 -> true,
+                1u8 -> frame.trailing_slash,
+                _ -> false
+            };
+            let must_follow: bool8 = is_symlink && (!step.is_last || has_more_frames || follow_final);
+            transition must_follow {
+                true -> walk_push_symlink(fs, path, curr_dir, frame, step.next_pos, step.is_last, step.node_id, frames, depth, fuel - 1u64),
+                false -> walk_resolved_step_2(fs, path, curr_dir, frame, step, has_more_frames, frames, depth, fuel, must_follow)
+            }
+
+            machine walk_resolved_step_2(
+                fs: @PrivateFilesystem,
+                path: @[u8],
+                curr_dir: u64,
+                frame: PendingFrame,
+                step: FrameStep,
+                has_more_frames: bool8,
+                frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                depth: @mutable u64,
+                fuel: u64,
+                must_follow: bool8
+            ) -> PathWalkResult
+                reaches |vm|::OsPageMemory
+                terminates by fuel
+                requires fuel > 0u64
+                requires !(must_follow)
+            {
+                transition step.is_last {
+                    false -> walk_resolved_step_3(fs, path, frame, step, frames, depth, fuel, must_follow),
+                    true -> walk_finish_last(fs, path, curr_dir, frame, step, has_more_frames, frames, depth, fuel - 1u64)
+                }
+
+                machine walk_resolved_step_3(
+                    fs: @PrivateFilesystem,
+                    path: @[u8],
+                    frame: PendingFrame,
+                    step: FrameStep,
+                    frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                    depth: @mutable u64,
+                    fuel: u64,
+                    must_follow: bool8
+                ) -> PathWalkResult
+                    reaches |vm|::OsPageMemory
+                    terminates by fuel
+                    requires fuel > 0u64
+                    requires !(must_follow)
+                    requires !(step.is_last)
+                {
+                    transition !step.found {
+                        true -> PathWalkResult { errno: ENOENT, .. },
+                        false -> walk_resolved_step_4(fs, path, frame, step, frames, depth, fuel, must_follow)
+                    }
+
+                    machine walk_resolved_step_4(
+                        fs: @PrivateFilesystem,
+                        path: @[u8],
+                        frame: PendingFrame,
+                        step: FrameStep,
+                        frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                        depth: @mutable u64,
+                        fuel: u64,
+                        must_follow: bool8
+                    ) -> PathWalkResult
+                        reaches |vm|::OsPageMemory
+                        terminates by fuel
+                        requires fuel > 0u64
+                        requires !(must_follow)
+                        requires !(step.is_last)
+                        requires step.found
+                    {
+                        let cont: PendingFrame = PendingFrame {
+                            from_payload: frame.from_payload,
+                            base_offset: frame.base_offset,
+                            length: frame.length,
+                            pos: step.next_pos,
+                            trailing_slash: frame.trailing_slash,
+                            final_policy: frame.final_policy
+                        };
+                        let selected_branch: bool8 = |db|::push_in_place::<PendingFrame>(frames, cont);
+                        transition selected_branch {
+                            false -> PathWalkResult { errno: ENOSPC, .. },
+                            true -> walk_drive(fs, path, step.node_id, frames, depth, fuel - 1u64)
                         }
+                    }
                 }
             }
         }
@@ -2017,23 +2405,42 @@ machine walk_path(
         fuel: u64
     ) -> PathWalkResult
         reaches |vm|::OsPageMemory
-        terminates by fuel {
-        match frame.final_policy != FOLLOW_NEVER && frame.trailing_slash && !is_directory_node(fs, curr_dir) {
+        terminates by fuel
+    {
+        let selected_branch: bool8 = frame.final_policy != FOLLOW_NEVER && frame.trailing_slash && !is_directory_node(fs, curr_dir);
+        transition selected_branch {
             true -> PathWalkResult { errno: ENOTDIR, .. },
-            false ->
-                match has_more_frames {
-                    false ->
-                        PathWalkResult {
-                            errno: 0i64,
-                            parent: curr_dir,
-                            name_start: 0u64,
-                            name_len: 0u64,
-                            found: true,
-                            node_id: curr_dir,
-                            trailing_slash: frame.trailing_slash
-                        },
-                    true -> walk_drive(fs, path, curr_dir, frames, depth, fuel)
-                }
+            false -> walk_step_4(fs, path, curr_dir, frame, has_more_frames, frames, depth, fuel, selected_branch)
+        }
+
+        machine walk_step_4(
+            fs: @PrivateFilesystem,
+            path: @[u8],
+            curr_dir: u64,
+            frame: PendingFrame,
+            has_more_frames: bool8,
+            frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+            depth: @mutable u64,
+            fuel: u64,
+            selected_branch: bool8
+        ) -> PathWalkResult
+            reaches |vm|::OsPageMemory
+            terminates by fuel
+            requires !(selected_branch)
+        {
+            transition has_more_frames {
+                false ->
+                    PathWalkResult {
+                        errno: 0i64,
+                        parent: curr_dir,
+                        name_start: 0u64,
+                        name_len: 0u64,
+                        found: true,
+                        node_id: curr_dir,
+                        trailing_slash: frame.trailing_slash
+                    },
+                true -> walk_drive(fs, path, curr_dir, frames, depth, fuel)
+            }
         }
     }
 
@@ -2049,37 +2456,87 @@ machine walk_path(
         fuel: u64
     ) -> PathWalkResult
         reaches |vm|::OsPageMemory
-        terminates by fuel {
-        match has_more_frames {
-            true ->
-                match !step.found {
-                    true -> PathWalkResult { errno: ENOENT, .. },
-                    false ->
-                        match frame.trailing_slash && !is_directory_node(fs, step.node_id) {
-                            true -> PathWalkResult { errno: ENOTDIR, .. },
-                            false -> walk_drive(fs, path, step.node_id, frames, depth, fuel)
-                        }
-                },
-            false ->
-                match frame.final_policy != FOLLOW_NEVER && frame.trailing_slash && step.found && !is_directory_node(fs, step.node_id) {
+        terminates by fuel
+    {
+        transition has_more_frames {
+            true -> walk_step_2(fs, path, frame, step, has_more_frames, frames, depth, fuel),
+            false -> walk_step_3(fs, curr_dir, frame, step, has_more_frames, fuel)
+        }
+
+        machine walk_step_2(
+            fs: @PrivateFilesystem,
+            path: @[u8],
+            frame: PendingFrame,
+            step: FrameStep,
+            has_more_frames: bool8,
+            frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+            depth: @mutable u64,
+            fuel: u64
+        ) -> PathWalkResult
+            reaches |vm|::OsPageMemory
+            terminates by fuel
+            requires has_more_frames
+        {
+            transition !step.found {
+                true -> PathWalkResult { errno: ENOENT, .. },
+                false -> walk_step_5(fs, path, frame, step, has_more_frames, frames, depth, fuel)
+            }
+
+            machine walk_step_5(
+                fs: @PrivateFilesystem,
+                path: @[u8],
+                frame: PendingFrame,
+                step: FrameStep,
+                has_more_frames: bool8,
+                frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                depth: @mutable u64,
+                fuel: u64
+            ) -> PathWalkResult
+                reaches |vm|::OsPageMemory
+                terminates by fuel
+                requires has_more_frames
+                requires step.found
+            {
+                let selected_branch: bool8 = frame.trailing_slash && !is_directory_node(fs, step.node_id);
+                transition selected_branch {
                     true -> PathWalkResult { errno: ENOTDIR, .. },
-                    false ->
-                        PathWalkResult {
-                            errno: 0i64,
-                            parent: curr_dir,
-                            name_start: match step.dotted {
-                                true -> 0u64,
-                                false -> step.comp_start
-                            },
-                            name_len: match step.dotted {
-                                true -> 0u64,
-                                false -> step.comp_len
-                            },
-                            found: step.found,
-                            node_id: step.node_id,
-                            trailing_slash: frame.trailing_slash
-                        }
+                    false -> walk_drive(fs, path, step.node_id, frames, depth, fuel)
                 }
+            }
+        }
+
+        machine walk_step_3(
+            fs: @PrivateFilesystem,
+            curr_dir: u64,
+            frame: PendingFrame,
+            step: FrameStep,
+            has_more_frames: bool8,
+            fuel: u64
+        ) -> PathWalkResult
+            reaches |vm|::OsPageMemory
+            terminates by fuel
+            requires !(has_more_frames)
+        {
+            let outcome: PathWalkResult = match frame.final_policy != FOLLOW_NEVER && frame.trailing_slash && step.found && !is_directory_node(fs, step.node_id) {
+                true -> PathWalkResult { errno: ENOTDIR, .. },
+                false ->
+                    PathWalkResult {
+                        errno: 0i64,
+                        parent: curr_dir,
+                        name_start: match step.dotted {
+                            true -> 0u64,
+                            false -> step.comp_start
+                        },
+                        name_len: match step.dotted {
+                            true -> 0u64,
+                            false -> step.comp_len
+                        },
+                        found: step.found,
+                        node_id: step.node_id,
+                        trailing_slash: frame.trailing_slash
+                    }
+            };
+            outcome
         }
     }
 
@@ -2096,25 +2553,83 @@ machine walk_path(
         fuel: u64
     ) -> PathWalkResult
         reaches |vm|::OsPageMemory
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel == 0u64 {
             true -> PathWalkResult { errno: ELOOP, .. },
-            false -> {
-                let next_depth: u64 = $depth +| 1u64;
-                $depth = next_depth;
-                match next_depth > SYMLINK_DEPTH {
-                    true -> PathWalkResult { errno: ELOOP, .. },
-                    false -> {
-                        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-                        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
-                        match link_node < nodes_view.length {
-                            false -> PathWalkResult { errno: ENOENT, .. },
-                            true -> {
-                                let count: Node = nodes_view[link_node];
-                                walk_push_symlink_target(fs, path, curr_dir, frame, next_pos, is_last, count, frames, depth, fuel - 1u64)
-                            }
-                        }
-                    }
+            false -> walk_push_symlink_finish(fs, path, curr_dir, frame, next_pos, is_last, link_node, frames, depth, fuel)
+        }
+
+        machine walk_push_symlink_finish(
+            fs: @PrivateFilesystem,
+            path: @[u8],
+            curr_dir: u64,
+            frame: PendingFrame,
+            next_pos: u64,
+            is_last: bool8,
+            link_node: u64,
+            frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+            depth: @mutable u64,
+            fuel: u64
+        ) -> PathWalkResult
+            reaches |vm|::OsPageMemory
+            terminates by fuel
+            requires fuel > 0u64
+        {
+            let next_depth: u64 = $depth +| 1u64;
+            $depth = next_depth;
+            transition next_depth > SYMLINK_DEPTH {
+                true -> PathWalkResult { errno: ELOOP, .. },
+                false -> walk_push_symlink_step_2(fs, path, curr_dir, frame, next_pos, is_last, link_node, frames, depth, fuel, next_depth)
+            }
+
+            machine walk_push_symlink_step_2(
+                fs: @PrivateFilesystem,
+                path: @[u8],
+                curr_dir: u64,
+                frame: PendingFrame,
+                next_pos: u64,
+                is_last: bool8,
+                link_node: u64,
+                frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                depth: @mutable u64,
+                fuel: u64,
+                next_depth: u64
+            ) -> PathWalkResult
+                reaches |vm|::OsPageMemory
+                terminates by fuel
+                requires fuel > 0u64
+                requires next_depth <= SYMLINK_DEPTH
+            {
+                let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                transition link_node < nodes_view.length {
+                    false -> PathWalkResult { errno: ENOENT, .. },
+                    true -> walk_push_symlink_step_3(fs, path, curr_dir, frame, next_pos, is_last, link_node, frames, depth, fuel, next_depth, nodes_view)
+                }
+
+                machine walk_push_symlink_step_3(
+                    fs: @PrivateFilesystem,
+                    path: @[u8],
+                    curr_dir: u64,
+                    frame: PendingFrame,
+                    next_pos: u64,
+                    is_last: bool8,
+                    link_node: u64,
+                    frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                    depth: @mutable u64,
+                    fuel: u64,
+                    next_depth: u64,
+                    nodes_view: @[Node]
+                ) -> PathWalkResult
+                    reaches |vm|::OsPageMemory
+                    terminates by fuel
+                    requires fuel > 0u64
+                    requires next_depth <= SYMLINK_DEPTH
+                    requires link_node < nodes_view.length
+                {
+                    let count: Node = nodes_view[link_node];
+                    walk_push_symlink_target(fs, path, curr_dir, frame, next_pos, is_last, count, frames, depth, fuel - 1u64)
                 }
             }
         }
@@ -2133,48 +2648,83 @@ machine walk_path(
         fuel: u64
     ) -> PathWalkResult
         reaches |vm|::OsPageMemory
-        terminates by fuel {
-        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
-        match count.data_offset <= p_view.length && count.data_len <= p_view.length - count.data_offset {
+        terminates by fuel
+    {
+        transition count.data_offset <= fs.payload.length && count.data_len <= fs.payload.length - count.data_offset {
             false -> PathWalkResult { errno: ENOENT, .. },
-            true -> {
-                let cont_ok: bool8 = match is_last {
-                    true -> true,
-                    false ->
-                        |db|::push_in_place::<PendingFrame>(
-                            frames,
-                            PendingFrame {
-                                from_payload: frame.from_payload,
-                                base_offset: frame.base_offset,
-                                length: frame.length,
-                                pos: next_pos,
-                                trailing_slash: frame.trailing_slash,
-                                final_policy: frame.final_policy
-                            }
-                        )
-                };
-                match !cont_ok {
-                    true -> PathWalkResult { errno: ENOSPC, .. },
-                    false -> {
-                        let target: @[u8] = @p_view[count.data_offset..count.data_offset + count.data_len];
-                        let sub_dir: u64 = match target.length > 0u64 && target [0u64] == 47u8 {
-                            true -> ROOT_NODE,
-                            false -> curr_dir
-                        };
-                        let sub_trailing: bool8 = (is_last && frame.trailing_slash) || (target.length > 0u64 && target [target.length - 1u64] == 47u8);
-                        let sub_frame: PendingFrame = PendingFrame {
-                            from_payload: true,
-                            base_offset: count.data_offset,
-                            length: count.data_len,
-                            pos: skip_slashes(target, 0u64),
-                            trailing_slash: sub_trailing,
-                            final_policy: FOLLOW_ALWAYS
-                        };
-                        match |db|::push_in_place::<PendingFrame>(frames, sub_frame) {
-                            false -> PathWalkResult { errno: ENOSPC, .. },
-                            true -> walk_drive(fs, path, sub_dir, frames, depth, fuel)
+            true -> walk_push_symlink_target_finish(fs, path, curr_dir, frame, next_pos, is_last, count, frames, depth, fuel)
+        }
+
+        machine walk_push_symlink_target_finish(
+            fs: @PrivateFilesystem,
+            path: @[u8],
+            curr_dir: u64,
+            frame: PendingFrame,
+            next_pos: u64,
+            is_last: bool8,
+            count: Node,
+            frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+            depth: @mutable u64,
+            fuel: u64
+        ) -> PathWalkResult
+            reaches |vm|::OsPageMemory
+            terminates by fuel
+            requires count.data_offset <= fs.payload.length && count.data_len <= fs.payload.length - count.data_offset
+        {
+            let cont_ok: bool8 = match is_last {
+                true -> true,
+                false ->
+                    |db|::push_in_place::<PendingFrame>(
+                        frames,
+                        PendingFrame {
+                            from_payload: frame.from_payload,
+                            base_offset: frame.base_offset,
+                            length: frame.length,
+                            pos: next_pos,
+                            trailing_slash: frame.trailing_slash,
+                            final_policy: frame.final_policy
                         }
-                    }
+                    )
+            };
+            transition !cont_ok {
+                true -> PathWalkResult { errno: ENOSPC, .. },
+                false -> walk_push_symlink_target_step_2(fs, path, curr_dir, frame, is_last, count, frames, depth, fuel)
+            }
+
+            machine walk_push_symlink_target_step_2(
+                fs: @PrivateFilesystem,
+                path: @[u8],
+                curr_dir: u64,
+                frame: PendingFrame,
+                is_last: bool8,
+                count: Node,
+                frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                depth: @mutable u64,
+                fuel: u64
+            ) -> PathWalkResult
+                reaches |vm|::OsPageMemory
+                terminates by fuel
+                requires count.data_offset <= fs.payload.length && count.data_len <= fs.payload.length - count.data_offset
+            {
+                let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                let target: @[u8] = @p_view[count.data_offset..count.data_offset + count.data_len];
+                let sub_dir: u64 = match target.length > 0u64 && target [0u64] == 47u8 {
+                    true -> ROOT_NODE,
+                    false -> curr_dir
+                };
+                let sub_trailing: bool8 = (is_last && frame.trailing_slash) || (target.length > 0u64 && target [target.length - 1u64] == 47u8);
+                let sub_frame: PendingFrame = PendingFrame {
+                    from_payload: true,
+                    base_offset: count.data_offset,
+                    length: count.data_len,
+                    pos: skip_slashes(target, 0u64),
+                    trailing_slash: sub_trailing,
+                    final_policy: FOLLOW_ALWAYS
+                };
+                let selected_branch: bool8 = |db|::push_in_place::<PendingFrame>(frames, sub_frame);
+                transition selected_branch {
+                    false -> PathWalkResult { errno: ENOSPC, .. },
+                    true -> walk_drive(fs, path, sub_dir, frames, depth, fuel)
                 }
             }
         }
@@ -2187,8 +2737,9 @@ machine lookup(
     path: @[u8],
     final_policy: u8
 ) -> PathWalkResult
-    reaches |vm|::OsPageMemory {
-    match {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PathWalkResult = match {
         path.length == 0u64 -> PathWalkResult { errno: ENOENT, .. },
         path.length >= PATH_MAX -> PathWalkResult { errno: ENAMETOOLONG, .. },
         contains_nul(path, 0u64) -> PathWalkResult { errno: EINVAL, .. },
@@ -2209,7 +2760,8 @@ machine lookup(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine existing_node(
@@ -2218,28 +2770,31 @@ machine existing_node(
     path: @[u8],
     follow: bool8
 ) -> PathWalkResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let policy: u8 = match follow {
         true -> FOLLOW_ALWAYS,
         false -> FOLLOW_TRAILING_SLASH
     };
     let outcome: PathWalkResult = lookup(fs, at_fd, path, policy);
-    match outcome.errno != 0i64 {
+    let selected_outcome: PathWalkResult = match outcome.errno != 0i64 {
         true -> outcome,
         false ->
             match outcome.found {
                 true -> outcome,
                 false -> PathWalkResult { errno: ENOENT, .. }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine creatable_check(
     fs: @PrivateFilesystem,
     outcome: PathWalkResult
 ) -> i64
-    reaches none {
-    match outcome.name_len == 0u64 {
+    reaches none
+{
+    let selected_outcome: i64 = match outcome.name_len == 0u64 {
         true ->
             match outcome.found {
                 true -> EEXIST,
@@ -2256,7 +2811,8 @@ machine creatable_check(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine realpath(
@@ -2265,8 +2821,9 @@ public machine realpath(
     output: @mutable [u8]
 ) -> RealpathOutcome
     reaches |vm|::OsPageMemory
-    ensures result.errno != 0i64 || result.length <= output.length {
-    match {
+    ensures result.errno != 0i64 || result.length <= output.length
+{
+    let outcome: RealpathOutcome = match {
         path.length == 0u64 -> RealpathOutcome { errno: ENOENT, length: 0u64 },
         path.length >= PATH_MAX -> RealpathOutcome { errno: ENAMETOOLONG, length: 0u64 },
         contains_nul(path, 0u64) -> RealpathOutcome { errno: EINVAL, length: 0u64 },
@@ -2301,7 +2858,8 @@ public machine realpath(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine resolve_canon(
         fs: @PrivateFilesystem,
@@ -2312,8 +2870,9 @@ public machine realpath(
         starts: @mutable |db|::DynamicBuffer<u64>,
         depth: @mutable u64
     ) -> i64
-        reaches |vm|::OsPageMemory {
-        match {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: i64 = match {
             path.length == 0u64 -> ENOENT,
             path.length >= PATH_MAX -> ENAMETOOLONG,
             _ -> {
@@ -2337,7 +2896,8 @@ public machine realpath(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine canon_loop(
@@ -2353,8 +2913,9 @@ public machine realpath(
     ) -> i64
         requires position <= path.length
         reaches |vm|::OsPageMemory
-        terminates by fuel {
-        match |db|::allocate::<PendingFrame>(16u64) {
+        terminates by fuel
+    {
+        let outcome: i64 = match |db|::allocate::<PendingFrame>(16u64) {
             |db|::CreateOutcome::Failed -> ENOSPC,
             |db|::CreateOutcome::Ok { buffer as init_frames } -> {
                 mutable frames: |db|::DynamicBuffer<PendingFrame> = move init_frames;
@@ -2379,7 +2940,8 @@ public machine realpath(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine canon_drive(
@@ -2394,51 +2956,129 @@ public machine realpath(
         fuel: u64
     ) -> i64
         reaches |vm|::OsPageMemory
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel == 0u64 {
             true -> ELOOP,
-            false -> {
-                let frame_count: u64 = |db|::len::<PendingFrame>(@($frames));
-                transition frame_count == 0u64 {
-                    true -> 0i64,
-                    false -> {
-                        let frame: PendingFrame = |db|::as_slice::<PendingFrame>(@($frames))[frame_count - 1u64];
-                        |db|::truncate::<PendingFrame>(frames, frame_count - 1u64);
-                        match frame.pos >= frame.length {
-                            true -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64),
-                            false -> {
-                                let step: FrameStep = match frame.from_payload {
-                                    false ->
-                                        match frame.base_offset <= path.length && frame.length <= path.length - frame.base_offset && frame.pos < frame.length {
-                                            true -> decode_step_on_bytes(fs, $current, @path[frame.base_offset..frame.base_offset + frame.length], frame.pos),
-                                            false -> FrameStep { errno: EINVAL, .. }
-                                        },
-                                    true -> {
-                                        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
-                                        match frame.base_offset <= p_view.length && frame.length <= p_view.length - frame.base_offset && frame.pos < frame.length {
-                                            true -> decode_step_on_bytes(fs, $current, @p_view[frame.base_offset..frame.base_offset + frame.length], frame.pos),
-                                            false -> FrameStep { errno: EINVAL, .. }
-                                        }
-                                    }
-                                };
-                                match step.errno != 0i64 {
-                                    true -> step.errno,
-                                    false -> {
-                                        let cont: PendingFrame = PendingFrame {
-                                            from_payload: frame.from_payload,
-                                            base_offset: frame.base_offset,
-                                            length: frame.length,
-                                            pos: step.next_pos,
-                                            trailing_slash: false,
-                                            final_policy: FOLLOW_ALWAYS
-                                        };
-                                        match step.next_pos < frame.length && !|db|::push_in_place::<PendingFrame>(frames, cont) {
-                                            true -> ENOSPC,
-                                            false -> canon_step(fs, path, frame, step, current, output, out_len, starts, frames, depth, fuel - 1u64)
-                                        }
-                                    }
-                                }
+            false -> canon_drive_advance(fs, path, current, output, out_len, starts, frames, depth, fuel)
+        }
+
+        machine canon_drive_advance(
+            fs: @PrivateFilesystem,
+            path: @[u8],
+            current: @mutable u64,
+            output: @mutable [u8],
+            out_len: @mutable u64,
+            starts: @mutable |db|::DynamicBuffer<u64>,
+            frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+            depth: @mutable u64,
+            fuel: u64
+        ) -> i64
+            reaches |vm|::OsPageMemory
+            terminates by fuel
+            requires fuel > 0u64
+        {
+            let frame_count: u64 = |db|::len::<PendingFrame>(@($frames));
+            transition frame_count == 0u64 {
+                true -> 0i64,
+                false -> canon_drive_step_2(fs, path, current, output, out_len, starts, frames, depth, fuel, frame_count)
+            }
+
+            machine canon_drive_step_2(
+                fs: @PrivateFilesystem,
+                path: @[u8],
+                current: @mutable u64,
+                output: @mutable [u8],
+                out_len: @mutable u64,
+                starts: @mutable |db|::DynamicBuffer<u64>,
+                frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                depth: @mutable u64,
+                fuel: u64,
+                frame_count: u64
+            ) -> i64
+                reaches |vm|::OsPageMemory
+                terminates by fuel
+                requires fuel > 0u64
+                requires frame_count > 0u64 && frame_count == frames.length
+            {
+                let frame: PendingFrame = |db|::as_slice::<PendingFrame>(@($frames))[frame_count - 1u64];
+                |db|::truncate::<PendingFrame>(frames, frame_count - 1u64);
+                transition frame.pos >= frame.length {
+                    true -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64),
+                    false -> canon_drive_step_3(fs, path, current, output, out_len, starts, frames, depth, fuel, frame_count, frame)
+                }
+
+                machine canon_drive_step_3(
+                    fs: @PrivateFilesystem,
+                    path: @[u8],
+                    current: @mutable u64,
+                    output: @mutable [u8],
+                    out_len: @mutable u64,
+                    starts: @mutable |db|::DynamicBuffer<u64>,
+                    frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                    depth: @mutable u64,
+                    fuel: u64,
+                    frame_count: u64,
+                    frame: PendingFrame
+                ) -> i64
+                    reaches |vm|::OsPageMemory
+                    terminates by fuel
+                    requires fuel > 0u64
+                    requires frame_count > 0u64
+                    requires frame.pos < frame.length
+                {
+                    let step: FrameStep = match frame.from_payload {
+                        false ->
+                            match frame.base_offset <= path.length && frame.length <= path.length - frame.base_offset && frame.pos < frame.length {
+                                true -> decode_step_on_bytes(fs, $current, @path[frame.base_offset..frame.base_offset + frame.length], frame.pos),
+                                false -> FrameStep { errno: EINVAL, .. }
+                            },
+                        true -> {
+                            let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                            match frame.base_offset <= p_view.length && frame.length <= p_view.length - frame.base_offset && frame.pos < frame.length {
+                                true -> decode_step_on_bytes(fs, $current, @p_view[frame.base_offset..frame.base_offset + frame.length], frame.pos),
+                                false -> FrameStep { errno: EINVAL, .. }
                             }
+                        }
+                    };
+                    transition step.errno != 0i64 {
+                        true -> step.errno,
+                        false -> canon_drive_step_4(fs, path, current, output, out_len, starts, frames, depth, fuel, frame_count, frame, step)
+                    }
+
+                    machine canon_drive_step_4(
+                        fs: @PrivateFilesystem,
+                        path: @[u8],
+                        current: @mutable u64,
+                        output: @mutable [u8],
+                        out_len: @mutable u64,
+                        starts: @mutable |db|::DynamicBuffer<u64>,
+                        frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                        depth: @mutable u64,
+                        fuel: u64,
+                        frame_count: u64,
+                        frame: PendingFrame,
+                        step: FrameStep
+                    ) -> i64
+                        reaches |vm|::OsPageMemory
+                        terminates by fuel
+                        requires fuel > 0u64
+                        requires frame_count > 0u64
+                        requires frame.pos < frame.length
+                        requires step.errno == 0i64
+                    {
+                        let cont: PendingFrame = PendingFrame {
+                            from_payload: frame.from_payload,
+                            base_offset: frame.base_offset,
+                            length: frame.length,
+                            pos: step.next_pos,
+                            trailing_slash: false,
+                            final_policy: FOLLOW_ALWAYS
+                        };
+                        let selected_branch: bool8 = step.next_pos < frame.length && !|db|::push_in_place::<PendingFrame>(frames, cont);
+                        transition selected_branch {
+                            true -> ENOSPC,
+                            false -> canon_step(fs, path, frame, step, current, output, out_len, starts, frames, depth, fuel - 1u64)
                         }
                     }
                 }
@@ -2460,57 +3100,151 @@ public machine realpath(
         fuel: u64
     ) -> i64
         reaches |vm|::OsPageMemory
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel == 0u64 {
             true -> ELOOP,
-            false -> {
-                match {
-                    step.dot -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64),
-                    step.dotdot -> {
-                        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-                        match $current < nodes_view.length && nodes_view[$current].kind == NODE_KIND_DIRECTORY {
-                            false -> ENOTDIR,
-                            true -> {
-                                $current = nodes_view[$current].parent;
-                                let slen: u64 = |db|::len::<u64>(@($starts));
-                                match slen > 0u64 {
-                                    true -> {
-                                        $out_len = |db|::as_slice::<u64>(@($starts))[slen - 1u64];
-                                        |db|::truncate::<u64>(starts, slen - 1u64);
-                                    },
-                                    false -> {}
-                                };
-                                canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64)
+            false -> canon_step_finish(fs, path, frame, step, current, output, out_len, starts, frames, depth, fuel)
+        }
+
+        machine canon_step_finish(
+            fs: @PrivateFilesystem,
+            path: @[u8],
+            frame: PendingFrame,
+            step: FrameStep,
+            current: @mutable u64,
+            output: @mutable [u8],
+            out_len: @mutable u64,
+            starts: @mutable |db|::DynamicBuffer<u64>,
+            frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+            depth: @mutable u64,
+            fuel: u64
+        ) -> i64
+            reaches |vm|::OsPageMemory
+            terminates by fuel
+            requires fuel > 0u64
+        {
+            transition {
+                step.dot -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64),
+                step.dotdot -> canon_step_2(fs, path, current, output, out_len, starts, frames, depth, fuel),
+                !step.found -> ENOENT,
+                _ -> canon_step_3(fs, path, frame, step, current, output, out_len, starts, frames, depth, fuel)
+            }
+
+            machine canon_step_2(
+                fs: @PrivateFilesystem,
+                path: @[u8],
+                current: @mutable u64,
+                output: @mutable [u8],
+                out_len: @mutable u64,
+                starts: @mutable |db|::DynamicBuffer<u64>,
+                frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                depth: @mutable u64,
+                fuel: u64
+            ) -> i64
+                reaches |vm|::OsPageMemory
+                terminates by fuel
+                requires fuel > 0u64
+            {
+                let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                transition $current < nodes_view.length && nodes_view[$current].kind == NODE_KIND_DIRECTORY {
+                    false -> ENOTDIR,
+                    true -> canon_parent(fs, path, nodes_view[$current].parent, current, output, out_len, starts, frames, depth, fuel)
+                }
+
+                machine canon_parent(
+                    fs: @PrivateFilesystem,
+                    path: @[u8],
+                    parent: u64,
+                    current: @mutable u64,
+                    output: @mutable [u8],
+                    out_len: @mutable u64,
+                    starts: @mutable |db|::DynamicBuffer<u64>,
+                    frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                    depth: @mutable u64,
+                    fuel: u64
+                ) -> i64
+                    reaches |vm|::OsPageMemory
+                    terminates by fuel
+                    requires fuel > 0u64
+                {
+                    $current = parent;
+                    let slen: u64 = |db|::len::<u64>(@($starts));
+                    match slen > 0u64 {
+                        true -> {
+                            $out_len = |db|::as_slice::<u64>(@($starts))[slen - 1u64];
+                            |db|::truncate::<u64>(starts, slen - 1u64);
+                        },
+                        false -> {}
+                    };
+                    canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64)
+                }
+            }
+
+            machine canon_step_3(
+                fs: @PrivateFilesystem,
+                path: @[u8],
+                frame: PendingFrame,
+                step: FrameStep,
+                current: @mutable u64,
+                output: @mutable [u8],
+                out_len: @mutable u64,
+                starts: @mutable |db|::DynamicBuffer<u64>,
+                frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                depth: @mutable u64,
+                fuel: u64
+            ) -> i64
+                reaches |vm|::OsPageMemory
+                terminates by fuel
+                requires fuel > 0u64
+                requires !(step.dot)
+                requires !(step.dotdot)
+                requires step.found
+            {
+                let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                transition step.node_id < nodes_view.length && nodes_view[step.node_id].kind == NODE_KIND_SYMLINK {
+                    true -> canon_symlink(fs, path, nodes_view[step.node_id], current, output, out_len, starts, frames, depth, fuel - 1u64),
+                    false -> canon_step_4(fs, path, frame, step, current, output, out_len, starts, frames, depth, fuel)
+                }
+
+                machine canon_step_4(
+                    fs: @PrivateFilesystem,
+                    path: @[u8],
+                    frame: PendingFrame,
+                    step: FrameStep,
+                    current: @mutable u64,
+                    output: @mutable [u8],
+                    out_len: @mutable u64,
+                    starts: @mutable |db|::DynamicBuffer<u64>,
+                    frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                    depth: @mutable u64,
+                    fuel: u64
+                ) -> i64
+                    reaches |vm|::OsPageMemory
+                    terminates by fuel
+                    requires fuel > 0u64
+                    requires !(step.dot)
+                    requires !(step.dotdot)
+                    requires step.found
+                {
+                    let abs_start: u64 = frame.base_offset +| step.comp_start;
+                    let error: i64 = match frame.from_payload {
+                        false ->
+                            match abs_start <= path.length && step.comp_len <= path.length - abs_start {
+                                true -> canon_append(path, abs_start, step.comp_len, step.node_id, current, output, out_len, starts),
+                                false -> EINVAL
+                            },
+                        true -> {
+                            let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                            match abs_start <= p_view.length && step.comp_len <= p_view.length - abs_start {
+                                true -> canon_append(p_view, abs_start, step.comp_len, step.node_id, current, output, out_len, starts),
+                                false -> EINVAL
                             }
                         }
-                    },
-                    !step.found -> ENOENT,
-                    _ -> {
-                        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-                        match step.node_id < nodes_view.length && nodes_view[step.node_id].kind == NODE_KIND_SYMLINK {
-                            true -> canon_symlink(fs, path, nodes_view[step.node_id], current, output, out_len, starts, frames, depth, fuel - 1u64),
-                            false -> {
-                                let abs_start: u64 = frame.base_offset +| step.comp_start;
-                                let error: i64 = match frame.from_payload {
-                                    false ->
-                                        match abs_start <= path.length && step.comp_len <= path.length - abs_start {
-                                            true -> canon_append(path, abs_start, step.comp_len, step.node_id, current, output, out_len, starts),
-                                            false -> EINVAL
-                                        },
-                                    true -> {
-                                        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
-                                        match abs_start <= p_view.length && step.comp_len <= p_view.length - abs_start {
-                                            true -> canon_append(p_view, abs_start, step.comp_len, step.node_id, current, output, out_len, starts),
-                                            false -> EINVAL
-                                        }
-                                    }
-                                };
-                                match error != 0i64 {
-                                    true -> error,
-                                    false -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64)
-                                }
-                            }
-                        }
+                    };
+                    transition error != 0i64 {
+                        true -> error,
+                        false -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64)
                     }
                 }
             }
@@ -2530,47 +3264,105 @@ public machine realpath(
         fuel: u64
     ) -> i64
         reaches |vm|::OsPageMemory
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel == 0u64 {
             true -> ELOOP,
-            false -> {
-                let next_depth: u64 = $depth +| 1u64;
-                $depth = next_depth;
-                match next_depth > SYMLINK_DEPTH {
-                    true -> ELOOP,
-                    false -> {
-                        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
-                        match count.data_offset <= p_view.length && count.data_len <= p_view.length - count.data_offset {
-                            false -> ENOENT,
-                            true -> {
-                                let target_slice: @[u8] = @p_view[count.data_offset..count.data_offset + count.data_len];
-                                let next_pos: u64 = match target_slice.length > 0u64 {
-                                    false -> skip_slashes(target_slice, 0u64),
-                                    true ->
-                                        match target_slice[0u64] == 47u8 {
-                                            true -> {
-                                                $current = ROOT_NODE;
-                                                $out_len = 0u64;
-                                                |db|::clear::<u64>(starts);
-                                                skip_slashes(target_slice, 0u64)
-                                            },
-                                            false -> skip_slashes(target_slice, 0u64)
-                                        }
-                                };
-                                let sub: PendingFrame = PendingFrame {
-                                    from_payload: true,
-                                    base_offset: count.data_offset,
-                                    length: count.data_len,
-                                    pos: next_pos,
-                                    trailing_slash: false,
-                                    final_policy: FOLLOW_ALWAYS
-                                };
-                                match |db|::push_in_place::<PendingFrame>(frames, sub) {
-                                    false -> ENOSPC,
-                                    true -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64)
-                                }
+            false -> canon_symlink_finish(fs, path, count, current, output, out_len, starts, frames, depth, fuel)
+        }
+
+        machine canon_symlink_finish(
+            fs: @PrivateFilesystem,
+            path: @[u8],
+            count: Node,
+            current: @mutable u64,
+            output: @mutable [u8],
+            out_len: @mutable u64,
+            starts: @mutable |db|::DynamicBuffer<u64>,
+            frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+            depth: @mutable u64,
+            fuel: u64
+        ) -> i64
+            reaches |vm|::OsPageMemory
+            terminates by fuel
+            requires fuel > 0u64
+        {
+            let next_depth: u64 = $depth +| 1u64;
+            $depth = next_depth;
+            transition next_depth > SYMLINK_DEPTH {
+                true -> ELOOP,
+                false -> canon_symlink_step_2(fs, path, count, current, output, out_len, starts, frames, depth, fuel, next_depth)
+            }
+
+            machine canon_symlink_step_2(
+                fs: @PrivateFilesystem,
+                path: @[u8],
+                count: Node,
+                current: @mutable u64,
+                output: @mutable [u8],
+                out_len: @mutable u64,
+                starts: @mutable |db|::DynamicBuffer<u64>,
+                frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                depth: @mutable u64,
+                fuel: u64,
+                next_depth: u64
+            ) -> i64
+                reaches |vm|::OsPageMemory
+                terminates by fuel
+                requires fuel > 0u64
+                requires next_depth <= SYMLINK_DEPTH
+            {
+                transition count.data_offset <= fs.payload.length && count.data_len <= fs.payload.length - count.data_offset {
+                    false -> ENOENT,
+                    true -> canon_symlink_step_3(fs, path, count, current, output, out_len, starts, frames, depth, fuel, next_depth)
+                }
+
+                machine canon_symlink_step_3(
+                    fs: @PrivateFilesystem,
+                    path: @[u8],
+                    count: Node,
+                    current: @mutable u64,
+                    output: @mutable [u8],
+                    out_len: @mutable u64,
+                    starts: @mutable |db|::DynamicBuffer<u64>,
+                    frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+                    depth: @mutable u64,
+                    fuel: u64,
+                    next_depth: u64
+                ) -> i64
+                    reaches |vm|::OsPageMemory
+                    terminates by fuel
+                    requires fuel > 0u64
+                    requires next_depth <= SYMLINK_DEPTH
+                    requires count.data_offset <= fs.payload.length && count.data_len <= fs.payload.length - count.data_offset
+                {
+                    let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                    let target_slice: @[u8] = @p_view[count.data_offset..count.data_offset + count.data_len];
+                    let next_pos: u64 = match target_slice.length > 0u64 {
+                        false -> skip_slashes(target_slice, 0u64),
+                        true ->
+                            match target_slice[0u64] == 47u8 {
+                                true -> {
+                                    $current = ROOT_NODE;
+                                    $out_len = 0u64;
+                                    |db|::clear::<u64>(starts);
+                                    skip_slashes(target_slice, 0u64)
+                                },
+                                false -> skip_slashes(target_slice, 0u64)
                             }
-                        }
+                    };
+                    let sub: PendingFrame = PendingFrame {
+                        from_payload: true,
+                        base_offset: count.data_offset,
+                        length: count.data_len,
+                        pos: next_pos,
+                        trailing_slash: false,
+                        final_policy: FOLLOW_ALWAYS
+                    };
+                    let selected_branch: bool8 = |db|::push_in_place::<PendingFrame>(frames, sub);
+                    transition selected_branch {
+                        false -> ENOSPC,
+                        true -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64)
                     }
                 }
             }
@@ -2588,9 +3380,10 @@ public machine realpath(
         starts: @mutable |db|::DynamicBuffer<u64>
     ) -> i64
         requires comp_start <= path.length && comp_len <= path.length - comp_start
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let prev_len: u64 = $out_len;
-        match prev_len < output.length {
+        let outcome: i64 = match prev_len < output.length {
             false -> ENAMETOOLONG,
             true -> {
                 let next_base: u64 = prev_len + 1u64;
@@ -2609,7 +3402,8 @@ public machine realpath(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2624,7 +3418,8 @@ public machine openat(
     flags: i64,
     mode: i64
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let directory_flag: i64 = match fs.abi == ABI_LINUX_ARM64 {
         true -> O_DIRECTORY_ARM64,
         false -> O_DIRECTORY_X64
@@ -2634,7 +3429,7 @@ public machine openat(
         false -> O_NOFOLLOW_X64
     };
     let access: i64 = flags & O_ACCMODE;
-    match access == O_ACCMODE {
+    let selected_outcome: i64 = match access == O_ACCMODE {
         true -> 0i64 - EINVAL,
         false -> {
             let readable: bool8 = access != O_WRONLY;
@@ -2676,7 +3471,8 @@ public machine openat(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine open_existing(
         fs: @mutable PrivateFilesystem,
@@ -2689,9 +3485,10 @@ public machine openat(
         create: bool8,
         truncate_file: bool8
     ) -> i64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-        match node_id < nodes_view.length {
+        let outcome: i64 = match node_id < nodes_view.length {
             false -> 0i64 - EBADF,
             true -> {
                 let kind: u8 = nodes_view[node_id].kind;
@@ -2733,7 +3530,8 @@ public machine openat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine open_create(
@@ -2746,8 +3544,9 @@ public machine openat(
         append: bool8,
         mode: i64
     ) -> i64
-        reaches |vm|::OsPageMemory {
-        match {
+        reaches |vm|::OsPageMemory
+    {
+        let selected_outcome: i64 = match {
             outcome.trailing_slash -> 0i64 - EISDIR,
             require_dir -> 0i64 - ENOTDIR,
             _ -> {
@@ -2793,7 +3592,8 @@ public machine openat(
                         }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine finish_create_open(
@@ -2805,8 +3605,9 @@ public machine openat(
         writable: bool8,
         append: bool8
     ) -> i64
-        reaches |vm|::OsPageMemory {
-        match !alloc.ok {
+        reaches |vm|::OsPageMemory
+    {
+        let selected_outcome: i64 = match !alloc.ok {
             true -> 0i64 - ENOSPC,
             false ->
                 match outcome.name_start <= path.length && outcome.name_len <= path.length - outcome.name_start {
@@ -2819,7 +3620,8 @@ public machine openat(
                         }
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -2827,8 +3629,9 @@ public machine close(
     fs: @mutable PrivateFilesystem,
     guest_fd: i32
 ) -> i64
-    reaches |vm|::OsPageMemory {
-    match guest_fd < 0i32 {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: i64 = match guest_fd < 0i32 {
         true -> 0i64 - EBADF,
         false -> {
             let slot: u64 = guest_fd as u64;
@@ -2854,16 +3657,18 @@ public machine close(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine dup(
     fs: @mutable PrivateFilesystem,
     guest_fd: i32
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let desc_slot: AllocSlot = description_of(fs, guest_fd);
-    match !desc_slot.ok {
+    let outcome: i64 = match !desc_slot.ok {
         true -> 0i64 - EBADF,
         false -> {
             let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
@@ -2875,7 +3680,8 @@ public machine dup(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lseek(
@@ -2884,9 +3690,10 @@ public machine lseek(
     offset: i64,
     whence: i64
 ) -> i64
-    reaches none {
+    reaches none
+{
     let desc_slot: AllocSlot = description_of(fs, guest_fd);
-    match !desc_slot.ok {
+    let outcome: i64 = match !desc_slot.ok {
         true -> 0i64 - EBADF,
         false -> {
             let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
@@ -2928,7 +3735,8 @@ public machine lseek(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read(
@@ -2936,7 +3744,8 @@ public machine read(
     guest_fd: i32,
     output: @mutable [u8]
 ) -> i64
-    reaches none {
+    reaches none
+{
     transfer_in(fs, guest_fd, output, false, 0u64)
 }
 
@@ -2946,8 +3755,9 @@ public machine pread64(
     output: @mutable [u8],
     offset: i64
 ) -> i64
-    reaches none {
-    match offset < 0i64 {
+    reaches none
+{
+    transition offset < 0i64 {
         true -> 0i64 - EINVAL,
         false -> transfer_in(fs, guest_fd, output, true, offset as u64)
     }
@@ -2958,14 +3768,15 @@ machine advance_desc_offset(
     desc_index: u64,
     new_offset: u64
 )
-    reaches none {
+    reaches none
+{
     let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
     match desc_index < descs_mut.length {
         true -> {
             descs_mut[desc_index].offset = new_offset;
         },
         false -> {}
-    }
+    };
 }
 
 machine transfer_in(
@@ -2975,9 +3786,10 @@ machine transfer_in(
     positioned: bool8,
     explicit_offset: u64
 ) -> i64
-    reaches none {
+    reaches none
+{
     let desc_slot: AllocSlot = description_of(fs, guest_fd);
-    match !desc_slot.ok {
+    let outcome: i64 = match !desc_slot.ok {
         true -> 0i64 - EBADF,
         false -> {
             let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
@@ -3029,7 +3841,8 @@ machine transfer_in(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write(
@@ -3037,7 +3850,8 @@ public machine write(
     guest_fd: i32,
     input: @[u8]
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transfer_out(fs, guest_fd, input, false, 0u64)
 }
 
@@ -3047,8 +3861,9 @@ public machine pwrite64(
     input: @[u8],
     offset: i64
 ) -> i64
-    reaches |vm|::OsPageMemory {
-    match offset < 0i64 {
+    reaches |vm|::OsPageMemory
+{
+    transition offset < 0i64 {
         true -> 0i64 - EINVAL,
         false -> transfer_out(fs, guest_fd, input, true, offset as u64)
     }
@@ -3061,9 +3876,10 @@ machine transfer_out(
     positioned: bool8,
     explicit_offset: u64
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let desc_slot: AllocSlot = description_of(fs, guest_fd);
-    match !desc_slot.ok {
+    let outcome: i64 = match !desc_slot.ok {
         true -> 0i64 - EBADF,
         false -> {
             let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
@@ -3097,7 +3913,8 @@ machine transfer_out(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine finish_write(
         fs: @mutable PrivateFilesystem,
@@ -3109,13 +3926,14 @@ machine transfer_out(
         positioned: bool8
     ) -> i64
         requires start <= U64_MAX - input.length
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let end: u64 = start + input.length;
         let grow_err: i64 = match end > cur_len {
             true -> resize_node(fs, node_id, end),
             false -> 0i64
         };
-        match grow_err != 0i64 {
+        let outcome: i64 = match grow_err != 0i64 {
             true -> 0i64 -% grow_err,
             false -> {
                 let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
@@ -3162,7 +3980,8 @@ machine transfer_out(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3172,9 +3991,10 @@ public machine mkdirat(
     path: @[u8],
     mode: i64
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let outcome: PathWalkResult = lookup(fs, at_fd, path, FOLLOW_NEVER);
-    match {
+    let selected_outcome: i64 = match {
         outcome.errno != 0i64 -> 0i64 -% outcome.errno,
         outcome.found -> 0i64 - EEXIST,
         _ -> {
@@ -3219,7 +4039,8 @@ public machine mkdirat(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine unlinkat(
@@ -3228,8 +4049,9 @@ public machine unlinkat(
     path: @[u8],
     flags: i64
 ) -> i64
-    reaches |vm|::OsPageMemory {
-    match (flags & (~AT_REMOVEDIR)) != 0i64 {
+    reaches |vm|::OsPageMemory
+{
+    let selected_outcome: i64 = match (flags & (~AT_REMOVEDIR)) != 0i64 {
         true -> 0i64 - EINVAL,
         false -> {
             let outcome: PathWalkResult = lookup(fs, at_fd, path, FOLLOW_NEVER);
@@ -3244,7 +4066,8 @@ public machine unlinkat(
                 _ -> finish_unlink(fs, outcome, path, (flags & AT_REMOVEDIR) != 0i64)
             }
         }
-    }
+    };
+    selected_outcome
 
     machine finish_unlink(
         fs: @mutable PrivateFilesystem,
@@ -3252,9 +4075,10 @@ public machine unlinkat(
         path: @[u8],
         remove_dir: bool8
     ) -> i64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-        match outcome.node_id < nodes_view.length {
+        let selected_outcome: i64 = match outcome.node_id < nodes_view.length {
             false -> 0i64 - EBADF,
             true -> {
                 let target: Node = nodes_view[outcome.node_id];
@@ -3302,7 +4126,8 @@ public machine unlinkat(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -3313,10 +4138,11 @@ public machine renameat(
     to_at: i32,
     to_path: @[u8]
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let source: PathWalkResult = lookup(fs, from_at, from_path, FOLLOW_NEVER);
     let destination: PathWalkResult = lookup(fs, to_at, to_path, FOLLOW_NEVER);
-    match {
+    transition {
         source.errno != 0i64 -> 0i64 -% source.errno,
         destination.errno != 0i64 -> 0i64 -% destination.errno,
         !source.found -> 0i64 - ENOENT,
@@ -3331,11 +4157,12 @@ public machine renameat(
         destination: PathWalkResult,
         to_path: @[u8]
     ) -> i64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let sc_err: i64 = creatable_check(fs, source);
         let dc_err: i64 = creatable_check(fs, destination);
         let moving_dir: bool8 = is_directory_node(fs, source.node_id);
-        match {
+        let outcome: i64 = match {
             sc_err != 0i64 -> 0i64 -% sc_err,
             dc_err != 0i64 -> 0i64 -% dc_err,
             !moving_dir && (source.trailing_slash || destination.trailing_slash) -> 0i64 - ENOTDIR,
@@ -3343,7 +4170,8 @@ public machine renameat(
             destination.found && destination.node_id == source.node_id -> 0i64,
             moving_dir && is_ancestor(fs, source.node_id, destination.parent, |db|::len::<Node>(@fs.nodes)) -> 0i64 - EINVAL,
             _ -> finish_rename(fs, source, from_path, destination, to_path, moving_dir)
-        }
+        };
+        outcome
     }
 
     machine is_ancestor(
@@ -3353,23 +4181,61 @@ public machine renameat(
         steps: u64
     ) -> bool8
         reaches none
-        terminates by steps {
+        terminates by steps
+    {
         transition steps == 0u64 {
             true -> false,
-            false -> {
-                match curr == target {
-                    true -> true,
-                    false ->
-                        match curr == ROOT_NODE {
-                            true -> false,
-                            false -> {
-                                let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-                                match curr < nodes_view.length && nodes_view[curr].kind == NODE_KIND_DIRECTORY {
-                                    true -> is_ancestor(fs, target, nodes_view[curr].parent, steps - 1u64),
-                                    false -> false
-                                }
-                            }
-                        }
+            false -> is_ancestor_advance(fs, target, curr, steps)
+        }
+
+        machine is_ancestor_advance(
+            fs: @PrivateFilesystem,
+            target: u64,
+            curr: u64,
+            steps: u64
+        ) -> bool8
+            reaches none
+            terminates by steps
+            requires steps > 0u64
+        {
+            transition curr == target {
+                true -> true,
+                false -> is_ancestor_step_2(fs, target, curr, steps)
+            }
+
+            machine is_ancestor_step_2(
+                fs: @PrivateFilesystem,
+                target: u64,
+                curr: u64,
+                steps: u64
+            ) -> bool8
+                reaches none
+                terminates by steps
+                requires steps > 0u64
+                requires curr != target
+            {
+                transition curr == ROOT_NODE {
+                    true -> false,
+                    false -> is_ancestor_step_3(fs, target, curr, steps)
+                }
+
+                machine is_ancestor_step_3(
+                    fs: @PrivateFilesystem,
+                    target: u64,
+                    curr: u64,
+                    steps: u64
+                ) -> bool8
+                    reaches none
+                    terminates by steps
+                    requires steps > 0u64
+                    requires curr != target
+                    requires curr != ROOT_NODE
+                {
+                    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                    transition curr < nodes_view.length && nodes_view[curr].kind == NODE_KIND_DIRECTORY {
+                        true -> is_ancestor(fs, target, nodes_view[curr].parent, steps - 1u64),
+                        false -> false
+                    }
                 }
             }
         }
@@ -3383,12 +4249,13 @@ public machine renameat(
         to_path: @[u8],
         moving_dir: bool8
     ) -> i64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let cap_err: i64 = match !destination.found && destination.parent != source.parent {
             true -> can_link_entry(fs, destination.parent, to_path, destination.name_start, destination.name_len),
             false -> 0i64
         };
-        match cap_err != 0i64 {
+        let outcome: i64 = match cap_err != 0i64 {
             true -> 0i64 -% cap_err,
             false -> {
                 let replace_err: i64 = match destination.found {
@@ -3439,7 +4306,8 @@ public machine renameat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_replace_target(
@@ -3447,9 +4315,10 @@ public machine renameat(
         replaced: u64,
         moving_dir: bool8
     ) -> i64
-        reaches none {
+        reaches none
+    {
         let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-        match replaced < nodes_view.length {
+        let outcome: i64 = match replaced < nodes_view.length {
             false -> EBADF,
             true -> {
                 let target_is_dir: bool8 = nodes_view[replaced].kind == NODE_KIND_DIRECTORY;
@@ -3460,7 +4329,8 @@ public machine renameat(
                     _ -> 0i64
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3472,8 +4342,9 @@ public machine linkat(
     to_path: @[u8],
     flags: i64
 ) -> i64
-    reaches |vm|::OsPageMemory {
-    match (flags & (~AT_SYMLINK_FOLLOW)) != 0i64 {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: i64 = match (flags & (~AT_SYMLINK_FOLLOW)) != 0i64 {
         true -> 0i64 - EINVAL,
         false -> {
             let source: PathWalkResult = existing_node(fs, from_at, from_path, (flags & AT_SYMLINK_FOLLOW) != 0i64);
@@ -3483,7 +4354,8 @@ public machine linkat(
                 _ -> finish_link(fs, source.node_id, to_at, to_path)
             }
         }
-    }
+    };
+    outcome
 
     machine finish_link(
         fs: @mutable PrivateFilesystem,
@@ -3491,9 +4363,10 @@ public machine linkat(
         to_at: i32,
         to_path: @[u8]
     ) -> i64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let destination: PathWalkResult = lookup(fs, to_at, to_path, FOLLOW_NEVER);
-        match {
+        let outcome: i64 = match {
             destination.errno != 0i64 -> 0i64 -% destination.errno,
             destination.trailing_slash ->
                 0i64 - match {
@@ -3536,7 +4409,8 @@ public machine linkat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3546,13 +4420,15 @@ public machine symlinkat(
     at_fd: i32,
     link_path: @[u8]
 ) -> i64
-    reaches |vm|::OsPageMemory {
-    match {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: i64 = match {
         target.length == 0u64 -> 0i64 - ENOENT,
         target.length >= PATH_MAX -> 0i64 - ENAMETOOLONG,
         contains_nul(target, 0u64) -> 0i64 - EINVAL,
         _ -> finish_symlink(fs, target, at_fd, link_path)
-    }
+    };
+    outcome
 
     machine finish_symlink(
         fs: @mutable PrivateFilesystem,
@@ -3560,9 +4436,10 @@ public machine symlinkat(
         at_fd: i32,
         link_path: @[u8]
     ) -> i64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let destination: PathWalkResult = lookup(fs, at_fd, link_path, FOLLOW_NEVER);
-        match {
+        let outcome: i64 = match {
             destination.errno != 0i64 -> 0i64 -% destination.errno,
             destination.trailing_slash ->
                 0i64 - match {
@@ -3578,7 +4455,8 @@ public machine symlinkat(
                     false -> store_symlink(fs, target, destination, link_path)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine store_symlink(
@@ -3587,9 +4465,10 @@ public machine symlinkat(
         destination: PathWalkResult,
         link_path: @[u8]
     ) -> i64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let l_err: i64 = can_link_entry(fs, destination.parent, link_path, destination.name_start, destination.name_len);
-        match {
+        let outcome: i64 = match {
             l_err != 0i64 -> 0i64 -% l_err,
             target.length > TMPFS_CAPACITY -| fs.stored_bytes -> 0i64 - ENOSPC,
             _ -> {
@@ -3636,7 +4515,8 @@ public machine symlinkat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3646,9 +4526,10 @@ public machine readlinkat(
     path: @[u8],
     output: @mutable [u8]
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let outcome: PathWalkResult = existing_node(fs, at_fd, path, false);
-    match outcome.errno != 0i64 {
+    let selected_outcome: i64 = match outcome.errno != 0i64 {
         true -> 0i64 -% outcome.errno,
         false -> {
             let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
@@ -3674,7 +4555,8 @@ public machine readlinkat(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine fstat(
@@ -3682,9 +4564,10 @@ public machine fstat(
     guest_fd: i32,
     output: @mutable [u8]
 ) -> i64
-    reaches none {
+    reaches none
+{
     let n_slot: AllocSlot = node_of(fs, guest_fd);
-    match !n_slot.ok {
+    transition !n_slot.ok {
         true -> 0i64 - EBADF,
         false -> write_stat(fs, n_slot.index, output)
     }
@@ -3697,8 +4580,9 @@ public machine newfstatat(
     output: @mutable [u8],
     flags: i64
 ) -> i64
-    reaches |vm|::OsPageMemory {
-    match (flags & (~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))) != 0i64 {
+    reaches |vm|::OsPageMemory
+{
+    let selected_outcome: i64 = match (flags & (~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))) != 0i64 {
         true -> 0i64 - EINVAL,
         false -> {
             let outcome: PathWalkResult = match path.length == 0u64 && (flags & AT_EMPTY_PATH) != 0i64 {
@@ -3716,7 +4600,8 @@ public machine newfstatat(
                 false -> write_stat(fs, outcome.node_id, output)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine count_subdirectories(
@@ -3726,21 +4611,45 @@ machine count_subdirectories(
     total: u64
 ) -> u64
     reaches none
-    terminates by steps {
+    terminates by steps
+{
     transition head == NONE_INDEX || steps == 0u64 {
         true -> total,
-        false -> {
-            let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
-            match head < entries_view.length && entries_view[head].in_use {
-                false -> total,
-                true -> {
-                    let add: u64 = match is_directory_node(fs, entries_view[head].node_id) {
-                        true -> 1u64,
-                        false -> 0u64
-                    };
-                    count_subdirectories(fs, entries_view[head].next, steps - 1u64, total +| add)
-                }
-            }
+        false -> count_subdirectories_advance(fs, head, steps, total)
+    }
+
+    machine count_subdirectories_advance(
+        fs: @PrivateFilesystem,
+        head: u64,
+        steps: u64,
+        total: u64
+    ) -> u64
+        reaches none
+        terminates by steps
+        requires steps > 0u64
+    {
+        let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
+        transition head < entries_view.length && entries_view[head].in_use {
+            false -> total,
+            true -> count_subdirectories_step_2(fs, head, steps, total, entries_view[head])
+        }
+
+        machine count_subdirectories_step_2(
+            fs: @PrivateFilesystem,
+            head: u64,
+            steps: u64,
+            total: u64,
+            entry: DirEntry
+        ) -> u64
+            reaches none
+            terminates by steps
+            requires steps > 0u64
+        {
+            let add: u64 = match is_directory_node(fs, entry.node_id) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_subdirectories(fs, entry.next, steps - 1u64, total +| add)
         }
     }
 }
@@ -3750,10 +4659,11 @@ machine write_stat(
     node_id: u64,
     output: @mutable [u8]
 ) -> i64
-    reaches none {
+    reaches none
+{
     let extent: u64 = metadata_extent(fs);
     let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-    match {
+    let outcome: i64 = match {
         output.length < extent -> 0i64 - EINVAL,
         node_id >= nodes_view.length || nodes_view[node_id].kind == NODE_KIND_FREE -> 0i64 - EBADF,
         _ -> {
@@ -3805,7 +4715,8 @@ machine write_stat(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine write_stat_linux_arm64(
         buffer: @mutable [u8],
@@ -3817,7 +4728,8 @@ machine write_stat(
         block_count: i64
     )
         requires buffer.length >= 128u64
-        reaches none {
+        reaches none
+    {
         put_u64_le(buffer, 8u64, inode);
         put_u32_le(buffer, 16u64, mode);
         let links_u32: u32 = match links <= 4294967295u64 {
@@ -3856,7 +4768,8 @@ machine write_stat(
         block_count: i64
     )
         requires buffer.length >= 144u64
-        reaches none {
+        reaches none
+    {
         put_u64_le(buffer, 8u64, inode);
         put_u64_le(buffer, 16u64, links);
         put_u32_le(buffer, 24u64, mode);
@@ -3891,7 +4804,8 @@ machine write_stat(
         block_count: i64
     )
         requires buffer.length >= 144u64
-        reaches none {
+        reaches none
+    {
         let mode_u16: u16 = (mode & 65535u32) as u16;
         let links_u16: u16 = match links <= 65535u64 {
             true -> links as u16,
@@ -3921,9 +4835,10 @@ public machine fchmod(
     guest_fd: i32,
     mode: i64
 ) -> i64
-    reaches none {
+    reaches none
+{
     let n_slot: AllocSlot = node_of(fs, guest_fd);
-    match !n_slot.ok {
+    transition !n_slot.ok {
         true -> 0i64 - EBADF,
         false -> apply_chmod(fs, n_slot.index, mode)
     }
@@ -3935,9 +4850,10 @@ public machine fchmodat(
     path: @[u8],
     mode: i64
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let outcome: PathWalkResult = existing_node(fs, at_fd, path, true);
-    match outcome.errno != 0i64 {
+    transition outcome.errno != 0i64 {
         true -> 0i64 -% outcome.errno,
         false -> apply_chmod(fs, outcome.node_id, mode)
     }
@@ -3948,11 +4864,12 @@ machine apply_chmod(
     node_id: u64,
     mode: i64
 ) -> i64
-    reaches none {
+    reaches none
+{
     let now_sec: i64 = fs.clock_sec;
     let now_nsec: i64 = fs.clock_nsec;
     let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
-    match node_id < nodes_mut.length && nodes_mut[node_id].kind != NODE_KIND_FREE {
+    let outcome: i64 = match node_id < nodes_mut.length && nodes_mut[node_id].kind != NODE_KIND_FREE {
         false -> 0i64 - EBADF,
         true -> {
             nodes_mut[node_id].permissions = mode_bits(mode);
@@ -3960,7 +4877,8 @@ machine apply_chmod(
             nodes_mut[node_id].changed_nsec = now_nsec;
             0i64
         }
-    }
+    };
+    outcome
 }
 
 public machine fchown(
@@ -3969,9 +4887,10 @@ public machine fchown(
     uid: i64,
     gid: i64
 ) -> i64
-    reaches none {
+    reaches none
+{
     let n_slot: AllocSlot = node_of(fs, guest_fd);
-    match !n_slot.ok {
+    transition !n_slot.ok {
         true -> 0i64 - EBADF,
         false -> apply_chown(fs, n_slot.index, uid, gid)
     }
@@ -3985,8 +4904,9 @@ public machine fchownat(
     gid: i64,
     flags: i64
 ) -> i64
-    reaches |vm|::OsPageMemory {
-    match (flags & (~AT_SYMLINK_NOFOLLOW)) != 0i64 {
+    reaches |vm|::OsPageMemory
+{
+    let selected_outcome: i64 = match (flags & (~AT_SYMLINK_NOFOLLOW)) != 0i64 {
         true -> 0i64 - EINVAL,
         false -> {
             let outcome: PathWalkResult = existing_node(fs, at_fd, path, (flags & AT_SYMLINK_NOFOLLOW) == 0i64);
@@ -3995,7 +4915,8 @@ public machine fchownat(
                 false -> apply_chown(fs, outcome.node_id, uid, gid)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine apply_chown(
@@ -4004,10 +4925,11 @@ machine apply_chown(
     uid: i64,
     gid: i64
 ) -> i64
-    reaches none {
+    reaches none
+{
     let uid_ok: bool8 = uid == -1i64 || uid == 0i64 || uid == 4294967295i64;
     let gid_ok: bool8 = gid == -1i64 || gid == 0i64 || gid == 4294967295i64;
-    match !uid_ok || !gid_ok {
+    let outcome: i64 = match !uid_ok || !gid_ok {
         true -> 0i64 - EPERM,
         false -> {
             let now_sec: i64 = fs.clock_sec;
@@ -4022,7 +4944,8 @@ machine apply_chown(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine ftruncate(
@@ -4030,9 +4953,10 @@ public machine ftruncate(
     guest_fd: i32,
     length: i64
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let desc_slot: AllocSlot = description_of(fs, guest_fd);
-    match !desc_slot.ok {
+    let outcome: i64 = match !desc_slot.ok {
         true -> 0i64 - EBADF,
         false -> {
             let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
@@ -4047,25 +4971,29 @@ public machine ftruncate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fsync(
     fs: @PrivateFilesystem,
     guest_fd: i32
 ) -> i64
-    reaches none {
-    match description_of(fs, guest_fd).ok {
+    reaches none
+{
+    let outcome: i64 = match description_of(fs, guest_fd).ok {
         true -> 0i64,
         false -> 0i64 - EBADF
-    }
+    };
+    outcome
 }
 
 public machine fdatasync(
     fs: @PrivateFilesystem,
     guest_fd: i32
 ) -> i64
-    reaches none {
+    reaches none
+{
     fsync(fs, guest_fd)
 }
 
@@ -4074,9 +5002,10 @@ public machine futimens(
     guest_fd: i32,
     times: @[u8]
 ) -> i64
-    reaches none {
+    reaches none
+{
     let n_slot: AllocSlot = node_of(fs, guest_fd);
-    match {
+    let outcome: i64 = match {
         !n_slot.ok -> 0i64 - EBADF,
         times.length < 32u64 -> 0i64 - EINVAL,
         _ -> {
@@ -4133,7 +5062,8 @@ public machine futimens(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine flock(
@@ -4141,9 +5071,10 @@ public machine flock(
     guest_fd: i32,
     operation: i64
 ) -> i64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let desc_slot: AllocSlot = description_of(fs, guest_fd);
-    match !desc_slot.ok {
+    let outcome: i64 = match !desc_slot.ok {
         true -> 0i64 - EBADF,
         false -> {
             let desc_id: u64 = desc_slot.index;
@@ -4165,7 +5096,8 @@ public machine flock(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine acquire_flock(
         fs: @mutable PrivateFilesystem,
@@ -4174,9 +5106,10 @@ public machine flock(
         requested: u8,
         nonblocking: bool8
     ) -> i64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-        match node_id < nodes_view.length && nodes_view[node_id].kind != NODE_KIND_FREE {
+        let outcome: i64 = match node_id < nodes_view.length && nodes_view[node_id].kind != NODE_KIND_FREE {
             false -> 0i64 - EBADF,
             true -> {
                 let count: Node = nodes_view[node_id];
@@ -4218,7 +5151,8 @@ public machine flock(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine alloc_lock_holder(
@@ -4226,10 +5160,11 @@ public machine flock(
         desc_id: u64,
         next_head: u64
     ) -> AllocSlot
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let holder: LockHolder = LockHolder { in_use: true, description_id: desc_id, next: next_head };
         let free_head: u64 = fs.free_lock_head;
-        match free_head != NONE_INDEX {
+        let outcome: AllocSlot = match free_head != NONE_INDEX {
             true -> {
                 let locks_mut: @mutable [LockHolder] = |db|::as_mut_slice::<LockHolder>(@mutable fs.locks);
                 match free_head < locks_mut.length {
@@ -4249,7 +5184,8 @@ public machine flock(
                     false -> AllocSlot { ok: false, index: NONE_INDEX }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lock_has_other(
@@ -4259,18 +5195,13 @@ public machine flock(
         steps: u64
     ) -> bool8
         reaches none
-        terminates by steps {
-        transition curr == NONE_INDEX || steps == 0u64 {
-            true -> false,
-            false ->
-                match curr < locks.length && locks[curr].in_use {
-                    false -> false,
-                    true ->
-                        match locks[curr].description_id != desc_id {
-                            true -> true,
-                            false -> lock_has_other(locks, locks[curr].next, desc_id, steps - 1u64)
-                        }
-                }
+        terminates by steps
+    {
+        transition {
+            curr == NONE_INDEX || steps == 0u64 -> false,
+            curr >= locks.length || !locks[curr].in_use -> false,
+            locks[curr].description_id != desc_id -> true,
+            _ -> lock_has_other(locks, locks[curr].next, desc_id, steps - 1u64)
         }
     }
 
@@ -4281,18 +5212,13 @@ public machine flock(
         steps: u64
     ) -> bool8
         reaches none
-        terminates by steps {
-        transition curr == NONE_INDEX || steps == 0u64 {
-            true -> false,
-            false ->
-                match curr < locks.length && locks[curr].in_use {
-                    false -> false,
-                    true ->
-                        match locks[curr].description_id == desc_id {
-                            true -> true,
-                            false -> lock_contains(locks, locks[curr].next, desc_id, steps - 1u64)
-                        }
-                }
+        terminates by steps
+    {
+        transition {
+            curr == NONE_INDEX || steps == 0u64 -> false,
+            curr >= locks.length || !locks[curr].in_use -> false,
+            locks[curr].description_id == desc_id -> true,
+            _ -> lock_contains(locks, locks[curr].next, desc_id, steps - 1u64)
         }
     }
 }
@@ -4302,16 +5228,18 @@ public machine getdents64(
     guest_fd: i32,
     output: @mutable [u8]
 ) -> i64
-    reaches none {
+    reaches none
+{
     let outcome: DirentriesOutcome = read_directory_entries(fs, guest_fd, output, false);
-    match outcome.errno != 0i64 {
+    let selected_outcome: i64 = match outcome.errno != 0i64 {
         true -> outcome.errno,
         false ->
             match outcome.bytes_written <= 9223372036854775807u64 {
                 true -> outcome.bytes_written as i64,
                 false -> 0i64 - EINVAL
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine getdirentries64(
@@ -4319,7 +5247,8 @@ public machine getdirentries64(
     guest_fd: i32,
     output: @mutable [u8]
 ) -> DirentriesOutcome
-    reaches none {
+    reaches none
+{
     read_directory_entries(fs, guest_fd, output, true)
 }
 
@@ -4329,9 +5258,10 @@ machine read_directory_entries(
     output: @mutable [u8],
     darwin_format: bool8
 ) -> DirentriesOutcome
-    reaches none {
+    reaches none
+{
     let desc_slot: AllocSlot = description_of(fs, guest_fd);
-    match !desc_slot.ok {
+    let outcome: DirentriesOutcome = match !desc_slot.ok {
         true -> DirentriesOutcome {
                 errno: 0i64 - EBADF,
                 bytes_written: 0u64,
@@ -4393,7 +5323,8 @@ machine read_directory_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_loop(
         fs: @PrivateFilesystem,
@@ -4407,48 +5338,50 @@ machine read_directory_entries(
         fuel: u64
     ) -> i64
         reaches none
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel == 0u64 {
             true -> 0i64,
-            false -> {
-                let cursor_position: u64 = $position;
-                let width: u64 = $written;
-                match cursor_position {
-                    0u64 ->
-                        emit_special(fs, dir_id, ".", cursor_position, width, output, darwin_format, dir_id, parent_id, first_entry, position, written, fuel),
-                    1u64 ->
-                        emit_special(
-                            fs,
-                            parent_id,
-                            "..",
-                            cursor_position,
-                            width,
-                            output,
-                            darwin_format,
-                            dir_id,
-                            parent_id,
-                            first_entry,
-                            position,
-                            written,
-                            fuel
-                        ),
-                    _ ->
-                        emit_nth(
-                            fs,
-                            first_entry,
-                            cursor_position - 2u64,
-                            cursor_position,
-                            width,
-                            output,
-                            darwin_format,
-                            dir_id,
-                            parent_id,
-                            first_entry,
-                            position,
-                            written,
-                            fuel
-                        )
-                }
+            false -> emit_loop_finish(fs, dir_id, parent_id, first_entry, output, darwin_format, position, written, fuel)
+        }
+
+        machine emit_loop_finish(
+            fs: @PrivateFilesystem,
+            dir_id: u64,
+            parent_id: u64,
+            first_entry: u64,
+            output: @mutable [u8],
+            darwin_format: bool8,
+            position: @mutable u64,
+            written: @mutable u64,
+            fuel: u64
+        ) -> i64
+            reaches none
+            terminates by fuel
+            requires fuel > 0u64
+        {
+            let cursor_position: u64 = $position;
+            let width: u64 = $written;
+            transition cursor_position {
+                0u64 -> emit_special(fs, dir_id, ".", cursor_position, width, output, darwin_format, dir_id, parent_id, first_entry, position, written, fuel),
+                1u64 ->
+                    emit_special(fs, parent_id, "..", cursor_position, width, output, darwin_format, dir_id, parent_id, first_entry, position, written, fuel),
+                _ ->
+                    emit_nth(
+                        fs,
+                        first_entry,
+                        cursor_position - 2u64,
+                        cursor_position,
+                        width,
+                        output,
+                        darwin_format,
+                        dir_id,
+                        parent_id,
+                        first_entry,
+                        position,
+                        written,
+                        fuel
+                    )
             }
         }
     }
@@ -4470,25 +5403,74 @@ machine read_directory_entries(
     ) -> i64
         requires fuel > 0u64
         reaches none
-        terminates by fuel - 1u64 {
+        terminates by fuel - 1u64
+    {
         let header: u64 = match darwin_format {
             true -> 21u64,
             false -> 19u64
         };
         let raw_len: u64 = header +| name.length +| 1u64;
         let rec_len: u64 = (raw_len +| 7u64) & (~7u64);
-        match width > output.length || rec_len > output.length - width {
-            true ->
-                match width == 0u64 {
-                    true -> EINVAL,
-                    false -> 0i64
-                },
-            false -> {
-                write_dirent_record(fs, child_id, cursor_position +| 1u64, rec_len, name, 0u64, name.length, output, width, darwin_format);
-                $written = width + rec_len;
-                $position = cursor_position +| 1u64;
-                emit_loop(fs, dir_id, parent_id, first_entry, output, darwin_format, position, written, fuel - 1u64)
+        transition width > output.length || rec_len > output.length - width {
+            true -> emit_special_finish(width, fuel),
+            false ->
+                emit_special_finish_2(
+                    fs,
+                    child_id,
+                    name,
+                    cursor_position,
+                    width,
+                    output,
+                    darwin_format,
+                    dir_id,
+                    parent_id,
+                    first_entry,
+                    position,
+                    written,
+                    fuel,
+                    rec_len
+                )
+        }
+
+        machine emit_special_finish(
+            width: u64,
+            fuel: u64
+        ) -> i64
+            requires fuel > 0u64
+            reaches none
+            terminates by fuel - 1u64
+        {
+            transition width == 0u64 {
+                true -> EINVAL,
+                false -> 0i64
             }
+        }
+
+        machine emit_special_finish_2(
+            fs: @PrivateFilesystem,
+            child_id: u64,
+            name: @[u8],
+            cursor_position: u64,
+            width: u64,
+            output: @mutable [u8],
+            darwin_format: bool8,
+            dir_id: u64,
+            parent_id: u64,
+            first_entry: u64,
+            position: @mutable u64,
+            written: @mutable u64,
+            fuel: u64,
+            rec_len: u64
+        ) -> i64
+            requires fuel > 0u64
+            reaches none
+            terminates by fuel - 1u64
+            requires width <= output.length && rec_len <= output.length - width
+        {
+            write_dirent_record(fs, child_id, cursor_position +| 1u64, rec_len, name, 0u64, name.length, output, width, darwin_format);
+            $written = width + rec_len;
+            $position = cursor_position +| 1u64;
+            emit_loop(fs, dir_id, parent_id, first_entry, output, darwin_format, position, written, fuel - 1u64)
         }
     }
 
@@ -4509,44 +5491,96 @@ machine read_directory_entries(
     ) -> i64
         requires fuel > 0u64
         reaches none
-        terminates by fuel - 1u64 {
+        terminates by fuel - 1u64
+    {
         let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
         let slot: u64 = nth_entry(entries_view, first_entry, skip, entries_view.length);
-        match slot == NONE_INDEX || slot >= entries_view.length || !entries_view[slot].in_use {
+        transition slot == NONE_INDEX || slot >= entries_view.length || !entries_view[slot].in_use {
             true -> 0i64,
-            false -> {
-                let entry: DirEntry = entries_view[slot];
-                let header: u64 = match darwin_format {
-                    true -> 21u64,
-                    false -> 19u64
-                };
-                let raw_len: u64 = header +| entry.name_len +| 1u64;
-                let rec_len: u64 = (raw_len +| 7u64) & (~7u64);
-                match width > output.length || rec_len > output.length - width {
-                    true ->
-                        match width == 0u64 {
-                            true -> EINVAL,
-                            false -> 0i64
-                        },
-                    false -> {
-                        let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
-                        write_dirent_record(
-                            fs,
-                            entry.node_id,
-                            cursor_position +| 1u64,
-                            rec_len,
-                            names_view,
-                            entry.name_offset,
-                            entry.name_len,
-                            output,
-                            width,
-                            darwin_format
-                        );
-                        $written = width + rec_len;
-                        $position = cursor_position +| 1u64;
-                        emit_loop(fs, dir_id, parent_id, head, output, darwin_format, position, written, fuel - 1u64)
-                    }
+            false ->
+                emit_nth_finish(fs, cursor_position, width, output, darwin_format, dir_id, parent_id, head, position, written, fuel, slot, entries_view[slot])
+        }
+
+        machine emit_nth_finish(
+            fs: @PrivateFilesystem,
+            cursor_position: u64,
+            width: u64,
+            output: @mutable [u8],
+            darwin_format: bool8,
+            dir_id: u64,
+            parent_id: u64,
+            head: u64,
+            position: @mutable u64,
+            written: @mutable u64,
+            fuel: u64,
+            slot: u64,
+            entry: DirEntry
+        ) -> i64
+            requires fuel > 0u64
+            reaches none
+            terminates by fuel - 1u64
+        {
+            let header: u64 = match darwin_format {
+                true -> 21u64,
+                false -> 19u64
+            };
+            let raw_len: u64 = header +| entry.name_len +| 1u64;
+            let rec_len: u64 = (raw_len +| 7u64) & (~7u64);
+            transition width > output.length || rec_len > output.length - width {
+                true -> emit_nth_step_2(width, fuel),
+                false -> emit_nth_step_3(fs, cursor_position, width, output, darwin_format, dir_id, parent_id, head, position, written, fuel, rec_len, entry)
+            }
+
+            machine emit_nth_step_2(
+                width: u64,
+                fuel: u64
+            ) -> i64
+                requires fuel > 0u64
+                reaches none
+                terminates by fuel - 1u64
+            {
+                transition width == 0u64 {
+                    true -> EINVAL,
+                    false -> 0i64
                 }
+            }
+
+            machine emit_nth_step_3(
+                fs: @PrivateFilesystem,
+                cursor_position: u64,
+                width: u64,
+                output: @mutable [u8],
+                darwin_format: bool8,
+                dir_id: u64,
+                parent_id: u64,
+                head: u64,
+                position: @mutable u64,
+                written: @mutable u64,
+                fuel: u64,
+                rec_len: u64,
+                entry: DirEntry
+            ) -> i64
+                requires fuel > 0u64
+                reaches none
+                terminates by fuel - 1u64
+                requires width <= output.length && rec_len <= output.length - width
+            {
+                let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
+                write_dirent_record(
+                    fs,
+                    entry.node_id,
+                    cursor_position +| 1u64,
+                    rec_len,
+                    names_view,
+                    entry.name_offset,
+                    entry.name_len,
+                    output,
+                    width,
+                    darwin_format
+                );
+                $written = width + rec_len;
+                $position = cursor_position +| 1u64;
+                emit_loop(fs, dir_id, parent_id, head, output, darwin_format, position, written, fuel - 1u64)
             }
         }
     }
@@ -4558,18 +5592,13 @@ machine read_directory_entries(
         steps: u64
     ) -> u64
         reaches none
-        terminates by steps {
-        transition curr == NONE_INDEX || steps == 0u64 {
-            true -> NONE_INDEX,
-            false ->
-                match curr < entries.length && entries[curr].in_use {
-                    false -> NONE_INDEX,
-                    true ->
-                        match skip == 0u64 {
-                            true -> curr,
-                            false -> nth_entry(entries, entries[curr].next, skip - 1u64, steps - 1u64)
-                        }
-                }
+        terminates by steps
+    {
+        transition {
+            curr == NONE_INDEX || steps == 0u64 -> NONE_INDEX,
+            curr >= entries.length || !entries[curr].in_use -> NONE_INDEX,
+            skip == 0u64 -> curr,
+            _ -> nth_entry(entries, entries[curr].next, skip - 1u64, steps - 1u64)
         }
     }
 
@@ -4586,7 +5615,8 @@ machine read_directory_entries(
         darwin_format: bool8
     )
         requires offset <= output.length && rec_len <= output.length - offset
-        reaches none {
+        reaches none
+    {
         zero_bytes_loop(output, offset, rec_len, 0u64);
         let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
         let kind: u8 = match child_id < nodes_view.length {
@@ -4602,10 +5632,10 @@ machine read_directory_entries(
             true -> 21u64,
             false -> 19u64
         };
-        transition rec_len >= 24u64 && header <= rec_len {
+        match rec_len >= 24u64 && header <= rec_len {
             false -> {},
             true -> {
-                transition name_off <= name_buf.length && name_len <= name_buf.length - name_off && name_len <= rec_len - header {
+                match name_off <= name_buf.length && name_len <= name_buf.length - name_off && name_len <= rec_len - header {
                     false -> {},
                     true -> {
                         let record: @mutable [u8] = @mutable output[offset..offset + rec_len];
@@ -4633,7 +5663,7 @@ machine read_directory_entries(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -4644,11 +5674,13 @@ machine read_directory_entries(
 machine valid_fixture_path(
     path: @[u8]
 ) -> bool8
-    reaches none {
-    match path.length == 0u64 || path.length >= PATH_MAX || contains_nul(path, 0u64) {
+    reaches none
+{
+    let outcome: bool8 = match path.length == 0u64 || path.length >= PATH_MAX || contains_nul(path, 0u64) {
         true -> false,
         false -> check_segments(path, 0u64)
-    }
+    };
+    outcome
 
     machine check_segments(
         path: @[u8],
@@ -4656,16 +5688,15 @@ machine valid_fixture_path(
     ) -> bool8
         requires position <= path.length
         reaches none
-        terminates by path.length - position {
+        terminates by path.length - position
+    {
         let seg_end: u64 = scan_component_end(path, position);
         let seg_len: u64 = seg_end - position;
-        match seg_len == 0u64 || seg_len > NAME_MAX || is_dot(path, position, seg_len) || is_dotdot(path, position, seg_len) {
-            true -> false,
-            false ->
-                match seg_end == path.length {
-                    true -> true,
-                    false -> check_segments(path, seg_end + 1u64)
-                }
+        let invalid: bool8 = seg_len == 0u64 || seg_len > NAME_MAX || is_dot(path, position, seg_len) || is_dotdot(path, position, seg_len);
+        transition {
+            invalid -> false,
+            seg_end == path.length -> true,
+            _ -> check_segments(path, seg_end + 1u64)
         }
     }
 }
@@ -4677,8 +5708,9 @@ public machine seed_initial_file(
     path: @[u8],
     contents: @[u8]
 ) -> i64
-    reaches |vm|::OsPageMemory {
-    match !valid_fixture_path(path) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: i64 = match !valid_fixture_path(path) {
         true -> 0i64 - EINVAL,
         false -> {
             let parent_err: i64 = ensure_parents(fs, path, 0u64);
@@ -4705,7 +5737,8 @@ public machine seed_initial_file(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine ensure_parents(
         fs: @mutable PrivateFilesystem,
@@ -4714,31 +5747,44 @@ public machine seed_initial_file(
     ) -> i64
         requires position <= path.length
         reaches |vm|::OsPageMemory
-        terminates by path.length - position {
+        terminates by path.length - position
+    {
         transition position < path.length {
             false -> 0i64,
-            true ->
-                match path[position] == 47u8 {
-                    false -> ensure_parents(fs, path, position + 1u64),
-                    true -> {
-                        let parent_slice: @[u8] = @path[..position];
-                        let mk: i64 = mkdirat(fs, LINUX_AT_FDCWD, parent_slice, 493i64); // 0o755
-                        match mk == 0i64 {
-                            true -> ensure_parents(fs, path, position + 1u64),
-                            false ->
-                                match mk == (0i64 - EEXIST) {
-                                    true -> {
-                                        let ex: PathWalkResult = existing_node(fs, LINUX_AT_FDCWD, parent_slice, false);
-                                        match ex.errno == 0i64 && is_directory_node(fs, ex.node_id) {
-                                            true -> ensure_parents(fs, path, position + 1u64),
-                                            false -> EEXIST
-                                        }
-                                    },
-                                    false -> 0i64 -% mk
-                                }
+            true -> ensure_parents_advance(fs, path, position)
+        }
+
+        machine ensure_parents_advance(
+            fs: @mutable PrivateFilesystem,
+            path: @[u8],
+            position: u64
+        ) -> i64
+            requires position <= path.length
+            reaches |vm|::OsPageMemory
+            terminates by path.length - position
+            requires position < path.length
+        {
+            let status: i64 = match path[position] == 47u8 {
+                false -> 0i64,
+                true -> {
+                    let parent_slice: @[u8] = @path[..position];
+                    let mk: i64 = mkdirat(fs, LINUX_AT_FDCWD, parent_slice, 493i64); // 0o755
+                    match mk == (0i64 - EEXIST) {
+                        false -> 0i64 -% mk,
+                        true -> {
+                            let ex: PathWalkResult = existing_node(fs, LINUX_AT_FDCWD, parent_slice, false);
+                            match ex.errno == 0i64 && is_directory_node(fs, ex.node_id) {
+                                true -> 0i64,
+                                false -> EEXIST
+                            }
                         }
                     }
                 }
+            };
+            transition status == 0i64 {
+                true -> ensure_parents(fs, path, position + 1u64),
+                false -> status
+            }
         }
     }
 }
@@ -4751,9 +5797,10 @@ public machine read_declared_file(
     remaining_allowance: u64,
     output: @mutable [u8]
 ) -> FixtureReadOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let outcome: PathWalkResult = existing_node(fs, LINUX_AT_FDCWD, path, true);
-    match outcome.errno != 0i64 {
+    let selected_outcome: FixtureReadOutcome = match outcome.errno != 0i64 {
         true ->
             match outcome.errno == ENOENT || outcome.errno == ENOTDIR {
                 true -> FixtureReadOutcome { status: FIXTURE_READ_ABSENT, errno: 0i64, length: 0u64 },
@@ -4793,5 +5840,6 @@ public machine read_declared_file(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }

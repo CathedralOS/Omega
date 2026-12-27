@@ -18,10 +18,11 @@ data WindowsPinnedAccessResult {
 machine windows_positioned_error(
     code: u32
 ) -> i64 {
-    transition code == 0 {
+    let outcome: i64 = match code == 0 {
         true -> (-31),
         false -> (0 - |numeric|::widen_u32_to_i64(code))
-    }
+    };
+    outcome
 }
 
 machine windows_positioned_handle(
@@ -33,14 +34,16 @@ machine windows_positioned_handle(
 machine windows_positioned_close(
     handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent
 ) -> i32
-    blocks? {
+    blocks?
+{
     blocks? |control|::windows_filesystem_native_close_handle(windows_positioned_handle(handle))
 }
 
 machine windows_positioned_pin(
     handle: u64
 ) -> WindowsPinnedAccessResult
-    blocks? {
+    blocks?
+{
     let duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent = blocks? |transfer|::windows_synchronous_duplicate(handle);
     transition (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 {
         true -> blocks? query(duplicate),
@@ -56,7 +59,8 @@ machine windows_positioned_pin(
         duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent
     ) -> WindowsPinnedAccessResult
         requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        blocks?
+    {
         mutable information: |position_io|::WindowsNativeObjectBasicInfo;
         mutable returned: u32 = 0;
         let raw: i64 = duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent;
@@ -73,7 +77,8 @@ machine windows_positioned_pin(
         returned: u32
     ) -> WindowsPinnedAccessResult
         requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        blocks?
+    {
         transition returned == 56 {
             true -> (WindowsPinnedAccessResult::Value { handle: duplicate, access: access }),
             false -> blocks? refuse(duplicate, 31)
@@ -85,7 +90,8 @@ machine windows_positioned_pin(
         status: i32
     ) -> WindowsPinnedAccessResult
         requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        blocks?
+    {
         let code: u32 = |win_io|::WindowsFilesystemIo::c_status_to_error(status);
         transition {
             _ -> blocks? refuse(duplicate, code)
@@ -97,7 +103,8 @@ machine windows_positioned_pin(
         code: u32
     ) -> WindowsPinnedAccessResult
         requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        blocks?
+    {
         let released: i32 = blocks? windows_positioned_close(duplicate);
         WindowsPinnedAccessResult::Error { code: code }
     }
@@ -108,7 +115,8 @@ machine windows_positioned_finish(
     saved: i64,
     result: i64
 ) -> i64
-    blocks? {
+    blocks?
+{
     let raw: u64 = windows_positioned_handle(handle);
     let restored: i64 = blocks? |control|::windows_filesystem_native_set_file_pointer(raw, saved, 0);
     let closed: i32 = blocks? |control|::windows_filesystem_native_close_handle(raw);
@@ -144,7 +152,8 @@ machine windows_positioned_seek_failed(
     saved: i64,
     position: i64
 ) -> i64
-    blocks? {
+    blocks?
+{
     let error: i64 = match position < 0 {
         true -> position,
         false -> -31

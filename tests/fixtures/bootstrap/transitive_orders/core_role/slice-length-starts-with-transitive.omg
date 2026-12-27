@@ -11,5 +11,5 @@ machine main() -> u8 terminates? {
     let a: bool8 = starts_with("https://cathedral", "https://");
     let b: bool8 = starts_with("http://x", "https://");
     let c: bool8 = starts_with("hi", "hello");
-    match a && !b && !c { true -> 42, _ -> 7 }
+    transition a && !b && !c { true -> 42, _ -> 7 }
 }

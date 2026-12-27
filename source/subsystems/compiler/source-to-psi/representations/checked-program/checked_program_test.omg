@@ -18,7 +18,8 @@ public data CheckedProgramTestBufs {
 public data CheckedProgramTestFn = machine(bufs: @mutable CheckedProgramTestBufs) crashes? Trap;
 
 public machine with_checked_program_bufs<const Test: CheckedProgramTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: CheckedProgramTestBufs;
     Test(@mutable bufs);
 }
@@ -27,8 +28,9 @@ machine assert_true(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -38,7 +40,8 @@ machine assert_true(
 
 machine clean_facts(
 ) -> |cp|::ElaborationPublicationFacts
-    reaches none {
+    reaches none
+{
     |cp|::ElaborationPublicationFacts {
         has_installation_bound_refinement: false,
         requirements_len: 0u64,
@@ -69,7 +72,8 @@ public machine test_metrics_and_publish_invocation(
     bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let primary: |cp|::CheckedFormMetrics = |cp|::CheckedFormMetrics { lowered_instructions: 100u64, obligations: 25u64 };
     bufs.forms[0] = |cp|::CheckedFormMetrics { lowered_instructions: 40u64, obligations: 10u64 };
     bufs.forms[1] = |cp|::CheckedFormMetrics { lowered_instructions: 60u64, obligations: 15u64 };
@@ -92,7 +96,8 @@ public machine test_withhold_unpublishable_guarantees(
     bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Clause values 0..2: portable (Structural+Input, Scalar+AppSelected).
     bufs.clause_values[0] = |cp|::ClauseValueView {
         carrier: |cp|::CARRIER_STRUCTURAL,
@@ -177,7 +182,8 @@ public machine test_publication_validation_rules(
     bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_f: |cp|::ElaborationPublicationFacts = clean_facts();
     let r_ok: |cp|::ValidationResult = |cp|::validate_elaboration_for_publication(ok_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]);
     assert_true(r_ok.status == |cp|::PUB_OK);
@@ -218,7 +224,8 @@ public machine test_wired_all_checked_program_entrypoints(
     bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // checked_program.omg through facade
     let primary: |cp|::CheckedFormMetrics = |cp|::CheckedFormMetrics { lowered_instructions: 3u64, obligations: 1u64 };
     bufs.forms[0u64] = |cp|::CheckedFormMetrics { lowered_instructions: 4u64, obligations: 2u64 };
@@ -243,7 +250,8 @@ public machine test_checked_facts_publication_boundary_accounting_twins(
     _bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable digest_good: [u8; 32];
     digest_good[0u64] = 60u8;
     digest_good[31u64] = 90u8;
@@ -344,7 +352,8 @@ machine init_270_props_step(
     requires props.length >= 270u64
     requires child_props.length >= 70u64
     requires index <= 270u64
-    terminates by 270u64 - index {
+    terminates by 270u64 - index
+{
     match index == 270u64 {
         true -> {},
         false -> {
@@ -361,14 +370,15 @@ machine init_270_props_step(
             };
             init_270_props_step(props, child_props, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_wide_guarantees_and_short_scratch(
     _bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 270 propositions (>256) with a 70-child conjunction (>64 stack slots).
     mutable props: [|cp|::PropositionNode; 270];
     mutable child_props: [u64; 72];
@@ -425,8 +435,9 @@ machine fill_checked_facts_80_step(
     index: u64
 )
     requires facts.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index {
-    transition index < 80u64 {
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
         false -> {},
         true -> {
             // 40 distinct machines in reverse pairs so equal keys test exact stability via fact_family.
@@ -447,7 +458,7 @@ machine fill_checked_facts_80_step(
             };
             fill_checked_facts_80_step(facts, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_withheld_80_step(
@@ -455,8 +466,9 @@ machine fill_withheld_80_step(
     index: u64
 )
     requires withheld.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index {
-    transition index < 80u64 {
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
         false -> {},
         true -> {
             // 64 descending unique keys + 16 trailing duplicates -> 64 unique after heapsort + dedup.
@@ -467,14 +479,15 @@ machine fill_withheld_80_step(
             withheld[index] = |cf|::WithheldGuaranteeFact { machine_id: (key / 4u64) as u32, obligation_id: key % 4u64 };
             fill_withheld_80_step(withheld, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_checked_facts_nlogn_stable_mergesort_and_heapsort_dedup(
     _bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 80 reverse-ordered CheckedFacts with duplicate keys: O(N log N) mergesort preserves relative order.
     mutable facts: [|cf|::CheckedFact; 80] = zero_value::<[|cf|::CheckedFact; 80]>();
     mutable scratch: [|cf|::CheckedFact; 80] = zero_value::<[|cf|::CheckedFact; 80]>();
@@ -501,7 +514,8 @@ public machine test_withhold_cyclic_and_unknown_guarantees(
     bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.props[0u64] = |cp|::PropositionNode {
         kind: |cp|::PROP_PORTABLE_LEAF,
         range_start: 0u64,
@@ -551,7 +565,8 @@ public machine test_deep_body_projection_and_invalid_spans(
     _bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable props: [|cp|::PropositionNode; 512];
     mutable edges: [u64; 511];
     mutable visits: [|cp|::PropositionVisit; 512];
@@ -594,15 +609,16 @@ public machine test_deep_body_projection_and_invalid_spans(
         index: u64
     )
         requires index <= children.length && children.length < nodes.length
-        terminates by children.length - index {
-        transition index < children.length {
+        terminates by children.length - index
+    {
+        match index < children.length {
             true -> {
                 nodes[index] = |cp|::PropositionNode { kind: |cp|::PROP_BODY, range_start: index, range_len: 1u64 };
                 children[index] = index + 1u64;
                 initialize(nodes, children, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -615,7 +631,8 @@ public trait VerdictResetTests {
 public machine test_verdict_prefix_reset_and_fail_closed_fallback()
     satisfies VerdictResetTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable verdict: |cpv|::CheckedProgramVerdict = match |cpv|::verdict_create() {
         |cpv|::VerdictCreateOutcome::Failed -> {
             crash Trap;
@@ -664,7 +681,8 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
         target: @mutable |cpv|::CheckedProgramVerdict,
         slot: u64
     )
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |cpv|::set_value_range_slot(target, slot, |cpv|::unsigned_interval(1u64, 5u64));
         |cpv|::set_window_origin(target, slot, |cpv|::WindowOrigin { collection: 2u32, start: 3u32 });
         |cpv|::set_window_end(target, slot, 4u32);
@@ -684,7 +702,8 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
         target: @|cpv|::CheckedProgramVerdict,
         slot: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         assert_true(!|cpv|::range_known_at(target, slot) && |cpv|::value_range_at(target, slot).minimum == 0i128 && |cpv|::value_range_at(target, slot).maximum == 0i128);
         let win_orig: |cpv|::WindowOrigin = |cpv|::window_origin_at(target, slot);
         let guard: |cpv|::GuardedIndex = |cpv|::guarded_index_at(target, slot);
@@ -707,7 +726,8 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
 public machine test_verdict_unsafe_atoms_accessors_and_reset()
     satisfies VerdictResetTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable verdict: |cpv|::CheckedProgramVerdict = match |cpv|::verdict_create() {
         |cpv|::VerdictCreateOutcome::Failed -> {
             crash Trap;

@@ -49,8 +49,9 @@ public machine admit_block_invariant(
     requires predicate_value_count <= predicate_values.length
     requires incoming_count <= incoming_edges.length
     requires arrival_count <= arrivals.length
-    requires arrival_count <= scratch_edges.length {
-    match header_block == 0u64 || header_block > block_count || header_block == entry_block {
+    requires arrival_count <= scratch_edges.length
+{
+    let outcome: u8 = match header_block == 0u64 || header_block > block_count || header_block == entry_block {
         true -> ARRIVAL_ERR_BAD_HEADER,
         false -> {
             let scoped_ok: bool8 = check_predicate_scope(0u64, predicate_value_count, header_block, predicate_values, value_origins);
@@ -71,7 +72,8 @@ public machine admit_block_invariant(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_predicate_scope(
@@ -83,8 +85,9 @@ machine check_predicate_scope(
 ) -> bool8
     requires index <= count
     requires count <= predicate_values.length
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
             let val_id: u64 = predicate_values[index];
@@ -106,7 +109,8 @@ machine check_predicate_scope(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fast path: arrivals already match incoming_edges in exact order.
@@ -121,19 +125,21 @@ machine check_arrival_edge_coverage(
 ) -> bool8
     requires incoming_count <= incoming_edges.length
     requires arrival_count <= arrivals.length
-    requires arrival_count <= scratch_edges.length {
+    requires arrival_count <= scratch_edges.length
+{
     let fast_match: bool8 = match incoming_count == arrival_count {
         true -> arrivals_match_incoming_exact(0u64, incoming_count, incoming_edges, arrivals),
         false -> false
     };
-    match fast_match {
+    let outcome: bool8 = match fast_match {
         true -> true,
         false -> {
             copy_arrival_edges(0u64, arrival_count, arrivals, scratch_edges);
             sort_u64_insertion(scratch_edges, arrival_count);
             verify_incoming_each_once(0u64, incoming_count, incoming_edges, scratch_edges, arrival_count)
         }
-    }
+    };
+    outcome
 }
 
 machine arrivals_match_incoming_exact(
@@ -145,8 +151,9 @@ machine arrivals_match_incoming_exact(
     requires index <= count
     requires count <= incoming_edges.length
     requires count <= arrivals.length
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
             match arrivals[index].edge_id == incoming_edges[index] {
@@ -154,7 +161,8 @@ machine arrivals_match_incoming_exact(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_arrival_edges(
@@ -166,14 +174,15 @@ machine copy_arrival_edges(
     requires index <= count
     requires count <= arrivals.length
     requires count <= out_edges.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
             out_edges[index] = arrivals[index].edge_id;
             copy_arrival_edges(index + 1u64, count, arrivals, out_edges)
         }
-    }
+    };
 }
 
 machine u64_is_sorted(
@@ -184,15 +193,17 @@ machine u64_is_sorted(
     requires count <= buffer.length
     requires index >= 1u64
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match buffer[index - 1u64] <= buffer[index] {
                 false -> false,
                 true -> u64_is_sorted(buffer, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64(
@@ -201,9 +212,10 @@ machine sift_down_u64(
     root_index: u64
 )
     requires heap_count <= buffer.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -218,7 +230,7 @@ machine sift_down_u64(
                 },
                 false -> left_child
             };
-            transition heap_count - largest_child < heap_count - root_index && buffer[root_index] < buffer[largest_child] {
+            match heap_count - largest_child < heap_count - root_index && buffer[root_index] < buffer[largest_child] {
                 true -> {
                     let saved_root: u64 = buffer[root_index];
                     buffer[root_index] = buffer[largest_child];
@@ -228,7 +240,7 @@ machine sift_down_u64(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_u64_heap(
@@ -238,15 +250,16 @@ machine build_u64_heap(
 )
     requires heap_count <= buffer.length
     requires remaining <= heap_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
             sift_down_u64(buffer, heap_count, root);
             build_u64_heap(buffer, heap_count, root)
         }
-    }
+    };
 }
 
 machine drain_u64_heap(
@@ -254,8 +267,9 @@ machine drain_u64_heap(
     remaining: u64
 )
     requires remaining <= buffer.length
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         false -> {},
         true -> {
             let last: u64 = remaining - 1u64;
@@ -265,14 +279,15 @@ machine drain_u64_heap(
             sift_down_u64(buffer, last, 0u64);
             drain_u64_heap(buffer, last)
         }
-    }
+    };
 }
 
 machine sort_u64_insertion(
     buffer: @mutable [u64],
     count: u64
 )
-    requires count <= buffer.length {
+    requires count <= buffer.length
+{
     match count <= 1u64 {
         true -> {},
         false ->
@@ -283,7 +298,7 @@ machine sort_u64_insertion(
                     drain_u64_heap(buffer, count);
                 }
             }
-    }
+    };
 }
 
 machine partition_point_u64(
@@ -294,12 +309,13 @@ machine partition_point_u64(
 ) -> u64
     requires low_index <= buffer.length
     requires remaining_span <= buffer.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= buffer.length - low_index {
+            match half_span < remaining_span && half_span <= buffer.length - low_index {
                 true -> {
                     let mid_index: u64 = low_index + half_span;
                     match buffer[mid_index] < target {
@@ -310,7 +326,8 @@ machine partition_point_u64(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_incoming_each_once(
@@ -323,8 +340,9 @@ machine verify_incoming_each_once(
     requires index <= incoming_count
     requires incoming_count <= incoming_edges.length
     requires declared_count <= sorted_declared.length
-    terminates by incoming_count - index {
-    match index >= incoming_count {
+    terminates by incoming_count - index
+{
+    let outcome: bool8 = match index >= incoming_count {
         true -> true,
         false -> {
             let edge: u64 = incoming_edges[index];
@@ -343,7 +361,8 @@ machine verify_incoming_each_once(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_arrival_bindings(
@@ -356,8 +375,9 @@ machine check_arrival_bindings(
 ) -> bool8
     requires index <= arrival_count
     requires arrival_count <= arrivals.length
-    terminates by arrival_count - index {
-    match index >= arrival_count {
+    terminates by arrival_count - index
+{
+    let outcome: bool8 = match index >= arrival_count {
         true -> true,
         false -> {
             let array: ArrivalRow = arrivals[index];
@@ -379,5 +399,6 @@ machine check_arrival_bindings(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }

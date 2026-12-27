@@ -35,19 +35,20 @@ data Discovery [copy] {
 machine u32_to_i32(
     value: u32
 ) -> i32 {
-    match value <= 2147483647u32 {
+    let outcome: i32 = match value <= 2147483647u32 {
         true -> value as i32,
         false -> {
             let distance: u32 = 4294967295u32 - value;
             0i32 - (distance as i32) - 1i32
         }
-    }
+    };
+    outcome
 }
 
 machine native_observation(
     captured: |native_capture|::Result
 ) -> |results|::Native {
-    match captured {
+    let outcome: |results|::Native = match captured {
         |native_capture|::Result::SpawnFailed -> |results|::Native::SpawnFailed,
         |native_capture|::Result::Incomplete -> |results|::Native::Incomplete,
         |native_capture|::Result::Observed { status, stdout_length, stderr_length } -> {
@@ -69,7 +70,8 @@ machine native_observation(
                 stderr_length: stderr_length
             }
         }
-    }
+    };
+    outcome
 }
 
 machine next_test_image_size(
@@ -95,7 +97,8 @@ public machine run(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? run_with_stdin(directory, target, published, emission, artifact_buf, "", stdout, stderr)
 }
 
@@ -113,7 +116,8 @@ public machine run_with_stdin(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? emit_and_execute_native(
         directory,
         target,
@@ -146,8 +150,9 @@ machine emit_and_execute_native(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |input|::allocate(image_size) {
+    crashes? Abort
+{
+    let outcome: |results|::Native = match |input|::allocate(image_size) {
         |input|::Allocation::Failed -> |results|::Native::EmissionFailed,
         |input|::Allocation::Ready { buffer as owned } -> {
             mutable buffer: |input|::Buffer = move owned;
@@ -161,7 +166,7 @@ machine emit_and_execute_native(
                 |input|::as_mut_slice(@mutable buffer)
             );
             let retry_size: u64 = next_test_image_size(emitted, image_size);
-            transition retry_size != 0 {
+            match retry_size != 0 {
                 true -> {
                     |input|::release(move buffer);
                     blocks? emit_and_execute_native(
@@ -194,7 +199,8 @@ machine emit_and_execute_native(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine stage_and_run_native(
@@ -209,10 +215,11 @@ machine stage_and_run_native(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable staged_storage: [u8; 16896];
     let staged: |names|::WriteNameResult = blocks? |output|::stage_test_executable(directory, target, image, @mutable staged_storage[..]);
-    transition staged.ok && staged.len > 0 && staged.len <= staged_storage.length {
+    let selected_outcome: |results|::Native = match staged.ok && staged.len > 0 && staged.len <= staged_storage.length {
         false -> |results|::Native::StageFailed,
         true -> {
             let executable_path: @[u8] = @staged_storage[..staged.len];
@@ -240,7 +247,8 @@ machine stage_and_run_native(
             blocks? |output|::remove_test_executable(executable_path);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine is_windows_profile(
@@ -254,11 +262,13 @@ machine is_regular_file(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    transition path.length > 0 && |bytes|::no_nul(path) {
+    terminates?
+{
+    let outcome: bool8 = match path.length > 0 && |bytes|::no_nul(path) {
         false -> false,
         true -> blocks? query_regular_file(path)
-    }
+    };
+    outcome
 
     machine query_regular_file(
         path: @[u8]
@@ -266,11 +276,13 @@ machine is_regular_file(
         requires |bytes|::no_nul(path)
         reaches |auth|::FilesystemMetadataQuery
         blocks?
-        terminates? {
-        transition blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
+        terminates?
+    {
+        let outcome: bool8 = match blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
             |fs|::MetadataResult::Ok { meta } -> |fs|::metadata_is_file(@meta),
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -281,7 +293,7 @@ machine write_joined_path(
     destination: @mutable [u8]
 ) -> u64 {
     let trimmed_end: u64 = trim_trailing_separators(directory, directory.length, windows);
-    transition trimmed_end == 0 {
+    let outcome: u64 = match trimmed_end == 0 {
         true -> 0u64,
         false -> {
             let written: |names|::WriteNameResult = |output_dir|::build_directory_path("", @directory[..trimmed_end], leaf, windows, destination);
@@ -290,7 +302,8 @@ machine write_joined_path(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine trim_trailing_separators(
@@ -300,8 +313,9 @@ machine trim_trailing_separators(
 ) -> u64
     requires end <= path.length
     ensures result <= path.length
-    terminates by end {
-    transition end <= 1u64 {
+    terminates by end
+{
+    let outcome: u64 = match end <= 1u64 {
         true -> end,
         false -> {
             let last: u8 = path[end - 1u64];
@@ -311,7 +325,8 @@ machine trim_trailing_separators(
                 false -> end
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_candidate_path(
@@ -322,16 +337,18 @@ machine check_candidate_path(
 ) -> Discovery
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
+    terminates?
+{
     let byte_length: u64 = write_joined_path(directory, leaf, windows, destination);
-    transition byte_length > 0 && byte_length <= destination.length {
+    let outcome: Discovery = match byte_length > 0 && byte_length <= destination.length {
         false -> Discovery::Missing,
         true ->
             match blocks? is_regular_file(@destination[..byte_length]) {
                 true -> Discovery::Found { length: byte_length },
                 false -> Discovery::Missing
             }
-    }
+    };
+    outcome
 }
 
 machine search_path_entries(
@@ -344,8 +361,9 @@ machine search_path_entries(
     requires start <= path_env.length
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    transition start >= path_env.length {
+    terminates?
+{
+    let outcome: Discovery = match start >= path_env.length {
         true -> Discovery::Missing,
         false -> {
             let end: u64 = find_separator(path_env, start, separator);
@@ -353,7 +371,7 @@ machine search_path_entries(
                 true -> end + 1u64,
                 false -> end
             };
-            transition end > start && end <= path_env.length {
+            match end > start && end <= path_env.length {
                 false -> blocks? search_path_entries(path_env, next, separator, windows, destination),
                 true -> {
                     let dir: @[u8] = @path_env[start..end];
@@ -374,7 +392,8 @@ machine search_path_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_separator(
@@ -384,15 +403,17 @@ machine find_separator(
 ) -> u64
     requires offset <= text.length
     ensures result >= offset && result <= text.length
-    terminates by text.length - offset {
-    transition offset == text.length {
+    terminates by text.length - offset
+{
+    let outcome: u64 = match offset == text.length {
         true -> offset,
         false ->
             match text[offset] == separator {
                 true -> offset,
                 false -> find_separator(text, offset + 1u64, separator)
             }
-    }
+    };
+    outcome
 }
 
 machine check_literal_candidate(
@@ -401,8 +422,9 @@ machine check_literal_candidate(
 ) -> Discovery
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    transition literal.length > 0 && literal.length <= destination.length {
+    terminates?
+{
+    let outcome: Discovery = match literal.length > 0 && literal.length <= destination.length {
         false -> Discovery::Missing,
         true -> {
             copy_bytes(destination, literal, 0u64);
@@ -411,7 +433,8 @@ machine check_literal_candidate(
                 false -> Discovery::Missing
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes(
@@ -420,14 +443,15 @@ machine copy_bytes(
     offset: u64
 )
     requires offset <= source.length && source.length <= destination.length
-    terminates by source.length - offset {
-    transition offset == source.length {
+    terminates by source.length - offset
+{
+    match offset == source.length {
         true -> {},
         false -> {
             destination[offset] = source[offset];
             copy_bytes(destination, source, offset + 1u64)
         }
-    }
+    };
 }
 
 machine check_home_wasmtime(
@@ -437,14 +461,15 @@ machine check_home_wasmtime(
 ) -> Discovery
     reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
+    terminates?
+{
     let var_name: @[u8] = match windows {
         true -> "USERPROFILE",
         false -> "HOME"
     };
-    transition |argv|::ProcessEnvironmentReader::read_variable(var_name, home_storage) {
+    let outcome: Discovery = match |argv|::ProcessEnvironmentReader::read_variable(var_name, home_storage) {
         |argv|::EnvironmentRead::Ok { length } -> {
-            transition length > 0 && length <= home_storage.length {
+            match length > 0 && length <= home_storage.length {
                 false -> Discovery::Missing,
                 true -> {
                     let suffix: @[u8] = match windows {
@@ -456,7 +481,8 @@ machine check_home_wasmtime(
             }
         },
         _ -> Discovery::Missing
-    }
+    };
+    outcome
 }
 
 machine discover_wasmtime(
@@ -466,13 +492,14 @@ machine discover_wasmtime(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool8 = is_windows_profile(host);
     // Explicit override takes precedence and fails closed if it does not exist.
-    transition |argv|::ProcessEnvironmentReader::read_variable("OMEGA_WASMTIME_BIN", destination) {
+    let outcome: Discovery = match |argv|::ProcessEnvironmentReader::read_variable("OMEGA_WASMTIME_BIN", destination) {
         |argv|::EnvironmentRead::Ok { length } -> {
-            transition length > 0 && length <= destination.length {
+            match length > 0 && length <= destination.length {
                 true ->
                     match blocks? is_regular_file(@destination[..length]) {
                         true -> Discovery::Found { length: length },
@@ -485,7 +512,8 @@ machine discover_wasmtime(
         |argv|::EnvironmentRead::InvalidEncoding -> Discovery::Invalid,
         |argv|::EnvironmentRead::Missing -> blocks? discover_wasmtime_fallback(windows, destination),
         |argv|::EnvironmentRead::Unsupported -> blocks? discover_wasmtime_fallback(windows, destination)
-    }
+    };
+    outcome
 }
 
 machine search_path_env(
@@ -496,8 +524,9 @@ machine search_path_env(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |input|::allocate(WASMTIME_PATH_ENV_BYTES) {
+    crashes? Abort
+{
+    let outcome: Discovery = match |input|::allocate(WASMTIME_PATH_ENV_BYTES) {
         |input|::Allocation::Failed -> Discovery::Missing,
         |input|::Allocation::Ready { buffer as owned } -> {
             mutable path_buffer: |input|::Buffer = move owned;
@@ -519,7 +548,8 @@ machine search_path_env(
             |input|::release(move path_buffer);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine search_home_env(
@@ -530,8 +560,9 @@ machine search_home_env(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |input|::allocate(WASMTIME_PATH_ENV_BYTES) {
+    crashes? Abort
+{
+    let outcome: Discovery = match |input|::allocate(WASMTIME_PATH_ENV_BYTES) {
         |input|::Allocation::Failed -> Discovery::Missing,
         |input|::Allocation::Ready { buffer as owned } -> {
             mutable home_buffer: |input|::Buffer = move owned;
@@ -539,7 +570,8 @@ machine search_home_env(
             |input|::release(move home_buffer);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine discover_wasmtime_fallback(
@@ -550,13 +582,14 @@ machine discover_wasmtime_fallback(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let path_found: Discovery = blocks? search_path_env(windows, destination);
-    transition path_found {
+    let outcome: Discovery = match path_found {
         Discovery::Found { .. } -> path_found,
         _ -> {
             let home_found: Discovery = blocks? search_home_env(windows, destination);
-            transition home_found {
+            match home_found {
                 Discovery::Found { .. } -> home_found,
                 _ ->
                     match windows {
@@ -571,7 +604,8 @@ machine discover_wasmtime_fallback(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_wasmtime(
@@ -587,12 +621,13 @@ machine run_wasmtime(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable wasmtime_storage: [u8; 16896];
     let discovered: Discovery = blocks? discover_wasmtime(@mutable wasmtime_storage[..]);
-    transition discovered {
+    let outcome: |results|::Native = match discovered {
         Discovery::Found { length } -> {
-            transition length > 0 && length <= wasmtime_storage.length {
+            match length > 0 && length <= wasmtime_storage.length {
                 false -> |results|::Native::Unavailable,
                 true -> {
                     let is_shared: bool8 = |wasm_memory|::uses_shared_memory_dynamic(image);
@@ -612,7 +647,8 @@ machine run_wasmtime(
             }
         },
         _ -> |results|::Native::Unavailable
-    }
+    };
+    outcome
 }
 
 machine invoke_wasmtime(
@@ -627,9 +663,10 @@ machine invoke_wasmtime(
 ) -> |native_capture|::Result
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
-    terminates? {
+    terminates?
+{
     let environment: [@[u8]; 1] = ["MALLOC_ARENA_MAX=2"];
-    match target {
+    let outcome: |native_capture|::Result = match target {
         |targets|::PROFILE_WASM32_FREESTANDING ->
             match is_shared {
                 false -> {
@@ -918,20 +955,21 @@ machine invoke_wasmtime(
                 }
             },
         _ -> |native_capture|::Result::SpawnFailed
-    }
+    };
+    outcome
 }
 
 machine classify_wasmtime_result(
     captured: |native_capture|::Result,
     native_stderr: @[u8]
 ) -> |results|::Native {
-    match captured {
+    let outcome: |results|::Native = match captured {
         |native_capture|::Result::Observed { status, stdout_length, stderr_length } -> {
             let exited_ok: bool8 = match status {
                 |cp|::ExitStatus::Exited { code } -> code == 0u32,
                 _ -> false
             };
-            transition stderr_length <= native_stderr.length {
+            match stderr_length <= native_stderr.length {
                 false -> |results|::Native::Incomplete,
                 true -> {
                     let classified: |planner|::WasmtimeTrapClassification = |planner|::classify_wasmtime_trap_stderr(native_stderr, stderr_length, exited_ok);
@@ -949,5 +987,6 @@ machine classify_wasmtime_result(
             }
         },
         _ -> native_observation(captured)
-    }
+    };
+    outcome
 }

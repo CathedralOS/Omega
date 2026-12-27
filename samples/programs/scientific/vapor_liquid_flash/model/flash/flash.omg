@@ -199,8 +199,12 @@ public machine solve(
         terminates by iteration -> |nat|::Nat::IncreasingTo(60) {
         transition iteration < 60 {
             true -> bisect(feed, solution, low, high, iteration),
-            false -> resolved(feed, solution, midpoint(low, high))
+            false -> split_finish(feed, solution, low, high, iteration)
         }
+
+        machine split_finish(feed: @|input|::Feed, solution: @mutable Solution, low: f64, high: f64, iteration: u32)
+        terminates by iteration -> |nat|::Nat::IncreasingTo(60)
+            requires iteration >= 60 { resolved(feed, solution, midpoint(low, high)) }
     }
 
     machine bisect(
@@ -213,7 +217,8 @@ public machine solve(
         requires iteration < 60
         terminates by iteration -> |nat|::Nat::IncreasingTo(60) {
         let middle: f64 = midpoint(low, high);
-        transition residual(feed, middle) > 0.0 {
+        let selected_branch: bool8 = residual(feed, middle) > 0.0;
+        transition selected_branch {
             true -> split(feed, solution, middle, high, iteration + 1),
             false -> split(feed, solution, low, middle, iteration + 1)
         }

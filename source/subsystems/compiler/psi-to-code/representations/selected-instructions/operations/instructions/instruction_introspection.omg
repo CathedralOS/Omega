@@ -318,7 +318,7 @@ public machine valid_frame_access(
 ) -> bool8 {
     let slot: FrameStorageSlotId = access.slot;
     let address: bool8 = access.access.kind == SLOT_ACCESS_ADDRESS;
-    match {
+    let outcome: bool8 = match {
         !access.some || (access.access.kind != SLOT_ACCESS_LOAD && access.access.kind != SLOT_ACCESS_STORE && !address) -> false,
         slot.kind == FRAME_SLOT_LOCAL -> slot.local_kind <= LOCAL_SLOT_HOSTED_WRITE && slot.abi_stack_byte_offset == 0,
         slot.local_kind != 0 -> false,
@@ -330,7 +330,8 @@ public machine valid_frame_access(
         slot.abi_stack_byte_offset != 0 -> false,
         slot.kind == FRAME_SLOT_ACTIVATION_BASE -> slot.slot_index == 0 && address && access.byte_offset == 0,
         _ -> slot.kind == FRAME_SLOT_OUTGOING
-    }
+    };
+    outcome
 }
 
 public machine frame_slot_access_allows_incoming(
@@ -342,7 +343,7 @@ public machine frame_slot_access_allows_incoming(
 public machine frame_slot_access_direct_byte_width(
     access: FrameSlotAccessKind
 ) -> OptU8 {
-    match access.kind == SLOT_ACCESS_LOAD || access.kind == SLOT_ACCESS_STORE {
+    transition access.kind == SLOT_ACCESS_LOAD || access.kind == SLOT_ACCESS_STORE {
         true -> OptU8 { some: true, value: access.byte_width },
         false -> OptU8 { some: false, value: 0u8 }
     }
@@ -386,7 +387,7 @@ public machine instruction_effect(
     let target: u16 = desc.tag;
     let is_store: bool8 = (target >= SIK_STORE && target <= SIK_PACKED_STORE_32) || (target >= SIK_STORE8_FRAME && target <= SIK_STORE_FLOAT64_FRAME)
         || (target >= SIK_PACKED_MEM_WRITE_OP && target <= SIK_STORE_INDEXED) || target == SIK_PACKED_STORE_256_FRAME || target == SIK_PACKED_STORE_512_FRAME;
-    match {
+    transition {
         target == SIK_INVOKE_NO_NORMAL || target == SIK_TAIL_CALL ->
             mk_effect(MEM_EFFECT_CALL_OR_BARRIER, false, true, false, false, false, false, false, true, true, REMAT_NONE),
         target >= SIK_ATOMIC_FENCE && target <= SIK_RESTORE_FLOATING_CONTROL ->
@@ -417,7 +418,7 @@ machine effect_reads_and_pure(
         || (target >= SIK_PACKED_LOAD_NON_PTR && target <= SIK_LOAD_INDEXED) || (target >= SIK_LOAD8_INDEXED && target <= SIK_LOAD64_INDEXED)
         || target == SIK_PACKED_LOAD_256_FRAME || target == SIK_PACKED_LOAD_512_FRAME;
     let is_byte_lit_image_addr: bool8 = target == SIK_IMAGE_ADDRESS && (desc.image_ref_kind == IMAGE_REF_BYTE_LITERAL || desc.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL);
-    match {
+    transition {
         incoming_scalar_frame_load -> mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_INCOMING_FRAME_LOAD),
         target == SIK_PACKED_LOAD_128 || target == SIK_PACKED_LOAD_256 ->
             mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_READ_ONLY_PACKED_LOAD),
@@ -440,7 +441,7 @@ machine effect_scalar_and_misc(
 ) -> InstructionEffect {
     let target: u16 = desc.tag;
     let is_mem_read_alu: bool8 = target == SIK_SCAN_OR_COMPARE_MEM_READ || target == SIK_ADD_MEM_I64 || target == SIK_COMPARE_MEM_I64 || target == SIK_COMPARE_MEM_I64_IMMEDIATE;
-    match {
+    transition {
         target == SIK_JUMP -> mk_effect(MEM_EFFECT_NONE, false, false, false, false, false, false, false, false, true, REMAT_NONE),
         target == SIK_NEAREST_IEEE_FLOAT_ARITHMETIC || target == SIK_VZEROUPPER ->
             mk_effect(MEM_EFFECT_NONE, false, false, false, false, false, false, false, false, false, REMAT_NONE),
@@ -466,7 +467,7 @@ machine effect_scalar_and_misc(
 machine effect_remaining(
     target: u16
 ) -> InstructionEffect {
-    match {
+    transition {
         target == SIK_FLOAT_BITS_CONVERSION -> mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, false, false, false, false, REMAT_NONE),
         target == SIK_MULTIPLY_HIGH_I64_U64 -> mk_effect(MEM_EFFECT_NONE, false, true, true, false, true, false, false, false, false, REMAT_NONE),
         target == SIK_DIV_REM_OR_TRAPPING_INT -> mk_effect(MEM_EFFECT_NONE, true, true, false, false, false, false, false, false, false, REMAT_NONE),
@@ -538,14 +539,15 @@ public machine is_pure_dce_eligible(
     desc: SelectedInstructionKindDesc
 ) -> OptBool {
     let eff: InstructionEffect = instruction_effect(desc);
-    match eff.pure_scalar_dce {
+    let outcome: OptBool = match eff.pure_scalar_dce {
         true -> OptBool { some: true, value: true },
         false ->
             match eff.pure_packed_dce {
                 true -> OptBool { some: true, value: false },
                 false -> OptBool { some: false, value: false }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_licm_safe(
@@ -570,7 +572,7 @@ public machine preserves_external_loads(
     desc: SelectedInstructionKindDesc
 ) -> bool8 {
     let eff: InstructionEffect = instruction_effect(desc);
-    match eff.memory == MEM_EFFECT_NONE || eff.memory == MEM_EFFECT_READ {
+    transition eff.memory == MEM_EFFECT_NONE || eff.memory == MEM_EFFECT_READ {
         true -> !eff.call_or_barrier && !eff.may_trap,
         false -> false
     }
@@ -700,20 +702,21 @@ public machine frame_slot_access(
     desc: SelectedInstructionKindDesc
 ) -> FrameSlotAccess {
     let sr: InstructionSlotRef = slot_ref(desc);
-    match sr.kind == SLOT_REF_FRAME {
+    let outcome: FrameSlotAccess = match sr.kind == SLOT_REF_FRAME {
         true -> sr.frame_access,
         false -> {
             mutable none: FrameSlotAccess;
             none
         }
-    }
+    };
+    outcome
 }
 
 public machine direct_frame_access(
     desc: SelectedInstructionKindDesc
 ) -> DirectFrameAccess {
     let sr: InstructionSlotRef = slot_ref(desc);
-    match sr.kind == SLOT_REF_FRAME && (sr.frame_access.access.kind == SLOT_ACCESS_LOAD || sr.frame_access.access.kind == SLOT_ACCESS_STORE) {
+    let outcome: DirectFrameAccess = match sr.kind == SLOT_REF_FRAME && (sr.frame_access.access.kind == SLOT_ACCESS_LOAD || sr.frame_access.access.kind == SLOT_ACCESS_STORE) {
         true ->
             DirectFrameAccess {
                 some: true,
@@ -726,14 +729,15 @@ public machine direct_frame_access(
             mutable none: DirectFrameAccess;
             none
         }
-    }
+    };
+    outcome
 }
 
 public machine writes_frame_slot(
     desc: SelectedInstructionKindDesc
 ) -> OptFrameSlot {
     let sr: InstructionSlotRef = slot_ref(desc);
-    match sr.kind == SLOT_REF_FRAME && sr.frame_access.access.kind == SLOT_ACCESS_STORE {
+    let outcome: OptFrameSlot = match sr.kind == SLOT_REF_FRAME && sr.frame_access.access.kind == SLOT_ACCESS_STORE {
         true -> OptFrameSlot { some: true, slot: sr.frame_access.slot },
         false ->
             match sr.kind == SLOT_REF_DEDICATED_LOCAL && sr.dedicated_writes {
@@ -752,14 +756,15 @@ public machine writes_frame_slot(
                     none
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine local_slot(
     desc: SelectedInstructionKindDesc
 ) -> OptLocalSlot {
     let sr: InstructionSlotRef = slot_ref(desc);
-    match sr.kind == SLOT_REF_FRAME && sr.frame_access.slot.kind == FRAME_SLOT_LOCAL {
+    let outcome: OptLocalSlot = match sr.kind == SLOT_REF_FRAME && sr.frame_access.slot.kind == FRAME_SLOT_LOCAL {
         true ->
             OptLocalSlot {
                 some: true,
@@ -776,7 +781,8 @@ public machine local_slot(
                     none
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine remap_frame_slot_mut(
@@ -785,14 +791,15 @@ public machine remap_frame_slot_mut(
     new_byte_offset: u32
 ) -> bool8 {
     let sr: InstructionSlotRef = describe_slot(desc.tag, desc.slot, desc.byte_offset);
-    match sr.kind == SLOT_REF_FRAME {
+    let outcome: bool8 = match sr.kind == SLOT_REF_FRAME {
         false -> false,
         true -> {
             desc.slot = new_slot;
             desc.byte_offset = new_byte_offset;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine remap_local_slot_mut(
@@ -800,7 +807,7 @@ public machine remap_local_slot_mut(
     new_local: LocalStorageSlotId
 ) -> bool8 {
     let sr: InstructionSlotRef = describe_slot(desc.tag, desc.slot, desc.byte_offset);
-    match sr.kind == SLOT_REF_DEDICATED_LOCAL {
+    let outcome: bool8 = match sr.kind == SLOT_REF_DEDICATED_LOCAL {
         true -> {
             desc.slot.kind = FRAME_SLOT_LOCAL;
             desc.slot.local_kind = new_local.local_kind;
@@ -816,7 +823,8 @@ public machine remap_local_slot_mut(
                 },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `MachineAlternativeFamily::is_external_effect_barrier` (#23059).
@@ -824,8 +832,9 @@ public machine remap_local_slot_mut(
 public machine is_external_effect_barrier_tag(
     tag: u16
 ) -> bool8 {
-    match !known_instruction_tag(tag) {
+    let outcome: bool8 = match !known_instruction_tag(tag) {
         true -> true,
         false -> (tag >= SIK_INVOKE_NO_NORMAL && tag <= SIK_PORT_WRITE) || tag == SIK_ACCESSOR_SCALAR_ACCESS
-    }
+    };
+    outcome
 }

@@ -46,7 +46,7 @@ public machine apply_artifact_only_requests(
     already_artifact_only: bool8,
     artifact_only_request_count: u64
 ) -> u8 {
-    match product_variant > PRODUCT_VARIANT_WORKSPACE {
+    let outcome: u8 = match product_variant > PRODUCT_VARIANT_WORKSPACE {
         true -> ARTIFACT_ONLY_STATUS_REQUIRES_APPLICATION,
         false ->
             match artifact_only_request_count == 0u64 {
@@ -61,21 +61,23 @@ public machine apply_artifact_only_requests(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_workspace_observation_root(
     product_variant: u8,
     is_returned_argument_zero: bool8
 ) -> bool8 {
-    match product_variant > PRODUCT_VARIANT_WORKSPACE {
+    let outcome: bool8 = match product_variant > PRODUCT_VARIANT_WORKSPACE {
         true -> false,
         false ->
             match product_variant == PRODUCT_VARIANT_WORKSPACE {
                 true -> is_returned_argument_zero,
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_build_provider_backing(
@@ -85,7 +87,7 @@ public machine validate_build_provider_backing(
     has_artifact_code: bool8,
     demanded_boundary_count: u64
 ) -> u8 {
-    match !declaration_matches {
+    let outcome: u8 = match !declaration_matches {
         true -> PROVIDER_BACKING_DECLARATION_MISMATCH,
         false ->
             match !requirement_matches || !application_matches {
@@ -96,7 +98,8 @@ public machine validate_build_provider_backing(
                         false -> PROVIDER_BACKING_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_provider_candidate_loop(
@@ -108,8 +111,9 @@ machine lower_bound_provider_candidate_loop(
     requires low_index <= high_index
     requires high_index <= sorted_candidates.length
     ensures result <= high_index
-    terminates by high_index - low_index {
-    match low_index == high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index == high_index {
         true -> low_index,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -128,7 +132,8 @@ machine lower_bound_provider_candidate_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_provider_candidate_fast(
@@ -137,8 +142,9 @@ machine lower_bound_provider_candidate_fast(
     requirement_identity: u64
 ) -> u64
     requires candidate_count <= sorted_candidates.length
-    ensures result <= candidate_count {
-    match candidate_count == 0u64 {
+    ensures result <= candidate_count
+{
+    let outcome: u64 = match candidate_count == 0u64 {
         true -> 0u64,
         false ->
             match sorted_candidates[0u64].requirement_identity < requirement_identity {
@@ -159,7 +165,8 @@ machine lower_bound_provider_candidate_fast(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine candidates_non_decreasing_step(
@@ -170,23 +177,26 @@ machine candidates_non_decreasing_step(
     requires count <= candidates.length
     requires index >= 1u64
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false -> {
-            transition candidates[index - 1u64].requirement_identity <= candidates[index].requirement_identity {
+            match candidates[index - 1u64].requirement_identity <= candidates[index].requirement_identity {
                 false -> false,
                 true -> candidates_non_decreasing_step(candidates, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine candidates_non_decreasing(
     candidates: @[SortedProviderCandidate],
     count: u64
 ) -> bool8
-    requires count <= candidates.length {
+    requires count <= candidates.length
+{
     transition count <= 1u64 {
         true -> true,
         false -> candidates_non_decreasing_step(candidates, count, 1u64)
@@ -203,8 +213,9 @@ machine scan_unique_provider_candidate(
 ) -> ProviderCandidateSelection
     requires count <= candidates.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: ProviderCandidateSelection = match index == count {
         true ->
             match found_count == 0u64 {
                 true -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_MISSING, candidate_id: 0u64 },
@@ -219,7 +230,8 @@ machine scan_unique_provider_candidate(
                         false -> scan_unique_provider_candidate(candidates, count, requirement_identity, index + 1u64, 1u64, candidates[index].candidate_id)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine select_unique_provider_candidate(
@@ -227,8 +239,9 @@ public machine select_unique_provider_candidate(
     candidate_count: u64,
     requirement_identity: u64
 ) -> ProviderCandidateSelection
-    requires candidate_count <= sorted_candidates.length {
-    match !candidates_non_decreasing(sorted_candidates, candidate_count) {
+    requires candidate_count <= sorted_candidates.length
+{
+    let outcome: ProviderCandidateSelection = match !candidates_non_decreasing(sorted_candidates, candidate_count) {
         true -> scan_unique_provider_candidate(sorted_candidates, candidate_count, requirement_identity, 0u64, 0u64, 0u64),
         false -> {
             let first_match_index: u64 = lower_bound_provider_candidate_fast(sorted_candidates, candidate_count, requirement_identity);
@@ -247,5 +260,6 @@ public machine select_unique_provider_candidate(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -11,5 +11,5 @@ machine sum_count(program: @Prog, index: u64) -> u64
 machine main() -> u8 {
     mutable p: Prog;
     p.function_count = 3u64;
-    match sum_count(@p, 0u64) == 42u64 { true -> 42, _ -> 1 }
+    let outcome: u8 = match sum_count(@p, 0u64) == 42u64 { true -> 42, _ -> 1 }; outcome
 }

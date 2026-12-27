@@ -30,10 +30,10 @@ machine response_for(
     ensures result.response_length <= response.length
     crashes? Trap
 {
-    transition |entry|::dispatch(request, truncated, workspace, response) {
+    let selected_outcome: |entry|::StandaloneDispatchOutcome = match |entry|::dispatch(request, truncated, workspace, response) {
         |entry|::Dispatch::Respond { outcome } -> {
             let length: u64 = outcome.response_length;
-            transition length <= response.length {
+            match length <= response.length {
                 true -> |entry|::StandaloneDispatchOutcome {
                         encoded: outcome.encoded,
                         response_length: length,
@@ -47,7 +47,8 @@ machine response_for(
         _ -> {
             crash Trap;
         }
-    }
+    };
+    selected_outcome
 }
 
 machine authored_subject(
@@ -58,12 +59,13 @@ machine authored_subject(
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY
     crashes? Trap
 {
-    transition |entry|::dispatch(request, false, workspace, response) {
+    let outcome: |entry|::BuildSubject = match |entry|::dispatch(request, false, workspace, response) {
         |entry|::Dispatch::Activate { subject } -> subject,
         _ -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine require_ok(
@@ -106,13 +108,14 @@ machine put_zeroes(
     reaches none
     terminates by byte_count
 {
-    transition byte_count == 0u64 {
+    let outcome: u64 = match byte_count == 0u64 {
         true -> cursor,
         false -> {
             buffer[cursor] = 0u8;
             put_zeroes(buffer, cursor + 1u64, byte_count - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine put_u32_checked(
@@ -154,13 +157,14 @@ machine copy_bytes_at(
     reaches none
     terminates by source.length - index
 {
-    transition index < source.length && cursor < buffer.length {
+    let outcome: u64 = match index < source.length && cursor < buffer.length {
         false -> cursor,
         true -> {
             buffer[cursor] = source[index];
             copy_bytes_at(buffer, cursor + 1u64, source, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine put_revision(
@@ -222,7 +226,7 @@ machine put_named_workspace_identity(
     let after_name: u64 = put_len_bytes(buffer, cursor, package_name);
     // Lineage payload: family=LINEAGE_WORKSPACE(3), 32-byte digest, length-prefixed path.
     let name_len: u64 = package_name.length;
-    transition name_len <= 1024u64 {
+    let outcome: u64 = match name_len <= 1024u64 {
         false -> {
             crash Trap;
         },
@@ -239,7 +243,8 @@ machine put_named_workspace_identity(
             let after_content: u64 = put_len_bytes(buffer, after_tree, "0123456789abcdef0123456789abcdef");
             put_len_bytes(buffer, after_content, "")
         }
-    }
+    };
+    outcome
 }
 
 machine put_ocreq_header_and_invocation(
@@ -494,15 +499,16 @@ machine contains_byte(
     reaches none
     terminates by bytes.length - index
 {
-    transition index == bytes.length {
+    let outcome: bool8 = match index == bytes.length {
         true -> false,
         false -> {
-            transition bytes[index] == needle {
+            match bytes[index] == needle {
                 true -> true,
                 false -> contains_byte(bytes, needle, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Build the expected owner directly from the fixture files and dependency
@@ -672,7 +678,7 @@ machine check_framing_multi_and_fib(
 
     // 10. Negative twin: syntactically valid program failing Stage 06 checking (non-tail runtime recursion)
     //     fails closed with OCOUT V1 Reject code 90 (exit 1), never emitting a partial tape.
-    let bad_check_source: @[u8] = "machine fib(count: u8) -> u8 terminates by count { transition count <= 1u8 { true -> count, false -> fib(count - 1u8) +% fib(count - 2u8) } }\nmachine main() -> u8 { fib(10u8) }";
+    let bad_check_source: @[u8] = "machine fib(count: u8) -> u8 terminates by count { let selected_output: u8 = match count <= 1u8 { true -> count, false -> fib(count - 1u8) +% fib(count - 2u8) }; selected_output }\nmachine main() -> u8 { fib(10u8) }";
     let bad_check_length: u64 = build_single_file_ocreq(request_buffer, true, bad_check_source, "alpha_bootstrap");
     let bad_check: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..bad_check_length], false, workspace, response);
     require_ok(bad_check.encoded && bad_check.exit_code == |entry|::ALPHA_EXIT_REJECT);
@@ -1282,12 +1288,12 @@ public machine allocate_alpha_entry_bufs(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |entry|::allocate_compile_workspace() {
+    let outcome: AlphaEntryTestBufs = match |entry|::allocate_compile_workspace() {
         |entry|::AlphaCompileWorkspaceOutcome::Failed -> {
             crash Trap;
         },
         |entry|::AlphaCompileWorkspaceOutcome::Ok { workspace as owned } -> {
-            transition |dyn|::allocate_zeroed::<u8>(|entry|::ALPHA_RESPONSE_CAPACITY) {
+            match |dyn|::allocate_zeroed::<u8>(|entry|::ALPHA_RESPONSE_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |entry|::release_compile_workspace(move owned);
                     crash Trap;
@@ -1303,7 +1309,8 @@ public machine allocate_alpha_entry_bufs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public trait AlphaEntryAggregateTests {
@@ -1365,7 +1372,7 @@ public machine test_alpha_entry_publication_span(
     let response_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.response);
     require_ok(response_slice.length >= |entry|::ALPHA_RESPONSE_CAPACITY);
     let capacity: u64 = |entry|::ALPHA_PSIART_CAPACITY;
-    transition |dyn|::allocate_zeroed::<u8>(capacity) {
+    match |dyn|::allocate_zeroed::<u8>(capacity) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1386,7 +1393,7 @@ public machine test_alpha_entry_publication_span(
             require_ok(response_slice[8] == |standalone|::HALT_INCOMPLETE && response_slice[9] == |standalone|::SPACE_NONE && response_slice[12] == 25u8);
             |dyn|::release::<u8>(move pub_buf);
         }
-    }
+    };
 }
 
 public machine test_alpha_entry_record_two_word_return(
@@ -1437,7 +1444,7 @@ public machine test_alpha_entry_tagged_sum_dispatch(
     // Tagged sum: case construction, match discriminant dispatch, payload reads -> exit 42.
     assert_alpha_tape_compiles(
         bufs,
-        "data Choice [copy] { case Small(value: u8); case Large(first: u8, second: u8); }\nmachine eval(c: Choice) -> u8 { match c { Choice::Small { value } -> value +% 1u8, Choice::Large { first, second } -> first +% second } }\nmachine main() -> u8 { let a: Choice = Choice::Small { value: 9u8 }; let b: Choice = Choice::Large { first: 20u8, second: 12u8 }; eval(a) +% eval(b) }"
+        "data Choice [copy] { case Small(value: u8); case Large(first: u8, second: u8); }\nmachine eval(c: Choice) -> u8 { let selected_output: u8 = match c { Choice::Small { value } -> value +% 1u8, Choice::Large { first, second } -> first +% second }; selected_output }\nmachine main() -> u8 { let a: Choice = Choice::Small { value: 9u8 }; let b: Choice = Choice::Large { first: 20u8, second: 12u8 }; eval(a) +% eval(b) }"
     );
 }
 
@@ -1613,7 +1620,7 @@ machine run_alpha_entry_e2e(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |dyn|::allocate_zeroed::<u8>(|entry|::ALPHA_RESPONSE_CAPACITY) {
+    match |dyn|::allocate_zeroed::<u8>(|entry|::ALPHA_RESPONSE_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1629,7 +1636,7 @@ machine run_alpha_entry_e2e(
             check_cross_package_and_refusals(workspace, response, @mutable request_buffer[..]);
             |dyn|::release::<u8>(move response_buf);
         }
-    }
+    };
 }
 
 public machine test_alpha_entry_e2e_compile_and_fail_closed()
@@ -1637,7 +1644,7 @@ public machine test_alpha_entry_e2e_compile_and_fail_closed()
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |entry|::allocate_compile_workspace() {
+    match |entry|::allocate_compile_workspace() {
         |entry|::AlphaCompileWorkspaceOutcome::Failed -> {
             crash Trap;
         },
@@ -1646,5 +1653,5 @@ public machine test_alpha_entry_e2e_compile_and_fail_closed()
             run_alpha_entry_e2e(@mutable workspace);
             |entry|::release_compile_workspace(move workspace);
         }
-    }
+    };
 }

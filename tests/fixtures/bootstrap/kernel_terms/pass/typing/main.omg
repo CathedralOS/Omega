@@ -22,5 +22,5 @@ machine main()->u8 terminates? {
     let var: u32 = |term|::term_var(@mutable terms,0);
     let ok: u8 = |typing|::check_type(@mutable levels,@mutable terms,@signature,@mutable remap,@mutable scratch,@mutable context,@mutable inferred,one,ty,@mutable steps);
     let missing: |subst|::TermRes = |typing|::infer_type(@mutable levels,@mutable terms,@signature,@mutable remap,@mutable scratch,@mutable context,@mutable inferred,var,@mutable steps);
-    match ok==|levels|::ERR_OK && missing.err==|levels|::ERR_UNBOUND_VARIABLE {true->42,_->7}
+    transition ok==|levels|::ERR_OK && missing.err==|levels|::ERR_UNBOUND_VARIABLE {true->42,_->7}
 }

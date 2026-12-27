@@ -50,7 +50,7 @@ public data DescriptorReturnArrivalRequest [copy] {
 public machine validate_plain_home_cleanup_action(
     request: CleanupActionRequest
 ) -> bool8 {
-    match request.action_kind == CLEANUP_RETIRE_HOME {
+    let outcome: bool8 = match request.action_kind == CLEANUP_RETIRE_HOME {
         true ->
             request.has_owned_root_type || request.is_retired_reference_root || request.has_disposable_view_carrier || request.is_retirable_reference_arrival,
         false ->
@@ -66,7 +66,8 @@ public machine validate_plain_home_cleanup_action(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_descriptor_return_arrival(
@@ -88,15 +89,17 @@ machine path_prefix_matches_loop(
 ) -> bool8
     requires shorter_path.length <= longer_path.length
     requires segment_index <= shorter_path.length
-    terminates by shorter_path.length - segment_index {
-    transition segment_index < shorter_path.length {
+    terminates by shorter_path.length - segment_index
+{
+    let outcome: bool8 = match segment_index < shorter_path.length {
         false -> true,
         true ->
             match shorter_path[segment_index] == longer_path[segment_index] {
                 false -> false,
                 true -> path_prefix_matches_loop(shorter_path, longer_path, segment_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine jump_residual_overlaps_binding(
@@ -105,15 +108,16 @@ public machine jump_residual_overlaps_binding(
     binding_path: @[u64],
     discard_path: @[u64]
 ) -> bool8 {
-    match binding_place != discard_place {
+    let outcome: bool8 = match binding_place != discard_place {
         true -> false,
         false -> {
-            transition binding_path.length <= discard_path.length {
+            match binding_path.length <= discard_path.length {
                 true -> path_prefix_matches_loop(binding_path, discard_path, 0u64),
                 false -> path_prefix_matches_loop(discard_path, binding_path, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_conditional_boolean_source(
@@ -122,7 +126,7 @@ public machine select_conditional_boolean_source(
     matches_bool_scalar_home: bool8,
     matches_bool_block_parameter: bool8
 ) -> u8 {
-    match matches_bool_parameter {
+    let outcome: u8 = match matches_bool_parameter {
         true -> BOOL_SRC_PARAMETER,
         false ->
             match matches_immediate_boolean {
@@ -137,7 +141,8 @@ public machine select_conditional_boolean_source(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine conditional_branch_clone_plan(
@@ -148,7 +153,7 @@ public machine conditional_branch_clone_plan(
 ) -> u8 {
     let clone_true: bool8 = true_has_structural_bindings || true_has_cleanup_actions;
     let clone_false: bool8 = false_has_structural_bindings || false_has_cleanup_actions;
-    match clone_true {
+    let outcome: u8 = match clone_true {
         true ->
             match clone_false {
                 true -> BRANCH_CLONE_BOTH,
@@ -159,5 +164,6 @@ public machine conditional_branch_clone_plan(
                 true -> BRANCH_CLONE_FALSE_ONLY,
                 false -> BRANCH_CLONE_NONE
             }
-    }
+    };
+    outcome
 }

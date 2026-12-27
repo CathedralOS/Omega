@@ -53,7 +53,7 @@ machine const_wide_sum(a: u64, b: u64) -> u64
 
 machine claim_chunk(state: @mutable ChunkState) -> u64 {
     let start_index: u64 = state.next_index;
-    match start_index >= state.item_count {
+    let outcome: u64 = match start_index >= state.item_count {
         true -> state.item_count,
         _ -> {
             let eff: u64 = match state.step == 0u64 {
@@ -69,19 +69,21 @@ machine claim_chunk(state: @mutable ChunkState) -> u64 {
             state.next_index = end_index;
             end_index
         }
-    }
+    };
+    outcome
 }
 
 machine midpoint_mutable_upper(state: @mutable ChunkState) -> u64 {
     let start_index: u64 = state.next_index;
-    match start_index < state.item_count {
+    let outcome: u64 = match start_index < state.item_count {
         true -> {
             let rem: u64 = state.item_count - start_index;
             let half: u64 = rem / 2u64;
             start_index + half
         },
         _ -> start_index
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

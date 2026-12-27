@@ -69,7 +69,7 @@ public machine parse_semver_triplet(
         reaches none
         terminates by text.length - position {
         let token_start: u64 = skip_whitespace(text, position);
-        transition token_start >= text.length {
+        let outcome: SemverTriplet = match token_start >= text.length {
             true -> SemverTriplet { valid: false, major: 0u32, minor: 0u32, patch: 0u32 },
             false -> {
                 let token_end: u64 = skip_non_whitespace(text, token_start);
@@ -84,7 +84,8 @@ public machine parse_semver_triplet(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_whitespace(
@@ -95,7 +96,8 @@ public machine parse_semver_triplet(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length && |bytes|::is_ascii_whitespace(text[position]) {
+        let selected_branch: bool8 = position < text.length && |bytes|::is_ascii_whitespace(text[position]);
+        transition selected_branch {
             true -> skip_whitespace(text, position + 1u64),
             false -> position
         }
@@ -109,7 +111,8 @@ public machine parse_semver_triplet(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length && !|bytes|::is_ascii_whitespace(text[position]) {
+        let selected_branch: bool8 = position < text.length && !|bytes|::is_ascii_whitespace(text[position]);
+        transition selected_branch {
             true -> skip_non_whitespace(text, position + 1u64),
             false -> position
         }
@@ -119,7 +122,7 @@ public machine parse_semver_triplet(
         token: @[u8]
     ) -> SemverTriplet
         reaches none {
-        transition |bytes|::find_byte_from(token, 46u8, 0u64) {
+        let outcome: SemverTriplet = match |bytes|::find_byte_from(token, 46u8, 0u64) {
             |bytes|::FindOutcome::NotFound -> SemverTriplet { valid: false, major: 0u32, minor: 0u32, patch: 0u32 },
             |bytes|::FindOutcome::Found { index as dot1 } ->
                 match dot1 < token.length {
@@ -154,7 +157,8 @@ public machine parse_semver_triplet(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine count_leading_digits(
@@ -165,7 +169,8 @@ public machine parse_semver_triplet(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length && |bytes|::is_ascii_digit(text[position]) {
+        let selected_branch: bool8 = position < text.length && |bytes|::is_ascii_digit(text[position]);
+        transition selected_branch {
             true -> count_leading_digits(text, position + 1u64),
             false -> position
         }
@@ -177,14 +182,15 @@ public machine semver_less_than(
     right: SemverTriplet
 ) -> bool8
     reaches none {
-    transition left.major != right.major {
+    let outcome: bool8 = match left.major != right.major {
         true -> left.major < right.major,
         false ->
             match left.minor != right.minor {
                 true -> left.minor < right.minor,
                 false -> left.patch < right.patch
             }
-    }
+    };
+    outcome
 }
 
 public machine parse_toolchain_channel_from_text(
@@ -206,7 +212,7 @@ public machine parse_toolchain_channel_from_text(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by text.length - start {
-        transition start >= text.length {
+        let outcome: |bytes|::BufferAppendOutcome = match start >= text.length {
             true -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
             false -> {
                 let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -250,7 +256,8 @@ public machine parse_toolchain_channel_from_text(
                     false -> advance_line(text, start, line_end, move out_buffer)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine advance_line(
@@ -264,7 +271,7 @@ public machine parse_toolchain_channel_from_text(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by text.length - line_end {
-        transition line_end < text.length {
+        let outcome: |bytes|::BufferAppendOutcome = match line_end < text.length {
             true -> {
                 let next_start: u64 = line_end + 1u64;
                 match next_start > start {
@@ -273,7 +280,8 @@ public machine parse_toolchain_channel_from_text(
                 }
             },
             false -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer }
-        }
+        };
+        outcome
     }
 
     machine strip_quotes_span(
@@ -325,7 +333,7 @@ public machine check_mbx_version(
     reaches |virtual_memory|::OsPageMemory {
     let install_fix: @[u8] = mbx_install_fix();
     let found: SemverTriplet = parse_semver_triplet(version);
-    transition found.valid {
+    let outcome: |ceiling|::CheckEntry = match found.valid {
         false -> make_fail("could not parse mbx version from `", version, "`", install_fix),
         true -> {
             let minimum: SemverTriplet = parse_semver_triplet(pinned);
@@ -348,7 +356,8 @@ public machine check_mbx_version(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine matches_mbx_pinned(
         version: @[u8],
@@ -359,10 +368,11 @@ public machine check_mbx_version(
         let span_bounds_4: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_4);
         let span_slice_4: @[u8] = @span_src_4[span_bounds_4.start..span_bounds_4.end];
         let trimmed: @[u8] = span_slice_4;
-        transition |bytes|::starts_with(trimmed, "mbx ") && trimmed.length >= 4u64 {
+        let outcome: bool8 = match |bytes|::starts_with(trimmed, "mbx ") && trimmed.length >= 4u64 {
             false -> false,
             true -> |bytes|::slice_equal(@trimmed[4..trimmed.length], pinned)
-        }
+        };
+        outcome
     }
 
     machine make_fail(
@@ -375,7 +385,7 @@ public machine check_mbx_version(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         let has_fix: bool8 = fix_text.length > 0u64;
-        transition |bytes|::buffer_allocate(256u64) {
+        let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(256u64) {
             |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry("mbx", "fail", middle, has_fix, fix_text),
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } -> {
                 let appended: |bytes|::BufferAppendOutcome = append_three(move work_buffer, prefix, middle, suffix);
@@ -393,7 +403,8 @@ public machine check_mbx_version(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_three(
@@ -405,14 +416,15 @@ public machine check_mbx_version(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_bytes(move buffer, part1) {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, part1) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_part1 } ->
                 match |bytes|::buffer_append_bytes(move with_part1, part2) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                     |bytes|::BufferAppendOutcome::Ok { buffer as with_part2 } -> |bytes|::buffer_append_bytes(move with_part2, part3)
                 }
-        }
+        };
+        outcome
     }
 
     machine make_older_fail(
@@ -423,7 +435,7 @@ public machine check_mbx_version(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(256u64) {
+        let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(256u64) {
             |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry("mbx", "fail", version, true, fix_text),
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } ->
                 match append_three(move work_buffer, version, " is older than ", pinned) {
@@ -446,7 +458,8 @@ public machine check_mbx_version(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine make_patch_mismatch_warn(
@@ -457,7 +470,7 @@ public machine check_mbx_version(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(256u64) {
+        let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(256u64) {
             |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry("mbx", "warn", version, true, fix_text),
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } ->
                 match append_three(move work_buffer, version, " is not the ", pinned) {
@@ -480,7 +493,8 @@ public machine check_mbx_version(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine make_unqualified_warn(
@@ -491,7 +505,7 @@ public machine check_mbx_version(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(512u64) {
+        let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(512u64) {
             |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry("mbx", "warn", version, true, fix_text),
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } ->
                 match append_three(move work_buffer, version, "; checksum caching is unqualified for this binary. The qualified pin is ", pinned) {
@@ -517,28 +531,31 @@ public machine check_mbx_version(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
 machine mbx_install_fix(
 ) -> @[u8]
     reaches none {
-    transition |host_platform|::HostPlatform::is_windows() {
+    let outcome: @[u8] = match |host_platform|::HostPlatform::is_windows() {
         true ->
             "mbx is required (direct cargo fallback is forbidden); install/update via PowerShell with Git for Windows: `& (Join-Path (git --exec-path) '../../../bin/bash.exe') tools/xtask/mbx/bootstrap-mbx.sh --install-dir \"$HOME/.cargo/bin\"; mbx setup --yes`",
         false -> "mbx is required (direct cargo fallback is forbidden); install/update via `bash tools/agent_setup.sh`"
-    }
+    };
+    outcome
 }
 
 machine nextest_install_fix(
 ) -> @[u8]
     reaches none {
-    transition |host_platform|::HostPlatform::is_windows() {
+    let outcome: @[u8] = match |host_platform|::HostPlatform::is_windows() {
         true ->
             "install/update cargo-nextest via PowerShell: `Invoke-WebRequest \"https://github.com/nextest-rs/nextest/releases/latest/download/cargo-nextest-x86_64-pc-windows-msvc.zip\" -OutFile \"$env:TEMP\\nextest.zip\"; Expand-Archive \"$env:TEMP\\nextest.zip\" \"$HOME\\.cargo\\bin\" -Force` — needed for `mbx nextest run`",
         false -> "run `bash tools/agent_setup.sh` — needed for `mbx nextest run`"
-    }
+    };
+    outcome
 }
 
 data CmdCapture {
@@ -576,7 +593,7 @@ machine run_doctor_cmd(
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let out_alloc: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(4096u64);
     let err_alloc: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(4096u64);
-    transition out_alloc {
+    let selected_outcome: CmdCapture = match out_alloc {
         |bytes|::BufferCreateOutcome::Failed -> {
             match err_alloc {
                 |bytes|::BufferCreateOutcome::Failed -> {},
@@ -634,7 +651,8 @@ machine run_doctor_cmd(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine trim_buffer_inplace(
         buffer: |bytes|::DynamicBytes
@@ -650,7 +668,7 @@ machine run_doctor_cmd(
         let span_slice_9: @[u8] = @span_src_9[span_bounds_9.start..span_bounds_9.end];
         let trimmed: @[u8] = span_slice_9;
         let new_len: u64 = trimmed.length;
-        transition |bytes|::buffer_allocate(|bytes|::max_u64(new_len +| 1u64, 64u64)) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(|bytes|::max_u64(new_len +| 1u64, 64u64)) {
             |bytes|::BufferCreateOutcome::Failed -> buffer,
             |bytes|::BufferCreateOutcome::Ok { buffer as fresh } -> {
                 let appended: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_bytes(move fresh, trimmed);
@@ -660,7 +678,8 @@ machine run_doctor_cmd(
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -729,7 +748,7 @@ machine check_git_repository(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(256u64) {
+        let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(256u64) {
             |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry(name, status, middle, has_fix, fix_text),
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } ->
                 match |bytes|::buffer_append_bytes(move work_buffer, prefix) {
@@ -759,7 +778,8 @@ machine check_git_repository(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -827,7 +847,7 @@ machine check_rust_toolchain(
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } -> work_buffer
         };
         let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-        transition |bytes|::buffer_allocate(512u64) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(512u64) {
             |bytes|::BufferCreateOutcome::Failed -> empty_out,
             |bytes|::BufferCreateOutcome::Ok { buffer as path_buffer } ->
                 match |bytes|::path_join_to_buffer(move path_buffer, repository_root, "rust-toolchain.toml", is_win) {
@@ -875,7 +895,8 @@ machine check_rust_toolchain(
                         out
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine format_detail(
@@ -886,7 +907,7 @@ machine check_rust_toolchain(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(256u64) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(256u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -911,7 +932,8 @@ machine check_rust_toolchain(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_rustc_fail(
@@ -1071,7 +1093,7 @@ machine check_rust_link_probe(
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    transition |bytes|::buffer_allocate(4096u64) {
+    let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(4096u64) {
         |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry("rust-link", "fail", "could not allocate temp buffer", false, ""),
         |bytes|::BufferCreateOutcome::Ok { buffer as temp_buffer } ->
             match |fs_helpers|::read_temp_dir_to_buffer(is_win, move temp_buffer) {
@@ -1129,7 +1151,8 @@ machine check_rust_link_probe(
                     scratch_res
                 }
             }
-    }
+    };
+    outcome
 
     machine remove_dir_all_checked(
         path: @[u8]
@@ -1137,12 +1160,12 @@ machine check_rust_link_probe(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-        transition |byte_obs|::no_nul(path) {
+        match |byte_obs|::no_nul(path) {
             true -> {
                 _ = blocks? |filesystem|::Filesystem::remove_dir_all(path as + |fs_paths|::Path);
             },
             false -> {}
-        }
+        };
     }
 
     machine write_all_checked(
@@ -1152,14 +1175,15 @@ machine check_rust_link_probe(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition |byte_obs|::no_nul(path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(path) {
             false -> false,
             true ->
                 match blocks? |filesystem|::Filesystem::write_all(path as + |fs_paths|::Path, content) {
                     |filesystem|::UnitResult::Ok -> true,
                     |filesystem|::UnitResult::Error { kind as _ } -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine run_probe_in_dir(
@@ -1258,7 +1282,7 @@ machine check_rust_link_probe(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(512u64) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(512u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -1267,7 +1291,8 @@ machine check_rust_link_probe(
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
                 }
-        }
+        };
+        outcome
     }
 
     machine build_tail_fail(
@@ -1277,7 +1302,7 @@ machine check_rust_link_probe(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(512u64) {
+        let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(512u64) {
             |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry("rust-link", "fail", tail, false, ""),
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } ->
                 match |bytes|::buffer_append_bytes(move work_buffer, prefix) {
@@ -1300,7 +1325,8 @@ machine check_rust_link_probe(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_exit_mismatch_fail(
@@ -1309,7 +1335,7 @@ machine check_rust_link_probe(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(128u64) {
+        let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(128u64) {
             |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry("rust-link", "fail", "probe binary exited unexpectedly", false, ""),
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } ->
                 match |bytes|::buffer_append_bytes(move work_buffer, "probe binary exited ") {
@@ -1339,7 +1365,8 @@ machine check_rust_link_probe(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1477,7 +1504,7 @@ machine check_nextest(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(128u64) {
+        let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(128u64) {
             |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry("nextest", status, "nextest", has_fix, fix_text),
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } ->
                 match |bytes|::buffer_append_bytes(move work_buffer, "nextest ") {
@@ -1541,7 +1568,8 @@ machine check_nextest(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1617,7 +1645,7 @@ machine check_claims_remote(
             requires position <= text.length
             reaches none
             terminates by text.length - position {
-            transition position >= text.length {
+            let outcome: u64 = match position >= text.length {
                 true -> count,
                 false -> {
                     let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, position) {
@@ -1654,7 +1682,8 @@ machine check_claims_remote(
                         false -> next_count
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine compute_trim_start(
@@ -1671,7 +1700,8 @@ machine check_claims_remote(
                 ensures result <= line.length
                 reaches none
                 terminates by line.length - index {
-                transition index < line.length && |bytes|::is_ascii_whitespace(line[index]) {
+                let selected_branch: bool8 = index < line.length && |bytes|::is_ascii_whitespace(line[index]);
+                transition selected_branch {
                     true -> walk(line, index + 1u64),
                     false -> index
                 }
@@ -1685,7 +1715,7 @@ machine check_claims_remote(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(128u64) {
+        let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(128u64) {
             |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry("claims", "warn", "origin push URLs mismatch", false, ""),
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } ->
                 match |bytes|::buffer_append_bytes(move work_buffer, "origin has ") {
@@ -1715,7 +1745,8 @@ machine check_claims_remote(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_unreachable_warn(
@@ -1724,7 +1755,7 @@ machine check_claims_remote(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(256u64) {
+        let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(256u64) {
             |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry("claims", "warn", "claims ref unreachable", true, claims_unreachable_fix()),
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } ->
                 match |bytes|::buffer_append_bytes(move work_buffer, "claims ref unreachable: ") {
@@ -1747,7 +1778,8 @@ machine check_claims_remote(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1758,7 +1790,7 @@ machine check_host_with_arch(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(128u64) {
+    let outcome: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(128u64) {
         |bytes|::BufferCreateOutcome::Failed -> |ceiling|::build_check_entry("host", "ok", os_arch, false, ""),
         |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } -> {
             match |bytes|::buffer_append_bytes(move work_buffer, os_arch) {
@@ -1799,7 +1831,8 @@ machine check_host_with_arch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_host(
@@ -1809,14 +1842,15 @@ machine check_host(
     reaches |core_wait|::WaitWake + |fs_auth|::FilesystemContentRead + |virtual_memory|::OsPageMemory {
     let topo: |topology|::CpuTopology = |topology|::query();
     let cpus: u64 = |bytes|::max_u64(topo.logical_cores, 1u64);
-    transition |host_platform|::HostPlatform::target_id() {
+    let outcome: |ceiling|::CheckEntry = match |host_platform|::HostPlatform::target_id() {
         1u64 -> check_host_with_arch("linux/x86_64", cpus),
         2u64 -> check_host_with_arch("linux/aarch64", cpus),
         3u64 -> check_host_with_arch("macos/aarch64", cpus),
         4u64 -> check_host_with_arch("macos/x86_64", cpus),
         5u64 -> check_host_with_arch("windows/x86_64", cpus),
         _ -> check_host_with_arch("windows/aarch64", cpus)
-    }
+    };
+    outcome
 }
 
 machine print_check_line(
@@ -1839,7 +1873,7 @@ machine print_check_line(
     let slice_raw_bytes_43: @[u8] = |pages|::as_slice::<u8>(@entry.detail.run);
     let slice_bytes_43: @[u8] = @slice_raw_bytes_43[0..|bytes|::min_u64(entry.detail.length, slice_raw_bytes_43.length)];
     |console|::Console::write(slice_bytes_43);
-    transition entry.has_fix {
+    match entry.has_fix {
         true -> {
             |console|::Console::write("  [fix: ");
             let slice_raw_bytes_44: @[u8] = |pages|::as_slice::<u8>(@entry.fix.run);
@@ -1850,7 +1884,7 @@ machine print_check_line(
         false -> {
             |console|::Console::write_line("");
         }
-    }
+    };
 }
 
 data DoctorChecks {
@@ -1873,7 +1907,7 @@ machine append_doctor_report_json(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    match |bytes|::buffer_append_bytes(move out_buffer, "{\n") {
+    let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move out_buffer, "{\n") {
         |bytes|::BufferAppendOutcome::Failed { buffer as err_buffer } -> |bytes|::BufferAppendOutcome::Failed { buffer: move err_buffer },
         |bytes|::BufferAppendOutcome::Ok { buffer as ok1 } -> {
             match |json|::append_json_string_field(move ok1, 1u64, "schema", "omega-doctor-v1", true) {
@@ -1917,7 +1951,8 @@ machine append_doctor_report_json(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine append_entries(
         checks: @DoctorChecks,
@@ -1929,7 +1964,7 @@ machine append_doctor_report_json(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by 8u64 - index {
-        transition index < 8u64 {
+        let outcome: |bytes|::BufferAppendOutcome = match index < 8u64 {
             false -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
             true -> {
                 let trailing: bool8 = index + 1u64 < 8u64;
@@ -1949,7 +1984,8 @@ machine append_doctor_report_json(
                     |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } -> append_entries(checks, index + 1u64, move next_buffer)
                 }
             }
-        }
+        };
+        outcome
 
         machine append_one_entry(
             entry: @|ceiling|::CheckEntry,
@@ -1963,7 +1999,7 @@ machine append_doctor_report_json(
                 true -> "    },\n",
                 false -> "    }\n"
             };
-            match |bytes|::buffer_append_bytes(move buffer, "    {\n") {
+            let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "    {\n") {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as with_open_brace } -> {
                     match |json|::append_json_string_field(move with_open_brace, 3u64, "name", entry.name, true) {
@@ -1998,7 +2034,8 @@ machine append_doctor_report_json(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -2018,7 +2055,7 @@ public machine run_cli(
         true -> parse_args(arguments, arg_start, @mutable json_path_index, @mutable has_json_path),
         false -> 0i32
     };
-    transition parse_status != 0i32 {
+    let outcome: i32 = match parse_status != 0i32 {
         true ->
             match parse_status == -1i32 {
                 true -> 0i32,
@@ -2053,7 +2090,8 @@ public machine run_cli(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine parse_args(
         arguments: @|slist|::DynamicStringList,
@@ -2064,7 +2102,7 @@ public machine run_cli(
         requires index <= arguments.count
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
         terminates by arguments.count - index {
-        transition index >= arguments.count {
+        let outcome: i32 = match index >= arguments.count {
             true -> 0i32,
             false -> {
                 let list_raw_text_49: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
@@ -2100,7 +2138,8 @@ public machine run_cli(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine execute_doctor(
@@ -2181,7 +2220,7 @@ public machine run_cli(
         requires index <= 8u64
         reaches |proc_auth|::StandardOutput
         terminates by 8u64 - index {
-        transition index < 8u64 {
+        match index < 8u64 {
             false -> {},
             true -> {
                 match index {
@@ -2196,7 +2235,7 @@ public machine run_cli(
                 };
                 print_and_count(checks, index + 1u64, failed_count, warned_count)
             }
-        }
+        };
 
         machine count_one_entry(
             entry: @|ceiling|::CheckEntry,
@@ -2216,7 +2255,7 @@ public machine run_cli(
                         },
                         false -> {}
                     }
-            }
+            };
         }
     }
 
@@ -2231,7 +2270,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_obs|::no_nul(json_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(json_path) {
             false -> {
                 |stderr|::ErrorConsole::write_line("doctor: invalid --json path");
                 false
@@ -2271,6 +2310,7 @@ public machine run_cli(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

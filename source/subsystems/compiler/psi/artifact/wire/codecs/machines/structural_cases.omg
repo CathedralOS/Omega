@@ -48,7 +48,7 @@ public machine read(
     let count: u64 = decoded.head.list_count_a as u64;
     let first: u64 = table.count;
     let invalid: Dispatch = Dispatch { .. };
-    transition {
+    let outcome: Dispatch = match {
         decoded.code != |terminator|::OK || count == 0 || first > table.arms.length || count > table.arms.length - first -> invalid,
         locals.open_reference != 0 || locals.discard != 0 || source == 0 || source > locals.slots.length -> invalid,
         _ -> {
@@ -57,7 +57,7 @@ public machine read(
             $case_offset = home.first -| root.first;
             let dispatch: Dispatch = Dispatch { source: source, first: first, count: count };
             locals.closed = true;
-            transition home.first >= root.first && root.multiplicity != |tags|::MULTIPLICITY_LINEAR && count == home.case_count && arms(
+            match home.first >= root.first && root.multiplicity != |tags|::MULTIPLICITY_LINEAR && count == home.case_count && arms(
                     bytes,
                     cursor_position,
                     locals,
@@ -79,7 +79,8 @@ public machine read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A projected tag belongs to one specific member. Its predicate is the
@@ -91,7 +92,7 @@ machine subject(
     root: |homes|::Place
 ) -> |homes|::Place {
     let absent: |homes|::Place = |homes|::Place { .. };
-    transition {
+    let outcome: |homes|::Place = match {
         path.len == 0 ->
             match |homes|::live_sum(locals, source) {
                 true -> root,
@@ -102,7 +103,7 @@ machine subject(
             let member: |homes|::Member = |homes|::copy_member(locals, source, path);
             let mask: u64 = |homes|::member_case_mask(member);
             let start: u64 = root.first +| member.first;
-            transition {
+            match {
                 mask == 0 || member.array_rank != 0 -> absent,
                 member.tag_only && member.width != 1 -> absent,
                 !member.tag_only && (root.nested_case_mask & mask) != mask -> absent,
@@ -119,7 +120,8 @@ machine subject(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine clauses(
         domains: @|homes|::Domains,
@@ -128,17 +130,19 @@ machine subject(
         depth: u64,
         remaining: u64
     ) -> |inputs|::RequirementSpan
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: |inputs|::RequirementSpan = match {
             remaining == 0 || remaining > domains.rows.length -> |inputs|::RequirementSpan { .. },
             _ -> {
                 let domain: |homes|::Domain = domains.rows[remaining - 1];
-                transition domain.first == start && domain.count == width && domain.prefix == depth && domain.element_width == 0 && domain.zero_case != 0 {
+                match domain.first == start && domain.count == width && domain.prefix == depth && domain.element_width == 0 && domain.zero_case != 0 {
                     true -> domain.clauses,
                     false -> clauses(domains, start, width, depth, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -157,9 +161,10 @@ machine arms(
     index: u64
 ) -> bool8
     requires index <= dispatch.count
-    terminates by dispatch.count - index {
+    terminates by dispatch.count - index
+{
     let at: u64 = table.count;
-    transition {
+    let outcome: bool8 = match {
         index == dispatch.count -> true,
         at >= table.arms.length -> false,
         _ -> {
@@ -175,7 +180,7 @@ machine arms(
                 first: table.used,
                 count: total_count.value as u64
             };
-            transition {
+            match {
                 !edge.ok || !target.ok || !tag.ok || !total_count.ok || edge.value == 0 || target.value == 0 || tag.value == 0 -> false,
                 payload.bit == 0 || (payload.bit & seen) != 0 || row.count > payload.count || !fresh_edge(table, dispatch.first, index, edge.value) -> false,
                 !fields(bytes, cursor_position, locals, table, home, payload, row.count, case_offset, row.first) -> false,
@@ -204,14 +209,15 @@ machine arms(
                     locals.excluded = incoming;
                     table.arms[at] = row;
                     table.count = at + 1;
-                    transition ok {
+                    match ok {
                         false -> false,
                         true -> arms(bytes, cursor_position, locals, table, home, dispatch, nested, case_offset, seen | payload.bit, index + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Include every case predecessor when establishing branch facts and
@@ -229,7 +235,8 @@ public machine has_target(
         count: u64,
         target: u64
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 -> false,
             first >= table.arms.length || count > table.arms.length - first -> false,
@@ -245,7 +252,8 @@ public machine fresh_edge(
     count: u64,
     edge: u64
 ) -> bool8
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 -> true,
         first >= table.arms.length || count > table.arms.length - first -> false,
@@ -265,9 +273,10 @@ machine fields(
     case_offset: u64,
     first: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let at: u64 = table.used;
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         at >= table.fields.length || at >= table.bounds.length -> false,
         _ -> {
@@ -276,7 +285,7 @@ machine fields(
             let offset: u64 = case_offset +| slot;
             let position: u64 = home.first +| slot;
             let span: |inputs|::RequirementSpan = home.requirements;
-            transition {
+            match {
                 !id.ok || slot == 0 || !fresh_field(@table.fields[..], first, at, offset) -> false,
                 _ -> {
                     table.fields[at] = offset;
@@ -290,7 +299,8 @@ machine fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fresh_field(
@@ -299,7 +309,8 @@ machine fresh_field(
     end: u64,
     offset: u64
 ) -> bool8
-    terminates by end {
+    terminates by end
+{
     transition {
         first > end || end > offsets.length -> false,
         first == end -> true,

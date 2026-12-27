@@ -120,12 +120,12 @@ public machine known_flags_eval(
     field_value: KnownFlagOutcome,
     cond: u8
 ) -> bool8 {
-    transition !field_value.has {
+    let outcome: bool8 = match !field_value.has {
         true -> false,
         false -> {
             let sl: u64 = signed_key(field_value.lhs);
             let sr: u64 = signed_key(field_value.rhs);
-            transition cond {
+            match cond {
                 0u8 -> {
                     field_value.lhs == field_value.rhs
                 },
@@ -159,7 +159,8 @@ public machine known_flags_eval(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public data TargetRewriteCaps [copy] {
@@ -433,7 +434,7 @@ public machine wrap_add_u64(
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
     let remaining: u64 = max_u64 - left;
-    transition right <= remaining {
+    let outcome: u64 = match right <= remaining {
         true -> {
             left + right
         },
@@ -441,19 +442,21 @@ public machine wrap_add_u64(
             let diff: u64 = right - remaining;
             diff - 1u64
         }
-    }
+    };
+    outcome
 }
 
 public machine wrap_neg_u64(
     left: u64
 ) -> u64 {
-    transition left == 0u64 {
+    let outcome: u64 = match left == 0u64 {
         true -> 0u64,
         false -> {
             let inv: u64 = 18446744073709551615u64 - left;
             wrap_add_u64(inv, 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine wrap_sub_u64(
@@ -476,8 +479,9 @@ machine wrap_mul_loop(
     accumulator: u64,
     remaining: u8
 ) -> u64
-    terminates by remaining {
-    transition remaining == 0u8 || right == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u8 || right == 0u64 {
         true -> accumulator,
         false -> {
             let next_acc: u64 = match (right & 1u64) != 0u64 {
@@ -486,25 +490,28 @@ machine wrap_mul_loop(
             };
             wrap_mul_loop(wrap_add_u64(left, left), right / 2u64, next_acc, remaining - 1u8)
         }
-    }
+    };
+    outcome
 }
 
 public machine is_power_of_two_u64(
     first_value: u64
 ) -> bool8 {
-    transition first_value == 0u64 {
+    let outcome: bool8 = match first_value == 0u64 {
         true -> false,
         false -> {
             (first_value & (first_value - 1u64)) == 0u64
         }
-    }
+    };
+    outcome
 }
 
 public machine trailing_zeros_u64(
     first_value: u64
 ) -> u8
-    ensures result <= 64u8 {
-    transition first_value == 0u64 {
+    ensures result <= 64u8
+{
+    let outcome: u8 = match first_value == 0u64 {
         true -> 64u8,
         false -> {
             let z32: bool8 = (first_value & 0xffffffffu64) == 0u64;
@@ -557,7 +564,8 @@ public machine trailing_zeros_u64(
                 false -> b5
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine shr_u64(
@@ -575,11 +583,11 @@ public machine shr_s_u64(
     shift: u8
 ) -> u64 {
     let state: u8 = shift & 63u8;
-    transition state == 0u8 {
+    let outcome: u64 = match state == 0u8 {
         true -> value,
         false -> {
             let logical: u64 = shr_u64(value, state);
-            transition (value & 9223372036854775808u64) == 0u64 {
+            match (value & 9223372036854775808u64) == 0u64 {
                 true -> logical,
                 false -> {
                     let all_ones: u64 = 18446744073709551615u64;
@@ -588,7 +596,8 @@ public machine shr_s_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine shl_u64_wrap(
@@ -603,11 +612,13 @@ machine shl_u64_loop(
     value: u64,
     remaining: u8
 ) -> u64
-    terminates by remaining {
-    transition remaining == 0u8 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u8 {
         true -> value,
         false -> shl_u64_loop(wrap_add_u64(value, value), remaining - 1u8)
-    }
+    };
+    outcome
 }
 
 public machine fits_i32_bits(
@@ -621,7 +632,7 @@ public machine sign_extend_bits(
     value: u64,
     bits: u64
 ) -> u64 {
-    transition bits {
+    let outcome: u64 = match bits {
         8u64 -> {
             let low: u64 = value & 255u64;
             match (low & 128u64) != 0u64 {
@@ -644,7 +655,8 @@ public machine sign_extend_bits(
             }
         },
         _ -> value
-    }
+    };
+    outcome
 }
 
 public machine fits_in_i16(
@@ -658,13 +670,14 @@ public machine range_unsigned_bit_width(
     range_value: ValueRange
 ) -> u8 {
     let mv: i64 = range_value.max_v;
-    transition !range_value.has || range_value.min_v > mv || range_value.min_v < 0i64 || mv < 0i64 {
+    let outcome: u8 = match !range_value.has || range_value.min_v > mv || range_value.min_v < 0i64 || mv < 0i64 {
         true -> 255u8,
         false -> {
             let hi: u64 = mv as u64;
             ubw_loop(hi, 0u8)
         }
-    }
+    };
+    outcome
 }
 
 machine ubw_loop(
@@ -672,7 +685,8 @@ machine ubw_loop(
     bits: u8
 ) -> u8
     requires bits <= 64u8
-    terminates by 64u8 - bits {
+    terminates by 64u8 - bits
+{
     transition value == 0u64 || bits >= 64u8 {
         true -> bits,
         false -> ubw_loop(value / 2u64, bits + 1u8)
@@ -684,10 +698,10 @@ public machine range_fits_signed_bits(
     range_value: ValueRange,
     bits: u8
 ) -> bool8 {
-    transition !range_value.has || range_value.min_v > range_value.max_v {
+    let outcome: bool8 = match !range_value.has || range_value.min_v > range_value.max_v {
         true -> false,
         false -> {
-            transition bits {
+            match bits {
                 8u8 -> {
                     range_value.min_v >= -128i64 && range_value.max_v <= 127i64
                 },
@@ -700,5 +714,6 @@ public machine range_fits_signed_bits(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }

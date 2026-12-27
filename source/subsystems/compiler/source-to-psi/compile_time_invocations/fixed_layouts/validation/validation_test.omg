@@ -18,8 +18,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -39,7 +40,8 @@ machine validate_record_plan_for_test(
     requires header.entry_count <= entries.length
         && schema.length <= out_offsets.length
         && schema.length <= out_overlay_keys.length
-        && schema.length <= out_overlay_groups.length {
+        && schema.length <= out_overlay_groups.length
+{
     mutable key_index: [|fv|::KeyIndex; 16];
     mutable has_group: [bool8; 16];
     mutable groups: [u64; 16];
@@ -63,7 +65,8 @@ machine validate_record_plan_for_test(
 
 public machine test_header_and_direct_record_validation()
     satisfies CompileTimeFixedLayoutsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|fv|::validate_returned_plan_header_slice(2u64, 64u64, 64u64, false, 16u64, 8u64) == |fv|::VAL_ERR_NONE);
     require_true(|fv|::validate_returned_plan_header_slice(2u64, 32u64, 64u64, false, 16u64, 8u64) == |fv|::VAL_ERR_ENTRY_ARRAY_LEN);
     require_true(|fv|::validate_returned_plan_header_slice(65u64, 64u64, 64u64, false, 16u64, 8u64) == |fv|::VAL_ERR_ENTRY_COUNT_RANGE);
@@ -132,7 +135,8 @@ public machine test_header_and_direct_record_validation()
 
 public machine test_overlays_and_conflict_detection()
     satisfies CompileTimeFixedLayoutsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let schema: [|fv|::RecordSchemaField; 2] = [
         |fv|::record_schema_field(1u64, 4u64, 4u64, true, 32u64),
         |fv|::record_schema_field(2u64, 4u64, 4u64, true, 32u64)
@@ -200,7 +204,8 @@ public machine test_overlays_and_conflict_detection()
 
 public machine test_numeric_bit_fragments_le_and_be()
     satisfies CompileTimeFixedLayoutsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two packed bit fields in a single 16-bit container at byte offset 0:
     // field 1: u8 split into two 4-bit fragments [0..4) and [4..8)
     // field 2: u8 in [8..16)
@@ -272,7 +277,8 @@ public machine test_numeric_bit_fragments_le_and_be()
 
 public machine test_unbounded_fixed_layout_validation_slices()
     satisfies CompileTimeFixedLayoutsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Header check beyond MAX_PLAN_ENTRIES = 64.
     require_true(|fv|::validate_returned_plan_header_slice(82u64, 96u64, 96u64, false, 320u64, 4u64) == |fv|::VAL_ERR_NONE);
     require_true(|fv|::validate_returned_plan_header_slice(97u64, 96u64, 96u64, false, 320u64, 4u64) == |fv|::VAL_ERR_ENTRY_COUNT_RANGE);
@@ -415,14 +421,15 @@ public machine test_unbounded_fixed_layout_validation_slices()
         index: u64
     )
         requires destination.length == 80u64 && index <= 80u64
-        terminates by 80u64 - index {
+        terminates by 80u64 - index
+    {
         match index == 80u64 {
             true -> {},
             false -> {
                 destination[index] = |fv|::record_schema_field(1000u64 + index, 4u64, 4u64, true, 32u64);
                 fill_schema80(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_entries80_reverse(
@@ -430,7 +437,8 @@ public machine test_unbounded_fixed_layout_validation_slices()
         index: u64
     )
         requires destination.length >= 80u64 && index <= 80u64
-        terminates by 80u64 - index {
+        terminates by 80u64 - index
+    {
         match index == 80u64 {
             true -> {},
             false -> {
@@ -438,7 +446,7 @@ public machine test_unbounded_fixed_layout_validation_slices()
                 destination[index] = |fv|::returned_record_at(1000u64 + field_idx, field_idx * 4u64);
                 fill_entries80_reverse(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine dirty_overlay_scratch(
@@ -447,7 +455,8 @@ public machine test_unbounded_fixed_layout_validation_slices()
         index: u64
     )
         requires has_group.length == 80u64 && groups.length == 80u64 && index <= 80u64
-        terminates by 80u64 - index {
+        terminates by 80u64 - index
+    {
         match index == 80u64 {
             true -> {},
             false -> {
@@ -455,7 +464,7 @@ public machine test_unbounded_fixed_layout_validation_slices()
                 groups[index] = 777u64;
                 dirty_overlay_scratch(has_group, groups, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_schema70_u8(
@@ -463,14 +472,15 @@ public machine test_unbounded_fixed_layout_validation_slices()
         index: u64
     )
         requires destination.length == 70u64 && index <= 70u64
-        terminates by 70u64 - index {
+        terminates by 70u64 - index
+    {
         match index == 70u64 {
             true -> {},
             false -> {
                 destination[index] = |fv|::record_schema_field(2000u64 + index, 1u64, 1u64, true, 8u64);
                 fill_schema70_u8(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_entries560_bits(
@@ -478,7 +488,8 @@ public machine test_unbounded_fixed_layout_validation_slices()
         index: u64
     )
         requires destination.length == 560u64 && index <= 560u64
-        terminates by 560u64 - index {
+        terminates by 560u64 - index
+    {
         match index == 560u64 {
             true -> {},
             false -> {
@@ -487,13 +498,14 @@ public machine test_unbounded_fixed_layout_validation_slices()
                 destination[index] = |fv|::returned_record_bits(2000u64 + f_idx, f_idx, 8u64, bit_idx, bit_idx, 1u64);
                 fill_entries560_bits(destination, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_wide_fragment_coverage_and_physical_order()
     satisfies CompileTimeFixedLayoutsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // A 65-bit scalar with the high bit first in physical storage.
     mutable schema: [|fv|::RecordSchemaField; 1];
     schema[0] = |fv|::record_schema_field(9, 9, 16, true, 65);
@@ -574,7 +586,8 @@ machine try_plan(
     length: u64,
     spans: @mutable [|ov|::FieldBits]
 ) -> |retain|::Outcome
-    requires length <= 64 {
+    requires length <= 64
+{
     |retain|::validate_and_retain(
         plans,
         input.application,
@@ -592,7 +605,8 @@ machine try_plan(
 
 public machine test_representation_bits_follow_the_target()
     satisfies CompileTimeFixedLayoutsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts { pointer_size: 4, .. };
     let address: |rf|::ReflectedTypeRow = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_ADDR, .. };
     require_true(|rf|::representation_bits(address, target) == 32);
@@ -608,7 +622,8 @@ public machine test_representation_bits_follow_the_target()
 
 public machine test_retain_checked_record_plan()
     satisfies CompileTimeFixedLayoutsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The numbered Boolean precedes the byte in the schema, but the
     // declaration has the byte first. The caller supplies dirty scratch.
     mutable plans: |records|::Plans;
@@ -723,7 +738,8 @@ public machine test_retain_checked_record_plan()
 
 public machine test_reflected_record_supplies_the_policy_schema()
     satisfies CompileTimeFixedLayoutsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let target: |records|::Target = |records|::Target {
         name: 4,
         pointer_size: 4,
@@ -795,7 +811,8 @@ public machine test_reflected_record_supplies_the_policy_schema()
 
 public machine test_record_policy_argument_needs_finished_fields()
     satisfies CompileTimeFixedLayoutsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let target: |records|::Target = |records|::Target { name: 7, pointer_size: 8, pointer_alignment: 8, .. };
     mutable schema: |retain|::ScalarRecordSchema;
     mutable members: |retain|::ScalarMembers;

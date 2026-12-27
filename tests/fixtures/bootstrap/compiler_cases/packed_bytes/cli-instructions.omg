@@ -40,7 +40,7 @@ machine main(
     mutable mask: [u32; 1];
     packed(@mutable eq, left, right);
     packed_mask(@mutable mask, eq);
-    match mask[0] == 43269u32 && eq[0] == 255 && eq[1] == 0 && eq[15] == 255 {
+    transition mask[0] == 43269u32 && eq[0] == 255 && eq[1] == 0 && eq[15] == 255 {
         true -> 42,
         _ -> 7
     }

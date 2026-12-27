@@ -4,27 +4,33 @@ machine decode_tags(encoded: @[u8], tag_count: u64, tag_index: u64) -> u8
     terminates by tag_count - tag_index
 {
     transition tag_index < tag_count {
-        true -> {
+        true -> decode_tags_advance(encoded, tag_count, tag_index),
+        _ -> 0u8
+    }
+
+    machine decode_tags_advance(encoded: @[u8], tag_count: u64, tag_index: u64) -> u8
+    requires encoded.length >= HEADER_LEN && tag_count == encoded.length - HEADER_LEN && tag_index <= tag_count
+    terminates by tag_count - tag_index
+        requires tag_index < tag_count {
             let tag: u8 = encoded[HEADER_LEN + tag_index];
-            match tag == 42u8 {
+            transition tag == 42u8 {
                 true -> 42u8,
                 _ -> decode_tags(encoded, tag_count, tag_index + 1u64)
             }
-        },
-        _ -> 0u8
-    }
+        }
 }
 machine dispatch(encoded: @[u8], count: u64) -> u8
     requires encoded.length >= HEADER_LEN && count <= 8u64
 {
     let expected: u64 = HEADER_LEN + count;
-    match encoded.length < expected {
+    let outcome: u8 = match encoded.length < expected {
         true -> 1u8,
         _ -> match encoded.length > expected {
             true -> 2u8,
             _ -> decode_tags(encoded, count, 0u64)
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     let buf: [u8; 18] = [

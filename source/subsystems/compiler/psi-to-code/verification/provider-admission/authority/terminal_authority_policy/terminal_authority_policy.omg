@@ -210,7 +210,7 @@ machine validate_explicit_row(
     row: PolicyRow
 ) -> u64 {
     let mask: MechanismIdentity = row.mechanism;
-    match mask.kind == MECH_COMPILER_INTRINSIC {
+    let outcome: u64 = match mask.kind == MECH_COMPILER_INTRINSIC {
         true -> ERR_COMPILER_INTRINSIC_RESERVED,
         false ->
             match mask.kind == MECH_NORMALIZED_FOREIGN {
@@ -261,7 +261,8 @@ machine validate_explicit_row(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_rows_loop(
@@ -270,8 +271,9 @@ machine validate_rows_loop(
     index: u64
 ) -> u64
     requires count <= rows.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             let rc: u64 = validate_explicit_row(rows[index]);
             match rc != POLICY_OK {
@@ -280,7 +282,8 @@ machine validate_rows_loop(
             }
         },
         false -> POLICY_OK
-    }
+    };
+    outcome
 }
 
 machine is_sorted_by_key(
@@ -289,15 +292,17 @@ machine is_sorted_by_key(
     index: u64
 ) -> bool8
     requires count <= rows.length && index <= count
-    terminates by count - index {
-    transition count > 0 && index < count - 1 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count > 0 && index < count - 1 {
         true ->
             match rows[index].mechanism.canonical_key <= rows[index + 1].mechanism.canonical_key {
                 true -> is_sorted_by_key(rows, count, index + 1),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine sift_down_rows(
@@ -306,9 +311,10 @@ machine sift_down_rows(
     root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_len - tail_count;
@@ -333,7 +339,7 @@ machine sift_down_rows(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_rows_heap(
@@ -342,15 +348,16 @@ machine build_rows_heap(
     remaining: u64
 )
     requires count <= rows.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_rows(rows, count, node_index);
             build_rows_heap(rows, count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_rows_heap(
@@ -358,8 +365,9 @@ machine extract_rows_heap(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_row: PolicyRow = rows[0u64];
@@ -369,21 +377,22 @@ machine extract_rows_heap(
             extract_rows_heap(rows, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_rows_heapsort(
     rows: @mutable [PolicyRow],
     count: u64
 )
-    requires count <= rows.length {
+    requires count <= rows.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             build_rows_heap(rows, count, count / 2u64);
             extract_rows_heap(rows, count)
         }
-    }
+    };
 }
 
 machine has_duplicate_key(
@@ -392,15 +401,17 @@ machine has_duplicate_key(
     index: u64
 ) -> bool8
     requires count <= rows.length && index <= count
-    terminates by count - index {
-    transition count > 0 && index < count - 1 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count > 0 && index < count - 1 {
         true ->
             match rows[index].mechanism.canonical_key == rows[index + 1].mechanism.canonical_key {
                 true -> true,
                 false -> has_duplicate_key(rows, count, index + 1)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine copy_rows_loop(
@@ -410,14 +421,15 @@ machine copy_rows_loop(
     index: u64
 )
     requires count <= source.length && count <= destination.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = source[index];
             copy_rows_loop(source, destination, count, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine compute_commitment_loop(
@@ -427,14 +439,16 @@ machine compute_commitment_loop(
     accumulator: u64
 ) -> u64
     requires count <= rows.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             let next_acc: u64 = accumulator ^ rows[index].mechanism.canonical_key ^ rows[index].disposition_mask;
             compute_commitment_loop(rows, count, index + 1, next_acc)
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 public machine current_terminal_authority_policy_header(
@@ -452,7 +466,7 @@ public machine terminal_authority_policy_with_rows_into(
     count: u64,
     out_rows: @mutable [PolicyRow]
 ) -> TerminalAuthorityPolicyHeader {
-    transition count > input_rows.length || count > out_rows.length {
+    let outcome: TerminalAuthorityPolicyHeader = match count > input_rows.length || count > out_rows.length {
         true -> TerminalAuthorityPolicyHeader {
                 status: ERR_ROW_CAPACITY_EXCEEDED,
                 version: 0,
@@ -509,7 +523,8 @@ public machine terminal_authority_policy_with_rows_into(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_policy_row(
@@ -520,8 +535,9 @@ machine binary_search_policy_row(
 ) -> u64
     requires lo <= hi && hi <= rows.length
     ensures result <= rows.length
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
@@ -540,7 +556,8 @@ machine binary_search_policy_row(
             }
         },
         false -> rows.length
-    }
+    };
+    outcome
 }
 
 public machine classify_mechanism_verified_slice(
@@ -549,7 +566,7 @@ public machine classify_mechanism_verified_slice(
     row_count: u64,
     mask: MechanismIdentity
 ) -> ClassificationResult {
-    match policy_status != POLICY_OK {
+    let outcome: ClassificationResult = match policy_status != POLICY_OK {
         true -> ClassificationResult { status: policy_status, disposition_mask: AUTH_NONE },
         false ->
             match mask.kind == MECH_COMPILER_INTRINSIC {
@@ -577,7 +594,8 @@ public machine classify_mechanism_verified_slice(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_mechanism_slice(
@@ -586,7 +604,7 @@ public machine classify_mechanism_slice(
     row_count: u64,
     mask: MechanismIdentity
 ) -> ClassificationResult {
-    match policy_status != POLICY_OK {
+    let outcome: ClassificationResult = match policy_status != POLICY_OK {
         true -> ClassificationResult { status: policy_status, disposition_mask: AUTH_NONE },
         false ->
             match mask.kind == MECH_COMPILER_INTRINSIC {
@@ -609,7 +627,8 @@ public machine classify_mechanism_slice(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data MergeReviewedResult [copy] {
@@ -628,8 +647,9 @@ machine merge_reviewed_loop(
 ) -> MergeReviewedResult
     requires base_count <= base_rows.length && incoming_count <= incoming.length && index <= incoming_count && cur_count <= buffer.length
     ensures result.count <= buffer.length
-    terminates by incoming_count - index {
-    transition index < incoming_count {
+    terminates by incoming_count - index
+{
+    let outcome: MergeReviewedResult = match index < incoming_count {
         true -> {
             let row: PolicyRow = incoming[index];
             let base_idx: u64 = binary_search_policy_row(base_rows, 0, base_count, row.mechanism.canonical_key);
@@ -646,7 +666,8 @@ machine merge_reviewed_loop(
             }
         },
         false -> MergeReviewedResult { ok: true, count: cur_count }
-    }
+    };
+    outcome
 }
 
 // Receiver's own rows take precedence; newly discovered reviewed rows are appended and canonicalized in place into `out_rows`.
@@ -659,7 +680,7 @@ public machine with_reviewed_operations_into(
     reviewed_count: u64,
     out_rows: @mutable [PolicyRow]
 ) -> TerminalAuthorityPolicyHeader {
-    transition policy_status != POLICY_OK {
+    let outcome: TerminalAuthorityPolicyHeader = match policy_status != POLICY_OK {
         true -> TerminalAuthorityPolicyHeader {
                 status: policy_status,
                 version: 0,
@@ -766,7 +787,8 @@ public machine with_reviewed_operations_into(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data ReviewedOrderEntry [copy] {
@@ -787,15 +809,17 @@ machine rev_order_is_sorted(
     count: u64
 ) -> bool8
     requires index <= count && count <= array.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match index > 0 && rev_order_gt(array[index - 1], array[index]) {
                 true -> false,
                 false -> rev_order_is_sorted(array, index + 1, count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine sift_down_rev_order(
@@ -804,9 +828,10 @@ machine sift_down_rev_order(
     root_index: u64
 )
     requires heap_len <= array.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_len - tail_count;
@@ -831,7 +856,7 @@ machine sift_down_rev_order(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_rev_order_heap(
@@ -840,15 +865,16 @@ machine build_rev_order_heap(
     remaining: u64
 )
     requires count <= array.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_rev_order(array, count, node_index);
             build_rev_order_heap(array, count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_rev_order_heap(
@@ -856,8 +882,9 @@ machine extract_rev_order_heap(
     heap_len: u64
 )
     requires heap_len <= array.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_row: ReviewedOrderEntry = array[0u64];
@@ -867,21 +894,22 @@ machine extract_rev_order_heap(
             extract_rev_order_heap(array, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_rev_order_heapsort(
     array: @mutable [ReviewedOrderEntry],
     count: u64
 )
-    requires count <= array.length {
+    requires count <= array.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             build_rev_order_heap(array, count, count / 2u64);
             extract_rev_order_heap(array, count)
         }
-    }
+    };
 }
 
 machine collect_non_base_reviewed(
@@ -899,8 +927,9 @@ machine collect_non_base_reviewed(
         && out_i <= index
         && reviewed_count <= order_scratch.length
     ensures result <= reviewed_count && result <= order_scratch.length
-    terminates by reviewed_count - index {
-    transition index < reviewed_count {
+    terminates by reviewed_count - index
+{
+    let outcome: u64 = match index < reviewed_count {
         true -> {
             let key: u64 = reviewed[index].mechanism.canonical_key;
             let base_idx: u64 = binary_search_policy_row(base_rows, 0, base_count, key);
@@ -913,7 +942,8 @@ machine collect_non_base_reviewed(
             }
         },
         false -> out_i
-    }
+    };
+    outcome
 }
 
 machine compact_first_seen_order(
@@ -924,8 +954,9 @@ machine compact_first_seen_order(
 ) -> u64
     requires index <= count && count <= array.length && write_i <= index
     ensures result <= count && result <= array.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             let entry: ReviewedOrderEntry = array[index];
             match write_i > 0 && array[write_i - 1].canonical_key == entry.canonical_key {
@@ -937,7 +968,8 @@ machine compact_first_seen_order(
             }
         },
         false -> write_i
-    }
+    };
+    outcome
 }
 
 machine merge_sorted_policy_rows_loop(
@@ -960,8 +992,9 @@ machine merge_sorted_policy_rows_loop(
         && added_count <= added_order.length
         && oi <= final_n
         && final_n <= out_rows.length
-    terminates by final_n - oi {
-    transition oi < final_n {
+    terminates by final_n - oi
+{
+    match oi < final_n {
         true ->
             match bi < base_count && ai < added_count {
                 true -> {
@@ -1053,7 +1086,7 @@ machine merge_sorted_policy_rows_loop(
                     }
             },
         false -> {}
-    }
+    };
 }
 
 // Receiver's own rows take precedence; duplicate reviewed rows deduplicate first-seen in O((B + R) log R) and merge linearly into `out_rows`.
@@ -1067,7 +1100,7 @@ public machine with_reviewed_operations_dedup_into(
     order_scratch: @mutable [ReviewedOrderEntry],
     out_rows: @mutable [PolicyRow]
 ) -> TerminalAuthorityPolicyHeader {
-    transition policy_status != POLICY_OK {
+    let outcome: TerminalAuthorityPolicyHeader = match policy_status != POLICY_OK {
         true -> TerminalAuthorityPolicyHeader {
                 status: policy_status,
                 version: 0,
@@ -1167,7 +1200,8 @@ public machine with_reviewed_operations_dedup_into(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1177,7 +1211,7 @@ public machine with_reviewed_operations_dedup_into(
 public machine permitted_filesystem_facets(
     op_tag: u64
 ) -> HostCohortResult {
-    match op_tag == FS_OP_CREATE {
+    let outcome: HostCohortResult = match op_tag == FS_OP_CREATE {
         true -> HostCohortResult { status: POLICY_OK, facet_mask: FACET_CREATE },
         false ->
             match op_tag == FS_OP_OPEN {
@@ -1220,7 +1254,8 @@ public machine permitted_filesystem_facets(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine settled_time_host_cohort(
@@ -1235,7 +1270,7 @@ public machine is_reviewed_darwin_clock_import(
     owner_trait_id: u64,
     method_tag: u64
 ) -> bool8 {
-    match schema_trait_id != DARWIN_CLOCK_TRAIT_ID || owner_trait_id != DARWIN_CLOCK_TRAIT_ID {
+    let outcome: bool8 = match schema_trait_id != DARWIN_CLOCK_TRAIT_ID || owner_trait_id != DARWIN_CLOCK_TRAIT_ID {
         true -> false,
         false ->
             match mask.kind != MECH_NORMALIZED_FOREIGN || mask.arg_contract_kind != FOREIGN_ARG_ADMITTED_PLAN {
@@ -1254,5 +1289,6 @@ public machine is_reviewed_darwin_clock_import(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

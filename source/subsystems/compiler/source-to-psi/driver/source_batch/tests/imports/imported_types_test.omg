@@ -145,7 +145,7 @@ machine check_core_owner(
             crash Trap;
         },
         |side|::FileOwner::Toolchain { revision } -> check(|custody|::text_span_eq(span, @revision[..], span, @expected.digest[..]))
-    }
+    };
 }
 
 machine verify_architecture(
@@ -694,7 +694,7 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
         ConstructorResult::Mismatch
     );
     constructor_fixture(
-        "use a.omg as src; machine read(flag: bool8) -> |src|::Optional<u64> { match flag { true -> |src|::Optional::None, false -> |src|::Optional::Some { value: 1 } } }public data Optional<T> { case Some(value: T); case None; }",
+        "use a.omg as src; machine read(flag: bool8) -> |src|::Optional<u64> { let selected_output: |src|::Optional<u64> = match flag { true -> |src|::Optional::None, false -> |src|::Optional::Some { value: 1 } }; selected_output }public data Optional<T> { case Some(value: T); case None; }",
         161,
         ConstructorResult::CaseValue { byte_boolean: false }
     );
@@ -1017,11 +1017,12 @@ public machine test_policy_cast_retains_the_selected_domain()
         text_len: u64,
         typed: @mutable |types|::TypedSyntaxSideTable
     ) -> u32 {
-        transition node {
+        let outcome: u32 = match node {
             |values|::ExpressionNode::Cast { slot as cast_slot } ->
                 |policy_casts|::account(tables, |values|::cast_at(@tables.expressions, cast_slot), |types|::TYPE_U64, 1, 0, text_len, typed),
             _ -> 0
-        }
+        };
+        outcome
     }
 }
 
@@ -1275,7 +1276,7 @@ machine check_lifetime_instance(
 )
     crashes? Trap
 {
-    transition slot < page.expr_types.length {
+    match slot < page.expr_types.length {
         false -> {
             crash Trap;
         },
@@ -1286,7 +1287,7 @@ machine check_lifetime_instance(
             check(|types|::type_data_a(pool, instance) == owner);
             check(|types|::type_data_c(pool, instance) == 0);
         }
-    }
+    };
 }
 
 // Check every occurrence selected by resolution, including empty cases
@@ -1304,7 +1305,7 @@ machine check_empty_cases(
     crashes? Trap
     terminates by count
 {
-    transition {
+    match {
         count == 0 -> check(found),
         count > page.expr_types.length || count > bindings.expr_syms.length -> {
             crash Trap;
@@ -1326,7 +1327,7 @@ machine check_empty_cases(
             };
             check_empty_cases(pool, page, bindings, slot, owner, empty_case, argument, found || selected)
         }
-    }
+    };
 }
 
 machine constructor_fixture(
@@ -1412,9 +1413,9 @@ machine constructor_fixture(
         crashes? Trap
         requires bindings.length >= 1
     {
-        transition res {
+        match res {
             |resolve_batch|::ModuleResult::Complete -> {
-                transition |types|::typed_syntax_side_table_create() {
+                match |types|::typed_syntax_side_table_create() {
                     |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                         crash Trap;
                     },
@@ -1573,7 +1574,7 @@ machine constructor_fixture(
             _ -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
@@ -1684,7 +1685,7 @@ public machine test_const_callback_uses_the_selected_requirement()
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        transition res {
+        match res {
             |resolve_batch|::ModuleResult::Complete -> {
                 check(accepted);
                 let name: u32 = |side|::lookup_name_id(@symbols.names, "spawn");
@@ -1706,7 +1707,7 @@ public machine test_const_callback_uses_the_selected_requirement()
                 check(local != remote);
                 check(|resolve_batch|::symbol_at(symbols, bindings[0].type_syms, 0) == local);
                 check(|resolve_batch|::symbol_at(symbols, bindings[0].type_syms, 1) == remote);
-                transition |types|::typed_syntax_side_table_create() {
+                match |types|::typed_syntax_side_table_create() {
                     |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                         crash Trap;
                     },
@@ -1733,7 +1734,7 @@ public machine test_const_callback_uses_the_selected_requirement()
             _ -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
@@ -1927,7 +1928,7 @@ public machine test_product_query_filenames_belong_to_the_same_package()
     {
         let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
         mutable first: |resolve_batch|::ResolvedPage;
-        match |syntax|::parsed_text_create() {
+        let outcome: |resolve_batch|::ModuleResult = match |syntax|::parsed_text_create() {
             |syntax|::ParsedTextCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -1949,6 +1950,7 @@ public machine test_product_query_filenames_belong_to_the_same_package()
                 |syntax|::parsed_text_release(move _ep);
                 _res
             }
-        }
+        };
+        outcome
     }
 }

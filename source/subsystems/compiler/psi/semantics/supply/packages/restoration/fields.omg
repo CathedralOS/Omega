@@ -40,15 +40,15 @@ public data StorageUseRow [copy] {
 public machine field_needs_opening(
     inp: FieldOpeningInput
 ) -> bool8 {
-    transition inp.has_package_schema {
+    let outcome: bool8 = match inp.has_package_schema {
         false -> false,
         true -> {
-            transition inp.field_kind {
+            match inp.field_kind {
                 1u8 -> {
                     !inp.callable_contract_present || inp.uses_any_witness
                 },
                 2u8 -> {
-                    transition inp.structural_type_found {
+                    match inp.structural_type_found {
                         false -> true,
                         true -> {
                             (!inp.structural_is_copyable && !inp.structural_is_reference) || inp.uses_any_witness
@@ -58,7 +58,8 @@ public machine field_needs_opening(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `fields::enters_package` empty-schemas / empty-operand fast path.
@@ -77,18 +78,19 @@ machine check_uses_loop(
     has_checked_store_type: bool8
 ) -> u8
     requires index <= uses.length
-    terminates by uses.length - index {
-    transition index < uses.length {
+    terminates by uses.length - index
+{
+    let outcome: u8 = match index < uses.length {
         true -> {
             let unit_value: StorageUseRow = uses[index];
-            transition unit_value.kind {
+            match unit_value.kind {
                 0u8 -> {
-                    transition unit_value.enters_package {
+                    match unit_value.enters_package {
                         false -> check_uses_loop(uses, index + 1u64, event_kind, has_checked_store_type),
                         true -> {
                             let allowed: bool8 = event_kind == EVENT_PROJECT || (event_kind == EVENT_STORE && has_checked_store_type) || (event_kind == EVENT_INVOKE
                                 && unit_value.matches_tested_invoke_arg);
-                            transition allowed {
+                            match allowed {
                                 true -> check_uses_loop(uses, index + 1u64, event_kind, has_checked_store_type),
                                 false -> ACCESS_CHECK_ERR_UNOPENED_PROJECTION
                             }
@@ -96,13 +98,13 @@ machine check_uses_loop(
                     }
                 },
                 1u8 -> {
-                    transition unit_value.enters_package {
+                    match unit_value.enters_package {
                         true -> ACCESS_CHECK_ERR_UNOPENED_ELEMENT,
                         false -> check_uses_loop(uses, index + 1u64, event_kind, has_checked_store_type)
                     }
                 },
                 2u8 -> {
-                    transition unit_value.canonical_enters_opening_field {
+                    match unit_value.canonical_enters_opening_field {
                         true -> ACCESS_CHECK_ERR_UNOPENED_CANONICAL,
                         false -> check_uses_loop(uses, index + 1u64, event_kind, has_checked_store_type)
                     }
@@ -111,7 +113,8 @@ machine check_uses_loop(
             }
         },
         false -> ACCESS_CHECK_OK
-    }
+    };
+    outcome
 }
 
 // 1:1 with `fields::check_field_accesses` including empty-schemas fast skip

@@ -81,7 +81,7 @@ public machine plan_atomic_emission(
     observes_resident: bool8,
     modifies_resident: bool8
 ) -> AtomicEmitPlan {
-    match width_bytes == 16u64 {
+    let outcome: AtomicEmitPlan = match width_bytes == 16u64 {
         true -> AtomicEmitPlan {
                 operand_count: 7u64,
                 reads_place: true,
@@ -108,7 +108,8 @@ public machine plan_atomic_emission(
                 needs_wide_cas_path: false
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -154,7 +155,7 @@ public machine plan_accessor_scalar_transfer(
     let writes: bool8 = op_kind == ACCESSOR_OP_WRITE || op_kind == ACCESSOR_OP_SWAP;
     let ok: bool8 = valid_op && width_ok && has_operand == writes && has_row_result == returns_old && (!has_operand || operand_type_matches) && (!has_row_result
         || result_type_matches);
-    match ok {
+    transition ok {
         false -> AccessorScalarPlan {
                 ok: false,
                 bytes: 0u64,

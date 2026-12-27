@@ -62,7 +62,7 @@ machine pick_chunk_width(
     remaining: u64,
     max_width: u64
 ) -> u64 {
-    match 32u64 <= max_width && 32u64 <= remaining {
+    let outcome: u64 = match 32u64 <= max_width && 32u64 <= remaining {
         true -> 32u64,
         false ->
             match 16u64 <= max_width && 16u64 <= remaining {
@@ -85,7 +85,8 @@ machine pick_chunk_width(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine plan_chunks_loop(
@@ -96,8 +97,9 @@ machine plan_chunks_loop(
     out_len: u64
 ) -> u64
     requires offset <= byte_size && out_len <= out.length
-    terminates by out.length - out_len {
-    match offset >= byte_size || out_len >= out.length {
+    terminates by out.length - out_len
+{
+    let outcome: u64 = match offset >= byte_size || out_len >= out.length {
         true -> out_len,
         false -> {
             let remaining: u64 = byte_size - offset;
@@ -110,7 +112,8 @@ machine plan_chunks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_extent_chunks(
@@ -126,8 +129,9 @@ machine validate_bulk_specs_loop(
     index: u64
 ) -> bool8
     requires index <= specs.length
-    terminates by specs.length - index {
-    match index >= specs.length {
+    terminates by specs.length - index
+{
+    let outcome: bool8 = match index >= specs.length {
         true -> true,
         false -> {
             let state: BulkOpSpec = specs[index];
@@ -141,7 +145,8 @@ machine validate_bulk_specs_loop(
                 true -> validate_bulk_specs_loop(specs, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_bulk_operands(
@@ -151,7 +156,7 @@ public machine validate_bulk_operands(
     in2: u64,
     next_vreg: u64
 ) -> BulkOperandsResult {
-    match specs.length == 5u64 && validate_bulk_specs_loop(specs, 0u64) && next_vreg <= 1000000000u64 {
+    let outcome: BulkOperandsResult = match specs.length == 5u64 && validate_bulk_specs_loop(specs, 0u64) && next_vreg <= 1000000000u64 {
         false -> BulkOperandsResult {
                 ok: false,
                 r0: 0u64,
@@ -170,7 +175,8 @@ public machine validate_bulk_operands(
                 r4: next_vreg + 1u64,
                 next_vreg: next_vreg + 2u64
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -216,11 +222,12 @@ public machine projected_byte_view(
     indices: @[|inputs|::RuntimeIndexOperand],
     elements: @[|inputs|::RuntimeElement]
 ) -> BindingPath {
-    transition {
+    let outcome: BindingPath = match {
         !readable || access >= STRUCT_ACCESS_WRITE_ONLY || selected_type == 0 || selected_type == NO_ID -> BindingPath::Invalid,
         !|inputs|::runtime_indices_match(indices, elements) -> BindingPath::Invalid,
         _ -> BindingPath::Projected { selected_type: selected_type }
-    }
+    };
+    outcome
 }
 
 public data EdgeSlotBinding [copy] {
@@ -255,7 +262,7 @@ public machine own_view_root(
     slot_kind: u64,
     slot_id: u64
 ) -> u64 {
-    match slot_kind == SLOT_KIND_PARAM || slot_kind == SLOT_KIND_LITERAL || slot_kind == SLOT_KIND_OP_RESULT || slot_kind == SLOT_KIND_OTHER {
+    transition slot_kind == SLOT_KIND_PARAM || slot_kind == SLOT_KIND_LITERAL || slot_kind == SLOT_KIND_OP_RESULT || slot_kind == SLOT_KIND_OTHER {
         true -> slot_id,
         false -> NO_ID
     }
@@ -267,15 +274,17 @@ machine find_view_loop(
     slot_id: u64
 ) -> u64
     requires index <= views.length
-    terminates by views.length - index {
-    match index >= views.length {
+    terminates by views.length - index
+{
+    let outcome: u64 = match index >= views.length {
         true -> NO_ID,
         false ->
             match views[index].slot_id == slot_id {
                 true -> index,
                 false -> find_view_loop(views, index + 1u64, slot_id)
             }
-    }
+    };
+    outcome
 }
 
 machine find_slot_decl_loop(
@@ -284,15 +293,17 @@ machine find_slot_decl_loop(
     slot_id: u64
 ) -> u64
     requires index <= decls.length
-    terminates by decls.length - index {
-    match index >= decls.length {
+    terminates by decls.length - index
+{
+    let outcome: u64 = match index >= decls.length {
         true -> NO_ID,
         false ->
             match decls[index].slot_id == slot_id {
                 true -> index,
                 false -> find_slot_decl_loop(decls, index + 1u64, slot_id)
             }
-    }
+    };
+    outcome
 }
 
 machine contains_u64_loop(
@@ -302,15 +313,17 @@ machine contains_u64_loop(
     needle: u64
 ) -> bool8
     requires byte_length <= buffer.length && index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false ->
             match buffer[index] == needle {
                 true -> true,
                 false -> contains_u64_loop(buffer, byte_length, index + 1u64, needle)
             }
-    }
+    };
+    outcome
 }
 
 machine contains_root_loop(
@@ -321,15 +334,17 @@ machine contains_root_loop(
     extent_val: u64
 ) -> bool8
     requires byte_length <= roots.length && index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false ->
             match roots[index].root_slot == slot_id && roots[index].extent_val == extent_val {
                 true -> true,
                 false -> contains_root_loop(roots, byte_length, index + 1u64, slot_id, extent_val)
             }
-    }
+    };
+    outcome
 }
 
 data RootPushResult [copy] {
@@ -344,8 +359,9 @@ machine push_unique_root(
     extent_val: u64
 ) -> RootPushResult
     requires root_len <= roots.length
-    ensures result.len <= roots.length {
-    match contains_root_loop(roots, root_len, 0u64, slot_id, extent_val) {
+    ensures result.len <= roots.length
+{
+    let outcome: RootPushResult = match contains_root_loop(roots, root_len, 0u64, slot_id, extent_val) {
         true -> RootPushResult { ok: true, len: root_len },
         false ->
             match root_len < roots.length {
@@ -355,7 +371,8 @@ machine push_unique_root(
                 },
                 false -> RootPushResult { ok: false, len: root_len }
             }
-    }
+    };
+    outcome
 }
 
 public data ExploreCounts [copy] {
@@ -381,8 +398,9 @@ machine enqueue_edges_for_param_loop(
     unbound_edges: u64
 ) -> ExploreCounts
     requires index <= edges.length && root_len <= roots.length && work_len <= work_slots.length && work_slots.length == work_extents.length
-    terminates by edges.length - index {
-    match index >= edges.length {
+    terminates by edges.length - index
+{
+    let outcome: ExploreCounts = match index >= edges.length {
         true -> ExploreCounts {
                 ok: bound_edges > 0u64 && unbound_edges == 0u64,
                 root_len: root_len,
@@ -542,7 +560,8 @@ machine enqueue_edges_for_param_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_worklist_loop(
@@ -564,8 +583,9 @@ machine resolve_worklist_loop(
         && explored_len <= explored.length
         && rem_explored <= explored.length
     requires work_slots.length <= 1048576u64 && explored.length <= 1048576u64
-    terminates by 1048577u64 * rem_explored + work_len {
-    match work_len == 0u64 {
+    terminates by 1048577u64 * rem_explored + work_len
+{
+    let outcome: RootResolveResult = match work_len == 0u64 {
         true -> RootResolveResult { ok: root_len > 0u64, count: root_len },
         false -> {
             let top: u64 = work_len - 1u64;
@@ -670,7 +690,8 @@ machine resolve_worklist_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_view_backing_roots(
@@ -684,7 +705,8 @@ public machine resolve_view_backing_roots(
     work_extents: @mutable [u64],
     explored: @mutable [u64]
 ) -> RootResolveResult {
-    match work_slots.length == 0u64 || work_slots.length != work_extents.length || roots.length == 0u64 || work_slots.length > 1048576u64 || explored.length > 1048576u64 {
+    let outcome: RootResolveResult = match work_slots.length == 0u64 || work_slots.length != work_extents.length || roots.length == 0u64 || work_slots.length > 1048576u64
+            || explored.length > 1048576u64 {
         true -> RootResolveResult { ok: false, count: 0u64 },
         false -> {
             work_slots[0u64] = start_slot;
@@ -692,7 +714,8 @@ public machine resolve_view_backing_roots(
             let exp_cap: u64 = explored.length;
             resolve_worklist_loop(views, decls, edges, roots, 0u64, work_slots, work_extents, 1u64, explored, 0u64, exp_cap)
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -709,7 +732,7 @@ public machine access_covers(
     available: u64,
     requested: u64
 ) -> bool8 {
-    match available > STRUCT_ACCESS_WRITE_ONLY || requested > STRUCT_ACCESS_WRITE_ONLY {
+    let outcome: bool8 = match available > STRUCT_ACCESS_WRITE_ONLY || requested > STRUCT_ACCESS_WRITE_ONLY {
         true -> false,
         false ->
             match available == STRUCT_ACCESS_OWNED {
@@ -720,7 +743,8 @@ public machine access_covers(
                         false -> available == requested
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_field_bytes(
@@ -743,7 +767,7 @@ public machine resolve_field_bytes(
                 false -> origin_kind == ORIGIN_AGGREGATE_RESULT && access_covers(STRUCT_ACCESS_OWNED, requested_access) && !is_linear && !has_claims
             }
     };
-    match !origin_ok || requested_access == STRUCT_ACCESS_WRITE_ONLY || !runtime_indices_ok {
+    let outcome: FieldBytesResult = match !origin_ok || requested_access == STRUCT_ACCESS_WRITE_ONLY || !runtime_indices_ok {
         true -> FieldBytesResult { ok: false, offset: 0u64, is_descriptor: false },
         false ->
             match has_descriptor_offset {
@@ -754,7 +778,8 @@ public machine resolve_field_bytes(
                         false -> FieldBytesResult { ok: false, offset: 0u64, is_descriptor: false }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data ViewPlaceHome [copy] {
@@ -768,23 +793,26 @@ machine view_homes_non_decreasing_loop(
     index: u64
 ) -> bool8
     requires home_count <= homes.length && index >= 1u64 && index <= home_count
-    terminates by home_count - index {
-    transition (index >= home_count) {
+    terminates by home_count - index
+{
+    let outcome: bool8 = match (index >= home_count) {
         true -> true,
         false ->
             match homes[index - 1u64].place_id <= homes[index].place_id {
                 false -> false,
                 true -> view_homes_non_decreasing_loop(homes, home_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine view_homes_non_decreasing(
     homes: @[ViewPlaceHome],
     home_count: u64
 ) -> bool8
-    requires home_count <= homes.length {
-    match home_count <= 1u64 {
+    requires home_count <= homes.length
+{
+    transition home_count <= 1u64 {
         true -> true,
         false -> view_homes_non_decreasing_loop(homes, home_count, 1u64)
     }
@@ -799,8 +827,9 @@ machine lower_bound_view_home_span(
 ) -> u64
     requires home_count <= homes.length && low_index <= home_count && span_length <= home_count - low_index
     ensures result <= home_count
-    terminates by span_length {
-    transition (span_length == 0u64) {
+    terminates by span_length
+{
+    let outcome: u64 = match (span_length == 0u64) {
         true -> low_index,
         false -> {
             let half_span: u64 = span_length / 2u64;
@@ -823,7 +852,8 @@ machine lower_bound_view_home_span(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine upper_bound_view_home_span(
@@ -835,8 +865,9 @@ machine upper_bound_view_home_span(
 ) -> u64
     requires home_count <= homes.length && low_index <= home_count && span_length <= home_count - low_index
     ensures result <= home_count
-    terminates by span_length {
-    transition (span_length == 0u64) {
+    terminates by span_length
+{
+    let outcome: u64 = match (span_length == 0u64) {
         true -> low_index,
         false -> {
             let half_span: u64 = span_length / 2u64;
@@ -859,7 +890,8 @@ machine upper_bound_view_home_span(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_view_homes_right_loop(
@@ -868,14 +900,15 @@ machine shift_view_homes_right_loop(
     cursor_index: u64
 )
     requires cursor_index < homes.length && insert_index <= cursor_index
-    terminates by cursor_index - insert_index {
-    transition (cursor_index == insert_index) {
+    terminates by cursor_index - insert_index
+{
+    match (cursor_index == insert_index) {
         true -> {},
         false -> {
             homes[cursor_index] = homes[cursor_index - 1u64];
             shift_view_homes_right_loop(homes, insert_index, cursor_index - 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `Transport::{push_view, push_element_view}` in `structural.rs`.
@@ -885,8 +918,9 @@ public machine insert_view_home_sorted(
     entry: ViewPlaceHome
 ) -> u64
     requires home_count <= homes.length
-    ensures result <= homes.length {
-    match home_count >= homes.length || !view_homes_non_decreasing(homes, home_count) {
+    ensures result <= homes.length
+{
+    let outcome: u64 = match home_count >= homes.length || !view_homes_non_decreasing(homes, home_count) {
         true -> home_count,
         false -> {
             match home_count == 0u64 || homes[home_count - 1u64].place_id <= entry.place_id {
@@ -902,7 +936,8 @@ public machine insert_view_home_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Transport::{view, element_view}` in `structural.rs`.
@@ -912,8 +947,9 @@ public machine find_view_home_sorted(
     place_id: u64
 ) -> u64
     requires home_count <= homes.length
-    ensures result <= home_count {
-    match view_homes_non_decreasing(homes, home_count) {
+    ensures result <= home_count
+{
+    let outcome: u64 = match view_homes_non_decreasing(homes, home_count) {
         false -> home_count,
         true -> {
             let start_index: u64 = lower_bound_view_home_span(homes, home_count, place_id, 0u64, home_count);
@@ -922,5 +958,6 @@ public machine find_view_home_sorted(
                 false -> home_count
             }
         }
-    }
+    };
+    outcome
 }

@@ -87,7 +87,8 @@ machine main(
         let m2: f64 = main.model.m2[layer_index];
         let n2: f64 = main.model.n2[layer_index];
         let mn: f64 = main.model.mn[layer_index];
-        transition thickness > 0.0 && thickness <= 1.0 && m2 >= 0.0 && n2 >= 0.0 && |model|::absolute(m2 + n2 - 1.0) < 0.000000000001 && |model|::absolute(mn * mn - m2 * n2) < 0.000000000001 {
+        let selected_branch: bool8 = thickness > 0.0 && thickness <= 1.0 && m2 >= 0.0 && n2 >= 0.0 && |model|::absolute(m2 + n2 - 1.0) < 0.000000000001 && |model|::absolute(mn * mn - m2 * n2) < 0.000000000001;
+        transition selected_branch {
             true -> validated(main, mode, layer_index, total + thickness),
             false -> bad_model(main)
         }

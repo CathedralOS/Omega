@@ -65,8 +65,9 @@ machine live_implicit_rev_loop(
 ) -> u64
     requires idx_plus1 <= insts.length
     requires idx_plus1 <= live_after.length
-    terminates by idx_plus1 {
-    transition idx_plus1 == 0u64 {
+    terminates by idx_plus1
+{
+    let outcome: u64 = match idx_plus1 == 0u64 {
         true -> live_units,
         false -> {
             let index: u64 = idx_plus1 - 1u64;
@@ -77,7 +78,8 @@ machine live_implicit_rev_loop(
             let next_live: u64 = after_kill | inst.implicit_use_mask;
             live_implicit_rev_loop(insts, index, next_live, live_after)
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_live_implicit_units_masks(
@@ -87,7 +89,8 @@ public machine compute_live_implicit_units_masks(
     live_after: @mutable [u64]
 ) -> u64
     requires byte_length <= insts.length
-    requires byte_length <= live_after.length {
+    requires byte_length <= live_after.length
+{
     live_implicit_rev_loop(insts, byte_length, term_implicit_use_mask, live_after)
 }
 
@@ -100,7 +103,8 @@ public machine collect_region_live_unit_mask(
 ) -> u64
     requires start_index <= end_index
     requires end_index <= insts.length
-    requires end_index <= live_after.length {
+    requires end_index <= live_after.length
+{
     accumulate_region_live_mask(insts, live_after, start_index, end_index, 0u64)
 
     machine accumulate_region_live_mask(
@@ -113,14 +117,16 @@ public machine collect_region_live_unit_mask(
         requires inst_index <= end_index
         requires end_index <= insts.length
         requires end_index <= live_after.length
-        terminates by end_index - inst_index {
-        transition inst_index < end_index {
+        terminates by end_index - inst_index
+    {
+        let outcome: u64 = match inst_index < end_index {
             false -> union_mask,
             true -> {
                 let next_mask: u64 = union_mask | live_after[inst_index] | insts[inst_index].implicit_use_mask;
                 accumulate_region_live_mask(insts, live_after, inst_index + 1u64, end_index, next_mask)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -149,7 +155,7 @@ machine fact_at(
     id: u32
 ) -> RegisterFact {
     let index: u64 = id as u64;
-    match index < facts.length {
+    transition index < facts.length {
         true -> facts[index],
         false -> RegisterFact::Unknown
     }
@@ -160,7 +166,7 @@ machine known_flag_outcome_from_compare(
     facts: @[RegisterFact]
 ) -> FlagOutcome {
     let unknown: FlagOutcome = FlagOutcome { .. };
-    match fact_at(facts, inst.op0) {
+    let outcome: FlagOutcome = match fact_at(facts, inst.op0) {
         RegisterFact::Unknown -> unknown,
         RegisterFact::SingleDefinition ->
             match inst.kind == BK_CMP_REG && inst.use_count == 2 && inst.op0 == inst.op1 {
@@ -168,7 +174,8 @@ machine known_flag_outcome_from_compare(
                 false -> unknown
             },
         RegisterFact::Constant { value } -> compare_constant(inst, value, facts)
-    }
+    };
+    outcome
 }
 
 machine compare_constant(
@@ -176,7 +183,7 @@ machine compare_constant(
     lhs: u64,
     facts: @[RegisterFact]
 ) -> FlagOutcome {
-    transition {
+    let outcome: FlagOutcome = match {
         inst.kind == BK_CMP_REG && inst.use_count == 2 ->
             match fact_at(facts, inst.op1) {
                 RegisterFact::Constant { value } -> FlagOutcome { known: true, lhs: lhs, rhs: value },
@@ -186,7 +193,8 @@ machine compare_constant(
         inst.kind == BK_CMP_ZERO && inst.use_count == 1 -> FlagOutcome { known: true, lhs: lhs, rhs: 0 },
         inst.kind == BK_CMP_IMM && inst.use_count == 1 -> FlagOutcome { known: true, lhs: lhs, rhs: inst.cmp_imm },
         _ -> FlagOutcome { .. }
-    }
+    };
+    outcome
 }
 
 public data Partition [copy] {
@@ -214,17 +222,18 @@ machine grow_pure_region_loop(
     requires index <= byte_length
     ensures result.end >= index
     ensures result.end <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: RegionGrow = match index >= byte_length {
         true -> RegionGrow { end: index, has_select: has_select, live_mask: live_mask },
         false -> {
             let inst: BridgeInst = insts[index];
-            transition !inst.is_eligible_pure {
+            match !inst.is_eligible_pure {
                 true -> RegionGrow { end: index, has_select: has_select, live_mask: live_mask },
                 false -> {
                     let next_is_sel: bool8 = inst.kind == BK_SELECT;
                     let next_clob: bool8 = inst.clobber_mask != 0u64;
-                    transition (has_select && next_clob) || (has_clobber && next_is_sel) {
+                    match (has_select && next_clob) || (has_clobber && next_is_sel) {
                         true -> RegionGrow { end: index, has_select: has_select, live_mask: live_mask },
                         false ->
                             grow_pure_region_loop(
@@ -240,7 +249,8 @@ machine grow_pure_region_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_loop(
@@ -255,12 +265,13 @@ machine partition_loop(
     requires byte_length <= insts.length
     requires byte_length <= live_after.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: Partition = match index >= byte_length {
         true -> Partition::Complete { count: out_count },
         false -> {
             let inst: BridgeInst = insts[index];
-            transition !inst.is_eligible_pure {
+            match !inst.is_eligible_pure {
                 true -> partition_loop(insts, live_after, facts, index + 1u64, byte_length, out_regions, out_count),
                 false -> {
                     let start: u64 = index;
@@ -276,7 +287,7 @@ machine partition_loop(
                         has_select: grown.has_select,
                         flags: flags
                     };
-                    transition out_count < out_regions.length {
+                    match out_count < out_regions.length {
                         false -> Partition::InsufficientStorage,
                         true -> {
                             out_regions[out_count] = span;
@@ -286,7 +297,8 @@ machine partition_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_region_flags(
@@ -295,7 +307,8 @@ machine resolve_region_flags(
     has_select: bool8,
     facts: @[RegisterFact]
 ) -> FlagOutcome
-    requires start <= insts.length {
+    requires start <= insts.length
+{
     transition has_select && start > 0u64 {
         true -> known_flag_outcome_from_compare(insts[start - 1u64], facts),
         false -> FlagOutcome { known: false, lhs: 0u64, rhs: 0u64 }
@@ -312,7 +325,8 @@ public machine partition_block_pure_regions(
     out_regions: @mutable [RegionSpan]
 ) -> Partition
     requires byte_length <= insts.length
-    requires byte_length <= live_after.length {
+    requires byte_length <= live_after.length
+{
     _ = compute_live_implicit_units_masks(insts, byte_length, term_implicit_use_mask, live_after);
     partition_loop(insts, live_after, facts, 0u64, byte_length, out_regions, 0u64)
 }

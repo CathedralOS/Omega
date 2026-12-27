@@ -19,7 +19,7 @@ public machine unconditional_remainder_bound_holds(
     term_on_left: bool8,
     strict: bool8
 ) -> bool8 {
-    match divisor == 0i64 || divisor < -1000000000i64 || divisor > 1000000000i64 {
+    let outcome: bool8 = match divisor == 0i64 || divisor < -1000000000i64 || divisor > 1000000000i64 {
         true -> false,
         false -> {
             let abs_d: i64 = match divisor < 0i64 {
@@ -42,14 +42,15 @@ public machine unconditional_remainder_bound_holds(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine quotient_or_remainder_implication_holds(
     interval: DividendInterval,
     goal: QuotientRemConclusion
 ) -> bool8 {
-    match goal.divisor == 0i64 || goal.divisor < -1000000000i64 || goal.divisor > 1000000000i64 {
+    let outcome: bool8 = match goal.divisor == 0i64 || goal.divisor < -1000000000i64 || goal.divisor > 1000000000i64 {
         true -> false,
         false ->
             match interval.has_lower && interval.has_upper && interval.lower > interval.upper {
@@ -179,5 +180,6 @@ public machine quotient_or_remainder_implication_holds(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

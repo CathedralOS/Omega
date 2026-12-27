@@ -20,10 +20,11 @@ const NAME: Label = "caf\xc3\xa9 é";
 machine second_of(pair: Pair) -> u8 { let { first as _, second } = pair; second }
 machine pick(command: Command, values: [u8; 2]) -> u8 requires values[0] > 0 {
     let chosen: u8 = values[0] + scale::<u8>(1, LIMIT);
-    match command {
+    let result: u8 = match command {
         Command::Say { text } if text < chosen -> text,
         _ -> second_of(Pair { first: chosen, second: 7 }),
-    }
+    };
+    result
 }
 machine route(command: Command, limit: u8) -> u8 {
     transition (command, limit) {

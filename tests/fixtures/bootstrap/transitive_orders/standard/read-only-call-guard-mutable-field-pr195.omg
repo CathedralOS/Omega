@@ -21,9 +21,16 @@ machine pop_all(
     requires acc <= 1000u64
     terminates by fuel
 {
-    transition fuel == 0u64 || stack.length == 0u64 || !state_is_ok(st) {
+    let selected_branch: bool8 = fuel == 0u64 || stack.length == 0u64 || !state_is_ok(st);
+    transition selected_branch {
         true -> acc,
-        false -> {
+        false -> pop_all_advance(stack, st, acc, fuel, selected_branch)
+    }
+
+    machine pop_all_advance(stack: @mutable PrepStack, st: @mutable PrepState, acc: u64, fuel: u64, selected_branch: bool8) -> u64
+    requires acc <= 1000u64
+    terminates by fuel
+        requires !(selected_branch) {
             let top: u64 = stack.length - 1u64;
             stack.length = top;
             let item: u64 = match top < 4u64 {
@@ -39,14 +46,13 @@ machine pop_all(
             };
             pop_all(stack, st, next_acc, fuel - 1u64)
         }
-    }
 }
 
 public machine main() -> u8 {
     mutable stack: PrepStack = PrepStack { length: 2u64, items: [20u64, 22u64, 0u64, 0u64] };
     mutable st: PrepState = PrepState { ok: true };
     let total: u64 = pop_all(@mutable stack, @mutable st, 0u64, 4u64);
-    match total == 42u64 && stack.length == 0u64 {
+    transition total == 42u64 && stack.length == 0u64 {
         true -> 42u8,
         _ -> 1u8
     }

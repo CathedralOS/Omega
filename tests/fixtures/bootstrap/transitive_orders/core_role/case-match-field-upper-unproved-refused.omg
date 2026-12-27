@@ -3,9 +3,10 @@ data R [copy] { n: u64; }
 machine bad(k: K, xs: @[u64], extra: u64) -> R reaches none
     ensures result.n <= xs.length
 {
-    match k {
+    let outcome: R = match k {
         K::A -> { R { n: 0u64 } },
         K::B -> { R { n: extra } }
-    }
+    };
+    outcome
 }
 machine main() -> u8 reaches none { 42u8 }

@@ -26,7 +26,7 @@ machine clamp_and_index(s: @[u8], a: u64) -> u8
     };
     let byte_val: u8 = s[idx];
     let end_pos: u64 = sum_chunks(s, 0u64);
-    match ok_val == 0u64 && byte_val == 65u8 && end_pos == 64u64 && touched >= 1u64 { true -> 42, _ -> 1 }
+    transition ok_val == 0u64 && byte_val == 65u8 && end_pos == 64u64 && touched >= 1u64 { true -> 42, _ -> 1 }
 }
 machine main() -> u8 {
     clamp_and_index("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", 60u64)

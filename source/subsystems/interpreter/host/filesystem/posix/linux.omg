@@ -128,19 +128,20 @@ public machine resolve_linux_filesystem_syscall(
     target_profile: u8,
     syscall_number: i64
 ) -> u8 {
-    match target_profile == |fs_core|::TARGET_LINUX_X64 {
+    let outcome: u8 = match target_profile == |fs_core|::TARGET_LINUX_X64 {
         true -> resolve_x64_syscall(syscall_number),
         false ->
             match target_profile == |fs_core|::TARGET_LINUX_ARM64 {
                 true -> resolve_arm64_syscall(syscall_number),
                 false -> LINUX_FS_OP_NONE
             }
-    }
+    };
+    outcome
 
     machine resolve_x64_syscall(
         number: i64
     ) -> u8 {
-        match number {
+        transition number {
             257i64 -> LINUX_FS_OP_OPENAT,
             3i64 -> LINUX_FS_OP_CLOSE,
             32i64 -> LINUX_FS_OP_DUP,
@@ -172,7 +173,7 @@ public machine resolve_linux_filesystem_syscall(
     machine resolve_arm64_syscall(
         number: i64
     ) -> u8 {
-        match number {
+        transition number {
             56i64 -> LINUX_FS_OP_OPENAT,
             57i64 -> LINUX_FS_OP_CLOSE,
             23i64 -> LINUX_FS_OP_DUP,
@@ -206,7 +207,7 @@ public machine resolve_linux_filesystem_syscall(
 public machine linux_metadata_extent(
     is_arm64: bool8
 ) -> u64 {
-    match is_arm64 {
+    transition is_arm64 {
         true -> LINUX_STAT_BYTES_ARM64,
         false -> LINUX_STAT_BYTES_X64
     }
@@ -231,14 +232,16 @@ public machine linux_operand_is_captured(
 public machine linux_operand_native_bytes(
     operand_kind: u8
 ) -> u64 {
-    match operand_kind == LINUX_OPERAND_DIRECTORY || operand_kind == LINUX_OPERAND_DESCRIPTOR || operand_kind == LINUX_OPERAND_VALUE_I32 || operand_kind == LINUX_OPERAND_VALUE_U32 {
+    let outcome: u64 = match operand_kind == LINUX_OPERAND_DIRECTORY || operand_kind == LINUX_OPERAND_DESCRIPTOR || operand_kind == LINUX_OPERAND_VALUE_I32
+            || operand_kind == LINUX_OPERAND_VALUE_U32 {
         true -> 4u64,
         false ->
             match operand_kind == LINUX_OPERAND_INPUT_VIEW || operand_kind == LINUX_OPERAND_OUTPUT_VIEW {
                 true -> 16u64,
                 false -> 8u64
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `linux.rs::Operand::formal`.
@@ -246,7 +249,7 @@ public machine linux_operand_formal(
     operand_kind: u8,
     is_arm64: bool8
 ) -> |fs_core|::FormalParameter {
-    match operand_kind == LINUX_OPERAND_DIRECTORY || operand_kind == LINUX_OPERAND_DESCRIPTOR || operand_kind == LINUX_OPERAND_VALUE_I32 {
+    let outcome: |fs_core|::FormalParameter = match operand_kind == LINUX_OPERAND_DIRECTORY || operand_kind == LINUX_OPERAND_DESCRIPTOR || operand_kind == LINUX_OPERAND_VALUE_I32 {
         true ->
             |fs_core|::FormalParameter {
                 kind: |fs_core|::FORMAL_KIND_SIGNED,
@@ -358,14 +361,15 @@ public machine linux_operand_formal(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `linux.rs::kernel_call`.
 public machine describe_linux_kernel_call(
     operation: u8
 ) -> LinuxKernelCallSpec {
-    match operation {
+    transition operation {
         1u8 ->
             LinuxKernelCallSpec { // LINUX_FS_OP_OPENAT
                 operation: operation,
@@ -712,7 +716,7 @@ public machine check_linux_filesystem_authority(
     service_admission_status: u8
 ) -> u8 {
     let namespace_status: u8 = |fs_core|::check_process_namespace(policy);
-    match namespace_status != |fs_core|::NAMESPACE_STATUS_OK {
+    transition namespace_status != |fs_core|::NAMESPACE_STATUS_OK {
         true -> namespace_status,
         false -> service_admission_status
     }
@@ -731,7 +735,7 @@ public machine admit_linux_filesystem_write(
     let auth_status: u8 = check_linux_filesystem_authority(policy, service_admission_status);
     let confined: bool8 = |fs_core|::is_context_confined(policy);
     let darwin_private: bool8 = policy.is_private && is_darwin_descriptor_import;
-    match darwin_private {
+    let outcome: LinuxFilesystemWriteConfig = match darwin_private {
         true ->
             LinuxFilesystemWriteConfig {
                 admitted: true,
@@ -771,14 +775,15 @@ public machine admit_linux_filesystem_write(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LinuxFilesystemWrite::{write, read}` route selection.
 public machine evaluate_linux_io_dispatch(
     config: LinuxFilesystemWriteConfig
 ) -> LinuxIoDispatchDecision {
-    match !config.admitted {
+    let outcome: LinuxIoDispatchDecision = match !config.admitted {
         true -> LinuxIoDispatchDecision {
                 route: LINUX_IO_ROUTE_NONE,
                 immediate_status: 0i64,
@@ -831,7 +836,8 @@ public machine evaluate_linux_io_dispatch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LinuxFilesystemImport::admit`.
@@ -860,7 +866,7 @@ public machine admit_linux_filesystem_import(
         authority_status: |fs_core|::NAMESPACE_STATUS_UNSUPPLIED,
         confined: |fs_core|::is_context_confined(policy)
     };
-    match !matching_linux_kernel_host(policy, is_system_call, target_profile, host_profile) {
+    let outcome: LinuxImportAdmissionResult = match !matching_linux_kernel_host(policy, is_system_call, target_profile, host_profile) {
         true -> empty_result,
         false -> {
             let operation: u8 = resolve_linux_filesystem_syscall(target_profile, syscall_number);
@@ -931,7 +937,8 @@ public machine admit_linux_filesystem_import(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LinuxFilesystemImport::handle_effect` scalar operand
@@ -941,7 +948,7 @@ public machine validate_linux_scalar_operand(
     operand_kind: u8,
     scalar_value: i64
 ) -> u8 {
-    match operand_kind == LINUX_OPERAND_DIRECTORY || operand_kind == LINUX_OPERAND_DESCRIPTOR {
+    let outcome: u8 = match operand_kind == LINUX_OPERAND_DIRECTORY || operand_kind == LINUX_OPERAND_DESCRIPTOR {
         true ->
             match scalar_value < -2147483648i64 || scalar_value > 2147483647i64 {
                 true -> LINUX_INVOKE_ERR_DESCRIPTOR_RANGE,
@@ -956,7 +963,8 @@ public machine validate_linux_scalar_operand(
                     },
                 false -> LINUX_INVOKE_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LinuxFilesystemImport::result` signed carrier bounds check.
@@ -965,7 +973,7 @@ public machine validate_linux_result_carrier(
     carrier_bits: u16,
     kernel_status: i64
 ) -> u8 {
-    match result_is_unit {
+    let outcome: u8 = match result_is_unit {
         true -> LINUX_INVOKE_OK,
         false ->
             match carrier_bits == 32u16 {
@@ -980,5 +988,6 @@ public machine validate_linux_result_carrier(
                         false -> LINUX_INVOKE_ERR_RESULT_CARRIER
                     }
             }
-    }
+    };
+    outcome
 }

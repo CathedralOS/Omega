@@ -2,7 +2,7 @@
 
 // Fact: 64-bit unsigned wrapping subtraction lhs -% rhs with bounded interval 40u64 <= diff <= 100u64 establishes 40u64 <= diff <= 100u64 across all nine places so exact subtractions 100u64 - diff and diff - 40u64 are safe.
 
-Every place performs the same operation: given bounded unsigned 64-bit inputs `lhs` (`80u64..120u64`) and `rhs` (`20u64..40u64`), cast both into `u64 in Wrapping`, evaluate wrapping subtraction `diff_wrap: u64 in Wrapping = w_lhs - w_rhs`, cast back to exact `diff: u64 = diff_wrap as u64`, transport `diff` through the place, and discharge exact subtractions `headroom: u64 = 100u64 - diff` and `margin: u64 = diff - 40u64` returning `0i32`, which `main` verifies with `transition probe() == 0` exiting `0`. Only the transport mechanism of the wrapping difference changes across places.
+Every place performs the same operation: given bounded unsigned 64-bit inputs `lhs` (`80u64..120u64`) and `rhs` (`20u64..40u64`), cast both into `u64 in Wrapping`, evaluate wrapping subtraction `diff_wrap: u64 in Wrapping = w_lhs - w_rhs`, cast back to exact `diff: u64 = diff_wrap as u64`, transport `diff` through the place, and discharge exact subtractions `headroom: u64 = 100u64 - diff` and `margin: u64 = diff - 40u64` returning `0i32`, which `main` verifies with `match probe() == 0` exiting `0`. Only the transport mechanism of the wrapping difference changes across places.
 
 ## Places
 
@@ -36,7 +36,7 @@ All 10 applications pass with `native exit 0` and `interp exit: 0`.
 ### The oracle discriminates
 
 The recorded 0 exit is discriminating:
-- In every positive place, evaluating `(lhs as u64 in Wrapping) - (rhs as u64 in Wrapping)` with concrete inputs `100u64` and `30u64` establishes difference `70u64` within static interval `40u64..100u64`, discharging exact subtractions `100u64 - diff` (`30u64`) and `diff - 40u64` (`30u64`) and returning `0i32`. In `main`, `transition probe() == 0` transitions to `machine done() {}`, terminating with native exit 0. A 1-token perturbation of the demanded result (`transition probe() == 0` to `transition probe() == 1`) routes execution to `machine bad() { crash Trap; }`, trapping both engines (`native exit -1073741795` / `interp crash: Trap (host presentation agrees)`).
+- In every positive place, evaluating `(lhs as u64 in Wrapping) - (rhs as u64 in Wrapping)` with concrete inputs `100u64` and `30u64` establishes difference `70u64` within static interval `40u64..100u64`, discharging exact subtractions `100u64 - diff` (`30u64`) and `diff - 40u64` (`30u64`) and returning `0i32`. In `main`, `match probe() == 0` calls `machine done() {}`, terminating with native exit 0. A 1-token perturbation of the demanded result (`match probe() == 0` to `match probe() == 1`) routes execution to `machine bad() { crash Trap; }`, trapping both engines (`native exit -1073741795` / `interp crash: Trap (host presentation agrees)`).
 - Each invalid twin widens the upper bound to allow `diff = 101u64` (`lhs <= 121u64`, `diff <= 101u64`, or `LHS = 121u64`, `RHS = 20u64`), causing the consuming exact subtraction `100u64 - diff` to fail closed at compile time under the **Arithmetic safety** obligation class with `may overflow \`u64\``. None reaches native execution.
 
 Check all nine invalid twins with:

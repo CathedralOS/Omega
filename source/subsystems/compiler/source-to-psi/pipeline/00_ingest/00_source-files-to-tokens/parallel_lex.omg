@@ -155,10 +155,11 @@ public machine fnv1a_soa_range(
         reaches none
         terminates by end - index
     {
-        match index < end {
+        let outcome: u64 = match index < end {
             true -> walk(kinds, starts, lens, index + 1u64, end, fnv1a_token(handle, kinds[index], starts[index], lens[index])),
             _ -> handle
-        }
+        };
+        outcome
     }
 }
 
@@ -187,7 +188,7 @@ public machine fnv1a_packed_range(
         reaches none
         terminates by end - index
     {
-        match index < end && packed_spans.length >= 8u64 && offset <= packed_spans.length - 8u64 {
+        let outcome: u64 = match index < end && packed_spans.length >= 8u64 && offset <= packed_spans.length - 8u64 {
             true -> {
                 let sp: u64 = |bytes|::load_u64_le(packed_spans, offset);
                 let st: u32 = (sp % 4294967296u64) as u32;
@@ -196,7 +197,8 @@ public machine fnv1a_packed_range(
                 walk(kinds, packed_spans, index + 1u64, end, offset + 8u64, nh)
             },
             _ -> handle
-        }
+        };
+        outcome
     }
 }
 
@@ -241,7 +243,7 @@ public machine copy_bytes_simd(
                 copy_64_byte_blocks(destination, source, destination_byte_offset + 64u64, source_byte_offset + 64u64, remaining_bytes - 64u64)
             },
             _ -> copy_16_byte_blocks(destination, source, destination_byte_offset, source_byte_offset, remaining_bytes)
-        }
+        };
     }
 
     machine copy_16_byte_blocks(
@@ -263,7 +265,7 @@ public machine copy_bytes_simd(
                 copy_16_byte_blocks(destination, source, destination_byte_offset + 16u64, source_byte_offset + 16u64, remaining_bytes - 16u64)
             },
             _ -> copy_trailing_bytes(destination, source, destination_byte_offset, source_byte_offset, remaining_bytes)
-        }
+        };
     }
 
     machine copy_trailing_bytes(
@@ -283,7 +285,7 @@ public machine copy_bytes_simd(
                 copy_trailing_bytes(destination, source, destination_byte_offset + 1u64, source_byte_offset + 1u64, remaining_bytes - 1u64)
             },
             _ -> noop()
-        }
+        };
     }
 
     machine noop()
@@ -332,7 +334,7 @@ public machine execute_lex_slot(
                 let lstart: u64 = entry % 4294967296u64;
                 let flen: u64 = (entry >> 32u64) % 4294967296u64;
                 let res_off: u64 = FILE_RESULT_BASE + field_value * 24u64;
-                transition lstart <= SLOT_IN_CAP && flen <= SLOT_IN_CAP - lstart {
+                match lstart <= SLOT_IN_CAP && flen <= SLOT_IN_CAP - lstart {
                     true -> {
                         let cursor: |ing|::TokenCursor = |cur00|::cursor_drain_count(@slot.in_buf[..], lstart, lstart + flen);
                         let count: u64 = cursor.tokens_yielded as u64;
@@ -362,7 +364,7 @@ public machine execute_lex_slot(
                 }
             },
             _ -> finish_slot(slot, total_toks)
-        }
+        };
     }
 
     machine run_soa_files(
@@ -396,7 +398,7 @@ public machine execute_lex_slot(
                 run_soa_files(slot, file_count, compute_hash, field_value + 1u64, next_tok_off)
             },
             _ -> finish_slot(slot, tok_off)
-        }
+        };
     }
 
     machine lex_one_soa(
@@ -457,14 +459,14 @@ public machine execute_lex_slot(
     )
         reaches none
     {
-        transition flag != 0u64 && slot.status == 0u64 {
+        match flag != 0u64 && slot.status == 0u64 {
             true -> {
                 slot.status = flag;
                 slot.params[2u64] = field_value;
                 slot.params[3u64] = err_pos;
             },
             _ -> noop()
-        }
+        };
     }
 
     machine finish_slot(
@@ -529,7 +531,7 @@ machine clamp_workers(
         true -> 1u64,
         _ -> req
     };
-    match lo > MAX_PARALLEL_WORKERS {
+    transition lo > MAX_PARALLEL_WORKERS {
         true -> MAX_PARALLEL_WORKERS,
         _ -> lo
     }
@@ -581,12 +583,13 @@ public machine create_pool(
         reaches |vmem|::OsPageMemory
         crashes? Trap
     {
-        transition |pages|::allocate_zeroed::<|strip_state|::StripWorkerSlot>(1u64) {
+        let outcome: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = match |pages|::allocate_zeroed::<|strip_state|::StripWorkerSlot>(1u64) {
             |pages|::ZeroedAllocation::Ready { storage } -> move storage,
             |pages|::ZeroedAllocation::Failed -> {
                 crash Trap;
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -685,13 +688,13 @@ public machine pack_files_into_slot(
         reaches none
         terminates by file_count - index
     {
-        match index < file_count && packed_files < MAX_FILES_PER_SLOT {
+        let outcome: u64 = match index < file_count && packed_files < MAX_FILES_PER_SLOT {
             true -> {
                 let fstart: u64 = file_starts[index];
                 let flen: u64 = file_lens[index];
                 let fits_cap: bool8 = flen <= max_slot_bytes - used_bytes && flen <= SLOT_IN_CAP - used_bytes && fstart <= corpus.length && flen <= corpus.length - fstart;
                 let fits_budget: bool8 = packed_files == 0u64 || (used_bytes <= byte_budget && flen <= byte_budget - used_bytes);
-                transition fits_cap && fits_budget {
+                match fits_cap && fits_budget {
                     true -> {
                         copy_bytes_simd(@mutable slot.in_buf[..], used_bytes, corpus, fstart, flen);
                         let entry: u64 = (used_bytes % 4294967296u64) | ((flen % 4294967296u64) <<% 32u64);
@@ -714,7 +717,8 @@ public machine pack_files_into_slot(
                 }
             },
             _ -> finish_pack(slot, index, packed_files, used_bytes)
-        }
+        };
+        outcome
     }
 
     machine finish_pack(
@@ -747,14 +751,15 @@ machine wave_byte_budget(
     let cap_total: u64 = workers *% max_slot_bytes;
     let total: u64 = sum_rem(file_lens, file_count, from_file, 0u64, cap_total);
     let raw: u64 = (total +% (workers - 1u64)) / workers;
-    match raw > max_slot_bytes {
+    let outcome: u64 = match raw > max_slot_bytes {
         true -> max_slot_bytes,
         _ ->
             match raw == 0u64 {
                 true -> 1u64,
                 _ -> raw
             }
-    }
+    };
+    outcome
 
     machine sum_rem(
         file_lens: @[u64],
@@ -767,14 +772,15 @@ machine wave_byte_budget(
         reaches none
         terminates by file_count - index
     {
-        transition index < file_count && accumulator < cap_total {
+        let outcome: u64 = match index < file_count && accumulator < cap_total {
             true -> sum_rem(file_lens, file_count, index + 1u64, accumulator +% file_lens[index], cap_total),
             _ ->
                 match accumulator > cap_total {
                     true -> cap_total,
                     _ -> accumulator
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -984,16 +990,17 @@ public machine lex_corpus_drain_parallel(
         crashes? Abort
         terminates by file_count -| st.cur_file
     {
-        transition st.cur_file < file_count && st.summary.ok {
+        let outcome: WaveState = match st.cur_file < file_count && st.summary.ok {
             false -> st,
             true -> {
                 let next: WaveState = blocks? dispatch_one_drain(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, st.cur_file, st.summary);
-                transition next.cur_file > st.cur_file {
+                match next.cur_file > st.cur_file {
                     true -> blocks? run_waves(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, next),
                     false -> failed_wave(st.cur_file, st.summary)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dispatch_one_drain(
@@ -1016,7 +1023,7 @@ public machine lex_corpus_drain_parallel(
         let start: u64 = file_starts[cur_file];
         let length: u64 = file_lens[cur_file];
         let end: u64 = start +| length;
-        transition {
+        let outcome: WaveState = match {
             start <= end && end <= corpus.length && length == end - start && length > SLOT_IN_CAP -> {
                 let cursor: |ing|::TokenCursor = |cur00|::cursor_drain_count(@corpus[start..end], 0u64, length);
                 let count: u64 = cursor.tokens_yielded as u64;
@@ -1071,7 +1078,8 @@ public machine lex_corpus_drain_parallel(
                 };
                 WaveState { cur_file: next_f, summary: next_acc }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1180,7 +1188,7 @@ public machine lex_corpus_soa_parallel(
         crashes? Abort
         terminates by file_count -| st.cur_file
     {
-        transition st.cur_file < file_count && st.summary.ok {
+        let outcome: WaveState = match st.cur_file < file_count && st.summary.ok {
             false -> st,
             true -> {
                 let next: WaveState = blocks? run_one_wave(
@@ -1200,7 +1208,7 @@ public machine lex_corpus_soa_parallel(
                     st.cur_file,
                     st.summary
                 );
-                transition next.cur_file > st.cur_file {
+                match next.cur_file > st.cur_file {
                     true ->
                         blocks? run_waves(
                             pool,
@@ -1221,7 +1229,8 @@ public machine lex_corpus_soa_parallel(
                     false -> failed_wave(st.cur_file, st.summary)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_one_wave(
@@ -1431,7 +1440,7 @@ public machine lex_corpus_soa_parallel(
                 out_counts[cur_file] = range_value.count;
                 let fits_out: bool8 = range_value.ok && cur_t <= out_kinds.length && range_value.count <= out_kinds.length - cur_t && cur_t <= out_starts.length
                     && range_value.count <= out_starts.length - cur_t && cur_t <= out_lens.length && range_value.count <= out_lens.length - cur_t;
-                transition fits_out {
+                match fits_out {
                     true -> {
                         let kh: @[u8] = @out_kinds[..];
                         let sh: @[u32] = @out_starts[..];
@@ -1450,7 +1459,7 @@ public machine lex_corpus_soa_parallel(
                         $err_file = cur_file;
                         $err_pos = range_value.err_pos;
                     }
-                }
+                };
             }
 
             machine do_oob_soa(
@@ -1582,7 +1591,7 @@ machine stage_all_workers(
     reaches none
     terminates by MAX_PARALLEL_WORKERS - wid
 {
-    transition wid < MAX_PARALLEL_WORKERS {
+    let outcome: u64 = match wid < MAX_PARALLEL_WORKERS {
         true -> {
             let nf: u64 = stage_one(
                 pool,
@@ -1616,7 +1625,8 @@ machine stage_all_workers(
             )
         },
         _ -> next_file
-    }
+    };
+    outcome
 }
 
 machine stage_one(
@@ -1774,14 +1784,14 @@ machine gather_drain_slot(
         reaches none
     {
         let was_ok: bool8 = $ok;
-        transition slot.status != 0u64 && was_ok {
+        match slot.status != 0u64 && was_ok {
             true -> {
                 $ok = false;
                 $err_file = base_file +% slot.params[2u64];
                 $err_pos = slot.params[3u64];
             },
             _ -> noop()
-        }
+        };
     }
 
     machine copy_counts(
@@ -1796,14 +1806,14 @@ machine gather_drain_slot(
         reaches none
         terminates by nf - field_value
     {
-        transition field_value < nf && base_file <= file_count && field_value < file_count - base_file {
+        match field_value < nf && base_file <= file_count && field_value < file_count - base_file {
             true -> {
                 let count: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_RESULT_BASE + field_value * 24u64);
                 out_counts[base_file + field_value] = count;
                 copy_counts(slot, base_file, file_count, out_counts, nf, field_value + 1u64)
             },
             _ -> noop()
-        }
+        };
     }
 
     machine noop()
@@ -1967,7 +1977,7 @@ machine gather_soa_slot(
         reaches none
     {
         let was_ok: bool8 = $ok;
-        transition was_ok {
+        match was_ok {
             true -> {
                 $ok = false;
                 $overflow = true;
@@ -1975,7 +1985,7 @@ machine gather_soa_slot(
                 $err_pos = 0u64;
             },
             _ -> noop()
-        }
+        };
     }
 
     machine record_soa_err(
@@ -1989,7 +1999,7 @@ machine gather_soa_slot(
         reaches none
     {
         let was_ok: bool8 = $ok;
-        transition slot.status != 0u64 && was_ok {
+        match slot.status != 0u64 && was_ok {
             true -> {
                 $ok = false;
                 $overflow = slot.status == 2u64;
@@ -1997,7 +2007,7 @@ machine gather_soa_slot(
                 $err_pos = slot.params[3u64];
             },
             _ -> noop()
-        }
+        };
     }
 
     machine copy_meta(
@@ -2013,7 +2023,7 @@ machine gather_soa_slot(
         reaches none
         terminates by nf - field_value
     {
-        transition field_value < nf && base_file <= file_count && field_value < file_count - base_file {
+        match field_value < nf && base_file <= file_count && field_value < file_count - base_file {
             true -> {
                 let res_off: u64 = FILE_RESULT_BASE + field_value * 24u64;
                 out_counts[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off);
@@ -2021,7 +2031,7 @@ machine gather_soa_slot(
                 copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, field_value + 1u64)
             },
             _ -> noop()
-        }
+        };
     }
 
     machine unpack_spans(
@@ -2037,7 +2047,7 @@ machine gather_soa_slot(
         reaches none
         terminates by count - index
     {
-        transition index < count && packed.length >= 8u64 && byte_off <= packed.length - 8u64 {
+        match index < count && packed.length >= 8u64 && byte_off <= packed.length - 8u64 {
             true -> {
                 let sp: u64 = |bytes|::load_u64_le(packed, byte_off);
                 out_starts[dst_off + index] = (sp % 4294967296u64) as u32;
@@ -2045,7 +2055,7 @@ machine gather_soa_slot(
                 unpack_spans(packed, out_starts, out_lens, dst_off, count, index + 1u64, byte_off + 8u64)
             },
             _ -> noop()
-        }
+        };
     }
 
     machine noop()
@@ -2454,7 +2464,7 @@ public machine lex_corpus_soa_packed_parallel(
         crashes? Abort
         terminates by file_count -| st.cur_file
     {
-        transition st.cur_file < file_count && st.summary.ok {
+        let outcome: WaveState = match st.cur_file < file_count && st.summary.ok {
             false -> st,
             true -> {
                 let next: WaveState = blocks? dispatch_wave_packed(
@@ -2472,7 +2482,7 @@ public machine lex_corpus_soa_packed_parallel(
                     st.cur_file,
                     st.summary
                 );
-                transition next.cur_file > st.cur_file {
+                match next.cur_file > st.cur_file {
                     true ->
                         blocks? run_waves(
                             pool,
@@ -2491,7 +2501,8 @@ public machine lex_corpus_soa_packed_parallel(
                     false -> failed_wave(st.cur_file, st.summary)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dispatch_wave_packed(
@@ -2518,10 +2529,10 @@ public machine lex_corpus_soa_packed_parallel(
         let start: u64 = file_starts[cur_file];
         let length: u64 = file_lens[cur_file];
         let end: u64 = start +| length;
-        transition {
+        let outcome: WaveState = match {
             start <= end && end <= corpus.length && length == end - start && length > SLOT_SOA_SAFE_IN_CAP -> {
                 let offset: u64 = accumulator.total_tokens;
-                transition offset <= out_kinds.length && offset <= 2305843009213693951u64 && offset * 8u64 <= out_packed_spans.length {
+                match offset <= out_kinds.length && offset <= 2305843009213693951u64 && offset * 8u64 <= out_packed_spans.length {
                     false -> failed_wave(cur_file, accumulator),
                     true -> {
                         let tokens: |cur00|::CompactLexResult = lex_wide_packed(
@@ -2614,7 +2625,8 @@ public machine lex_corpus_soa_packed_parallel(
                 };
                 WaveState { cur_file: next_f, summary: next_acc }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2675,14 +2687,14 @@ machine gather_packed_slot(
         let span_bytes: u64 = ntok * 8u64;
         let dst_span_off: u64 = dst_t *% 8u64;
         let fits: bool8 = dst_t <= out_kinds.length && ntok <= out_kinds.length - dst_t && dst_span_off <= out_packed_spans.length && span_bytes <= out_packed_spans.length - dst_span_off;
-        transition fits {
+        match fits {
             true -> {
                 copy_bytes_simd(out_kinds, dst_t, @slot.scr_buf[..], 0u64, ntok);
                 copy_bytes_simd(out_packed_spans, dst_span_off, @slot.out_buf[..], 0u64, span_bytes);
                 $total_toks = dst_t + ntok;
             },
             _ -> mark_ovf(base_file, ok, overflow, err_file, err_pos)
-        }
+        };
     }
 
     machine copy_meta(
@@ -2698,7 +2710,7 @@ machine gather_packed_slot(
         reaches none
         terminates by nf - field_value
     {
-        transition field_value < nf && base_file <= file_count && field_value < file_count - base_file {
+        match field_value < nf && base_file <= file_count && field_value < file_count - base_file {
             true -> {
                 let res_off: u64 = FILE_RESULT_BASE + field_value * 24u64;
                 out_counts[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off);
@@ -2706,7 +2718,7 @@ machine gather_packed_slot(
                 copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, field_value + 1u64)
             },
             _ -> noop()
-        }
+        };
     }
 
     machine record_err(
@@ -2720,7 +2732,7 @@ machine gather_packed_slot(
     )
         reaches none
     {
-        transition slot.status != 0u64 && was_ok {
+        match slot.status != 0u64 && was_ok {
             true -> {
                 $ok = false;
                 $overflow = slot.status == 2u64;
@@ -2728,7 +2740,7 @@ machine gather_packed_slot(
                 $err_pos = slot.params[3u64];
             },
             _ -> noop()
-        }
+        };
     }
 
     machine mark_ovf(
@@ -2741,7 +2753,7 @@ machine gather_packed_slot(
         reaches none
     {
         let was_ok: bool8 = $ok;
-        transition was_ok {
+        match was_ok {
             true -> {
                 $ok = false;
                 $overflow = true;
@@ -2749,7 +2761,7 @@ machine gather_packed_slot(
                 $err_pos = 0u64;
             },
             _ -> noop()
-        }
+        };
     }
 
     machine noop()
@@ -3094,7 +3106,7 @@ public machine stage_wave_from_corpus(
         compute_hash,
         @mutable w_starts
     );
-    match outcome >= cur_file {
+    transition outcome >= cur_file {
         true -> outcome,
         _ -> cur_file
     }
@@ -3151,13 +3163,13 @@ public machine sum_staged_wave_tokens(
     )
         reaches none
     {
-        transition wid < width && sl.length > 0u64 {
+        match wid < width && sl.length > 0u64 {
             true -> {
                 let prev_acc: u64 = $accumulator;
                 $accumulator = prev_acc +% sl[0u64].result_len;
             },
             _ -> noop()
-        }
+        };
     }
 
     machine noop()
@@ -3179,7 +3191,7 @@ public machine lex_wide_packed(
         true -> source.length,
         false -> out_kinds.length
     };
-    match |dyn|::allocate_zeroed::<u8>(capacity) {
+    let outcome: |cur00|::CompactLexResult = match |dyn|::allocate_zeroed::<u8>(capacity) {
         |dyn|::CreateOutcome::Failed -> |cur00|::CompactLexResult { ok: false, overflow: true, count: 0u64, err_pos: 0u64 },
         |dyn|::CreateOutcome::Ok { buffer } -> {
             mutable scratch: |dyn|::DynamicBuffer<u8> = move buffer;
@@ -3193,5 +3205,6 @@ public machine lex_wide_packed(
                 false -> tokens
             }
         }
-    }
+    };
+    outcome
 }

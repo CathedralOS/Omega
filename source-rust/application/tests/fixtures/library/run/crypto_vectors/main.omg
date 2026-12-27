@@ -404,10 +404,10 @@ machine encodings(
 public machine main()
     crashes? Trap
 {
-    transition (encodings() && vector1() && vector2()) {
+    match (encodings() && vector1() && vector2()) {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {
     }
     machine wrong()

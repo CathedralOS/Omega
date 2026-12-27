@@ -12,19 +12,26 @@ machine collect(
 {
     transition {
         remaining == 0 -> {},
-        flags[remaining - 1] -> {
-            out[package_start - 1] = remaining - 1;
-            collect(flags, out, remaining - 1, package_start - 1)
-        },
+        flags[remaining - 1] -> collect_advance(flags, out, remaining, package_start),
         _ -> collect(flags, out, remaining - 1, package_start)
     }
+
+    machine collect_advance(flags: @[bool8], out: @mutable [u64], remaining: u64, package_start: u64)
+    requires remaining <= package_start
+    requires package_start <= flags.length
+    requires flags.length <= out.length
+    terminates by remaining
+        requires flags[remaining - 1] {
+            out[package_start - 1] = remaining - 1;
+            collect(flags, out, remaining - 1, package_start - 1)
+        }
 }
 
 public machine main() -> u8 {
     let flags: [bool8; 3] = [true, false, true];
     mutable out: [u64; 3] = [0u64, 0u64, 0u64];
     collect(@flags[..], @mutable out[..], 3u64, 3u64);
-    match out[1] == 0u64 && out[2] == 2u64 {
+    transition out[1] == 0u64 && out[2] == 2u64 {
         true -> 42u8,
         false -> 1u8
     }

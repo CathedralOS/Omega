@@ -29,7 +29,7 @@ public machine plan_version_needs(
     needs: @mutable [|tables|::ElfVersionNeed],
     auxiliaries: @mutable [|tables|::ElfVersionNeedAuxiliary]
 ) -> VersionPlan {
-    transition requests.length < versions.length {
+    let outcome: VersionPlan = match requests.length < versions.length {
         true -> {
             let count: u64 = collect(strings, requests, pairs, 0u64, 0u64, true);
             match count <= MAX_PAIRS && count <= pairs.length && count <= auxiliaries.length {
@@ -44,7 +44,8 @@ public machine plan_version_needs(
             }
         },
         false -> VersionPlan { ok: false, .. }
-    }
+    };
+    outcome
 }
 
 public machine valid_name(
@@ -59,15 +60,17 @@ public machine valid_name(
         index: u64
     ) -> bool8
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: bool8 = match index < bytes.length {
             true ->
                 match bytes[index] == 0 {
                     true -> false,
                     false -> no_nul(bytes, index + 1)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -91,9 +94,10 @@ machine sift_down_pairs(
     heap_len: u64
 )
     requires heap_len <= pairs.length && heap_len <= MAX_PAIRS && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -108,7 +112,7 @@ machine sift_down_pairs(
                 },
                 false -> left_child
             };
-            transition heap_len - best_child < heap_len - root_index && pair_lt(pairs[root_index], pairs[best_child]) {
+            match heap_len - best_child < heap_len - root_index && pair_lt(pairs[root_index], pairs[best_child]) {
                 true -> {
                     let temporary: VersionPair = pairs[root_index];
                     pairs[root_index] = pairs[best_child];
@@ -118,7 +122,7 @@ machine sift_down_pairs(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_heap_pairs(
@@ -127,15 +131,16 @@ machine build_heap_pairs(
     heap_len: u64
 )
     requires heap_len <= pairs.length && heap_len <= MAX_PAIRS && next_root_plus_one <= heap_len
-    terminates by next_root_plus_one {
-    transition next_root_plus_one == 0u64 {
+    terminates by next_root_plus_one
+{
+    match next_root_plus_one == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_root_plus_one - 1u64;
             sift_down_pairs(pairs, root, heap_len);
             build_heap_pairs(pairs, root, heap_len)
         }
-    }
+    };
 }
 
 machine extract_heap_pairs(
@@ -143,8 +148,9 @@ machine extract_heap_pairs(
     end_index: u64
 )
     requires end_index <= pairs.length && end_index <= MAX_PAIRS
-    terminates by end_index {
-    transition end_index <= 1u64 {
+    terminates by end_index
+{
+    match end_index <= 1u64 {
         true -> {},
         false -> {
             let last: u64 = end_index - 1u64;
@@ -154,7 +160,7 @@ machine extract_heap_pairs(
             sift_down_pairs(pairs, 0u64, last);
             extract_heap_pairs(pairs, last)
         }
-    }
+    };
 }
 
 machine dedup_sorted_pairs(
@@ -165,8 +171,9 @@ machine dedup_sorted_pairs(
 ) -> u64
     requires count <= pairs.length && count <= MAX_PAIRS && read_idx <= count && write_idx <= read_idx
     ensures result <= count
-    terminates by count - read_idx {
-    transition read_idx < count {
+    terminates by count - read_idx
+{
+    let outcome: u64 = match read_idx < count {
         false -> write_idx,
         true -> {
             let current: VersionPair = pairs[read_idx];
@@ -178,7 +185,8 @@ machine dedup_sorted_pairs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_and_dedup_pairs(
@@ -186,15 +194,17 @@ machine sort_and_dedup_pairs(
     count: u64
 ) -> u64
     requires count <= pairs.length && count <= MAX_PAIRS
-    ensures result <= count {
-    match count <= 1u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false -> {
             build_heap_pairs(pairs, count / 2u64, count);
             extract_heap_pairs(pairs, count);
             dedup_sorted_pairs(pairs, count, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 // Each probe halves the interval. The unhidden version domain has fewer
@@ -208,8 +218,9 @@ machine lower_bound(
     remaining_span: u64
 ) -> u64
     requires low_index <= upper_bound && upper_bound <= pairs.length && remaining_span <= upper_bound - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2;
@@ -232,7 +243,8 @@ machine lower_bound(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 // Collect unique `(file, name)` version pairs in ascending order in O(N + K log K):
@@ -248,8 +260,9 @@ machine collect(
     strictly_sorted: bool8
 ) -> u64
     requires index <= requests.length && count <= pairs.length && count <= MAX_PAIRS
-    terminates by requests.length - index {
-    transition index < requests.length {
+    terminates by requests.length - index
+{
+    let outcome: u64 = match index < requests.length {
         false ->
             match strictly_sorted {
                 true -> count,
@@ -257,7 +270,7 @@ machine collect(
             },
         true -> {
             let request: |imports|::ElfImportRequest = requests[index];
-            transition {
+            match {
                 request.object.start > 4294967295u64 || !valid_name(strings, request.object) -> MAX_PAIRS + 1,
                 request.version.len == 0 -> collect(strings, requests, pairs, index + 1, count, strictly_sorted),
                 request.version.start > 4294967295u64 || !valid_name(strings, request.version) -> MAX_PAIRS + 1,
@@ -282,7 +295,7 @@ machine collect(
                                         false -> sort_and_dedup_pairs(pairs, count)
                                     };
                                     let slot: u64 = lower_bound(@pairs[..], request.object.start, request.version.start, 0, compacted, compacted);
-                                    transition {
+                                    match {
                                         slot < compacted && pair_eq(pairs[slot], cand) -> collect(strings, requests, pairs, index + 1, compacted, true),
                                         slot > compacted || compacted >= pairs.length || compacted >= MAX_PAIRS -> MAX_PAIRS + 1,
                                         _ -> {
@@ -306,7 +319,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine shift_right(
         pairs: @mutable [VersionPair],
@@ -314,14 +328,15 @@ machine collect(
         position: u64
     )
         requires slot <= position && position < pairs.length
-        terminates by position - slot {
-        transition position > slot {
+        terminates by position - slot
+    {
+        match position > slot {
             true -> {
                 pairs[position] = pairs[position - 1];
                 shift_right(pairs, slot, position - 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -332,13 +347,14 @@ machine assign(
     index: u64
 ) -> bool8
     requires index <= requests.length && requests.length < versions.length && pairs.length <= MAX_PAIRS
-    terminates by requests.length - index {
-    transition index < requests.length {
+    terminates by requests.length - index
+{
+    let outcome: bool8 = match index < requests.length {
         false -> true,
         true -> {
             let request: |imports|::ElfImportRequest = requests[index];
             let slot: u64 = lower_bound(pairs, request.object.start, request.version.start, 0, pairs.length, pairs.length);
-            transition {
+            match {
                 request.version.len == 0 -> {
                     versions[index + 1] = 1;
                     assign(requests, pairs, versions, index + 1)
@@ -350,7 +366,8 @@ machine assign(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine group(
@@ -363,8 +380,9 @@ machine group(
 ) -> VersionPlan
     requires first <= pairs.length && pairs.length <= MAX_PAIRS && pairs.length <= auxiliaries.length
     requires need_count <= needs.length
-    terminates by needs.length - need_count {
-    transition {
+    terminates by needs.length - need_count
+{
+    let outcome: VersionPlan = match {
         first == pairs.length -> VersionPlan { ok: true, need_count: need_count, auxiliary_count: first },
         need_count >= needs.length -> VersionPlan { ok: false, .. },
         _ -> {
@@ -390,7 +408,8 @@ machine group(
                 false -> VersionPlan { ok: false, .. }
             }
         }
-    }
+    };
+    outcome
 
     machine write_group(
         strings: @[u8],
@@ -400,13 +419,14 @@ machine group(
         index: u64
     ) -> u64
         requires index <= pairs.length && pairs.length <= MAX_PAIRS && pairs.length <= auxiliaries.length
-        terminates by pairs.length - index {
-        transition index < pairs.length {
+        terminates by pairs.length - index
+    {
+        let outcome: u64 = match index < pairs.length {
             false -> index,
             true -> {
                 let pair: VersionPair = pairs[index];
                 let start: u64 = pair.name as u64;
-                transition {
+                match {
                     start > strings.length || pair.length > strings.length - start || pair.length > 4294967295u64 -> 0,
                     _ -> {
                         let follows: bool8 = index + 1 < pairs.length && pairs[index + 1].file == file;
@@ -428,6 +448,7 @@ machine group(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -87,7 +87,7 @@ public machine classify_default_boundary_shape(
     root: u16
 ) -> DefaultShapeClassification {
     let root_index: u64 = root as u64;
-    match root_index < shapes.length {
+    let outcome: DefaultShapeClassification = match root_index < shapes.length {
         false -> DefaultShapeClassification { status: PC_ERR_INVALID_PARAM_SHAPE, abi: zero_abi_shape() },
         true -> {
             let node: |bs|::BoundaryShapeNode = shapes[root_index];
@@ -126,7 +126,8 @@ public machine classify_default_boundary_shape(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_omitted_by_dispatch(
@@ -146,7 +147,8 @@ machine copy_default_param_rows(
     requires params.length <= out_specs.length
     requires params.length <= out_geoms.length
     requires param_index <= params.length
-    terminates by params.length - param_index {
+    terminates by params.length - param_index
+{
     match param_index < params.length {
         false -> {},
         true -> {
@@ -155,7 +157,7 @@ machine copy_default_param_rows(
             out_geoms[param_index] = row.spec.geom;
             copy_default_param_rows(params, param_index + 1u64, out_specs, out_geoms)
         }
-    }
+    };
 }
 
 data DispatchIdentityLookup [copy] {
@@ -169,8 +171,9 @@ machine find_dispatch_formal_identity(
     dispatch_only_formal: u32
 ) -> DispatchIdentityLookup
     requires param_index <= params.length
-    terminates by params.length - param_index {
-    match param_index < params.length {
+    terminates by params.length - param_index
+{
+    let outcome: DispatchIdentityLookup = match param_index < params.length {
         false -> DispatchIdentityLookup { found: false, identity: 0u64 },
         true -> {
             let geom: |bs|::NativeParamGeometryRow = params[param_index].spec.geom;
@@ -179,7 +182,8 @@ machine find_dispatch_formal_identity(
                 false -> find_dispatch_formal_identity(params, param_index + 1u64, dispatch_only_formal)
             }
         }
-    }
+    };
+    outcome
 }
 
 data ClassifiedParamCount [copy] {
@@ -199,8 +203,9 @@ machine classify_projected_params_loop(
     requires param_index <= params.length
     requires written <= param_index
     requires params.length <= out_abis.length
-    terminates by params.length - param_index {
-    match param_index < params.length {
+    terminates by params.length - param_index
+{
+    let outcome: ClassifiedParamCount = match param_index < params.length {
         false -> ClassifiedParamCount { status: PC_OK, count: written },
         true -> {
             let spec: |ps|::NativeParamSpecRow = params[param_index].spec;
@@ -250,7 +255,8 @@ machine classify_projected_params_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mat_has_binder(
@@ -259,15 +265,17 @@ machine mat_has_binder(
     binder_id: u64
 ) -> bool8
     requires mat_index <= mats.length
-    terminates by mats.length - mat_index {
-    match mat_index < mats.length {
+    terminates by mats.length - mat_index
+{
+    let outcome: bool8 = match mat_index < mats.length {
         false -> false,
         true ->
             match mats[mat_index].binder == binder_id {
                 true -> true,
                 false -> mat_has_binder(mats, mat_index + 1u64, binder_id)
             }
-    }
+    };
+    outcome
 }
 
 machine mat_has_param_dest(
@@ -276,8 +284,9 @@ machine mat_has_param_dest(
     parameter_id: u64
 ) -> bool8
     requires mat_index <= mats.length
-    terminates by mats.length - mat_index {
-    match mat_index < mats.length {
+    terminates by mats.length - mat_index
+{
+    let outcome: bool8 = match mat_index < mats.length {
         false -> false,
         true -> {
             let row: |pi|::CallbackMatRef = mats[mat_index];
@@ -286,7 +295,8 @@ machine mat_has_param_dest(
                 false -> mat_has_param_dest(mats, mat_index + 1u64, parameter_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine synthesize_callback_mats_loop(
@@ -299,8 +309,9 @@ machine synthesize_callback_mats_loop(
 ) -> SynthesizedCallbackMatsOutcome
     requires param_index <= params.length
     requires written <= out_mats.length
-    terminates by params.length - param_index {
-    match param_index < params.length {
+    terminates by params.length - param_index
+{
+    let outcome: SynthesizedCallbackMatsOutcome = match param_index < params.length {
         false -> SynthesizedCallbackMatsOutcome { status: PC_OK, count: written },
         true -> {
             let row: DefaultNativeParamSpec = params[param_index];
@@ -327,7 +338,8 @@ machine synthesize_callback_mats_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine synthesize_direct_callback_materializations(
@@ -365,7 +377,8 @@ public machine evaluate_default_calling_application_into(
     node_state: @mutable [u8],
     seen_formals_scratch: @mutable [bool8]
 ) -> DefaultCallingApplicationOutcome {
-    match native_params.length > spec_scratch.length || native_params.length > geom_scratch.length || native_params.length > abi_scratch.length {
+    let outcome: DefaultCallingApplicationOutcome = match native_params.length > spec_scratch.length || native_params.length > geom_scratch.length
+            || native_params.length > abi_scratch.length {
         true -> pc_error_outcome(PC_ERR_CAP_NATIVE_PARAMS, 0u32),
         false -> {
             copy_default_param_rows(native_params, 0u64, spec_scratch, geom_scratch);
@@ -498,5 +511,6 @@ public machine evaluate_default_calling_application_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }

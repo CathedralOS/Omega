@@ -11,7 +11,8 @@ public trait ExternalCoalescingTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -21,7 +22,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -30,7 +32,8 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(actual == expected);
 }
 
@@ -38,7 +41,8 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(actual == expected);
 }
 
@@ -46,13 +50,15 @@ machine assert_eq_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(actual == expected);
 }
 
 public machine test_8byte_and_4x4_external_store_coalescing()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 2x8-byte descending VecSlice pair on ARM64 at 16-byte aligned base.
     let left: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
         inst_idx: 2u64,
@@ -185,7 +191,8 @@ public machine test_8byte_and_4x4_external_store_coalescing()
 
 public machine test_16byte_copy_quad_matching()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 16-byte copy from local slot 1 to external ptr 20 (interleaved load0, store0, load1, store1).
     let ha: |ec|::CopyHalf = |ec|::CopyHalf {
         load_idx: 1u64,
@@ -246,7 +253,8 @@ machine make_copy_addr(
 
 public machine test_32byte_copy_oct_pairing_and_block_rewrite()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Block with 8 instructions for a 32-byte batched copy (4 loads [0..3], 4 stores [4..7])
     // plus 4 instructions for a 16-byte copy (2 loads [8..9], 2 stores [10..11]).
     mutable insts: [|co|::CopyBlockInst; 16];
@@ -506,7 +514,8 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
 
 public machine test_sorted_vector_ranges_lookup()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_range: |graph|::Range = |graph|::Range { slot_id: 0u32, range_start: 0u32, range_end: 0u32 };
     mutable ranges: [|graph|::Range; 4] = [empty_range, empty_range, empty_range, empty_range];
     let second_value: |graph|::Insert = |graph|::add_range(@mutable ranges[..], 0u64, 4u32, 32u32, 16u32);
@@ -555,19 +564,21 @@ machine dense_slots(
     index: u64
 )
     requires index <= slots.length && slots.length <= 300
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    match index < slots.length {
         false -> {},
         true -> {
             slots[index] = |graph|::Slot { id: index as u32, .. };
             dense_slots(slots, index + 1)
         }
-    }
+    };
 }
 
 public machine test_sparse_wide_slot_propagation()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots: [|graph|::Slot; 6] = [
         |graph|::Slot { id: 0, wide: true, end: 999, queued: true, .. },
         |graph|::Slot { id: 2, .. },
@@ -598,7 +609,8 @@ public machine test_sparse_wide_slot_propagation()
 
 public machine test_vector_range_csr_worklist_propagation()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Quads:
     //   0: slot 0 [0..16]  -> slot 1 [16..32]
     //   1: slot 2 [0..16]  -> slot 1 [16..32]  (reverse propagation into slot 2)
@@ -670,7 +682,8 @@ public machine test_vector_range_csr_worklist_propagation()
 
 public machine test_fail_closed_source_window_overlap_and_id_overflow()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. match_4x4_store_group rejects mismatched info0 source kind / vreg.
     let bad_s0: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
         inst_idx: 10u64,
@@ -784,7 +797,8 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
 
 public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 72-instruction block with a 32-byte oct placed at indices 64..71 (above both
     // the former 16-instruction fixed-array cap and 64-bit bitmask cap).
     mutable insts: [|co|::CopyBlockInst; 72];
@@ -955,7 +969,8 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
 // and settled blocks skip copy-block coalescing while preserving instructions verbatim.
 public machine test_external_coalescing_settlement_and_spill_guards()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Spill-referenced vreg eligibility (positive + negative twins).
     let spill_vregs: [u32; 2] = [20u32, 99u32];
     assert_eq_bool(|ec|::can_coalesce_copy_half_vreg(21u32, 1u32, @spill_vregs[..]), true);
@@ -1141,7 +1156,8 @@ public machine test_external_coalescing_settlement_and_spill_guards()
 // redefinition, cross-block indirect reads, and successor structural/case bindings.
 public machine test_packed_dest_copy_alias_escape_and_cross_block_guards()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_inst: |ec|::PackedSlotInst = |ec|::PackedSlotInst {
         kind: |ec|::PACKED_INST_OTHER,
         has_local_slot: false,
@@ -1392,7 +1408,8 @@ public machine test_packed_dest_copy_alias_escape_and_cross_block_guards()
 
 public machine test_copy_width_and_offset_guards()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|ec|::ranges_disjoint_16(0u32, 16u32));
     require_true(!|ec|::ranges_disjoint_16(0u32, 8u32));
     require_true(|mode|::offset_admitted(|mode|::ARCH_X86_64, 0u32, 16u32, |mode|::OffsetUse::Packed));
@@ -1426,7 +1443,8 @@ public machine test_copy_width_and_offset_guards()
 
 public machine test_fast_exit_gates_for_external_stores_and_vector_copies()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. External store coalescing fast exit: obligation-bearing stores are excluded;
     //    < 2 clean 8-byte stores AND < 4 clean 4-byte stores skips.
     let sparse_rows: [|ec|::ExternalStorePrecheckRow; 5] = [
@@ -1500,19 +1518,21 @@ machine init_300_slot_quad_chain(
 )
     requires quads.length == 299u64
     requires index <= 299u64
-    terminates by 299u64 - index {
+    terminates by 299u64 - index
+{
     match index >= 299u64 {
         true -> {},
         false -> {
             quads[index] = transfer(index as u32, 0u32, (index + 1u64) as u32, 0u32);
             init_300_slot_quad_chain(quads, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_reverse_wide_chain_and_forward_range_chain()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 300-slot chain (> 256 legacy slot cap): slot 0 [0,16) propagates across 299 quads to slot 299.
     mutable quads: [|co|::CopyQuad; 299];
     init_300_slot_quad_chain(@mutable quads[..], 0u64);
@@ -1563,7 +1583,8 @@ public machine test_reverse_wide_chain_and_forward_range_chain()
 
 public machine test_partial_ranges_and_external_bases()
     satisfies ExternalCoalescingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots: [|graph|::Slot; 4];
     dense_slots(@mutable slots[..], 0);
     slots[3].wide = true;

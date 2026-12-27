@@ -24,7 +24,8 @@ public machine demand_stable(
     write: bool8,
     swap: bool8
 ) -> ObservationDemand
-    reaches none {
+    reaches none
+{
     ObservationDemand {
         kind: DEMAND_STABLE,
         stable_read: read,
@@ -41,7 +42,8 @@ public machine demand_external(
     read: u8,
     write: bool8
 ) -> ObservationDemand
-    reaches none {
+    reaches none
+{
     ObservationDemand {
         kind: DEMAND_EXTERNAL,
         stable_read: false,
@@ -57,7 +59,8 @@ public machine demand_external(
 public machine demand_atomic(
     ops: |fld|::AtomicPermissions
 ) -> ObservationDemand
-    reaches none {
+    reaches none
+{
     ObservationDemand {
         kind: DEMAND_ATOMIC,
         stable_read: false,
@@ -74,14 +77,16 @@ public machine demand_same(
     left: ObservationDemand,
     right: ObservationDemand
 ) -> bool8
-    reaches none {
+    reaches none
+{
     demand_cmp(left, right) == 1u8
 }
 
 public machine demand_any(
     depth: ObservationDemand
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         depth.kind == DEMAND_STABLE -> (depth.stable_read || depth.stable_take || depth.stable_write || depth.stable_swap),
         depth.kind == DEMAND_EXTERNAL -> (depth.ext_read != |fld|::EXT_READ_NONE || depth.ext_write),
@@ -94,12 +99,13 @@ public machine demand_cmp(
     first: ObservationDemand,
     right: ObservationDemand
 ) -> u8
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: u8 = match {
         first.kind < right.kind -> 0u8,
         first.kind > right.kind -> 2u8,
         first.kind == DEMAND_STABLE -> {
-            transition {
+            match {
                 first.stable_read != right.stable_read -> compare_flag(first.stable_read),
                 first.stable_take != right.stable_take -> compare_flag(first.stable_take),
                 first.stable_write != right.stable_write -> compare_flag(first.stable_write),
@@ -108,7 +114,7 @@ public machine demand_cmp(
             }
         },
         first.kind == DEMAND_EXTERNAL -> {
-            transition {
+            match {
                 first.ext_read < right.ext_read -> 0u8,
                 first.ext_read > right.ext_read -> 2u8,
                 first.ext_write != right.ext_write -> compare_flag(first.ext_write),
@@ -116,13 +122,15 @@ public machine demand_cmp(
             }
         },
         _ -> |fld|::atomic_perms_cmp(first.atomic, right.atomic)
-    }
+    };
+    outcome
 
     machine compare_flag(
         left: bool8
     ) -> u8
-        reaches none {
-        match left {
+        reaches none
+    {
+        transition left {
             true -> 2u8,
             false -> 0u8
         }

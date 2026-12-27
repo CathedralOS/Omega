@@ -59,16 +59,16 @@ public machine x86_64_model_specific_register_state(
     let empty: |voc|::MachineStateSet = |voc|::mstate_set_empty();
     let is_ctrl_common: bool8 = selector == IA32_PAT || (selector >= IA32_EFER && selector <= IA32_FMASK);
     let is_seg: bool8 = selector >= IA32_FS_BASE && selector <= IA32_KERNEL_GS_BASE;
-    match op_kind {
+    let outcome: MsrStateEffectsResult = match op_kind {
         0u8 -> {
-            transition !has_selector {
+            match !has_selector {
                 true -> MsrStateEffectsResult {
                         error: MSR_ERR_MISSING_READ_SELECTOR,
                         machine_state: empty,
                         clobbered_state: empty
                     },
                 _ -> {
-                    transition {
+                    match {
                         is_ctrl_common || is_read_only_control_selector(selector) ->
                             MsrStateEffectsResult { error: MSR_OK, machine_state: ctrl, clobbered_state: empty },
                         is_seg -> MsrStateEffectsResult { error: MSR_OK, machine_state: seg, clobbered_state: empty },
@@ -82,14 +82,14 @@ public machine x86_64_model_specific_register_state(
             }
         },
         1u8 -> {
-            transition !has_selector {
+            match !has_selector {
                 true -> MsrStateEffectsResult {
                         error: MSR_ERR_MISSING_WRITE_SELECTOR,
                         machine_state: empty,
                         clobbered_state: empty
                     },
                 _ -> {
-                    transition {
+                    match {
                         is_ctrl_common || selector == IA32_X2APIC_EOI -> MsrStateEffectsResult { error: MSR_OK, machine_state: ctrl, clobbered_state: ctrl },
                         is_seg -> MsrStateEffectsResult { error: MSR_OK, machine_state: seg, clobbered_state: seg },
                         _ -> MsrStateEffectsResult {
@@ -106,5 +106,6 @@ public machine x86_64_model_specific_register_state(
                 machine_state: empty,
                 clobbered_state: empty
             }
-    }
+    };
+    outcome
 }

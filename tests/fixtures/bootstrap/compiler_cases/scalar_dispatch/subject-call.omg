@@ -1,4 +1,4 @@
 machine main() -> u8 {
-    transition byte() { true -> 42, _ -> 7 }
+    let outcome: u8 = match byte() { true -> 42, _ -> 7 }; outcome
 }
 machine byte() -> u8 { 1 }

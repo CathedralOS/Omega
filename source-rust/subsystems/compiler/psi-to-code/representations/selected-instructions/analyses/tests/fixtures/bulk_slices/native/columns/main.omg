@@ -12,12 +12,18 @@ machine fill_bytes(destination: @mutable [u8], position: u64, value: u8)
     reaches none
     terminates by destination.length - position {
     transition position < destination.length {
-        true -> {
-            destination[position] = value;
-            fill_bytes(destination, position + 1u64, value)
-        },
+        true -> fill_bytes_advance(destination, position, value),
         false -> {}
     }
+
+    machine fill_bytes_advance(destination: @mutable [u8], position: u64, value: u8)
+    requires position <= destination.length
+    reaches none
+    terminates by destination.length - position
+        requires position < destination.length {
+            destination[position] = value;
+            fill_bytes(destination, position + 1u64, value)
+        }
 }
 
 machine check_bytes(input: @[u8], output: @[u8], count: u64, position: u64) -> bool8
@@ -41,8 +47,9 @@ machine verify_tails(count: u64) -> bool8
     mutable output: [u8; 35] = "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!";
     fill_bytes(@mutable output[..], 1u64, 0u8);
     let copied: bool8 = |slice|::copy_range::<u8>(@input[..], @mutable output[..], 1u64, 1u64, count);
+    let condition_met: bool8 = !copied || !check_bytes(@input[..], @output[..], count, 0u64);
     transition {
-        !copied || !check_bytes(@input[..], @output[..], count, 0u64) -> false,
+        condition_met -> false,
         count == 0u64 -> true,
         _ -> verify_tails(count - 1u64)
     }
@@ -72,21 +79,36 @@ machine store_columns(
             || column[8192u64] != |arena|::PA_EMPTY_SLOT
             || column[16387u64] != |arena|::PA_EMPTY_SLOT -> 5i32,
         remaining == 0u32 -> 0i32,
-        _ -> {
+        _ -> store_columns_advance(index, block, remaining, column, stored)
+    }
+
+    machine store_columns_advance(index: @mutable |arena|::ArenaIndex, block: @mutable |dyn|::DynamicBuffer<u32>, remaining: u32, column: @[u32], stored: bool8) -> i32
+    reaches none
+    terminates by remaining
+        requires stored
+        requires column.length == 16389u64
+        requires remaining > 0u32 {
             // Dirty both sides. Skipping a later fill or copy must fail.
             let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable index.buckets);
             let output: @mutable [u32] = |dyn|::as_mut_slice::<u32>(block);
             transition buckets.length == 16387u64 && output.length == 16389u64 {
-                true -> {
+                true -> store_columns_step_2(index, block, remaining, column, stored, output, buckets),
+                false -> 6i32
+            }
+
+            machine store_columns_step_2(index: @mutable |arena|::ArenaIndex, block: @mutable |dyn|::DynamicBuffer<u32>, remaining: u32, column: @[u32], stored: bool8, output: @mutable [u32], buckets: @mutable [u32]) -> i32
+    reaches none
+    terminates by remaining
+        requires stored
+        requires column.length == 16389u64
+        requires remaining > 0u32
+                requires buckets.length == 16387u64 && output.length == 16389u64 {
                     buckets[0u64] = remaining;
                     buckets[16386u64] = remaining;
                     output[8192u64] = remaining;
                     store_columns(index, block, remaining - 1u32)
-                },
-                false -> 6i32
-            }
+                }
         }
-    }
 }
 
 machine run_columns(
@@ -94,20 +116,21 @@ machine run_columns(
     block: @mutable |dyn|::DynamicBuffer<u32>
 ) -> i32
     reaches |vm|::OsPageMemory {
-    transition {
+    let outcome: i32 = match {
         !verify_tails(33u64) -> 7i32,
         !|dyn|::resize_zeroed_in_place::<u32>(@mutable index.buckets, 16387u64) -> 1i32,
         _ -> store_columns(index, block, 19999u32)
-    }
+    };
+    outcome
 }
 
 machine entry_start()
     reaches |vm|::OsPageMemory + |process_exit|::ProcessExit {
-    transition |arena|::pa_index_create() {
+    match |arena|::pa_index_create() {
         |arena|::ArenaIndexCreateOutcome::Failed -> |process_exit|::ProcessExit::exit_process(1i32),
         |arena|::ArenaIndexCreateOutcome::Ok { index as created } -> {
             mutable index: |arena|::ArenaIndex = move created;
-            transition |dyn|::allocate_zeroed::<u32>(16389u64) {
+            match |dyn|::allocate_zeroed::<u32>(16389u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |arena|::pa_index_release(move index);
                     |process_exit|::ProcessExit::exit_process(1i32)
@@ -121,5 +144,5 @@ machine entry_start()
                 }
             }
         }
-    }
+    };
 }

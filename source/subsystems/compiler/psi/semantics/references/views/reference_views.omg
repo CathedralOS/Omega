@@ -46,15 +46,15 @@ public machine descriptor_geometry_matches(
     source: ViewShapeSpec,
     dest: ViewShapeSpec
 ) -> bool8 {
-    transition source.kind != dest.kind {
+    let outcome: bool8 = match source.kind != dest.kind {
         true -> false,
         false -> {
-            transition source.kind == RV_SHAPE_ELEMENT_VIEW {
+            match source.kind == RV_SHAPE_ELEMENT_VIEW {
                 true -> {
                     source.payload_type_id == dest.payload_type_id
                 },
                 false -> {
-                    transition source.kind == RV_SHAPE_BORROWED_BYTES {
+                    match source.kind == RV_SHAPE_BORROWED_BYTES {
                         true -> true,
                         false -> {
                             source.kind == RV_SHAPE_BOUNDED_BYTES && source.byte_capacity == dest.byte_capacity
@@ -63,14 +63,15 @@ public machine descriptor_geometry_matches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fallback_access(
     primary: u8,
     secondary: u8
 ) -> u8 {
-    match primary != RV_ACCESS_NONE {
+    transition primary != RV_ACCESS_NONE {
         true -> primary,
         false -> secondary
     }
@@ -85,14 +86,15 @@ public machine descriptor_reborrow_shapes_match(
     requested_access: u8
 ) -> bool8 {
     let source_ceiling: u8 = descriptor_declared_access(source);
-    transition {
+    let outcome: bool8 = match {
         !descriptor_geometry_matches(source, destination) -> false,
         !|caps|::access_tag_admits(requested_access, source_access) -> false,
         source_occurrence_access == RV_ACCESS_NONE && source_ceiling == RV_ACCESS_NONE -> false,
         !allows(source_occurrence_access, requested_access) -> false,
         !allows(source_ceiling, requested_access) -> false,
         _ -> allows(descriptor_declared_access(destination), requested_access)
-    }
+    };
+    outcome
 
     machine allows(
         ceiling: u8,
@@ -108,7 +110,7 @@ public machine mutability_upgrade_shapes_match(
     source_occurrence_access: u8,
     dest: ViewShapeSpec
 ) -> bool8 {
-    transition source.kind == RV_SHAPE_REFERENCE && dest.kind == RV_SHAPE_REFERENCE {
+    let outcome: bool8 = match source.kind == RV_SHAPE_REFERENCE && dest.kind == RV_SHAPE_REFERENCE {
         true -> {
             source.access == RV_ACCESS_SHARED && dest.access == RV_ACCESS_MUTABLE && source.payload_type_id == dest.payload_type_id
         },
@@ -116,5 +118,6 @@ public machine mutability_upgrade_shapes_match(
             let eff_src: u8 = fallback_access(stored_reference_access(source), source_occurrence_access);
             descriptor_geometry_matches(source, dest) && eff_src == RV_ACCESS_SHARED && stored_reference_access(dest) == RV_ACCESS_MUTABLE
         }
-    }
+    };
+    outcome
 }

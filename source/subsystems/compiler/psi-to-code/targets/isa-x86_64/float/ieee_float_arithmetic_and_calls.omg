@@ -245,14 +245,16 @@ machine p1(
     b0: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
-    match position < out.length {
+    ensures result.next_len <= out.length
+{
+    let outcome: |sfe|::AppendResult = match position < out.length {
         true -> {
             out[position] = b0;
             |sfe|::AppendResult { ok: true, next_len: position + 1u64 }
         },
         false -> |sfe|::AppendResult { ok: false, next_len: position }
-    }
+    };
+    outcome
 }
 
 machine p2(
@@ -262,15 +264,17 @@ machine p2(
     b1: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
-    match out.length >= 2u64 && position <= out.length - 2u64 {
+    ensures result.next_len <= out.length
+{
+    let outcome: |sfe|::AppendResult = match out.length >= 2u64 && position <= out.length - 2u64 {
         true -> {
             out[position] = b0;
             out[position + 1u64] = b1;
             |sfe|::AppendResult { ok: true, next_len: position + 2u64 }
         },
         false -> |sfe|::AppendResult { ok: false, next_len: position }
-    }
+    };
+    outcome
 }
 
 machine p3(
@@ -281,8 +285,9 @@ machine p3(
     b2: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
-    match out.length >= 3u64 && position <= out.length - 3u64 {
+    ensures result.next_len <= out.length
+{
+    let outcome: |sfe|::AppendResult = match out.length >= 3u64 && position <= out.length - 3u64 {
         true -> {
             out[position] = b0;
             out[position + 1u64] = b1;
@@ -290,7 +295,8 @@ machine p3(
             |sfe|::AppendResult { ok: true, next_len: position + 3u64 }
         },
         false -> |sfe|::AppendResult { ok: false, next_len: position }
-    }
+    };
+    outcome
 }
 
 machine p4(
@@ -302,8 +308,9 @@ machine p4(
     b3: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
-    match out.length >= 4u64 && position <= out.length - 4u64 {
+    ensures result.next_len <= out.length
+{
+    let outcome: |sfe|::AppendResult = match out.length >= 4u64 && position <= out.length - 4u64 {
         true -> {
             out[position] = b0;
             out[position + 1u64] = b1;
@@ -312,7 +319,8 @@ machine p4(
             |sfe|::AppendResult { ok: true, next_len: position + 4u64 }
         },
         false -> |sfe|::AppendResult { ok: false, next_len: position }
-    }
+    };
+    outcome
 }
 
 machine p5(
@@ -325,8 +333,9 @@ machine p5(
     b4: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
-    match out.length >= 5u64 && position <= out.length - 5u64 {
+    ensures result.next_len <= out.length
+{
+    let outcome: |sfe|::AppendResult = match out.length >= 5u64 && position <= out.length - 5u64 {
         true -> {
             out[position] = b0;
             out[position + 1u64] = b1;
@@ -336,7 +345,8 @@ machine p5(
             |sfe|::AppendResult { ok: true, next_len: position + 5u64 }
         },
         false -> |sfe|::AppendResult { ok: false, next_len: position }
-    }
+    };
+    outcome
 }
 
 machine p6(
@@ -350,8 +360,9 @@ machine p6(
     b5: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
-    match out.length >= 6u64 && position <= out.length - 6u64 {
+    ensures result.next_len <= out.length
+{
+    let outcome: |sfe|::AppendResult = match out.length >= 6u64 && position <= out.length - 6u64 {
         true -> {
             out[position] = b0;
             out[position + 1u64] = b1;
@@ -362,7 +373,8 @@ machine p6(
             |sfe|::AppendResult { ok: true, next_len: position + 6u64 }
         },
         false -> |sfe|::AppendResult { ok: false, next_len: position }
-    }
+    };
+    outcome
 }
 
 machine p_u32(
@@ -371,7 +383,8 @@ machine p_u32(
     value: u32
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
     p4(out, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
 }
@@ -382,7 +395,8 @@ machine p_i32(
     value: i32
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let raw: u32 = match value >= 0i32 {
         true -> value as u32,
         false -> (4294967296i64 + (value as i64)) as u32
@@ -396,7 +410,8 @@ machine p_u64(
     value: u64
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
     let first_value: |sfe|::AppendResult = p4(out, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
     transition !first_value.ok {
@@ -424,7 +439,8 @@ machine frp_rex(
     wide: bool8,
     range_value: u8
 ) -> u8
-    requires range_value < 16u8 {
+    requires range_value < 16u8
+{
     let wbit: u8 = match wide {
         true -> 8u8,
         false -> 0u8
@@ -441,7 +457,8 @@ machine frp_xfer(
     range_value: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length && vector < 8u8 && range_value < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let opc: u8 = match save {
         true -> 110u8,
         false -> 126u8
@@ -458,7 +475,8 @@ machine frp_shift(
     count: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length && range_value < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let ext: u8 = match left {
         true -> 4u8,
         false -> 5u8
@@ -474,7 +492,8 @@ machine frp_cmp(
     imm: u32
 ) -> |sfe|::AppendResult
     requires position <= out.length && range_value < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let first_value: |sfe|::AppendResult = p3(out, position, frp_rex(wide, range_value), 129u8, 248u8 | (range_value & 7u8));
     transition !first_value.ok {
         true -> first_value,
@@ -489,7 +508,8 @@ machine frp_jcc(
     disp: i32
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let cc: u8 = match eq {
         true -> 132u8,
         false -> 133u8
@@ -510,8 +530,9 @@ machine frp_step_xfer(
     range_value: u8
 ) -> |sfe|::AppendResult
     requires prev.next_len <= out.length && vector < 8u8 && range_value < 16u8
-    ensures result.next_len <= out.length {
-    match prev.ok {
+    ensures result.next_len <= out.length
+{
+    transition prev.ok {
         false -> prev,
         true -> frp_xfer(out, prev.next_len, save, wide, vector, range_value)
     }
@@ -526,8 +547,9 @@ machine frp_step_shift(
     count: u8
 ) -> |sfe|::AppendResult
     requires prev.next_len <= out.length && range_value < 16u8
-    ensures result.next_len <= out.length {
-    match prev.ok {
+    ensures result.next_len <= out.length
+{
+    transition prev.ok {
         false -> prev,
         true -> frp_shift(out, prev.next_len, left, wide, range_value, count)
     }
@@ -541,8 +563,9 @@ machine frp_step_cmp(
     imm: u32
 ) -> |sfe|::AppendResult
     requires prev.next_len <= out.length && range_value < 16u8
-    ensures result.next_len <= out.length {
-    match prev.ok {
+    ensures result.next_len <= out.length
+{
+    transition prev.ok {
         false -> prev,
         true -> frp_cmp(out, prev.next_len, wide, range_value, imm)
     }
@@ -555,8 +578,9 @@ machine frp_step_jcc(
     disp: i32
 ) -> |sfe|::AppendResult
     requires prev.next_len <= out.length
-    ensures result.next_len <= out.length {
-    match prev.ok {
+    ensures result.next_len <= out.length
+{
+    transition prev.ok {
         false -> prev,
         true -> frp_jcc(out, prev.next_len, eq, disp)
     }
@@ -569,8 +593,9 @@ machine frp_step_p2(
     b1: u8
 ) -> |sfe|::AppendResult
     requires prev.next_len <= out.length
-    ensures result.next_len <= out.length {
-    match prev.ok {
+    ensures result.next_len <= out.length
+{
+    transition prev.ok {
         false -> prev,
         true -> p2(out, prev.next_len, b0, b1)
     }
@@ -585,8 +610,9 @@ machine frp_step_p4(
     b3: u8
 ) -> |sfe|::AppendResult
     requires prev.next_len <= out.length
-    ensures result.next_len <= out.length {
-    match prev.ok {
+    ensures result.next_len <= out.length
+{
+    transition prev.ok {
         false -> prev,
         true -> p4(out, prev.next_len, b0, b1, b2, b3)
     }
@@ -602,8 +628,9 @@ machine frp_step_p5(
     b4: u8
 ) -> |sfe|::AppendResult
     requires prev.next_len <= out.length
-    ensures result.next_len <= out.length {
-    match prev.ok {
+    ensures result.next_len <= out.length
+{
+    transition prev.ok {
         false -> prev,
         true -> p5(out, prev.next_len, b0, b1, b2, b3, b4)
     }
@@ -618,7 +645,8 @@ public machine encode_float_result_policy(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires reg0 < 16u8 && reg1 < 16u8 && outcome < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let wide: bool8 = !is_binary32;
     let frac: u8 = match wide {
         true -> 52u8,
@@ -629,7 +657,7 @@ public machine encode_float_result_policy(
         false -> 255u32
     };
     let first_value: |sfe|::AppendResult = frp_xfer(out, 0u64, true, wide, 3u8, reg0);
-    transition can_trap {
+    let selected_outcome: |sfe|::AppendResult = match can_trap {
         true -> {
             let second_value: |sfe|::AppendResult = frp_step_xfer(out, first_value, false, wide, 3u8, outcome);
             let r2: |sfe|::AppendResult = frp_step_shift(out, second_value, true, wide, outcome, 1u8);
@@ -670,7 +698,8 @@ public machine encode_float_result_policy(
             let r18: |sfe|::AppendResult = frp_step_p5(out, r17, 233u8, 5u8, 0u8, 0u8, 0u8);
             frp_step_xfer(out, r18, false, wide, 4u8, outcome)
         }
-    }
+    };
+    selected_outcome
 }
 
 // ---- FloatOp constructors & exact byte-length calculator ----
@@ -1231,9 +1260,10 @@ machine op_jcc_short(
 machine float_op_len(
     operation: FloatOp
 ) -> u64
-    ensures result <= 10u64 {
+    ensures result <= 10u64
+{
     let key: u8 = operation.kind;
-    transition {
+    let outcome: u64 = match {
         key == OP_ADJUST_RSP -> 5u64,
         key == OP_MXCSR -> {
             match operation.a == 0u8 {
@@ -1308,7 +1338,8 @@ machine float_op_len(
         },
         key == OP_JCC_SHORT -> 2u64,
         _ -> 4u64
-    }
+    };
+    outcome
 }
 
 machine emit_float_op(
@@ -1317,9 +1348,10 @@ machine emit_float_op(
     operation: FloatOp
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let key: u8 = operation.kind;
-    transition {
+    let outcome: |sfe|::AppendResult = match {
         key == OP_ADJUST_RSP -> p5(out, position, 72u8, 141u8, 100u8, 36u8, operation.a),
         key == OP_MXCSR -> {
             let ext: u8 = match operation.flag0 {
@@ -1338,7 +1370,7 @@ machine emit_float_op(
         },
         key == OP_STORE_MXCSR -> {
             let first_value: |sfe|::AppendResult = p4(out, position, 199u8, 68u8, 36u8, 4u8);
-            transition !first_value.ok {
+            match !first_value.ok {
                 true -> first_value,
                 false -> p_u32(out, first_value.next_len, (operation.imm64 & 4294967295u64) as u32)
             }
@@ -1450,7 +1482,7 @@ machine emit_float_op(
         key == OP_AND_XMM -> p4(out, position, 197u8, 128u8 | inv_vvvv(operation.a) | 1u8, 84u8, mr(operation.a, operation.b)),
         key == OP_MOV_IMM64 -> {
             let low_word: |sfe|::AppendResult = p2(out, position, 72u8 | ((operation.a >> 3u8) & 1u8), 184u8 | (operation.a & 7u8));
-            transition !low_word.ok {
+            match !low_word.ok {
                 true -> low_word,
                 false -> p_u64(out, low_word.next_len, operation.imm64)
             }
@@ -1476,7 +1508,7 @@ machine emit_float_op(
         },
         key == OP_CMP_IMM64 -> {
             let left_value: |sfe|::AppendResult = p3(out, position, 72u8 | ((operation.a >> 3u8) & 1u8), 129u8, mr(7u8, operation.a));
-            transition !left_value.ok {
+            match !left_value.ok {
                 true -> left_value,
                 false -> p_u32(out, left_value.next_len, (operation.imm64 & 4294967295u64) as u32)
             }
@@ -1487,14 +1519,14 @@ machine emit_float_op(
         },
         key == OP_JCC -> {
             let first_register: |sfe|::AppendResult = p2(out, position, 15u8, 128u8 | (operation.a & 15u8));
-            transition !first_register.ok {
+            match !first_register.ok {
                 true -> first_register,
                 false -> p_i32(out, first_register.next_len, operation.imm32)
             }
         },
         key == OP_JMP -> {
             let first_value_2: |sfe|::AppendResult = p1(out, position, 233u8);
-            transition !first_value_2.ok {
+            match !first_value_2.ok {
                 true -> first_value_2,
                 false -> p_i32(out, first_value_2.next_len, operation.imm32)
             }
@@ -1524,7 +1556,7 @@ machine emit_float_op(
                 true -> p3(out, position, 65u8, 129u8, mr(7u8, operation.a)),
                 false -> p2(out, position, 129u8, mr(7u8, operation.a))
             };
-            transition !first_value_3.ok {
+            match !first_value_3.ok {
                 true -> first_value_3,
                 false -> p_u32(out, first_value_3.next_len, (operation.imm64 & 4294967295u64) as u32)
             }
@@ -1542,7 +1574,8 @@ machine emit_float_op(
         },
         key == OP_JCC_SHORT -> p2(out, position, 112u8 | (operation.a & 15u8), operation.b),
         _ -> |sfe|::AppendResult { ok: false, next_len: position }
-    }
+    };
+    outcome
 }
 
 machine emit_ops_loop(
@@ -1554,17 +1587,19 @@ machine emit_ops_loop(
 ) -> |sfe|::AppendResult
     requires position <= out.length && index <= count && count <= ops.length
     ensures result.next_len <= out.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: |sfe|::AppendResult = match index == count {
         true -> |sfe|::AppendResult { ok: true, next_len: position },
         false -> {
             let range_value: |sfe|::AppendResult = emit_float_op(out, position, ops[index]);
-            transition !range_value.ok {
+            match !range_value.ok {
                 true -> range_value,
                 false -> emit_ops_loop(out, range_value.next_len, ops, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ops_len_loop(
@@ -1575,11 +1610,13 @@ machine ops_len_loop(
 ) -> u64
     requires index <= count && count <= ops.length && count <= 64u64 && accumulator <= index * 10u64
     ensures result <= count * 10u64
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> accumulator,
         false -> ops_len_loop(ops, index + 1u64, count, accumulator + float_op_len(ops[index]))
-    }
+    };
+    outcome
 }
 
 machine emit_choose(
@@ -1592,26 +1629,28 @@ machine emit_choose(
     not_taken_n: u64
 ) -> |sfe|::AppendResult
     requires position <= out.length && taken_n <= taken.length && taken_n <= 64u64 && not_taken_n <= not_taken.length && not_taken_n <= 64u64
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let nt_len: u64 = ops_len_loop(not_taken, 0u64, not_taken_n, 0u64);
     let t_len: u64 = ops_len_loop(taken, 0u64, taken_n, 0u64);
     let first_value: |sfe|::AppendResult = emit_float_op(out, position, op_jcc(cc, (nt_len + 5u64) as i32));
-    transition !first_value.ok {
+    let outcome: |sfe|::AppendResult = match !first_value.ok {
         true -> first_value,
         false -> {
             let second_value: |sfe|::AppendResult = emit_ops_loop(out, first_value.next_len, not_taken, 0u64, not_taken_n);
-            transition !second_value.ok {
+            match !second_value.ok {
                 true -> second_value,
                 false -> {
                     let r2: |sfe|::AppendResult = emit_float_op(out, second_value.next_len, op_jmp(t_len as i32));
-                    transition !r2.ok {
+                    match !r2.ok {
                         true -> r2,
                         false -> emit_ops_loop(out, r2.next_len, taken, 0u64, taken_n)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_mxcsr_envelope(
@@ -1621,7 +1660,8 @@ machine emit_mxcsr_envelope(
     arith: FloatOp
 ) -> |sfe|::AppendResult
     requires position <= out.length && rounding >= 1u8 && rounding <= 3u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let mxcsr: u32 = |ifl|::OMEGA_CANONICAL_MXCSR | ((rounding as u32) << 13u32);
     let environment: [FloatOp; 7] = [
         op_adjust_rsp(240u8),
@@ -1643,7 +1683,8 @@ machine emit_from_u64(
     outcome: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length && source < 16u8 && outcome < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let head: [FloatOp; 2] = [op_xfer(true, true, LEFT, source), op_test64(source)];
     let low: [FloatOp; 1] = [op_int_to_float(double, true, LEFT, source)];
     let high: [FloatOp; 8] = [
@@ -1657,16 +1698,17 @@ machine emit_from_u64(
         op_scalar(double, 88u8, LEFT, LEFT)
     ];
     let first_value: |sfe|::AppendResult = emit_ops_loop(out, position, @head[..], 0u64, 2u64);
-    transition !first_value.ok {
+    let selected_outcome: |sfe|::AppendResult = match !first_value.ok {
         true -> first_value,
         false -> {
             let second_value: |sfe|::AppendResult = emit_choose(out, first_value.next_len, NS_CC, @low[..], 1u64, @high[..], 8u64);
-            transition !second_value.ok {
+            match !second_value.ok {
                 true -> second_value,
                 false -> emit_float_op(out, second_value.next_len, op_xfer(false, double, LEFT, outcome))
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine emit_to_u64(
@@ -1675,7 +1717,8 @@ machine emit_to_u64(
     outcome: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length && outcome < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let head: [FloatOp; 10] = [
         op_mova(RIGHT, LEFT),
         op_cmp_scalar(true, CMP_ORD, RIGHT, LEFT),
@@ -1712,23 +1755,23 @@ machine emit_to_u64(
     let high_len: u64 = ops_len_loop(@high[..], 0u64, 9u64, 0u64);
     let in_range_len: u64 = prefix_len + 6u64 + low_len + 5u64 + high_len;
     let first_value: |sfe|::AppendResult = emit_ops_loop(out, position, @head[..], 0u64, 10u64);
-    transition !first_value.ok {
+    let selected_outcome: |sfe|::AppendResult = match !first_value.ok {
         true -> first_value,
         false -> {
             let second_value: |sfe|::AppendResult = emit_float_op(out, first_value.next_len, op_jcc(NZ_CC, (in_range_len + 5u64) as i32));
-            transition !second_value.ok {
+            match !second_value.ok {
                 true -> second_value,
                 false -> {
                     let r2: |sfe|::AppendResult = emit_ops_loop(out, second_value.next_len, @in_range_prefix[..], 0u64, 5u64);
-                    transition !r2.ok {
+                    match !r2.ok {
                         true -> r2,
                         false -> {
                             let r3: |sfe|::AppendResult = emit_choose(out, r2.next_len, NZ_CC, @high[..], 9u64, @low[..], 1u64);
-                            transition !r3.ok {
+                            match !r3.ok {
                                 true -> r3,
                                 false -> {
                                     let r4: |sfe|::AppendResult = emit_float_op(out, r3.next_len, op_jmp(10i32));
-                                    transition !r4.ok {
+                                    match !r4.ok {
                                         true -> r4,
                                         false -> emit_float_op(out, r4.next_len, op_mov_imm64(outcome, U64_MAX))
                                     }
@@ -1739,7 +1782,8 @@ machine emit_to_u64(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine trunc_sat_max(
@@ -1824,8 +1868,9 @@ machine emit_trunc_landed(
     outcome: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length && target <= IC_U64 && outcome < 16u8
-    ensures result.next_len <= out.length {
-    transition target == IC_U64 {
+    ensures result.next_len <= out.length
+{
+    let selected_outcome: |sfe|::AppendResult = match target == IC_U64 {
         true -> emit_to_u64(out, position, outcome),
         false -> {
             let ord_mask: [FloatOp; 3] = [
@@ -1834,12 +1879,12 @@ machine emit_trunc_landed(
                 op_and_xmm(LEFT, RIGHT)
             ];
             let first_value: |sfe|::AppendResult = emit_ops_loop(out, position, @ord_mask[..], 0u64, 3u64);
-            transition !first_value.ok {
+            match !first_value.ok {
                 true -> first_value,
                 false -> {
                     let is_signed: bool8 = target <= IC_I64;
                     let is_narrow_or_unsigned: bool8 = !is_signed || target == IC_I8 || target == IC_I16;
-                    transition is_narrow_or_unsigned {
+                    match is_narrow_or_unsigned {
                         true -> {
                             let has_min: bool8 = target == IC_I8 || target == IC_I16;
                             let min_val: u64 = match target == IC_I8 {
@@ -1857,7 +1902,7 @@ machine emit_trunc_landed(
                                 },
                                 false -> emit_float_op(out, first_value.next_len, op_xor_xmm(true, RIGHT, RIGHT))
                             };
-                            transition !second_value.ok {
+                            match !second_value.ok {
                                 true -> second_value,
                                 false -> {
                                     let wide_cvt: bool8 = target == IC_U32;
@@ -1869,7 +1914,7 @@ machine emit_trunc_landed(
                                         op_float_to_int(wide_cvt, outcome, LEFT)
                                     ];
                                     let r2: |sfe|::AppendResult = emit_ops_loop(out, second_value.next_len, @tail[..], 0u64, 5u64);
-                                    transition !r2.ok {
+                                    match !r2.ok {
                                         true -> r2,
                                         false -> {
                                             match is_signed {
@@ -1897,7 +1942,7 @@ machine emit_trunc_landed(
                                 op_xfer(false, wide, LEFT, outcome)
                             ];
                             let high_word: |sfe|::AppendResult = emit_ops_loop(out, first_value.next_len, @seq[..], 0u64, 7u64);
-                            transition !high_word.ok {
+                            match !high_word.ok {
                                 true -> high_word,
                                 false -> {
                                     match !wide {
@@ -1911,7 +1956,8 @@ machine emit_trunc_landed(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine emit_trapping_trunc(
@@ -1923,7 +1969,8 @@ machine emit_trapping_trunc(
     outcome: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length && target <= IC_U64 && source < 16u8 && outcome < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let min_val: u64 = trunc_trap_min(target);
     let pred: u8 = match target == IC_I64 {
         true -> CMP_LE,
@@ -1931,14 +1978,14 @@ machine emit_trapping_trunc(
     };
     let max_val: u64 = trunc_trap_max(target);
     let first_value: |sfe|::AppendResult = emit_float_op(out, position, op_xfer(true, double, LEFT, source));
-    transition !first_value.ok {
+    let selected_outcome: |sfe|::AppendResult = match !first_value.ok {
         true -> first_value,
         false -> {
             let second_value: |sfe|::AppendResult = match !double {
                 true -> emit_float_op(out, first_value.next_len, op_scalar(false, 90u8, LEFT, LEFT)),
                 false -> first_value
             };
-            transition !second_value.ok {
+            match !second_value.ok {
                 true -> second_value,
                 false -> {
                     let checks: [FloatOp; 14] = [
@@ -1958,21 +2005,22 @@ machine emit_trapping_trunc(
                         op_crash()
                     ];
                     let r2: |sfe|::AppendResult = emit_ops_loop(out, second_value.next_len, @checks[..], 0u64, 14u64);
-                    transition !r2.ok {
+                    match !r2.ok {
                         true -> r2,
                         false -> emit_trunc_landed(out, r2.next_len, target, outcome)
                     }
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine classify_out_val(
     operation: u8,
     class: u64
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         operation == IFA_CLASSIFY -> class,
         operation == IFA_IS_NAN -> {
             match class == 0u64 {
@@ -2004,7 +2052,8 @@ machine classify_out_val(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_offsets_loop(
@@ -2015,15 +2064,17 @@ machine fill_offsets_loop(
     cur_off: u64
 ) -> u64
     requires index <= count && count <= 32u64 && count <= ops.length && count < offsets.length && cur_off <= index * 10u64
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> cur_off,
         false -> {
             let next_off: u64 = cur_off + float_op_len(ops[index]);
             offsets[index + 1u64] = next_off;
             fill_offsets_loop(ops, offsets, index + 1u64, count, next_off)
         }
-    }
+    };
+    outcome
 }
 
 machine patch_classify_branch(
@@ -2032,10 +2083,11 @@ machine patch_classify_branch(
     br: u64,
     destination: u64
 )
-    requires br < ops.length && offsets.length >= 1u64 && br < offsets.length - 1u64 && destination < offsets.length {
+    requires br < ops.length && offsets.length >= 1u64 && br < offsets.length - 1u64 && destination < offsets.length
+{
     let dst_off: u64 = offsets[destination];
     let next_off: u64 = offsets[br + 1u64];
-    transition dst_off <= 320u64 && next_off <= 320u64 {
+    match dst_off <= 320u64 && next_off <= 320u64 {
         true -> {
             let diff: i64 = (dst_off as i64) - (next_off as i64);
             let disp: i32 = diff as i32;
@@ -2052,7 +2104,7 @@ machine patch_classify_branch(
             };
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_predicate(
@@ -2064,7 +2116,8 @@ machine emit_predicate(
     outcome: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length && source < 16u8 && outcome < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let copy_in: FloatOp = match double {
         true -> op_mov64(outcome, source),
         false -> op_mov32(outcome, source)
@@ -2077,7 +2130,7 @@ machine emit_predicate(
         true -> op_shift_gpr64(false, outcome, 53u8),
         false -> op_shift_gpr32(false, outcome, 24u8)
     };
-    transition {
+    let selected_outcome: |sfe|::AppendResult = match {
         operation == IFA_IS_NAN -> {
             let shift: u8 = match double {
                 true -> 63u8,
@@ -2092,7 +2145,7 @@ machine emit_predicate(
             emit_ops_loop(out, position, @seq[..], 0u64, 4u64)
         },
         operation == IFA_IS_FINITE -> {
-            transition double {
+            match double {
                 true -> {
                     let seq: [FloatOp; 6] = [
                         copy_in,
@@ -2133,7 +2186,7 @@ machine emit_predicate(
             emit_ops_loop(out, position, @seq[..], 0u64, 7u64)
         },
         operation == IFA_IS_INF -> {
-            transition double {
+            match double {
                 true -> {
                     let seq: [FloatOp; 6] = [
                         copy_in,
@@ -2172,7 +2225,8 @@ machine emit_predicate(
             ];
             emit_ops_loop(out, position, @seq[..], 0u64, 6u64)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine emit_classify(
@@ -2184,7 +2238,8 @@ machine emit_classify(
     outcome: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length && source < 16u8 && outcome < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let restore: FloatOp = op_xfer(false, true, LEFT, outcome);
     let sh_exp_l: u8 = match double {
         true -> 1u8,
@@ -2258,13 +2313,14 @@ machine emit_classify(
     patch_classify_branch(@mutable pointer[..], @offsets[..], 17u64, 25u64);
     patch_classify_branch(@mutable pointer[..], @offsets[..], 21u64, 24u64);
     patch_classify_branch(@mutable pointer[..], @offsets[..], 23u64, 25u64);
-    transition operation == IFA_CLASSIFY {
+    let selected_outcome: |sfe|::AppendResult = match operation == IFA_CLASSIFY {
         true -> {
             patch_classify_branch(@mutable pointer[..], @offsets[..], 26u64, 32u64);
             emit_ops_loop(out, position, @pointer[..], 0u64, 32u64)
         },
         false -> emit_ops_loop(out, position, @pointer[..], 0u64, 25u64)
-    }
+    };
+    selected_outcome
 }
 
 public machine encode_ieee_float_arithmetic(
@@ -2278,14 +2334,15 @@ public machine encode_ieee_float_arithmetic(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires reg0 < 16u8 && reg1 < 16u8 && reg2 < 16u8 && outcome < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let double: bool8 = !is_binary32;
     let mv_out: FloatOp = op_xfer(false, double, LEFT, outcome);
     let sign_shift: u8 = match double {
         true -> 63u8,
         false -> 31u8
     };
-    transition {
+    let selected_outcome: |sfe|::AppendResult = match {
         operation <= IFA_MAX -> {
             let opc: u8 = ifa_bin_opc(operation);
             let seq: [FloatOp; 4] = [
@@ -2344,7 +2401,7 @@ public machine encode_ieee_float_arithmetic(
             emit_ops_loop(out, 0u64, @seq[..], 0u64, 5u64)
         },
         operation >= IFA_DIR_ADD && operation <= IFA_DIR_DIV -> {
-            transition param >= 1u8 && param <= 3u8 {
+            match param >= 1u8 && param <= 3u8 {
                 true -> {
                     let opc: u8 = ifa_dir_opc(operation);
                     let head: [FloatOp; 2] = [
@@ -2352,11 +2409,11 @@ public machine encode_ieee_float_arithmetic(
                         op_xfer(true, double, RIGHT, reg1)
                     ];
                     let first_value: |sfe|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 2u64);
-                    transition !first_value.ok {
+                    match !first_value.ok {
                         true -> first_value,
                         false -> {
                             let second_value: |sfe|::AppendResult = emit_mxcsr_envelope(out, first_value.next_len, param, op_scalar(double, opc, LEFT, RIGHT));
-                            transition !second_value.ok {
+                            match !second_value.ok {
                                 true -> second_value,
                                 false -> emit_float_op(out, second_value.next_len, mv_out)
                             }
@@ -2367,14 +2424,14 @@ public machine encode_ieee_float_arithmetic(
             }
         },
         operation == IFA_DIR_SQRT -> {
-            transition param >= 1u8 && param <= 3u8 {
+            match param >= 1u8 && param <= 3u8 {
                 true -> {
                     let low_word: |sfe|::AppendResult = emit_float_op(out, 0u64, op_xfer(true, double, LEFT, reg0));
-                    transition !low_word.ok {
+                    match !low_word.ok {
                         true -> low_word,
                         false -> {
                             let high_word: |sfe|::AppendResult = emit_mxcsr_envelope(out, low_word.next_len, param, op_scalar(double, 81u8, LEFT, LEFT));
-                            transition !high_word.ok {
+                            match !high_word.ok {
                                 true -> high_word,
                                 false -> emit_float_op(out, high_word.next_len, mv_out)
                             }
@@ -2385,7 +2442,7 @@ public machine encode_ieee_float_arithmetic(
             }
         },
         operation == IFA_DIR_FMA -> {
-            transition param >= 1u8 && param <= 3u8 {
+            match param >= 1u8 && param <= 3u8 {
                 true -> {
                     let head: [FloatOp; 3] = [
                         op_xfer(true, double, LEFT, reg0),
@@ -2393,11 +2450,11 @@ public machine encode_ieee_float_arithmetic(
                         op_xfer(true, double, ADDEND, reg2)
                     ];
                     let left_value: |sfe|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 3u64);
-                    transition !left_value.ok {
+                    match !left_value.ok {
                         true -> left_value,
                         false -> {
                             let right_value: |sfe|::AppendResult = emit_mxcsr_envelope(out, left_value.next_len, param, op_fma(double, LEFT, RIGHT, ADDEND));
-                            transition !right_value.ok {
+                            match !right_value.ok {
                                 true -> right_value,
                                 false -> emit_float_op(out, right_value.next_len, mv_out)
                             }
@@ -2408,7 +2465,7 @@ public machine encode_ieee_float_arithmetic(
             }
         },
         operation == IFA_CMP -> {
-            transition param <= CMP_REL_GE {
+            match param <= CMP_REL_GE {
                 true -> {
                     let swap: bool8 = param == CMP_REL_GT || param == CMP_REL_GE;
                     let lhs: u8 = match swap {
@@ -2435,9 +2492,9 @@ public machine encode_ieee_float_arithmetic(
         operation >= IFA_IS_NAN && operation <= IFA_IS_SUBNORMAL -> emit_predicate(out, 0u64, double, operation, reg0, outcome),
         operation == IFA_CLASSIFY -> emit_classify(out, 0u64, double, operation, reg0, outcome),
         operation == IFA_FROM_INT -> {
-            transition param <= IC_U64 {
+            match param <= IC_U64 {
                 true -> {
-                    transition {
+                    match {
                         param == IC_U64 -> emit_from_u64(out, 0u64, double, reg0, outcome),
                         param == IC_I8 || param == IC_I16 || param == IC_U8 || param == IC_U16 -> {
                             let shift: u8 = match param == IC_I8 || param == IC_U8 {
@@ -2452,14 +2509,14 @@ public machine encode_ieee_float_arithmetic(
                                 op_cvt_dq2pd(LEFT, LEFT)
                             ];
                             let first_register: |sfe|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 4u64);
-                            transition !first_register.ok {
+                            match !first_register.ok {
                                 true -> first_register,
                                 false -> {
                                     let second_register: |sfe|::AppendResult = match !double {
                                         true -> emit_float_op(out, first_register.next_len, op_scalar(true, 90u8, LEFT, LEFT)),
                                         false -> first_register
                                     };
-                                    transition !second_register.ok {
+                                    match !second_register.ok {
                                         true -> second_register,
                                         false -> emit_float_op(out, second_register.next_len, mv_out)
                                     }
@@ -2485,23 +2542,23 @@ public machine encode_ieee_float_arithmetic(
             }
         },
         operation == IFA_TRUNC_TRAP -> {
-            transition param <= IC_U64 {
+            match param <= IC_U64 {
                 true -> emit_trapping_trunc(out, 0u64, double, param, reg0, outcome),
                 false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == IFA_TRUNC_SAT -> {
-            transition param <= IC_U64 {
+            match param <= IC_U64 {
                 true -> {
                     let first_value_2: |sfe|::AppendResult = emit_float_op(out, 0u64, op_xfer(true, double, LEFT, reg0));
-                    transition !first_value_2.ok {
+                    match !first_value_2.ok {
                         true -> first_value_2,
                         false -> {
                             let second_value_2: |sfe|::AppendResult = match !double {
                                 true -> emit_float_op(out, first_value_2.next_len, op_scalar(false, 90u8, LEFT, LEFT)),
                                 false -> first_value_2
                             };
-                            transition !second_value_2.ok {
+                            match !second_value_2.ok {
                                 true -> second_value_2,
                                 false -> emit_trunc_landed(out, second_value_2.next_len, param, outcome)
                             }
@@ -2512,5 +2569,6 @@ public machine encode_ieee_float_arithmetic(
             }
         },
         _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
-    }
+    };
+    selected_outcome
 }

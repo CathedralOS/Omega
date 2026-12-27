@@ -148,7 +148,8 @@ machine shl_u32(
     value: u32,
     shift: u32
 ) -> u32
-    requires shift < 32u32 {
+    requires shift < 32u32
+{
     let wide: u64 = (value as u64) << (shift as u64);
     (wide & 4294967295u64) as u32
 }
@@ -156,25 +157,27 @@ machine shl_u32(
 public machine rv_i64_to_bits(
     value: i64
 ) -> u64 {
-    transition value >= 0i64 {
+    let outcome: u64 = match value >= 0i64 {
         true -> value as u64,
         _ -> {
             let shifted: i64 = (value + 9223372036854775807i64) + 1i64;
             (shifted as u64) | 9223372036854775808u64
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_bits_to_i64(
     bits: u64
 ) -> i64 {
-    transition bits <= 9223372036854775807u64 {
+    let outcome: i64 = match bits <= 9223372036854775807u64 {
         true -> bits as i64,
         _ -> {
             let low: u64 = bits - 9223372036854775808u64;
             ((low as i64) - 9223372036854775807i64) - 1i64
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_fields(
@@ -468,7 +471,7 @@ public machine rv_branch(
     offset: i64
 ) -> EncodeWordResult {
     let odd: bool8 = (i64_low32(offset) & 1u32) != 0u32;
-    transition offset < -4096i64 || offset >= 4096i64 || odd {
+    let outcome: EncodeWordResult = match offset < -4096i64 || offset >= 4096i64 || odd {
         true -> EncodeWordResult { word: 0u32, ok: false },
         _ -> {
             let funct3: u32 = match condition {
@@ -486,7 +489,8 @@ public machine rv_branch(
             ) | ((bits & 2048u32) >> 4u32);
             EncodeWordResult { word: encoded, ok: true }
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_jal(
@@ -494,7 +498,7 @@ public machine rv_jal(
     offset: i64
 ) -> EncodeWordResult {
     let odd: bool8 = (i64_low32(offset) & 1u32) != 0u32;
-    transition offset < -1048576i64 || offset >= 1048576i64 || odd {
+    let outcome: EncodeWordResult = match offset < -1048576i64 || offset >= 1048576i64 || odd {
         true -> EncodeWordResult { word: 0u32, ok: false },
         _ -> {
             let bits: u32 = i64_low32(offset);
@@ -504,47 +508,52 @@ public machine rv_jal(
             ) | (bits & 1044480u32);
             EncodeWordResult { word: encoded, ok: true }
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_signed_low(
     value: i64
 ) -> i64
-    ensures result >= -2048i64 && result <= 2047i64 {
+    ensures result >= -2048i64 && result <= 2047i64
+{
     let raw12: u64 = rv_i64_to_bits(value) & 4095u64;
-    transition raw12 < 2048u64 {
+    let selected_outcome: i64 = match raw12 < 2048u64 {
         true -> raw12 as i64,
         _ -> {
             let outcome: i64 = (raw12 as i64) - 4096i64;
-            transition outcome >= -2048i64 && outcome <= 2047i64 {
+            match outcome >= -2048i64 && outcome <= 2047i64 {
                 true -> outcome,
                 _ -> 0i64
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine arith_shr12(
     value: i64
 ) -> i64
-    ensures result >= -2251799813685248i64 && result <= 2251799813685247i64 {
+    ensures result >= -2251799813685248i64 && result <= 2251799813685247i64
+{
     let bits: u64 = rv_i64_to_bits(value);
     let logical: u64 = bits >> 12u64;
-    transition value < 0i64 {
+    let outcome: i64 = match value < 0i64 {
         true -> {
             let state: i64 = rv_bits_to_i64(logical | 18442240474082181120u64);
-            transition state >= -2251799813685248i64 && state <= 2251799813685247i64 {
+            match state >= -2251799813685248i64 && state <= 2251799813685247i64 {
                 true -> state,
                 _ -> 0i64
             }
         },
         _ -> {
-            transition logical <= 2251799813685247u64 {
+            match logical <= 2251799813685247u64 {
                 true -> logical as i64,
                 _ -> 0i64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fits_i32(
@@ -559,14 +568,16 @@ machine push_word_if_room(
     word: u32
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition count < out.length {
+    ensures result <= out.length
+{
+    let outcome: u64 = match count < out.length {
         true -> {
             out[count] = word;
             count + 1u64
         },
         _ -> count
-    }
+    };
+    outcome
 }
 
 data SplitConstant [copy] {
@@ -581,8 +592,9 @@ machine constant_split_loop(
 ) -> SplitConstant
     requires low_count <= lows.length
     ensures result.low_count <= lows.length
-    terminates by lows.length - low_count {
-    transition fits_i32(value) || low_count >= lows.length {
+    terminates by lows.length - low_count
+{
+    let outcome: SplitConstant = match fits_i32(value) || low_count >= lows.length {
         true -> SplitConstant { base_value: value, low_count: low_count },
         _ -> {
             let low: i64 = rv_signed_low(value);
@@ -595,7 +607,8 @@ machine constant_split_loop(
             lows[low_count] = low;
             constant_split_loop(high, lows, low_count + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_base_constant_into(
@@ -605,8 +618,9 @@ machine emit_base_constant_into(
     value: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition value >= -2048i64 && value <= 2047i64 {
+    ensures result <= out.length
+{
+    let outcome: u64 = match value >= -2048i64 && value <= 2047i64 {
         true -> push_word_if_room(out, count, rv_immediate(rv_fields(19u32, 0u32, destination, RV_ZERO, 0u8), value)),
         _ -> {
             let low: i64 = rv_signed_low(value);
@@ -618,12 +632,13 @@ machine emit_base_constant_into(
             let high: i64 = shifted + carry;
             let lui: u32 = rv_fields(55u32, 0u32, destination, 0u8, 0u8) | shl_u32(i64_low32(high) & 1048575u32, 12u32);
             let c1: u64 = push_word_if_room(out, count, lui);
-            transition low != 0i64 {
+            match low != 0i64 {
                 true -> push_word_if_room(out, c1, rv_immediate(rv_fields(27u32, 0u32, destination, destination, 0u8), low)),
                 _ -> c1
             }
         }
-    }
+    };
+    outcome
 }
 
 machine constant_drain_loop(
@@ -635,8 +650,9 @@ machine constant_drain_loop(
 ) -> u64
     requires count <= out.length && remaining <= lows.length
     ensures result <= out.length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> count,
         _ -> {
             let next_rem: u64 = remaining - 1u64;
@@ -648,7 +664,8 @@ machine constant_drain_loop(
             };
             constant_drain_loop(out, c2, destination, lows, next_rem)
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_constant_into(
@@ -658,7 +675,8 @@ public machine rv_constant_into(
     value: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     mutable lows: [i64; 4] = [0i64, 0i64, 0i64, 0i64];
     let split: SplitConstant = constant_split_loop(value, @mutable lows[..], 0u64);
     let c1: u64 = emit_base_constant_into(out, count, destination, split.base_value);
@@ -668,12 +686,12 @@ public machine rv_constant_into(
 public machine rv_patch_call_pair(
     offset: i64
 ) -> EncodePairResult {
-    transition offset < -2147485696i64 || offset > 2147485695i64 {
+    let outcome: EncodePairResult = match offset < -2147485696i64 || offset > 2147485695i64 {
         true -> EncodePairResult { word0: 0u32, word1: 0u32, ok: false },
         _ -> {
             let low: i64 = rv_signed_low(offset);
             let high_i64: i64 = offset - low;
-            transition fits_i32(high_i64) {
+            match fits_i32(high_i64) {
                 true -> {
                     let auipc: u32 = rv_fields(23u32, 0u32, RV_RA, 0u8, 0u8) | (i64_low32(high_i64) & 4294963200u32);
                     let jalr: u32 = rv_immediate(rv_fields(103u32, 0u32, RV_RA, RV_RA, 0u8), low);
@@ -682,19 +700,20 @@ public machine rv_patch_call_pair(
                 _ -> EncodePairResult { word0: 0u32, word1: 0u32, ok: false }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_patch_data_address_pair(
     destination: u8,
     offset: i64
 ) -> EncodePairResult {
-    transition offset < -2147485696i64 || offset > 2147485695i64 {
+    let outcome: EncodePairResult = match offset < -2147485696i64 || offset > 2147485695i64 {
         true -> EncodePairResult { word0: 0u32, word1: 0u32, ok: false },
         _ -> {
             let low: i64 = rv_signed_low(offset);
             let high_i64: i64 = offset - low;
-            transition fits_i32(high_i64) {
+            match fits_i32(high_i64) {
                 true -> {
                     let auipc: u32 = rv_fields(23u32, 0u32, destination, 0u8, 0u8) | (i64_low32(high_i64) & 4294963200u32);
                     let addi: u32 = rv_immediate(rv_fields(19u32, 0u32, destination, destination, 0u8), low);
@@ -703,7 +722,8 @@ public machine rv_patch_data_address_pair(
                 _ -> EncodePairResult { word0: 0u32, word1: 0u32, ok: false }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_return_word(
@@ -724,7 +744,8 @@ public machine rv_trap_word(
 public machine rv_align_up_8(
     cursor: u64
 ) -> u64
-    requires cursor <= 18446744073709551608u64 {
+    requires cursor <= 18446744073709551608u64
+{
     (cursor + 7u64) & 18446744073709551608u64
 }
 
@@ -733,7 +754,7 @@ public machine rv_align_up_8(
 public machine rv_vec_vsew_bits(
     width: u8
 ) -> u32 {
-    match width {
+    transition width {
         0u8 -> 0u32,
         1u8 -> 1u32,
         2u8 -> 2u32,
@@ -744,7 +765,7 @@ public machine rv_vec_vsew_bits(
 public machine rv_vec_load_store_width(
     width: u8
 ) -> u32 {
-    match width {
+    transition width {
         0u8 -> 0u32,
         1u8 -> 5u32,
         2u8 -> 6u32,
@@ -755,7 +776,7 @@ public machine rv_vec_load_store_width(
 public machine rv_vec_byte_shift(
     width: u8
 ) -> u8 {
-    match width {
+    transition width {
         0u8 -> 0u8,
         1u8 -> 1u8,
         2u8 -> 2u8,
@@ -809,7 +830,7 @@ public machine rv_vector_binary(
     left: u8,
     right: u8
 ) -> u32 {
-    match operator {
+    transition operator {
         0u8 -> rv_vector_op(0u32, 0u32, destination, left, right),
         1u8 -> rv_vector_op(2u32, 0u32, destination, left, right),
         2u8 -> rv_vector_op(9u32, 0u32, destination, left, right),
@@ -864,14 +885,16 @@ public const RV_FENCE_IORW: u8 = 15u8;
 public machine rv_save_floating_control_word(
     destination: u8
 ) -> u32
-    reaches none {
+    reaches none
+{
     (RV_CSR_FCSR << 20u32) | (2u32 << 12u32) | (((destination as u32) & 31u32) << 7u32) | RV_OPCODE_SYSTEM
 }
 
 public machine rv_restore_floating_control_word(
     source: u8
 ) -> u32
-    reaches none {
+    reaches none
+{
     (RV_CSR_FCSR << 20u32) | (((source as u32) & 31u32) << 15u32) | (1u32 << 12u32) | RV_OPCODE_SYSTEM
 }
 
@@ -879,7 +902,8 @@ public machine rv_fence_word(
     predecessor_mask: u8,
     successor_mask: u8
 ) -> u32
-    reaches none {
+    reaches none
+{
     (((predecessor_mask as u32) & 15u32) << 24u32) | (((successor_mask as u32) & 15u32) << 20u32) | RV_OPCODE_MISC_MEM
 }
 
@@ -887,31 +911,34 @@ public machine rv_select_save_floating_control_into(
     destination: u8,
     out: @mutable [u32]
 ) -> u64 {
-    match destination >= 32u8 || out.length < 1u64 {
+    let outcome: u64 = match destination >= 32u8 || out.length < 1u64 {
         true -> 0u64,
         false -> {
             out[0u64] = rv_save_floating_control_word(destination);
             1u64
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_select_restore_floating_control_into(
     source: u8,
     out: @mutable [u32]
 ) -> u64 {
-    match source >= 32u8 || out.length < 1u64 {
+    let outcome: u64 = match source >= 32u8 || out.length < 1u64 {
         true -> 0u64,
         false -> {
             out[0u64] = rv_restore_floating_control_word(source);
             1u64
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_interruption_fence_is_noop(
 ) -> bool8
-    reaches none {
+    reaches none
+{
     true
 }
 
@@ -941,7 +968,7 @@ public data RvRelaxResult [copy] {
 public machine rv_invert_condition(
     condition: u8
 ) -> u8 {
-    match condition {
+    transition condition {
         0u8 -> 1u8,
         1u8 -> 0u8,
         2u8 -> 3u8,
@@ -959,8 +986,9 @@ machine rv_count_expanded_before(
     acc: u64
 ) -> u64
     requires limit <= expanded.length && cursor <= limit
-    terminates by limit - cursor {
-    transition cursor >= limit {
+    terminates by limit - cursor
+{
+    let outcome: u64 = match cursor >= limit {
         true -> acc,
         false -> {
             let next_acc: u64 = match expanded[cursor] {
@@ -969,7 +997,8 @@ machine rv_count_expanded_before(
             };
             rv_count_expanded_before(expanded, limit, cursor + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine rv_clear_expanded(
@@ -978,14 +1007,15 @@ machine rv_clear_expanded(
     cursor: u64
 )
     requires limit <= expanded.length && cursor <= limit
-    terminates by limit - cursor {
-    transition cursor >= limit {
+    terminates by limit - cursor
+{
+    match cursor >= limit {
         true -> {},
         false -> {
             expanded[cursor] = false;
             rv_clear_expanded(expanded, limit, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine rv_target_byte_offset(
@@ -995,14 +1025,15 @@ machine rv_target_byte_offset(
     in_len: u64,
     data_offsets: @[u64]
 ) -> EncodeWordResult
-    requires in_len <= expanded.length {
-    transition reloc.is_data_label {
+    requires in_len <= expanded.length
+{
+    let outcome: EncodeWordResult = match reloc.is_data_label {
         true -> {
-            transition reloc.target_label_idx >= data_offsets.length {
+            match reloc.target_label_idx >= data_offsets.length {
                 true -> EncodeWordResult { word: 0u32, ok: false },
                 false -> {
                     let off: u64 = data_offsets[reloc.target_label_idx];
-                    transition off > 0xFFFF_FFFFu64 {
+                    match off > 0xFFFF_FFFFu64 {
                         true -> EncodeWordResult { word: 0u32, ok: false },
                         false -> EncodeWordResult { word: off as u32, ok: true }
                     }
@@ -1010,17 +1041,17 @@ machine rv_target_byte_offset(
             }
         },
         false -> {
-            transition reloc.target_label_idx >= label_word_defs.length {
+            match reloc.target_label_idx >= label_word_defs.length {
                 true -> EncodeWordResult { word: 0u32, ok: false },
                 false -> {
                     let def_word: u64 = label_word_defs[reloc.target_label_idx];
-                    transition def_word > in_len {
+                    match def_word > in_len {
                         true -> EncodeWordResult { word: 0u32, ok: false },
                         false -> {
                             let shift: u64 = rv_count_expanded_before(expanded, def_word, 0u64, 0u64);
                             let shifted_word: u64 = def_word +% shift;
                             let byte_off: u64 = shifted_word *% 4u64;
-                            transition shifted_word < def_word || byte_off > 0x7FFF_FFFFu64 || (byte_off / 4u64) != shifted_word {
+                            match shifted_word < def_word || byte_off > 0x7FFF_FFFFu64 || (byte_off / 4u64) != shifted_word {
                                 true -> EncodeWordResult { word: 0u32, ok: false },
                                 false -> EncodeWordResult { word: byte_off as u32, ok: true }
                             }
@@ -1029,7 +1060,8 @@ machine rv_target_byte_offset(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data RvPassStatus [copy] {
@@ -1044,23 +1076,24 @@ machine rv_relax_one_branch(
     in_len: u64,
     expanded: @mutable [bool8]
 ) -> RvPassStatus
-    requires in_len <= expanded.length && rel.orig_site < in_len {
-    transition rel.is_data_label || rel.target_label_idx >= label_word_defs.length || rel.condition > 5u8 {
+    requires in_len <= expanded.length && rel.orig_site < in_len
+{
+    let outcome: RvPassStatus = match rel.is_data_label || rel.target_label_idx >= label_word_defs.length || rel.condition > 5u8 {
         true -> RvPassStatus { ok: false, changed: false, expanded_added: 0u64 },
         false -> {
             let def_word: u64 = label_word_defs[rel.target_label_idx];
-            transition def_word > in_len {
+            match def_word > in_len {
                 true -> RvPassStatus { ok: false, changed: false, expanded_added: 0u64 },
                 false -> {
                     let site_shift: u64 = rv_count_expanded_before(@expanded[..], rel.orig_site, 0u64, 0u64);
                     let target_shift: u64 = rv_count_expanded_before(@expanded[..], def_word, 0u64, 0u64);
                     let shifted_site: u64 = rel.orig_site +% site_shift;
                     let shifted_target: u64 = def_word +% target_shift;
-                    transition shifted_site < rel.orig_site || shifted_target < def_word || shifted_site > 0x1FFF_FFFFu64 || shifted_target > 0x1FFF_FFFFu64 {
+                    match shifted_site < rel.orig_site || shifted_target < def_word || shifted_site > 0x1FFF_FFFFu64 || shifted_target > 0x1FFF_FFFFu64 {
                         true -> RvPassStatus { ok: false, changed: false, expanded_added: 0u64 },
                         false -> {
                             let disp: i64 = ((shifted_target as i64) - (shifted_site as i64)) * 4i64;
-                            transition disp < -4096i64 || disp >= 4096i64 {
+                            match disp < -4096i64 || disp >= 4096i64 {
                                 true -> {
                                     expanded[rel.orig_site] = true;
                                     RvPassStatus { ok: true, changed: true, expanded_added: 1u64 }
@@ -1072,7 +1105,8 @@ machine rv_relax_one_branch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rv_relax_pass(
@@ -1085,19 +1119,20 @@ machine rv_relax_pass(
     added: u64
 ) -> RvPassStatus
     requires in_len <= expanded.length && cursor <= relocs.length
-    terminates by relocs.length - cursor {
-    transition cursor >= relocs.length {
+    terminates by relocs.length - cursor
+{
+    let outcome: RvPassStatus = match cursor >= relocs.length {
         true -> RvPassStatus { ok: true, changed: changed, expanded_added: added },
         false -> {
             let rel: RvTextReloc = relocs[cursor];
-            transition rel.orig_site >= in_len {
+            match rel.orig_site >= in_len {
                 true -> RvPassStatus { ok: false, changed: false, expanded_added: 0u64 },
                 false -> {
-                    transition rel.kind != RV_RELOC_BRANCH || expanded[rel.orig_site] {
+                    match rel.kind != RV_RELOC_BRANCH || expanded[rel.orig_site] {
                         true -> rv_relax_pass(relocs, label_word_defs, in_len, expanded, cursor + 1u64, changed, added),
                         false -> {
                             let step: RvPassStatus = rv_relax_one_branch(rel, label_word_defs, in_len, expanded);
-                            transition !step.ok {
+                            match !step.ok {
                                 true -> step,
                                 false ->
                                     rv_relax_pass(
@@ -1115,7 +1150,8 @@ machine rv_relax_pass(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rv_relax_fixpoint(
@@ -1127,13 +1163,14 @@ machine rv_relax_fixpoint(
     total_expanded: u64
 ) -> RvRelaxResult
     requires in_len <= expanded.length
-    terminates by iters_left {
+    terminates by iters_left
+{
     let pass: RvPassStatus = rv_relax_pass(relocs, label_word_defs, in_len, expanded, 0u64, false, 0u64);
-    transition !pass.ok {
+    let outcome: RvRelaxResult = match !pass.ok {
         true -> RvRelaxResult { ok: false, out_word_count: 0u64, expanded_count: 0u64 },
         false -> {
             let next_total: u64 = total_expanded +% pass.expanded_added;
-            transition {
+            match {
                 !pass.changed -> RvRelaxResult {
                         ok: true,
                         out_word_count: in_len +% next_total,
@@ -1143,7 +1180,8 @@ machine rv_relax_fixpoint(
                 _ -> rv_relax_fixpoint(relocs, label_word_defs, in_len, expanded, iters_left - 1u64, next_total)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rv_copy_relaxed_words(
@@ -1155,19 +1193,20 @@ machine rv_copy_relaxed_words(
 ) -> u64
     requires in_words.length <= expanded.length && src_idx <= in_words.length && dst_idx <= out_words.length
     ensures result <= out_words.length
-    terminates by in_words.length - src_idx {
-    transition src_idx >= in_words.length {
+    terminates by in_words.length - src_idx
+{
+    let outcome: u64 = match src_idx >= in_words.length {
         true -> dst_idx,
         false -> {
-            transition dst_idx >= out_words.length {
+            match dst_idx >= out_words.length {
                 true -> out_words.length,
                 false -> {
                     out_words[dst_idx] = in_words[src_idx];
                     let after_one: u64 = dst_idx + 1u64;
-                    transition expanded[src_idx] {
+                    match expanded[src_idx] {
                         false -> rv_copy_relaxed_words(in_words, expanded, out_words, src_idx + 1u64, after_one),
                         true -> {
-                            transition after_one >= out_words.length {
+                            match after_one >= out_words.length {
                                 true -> out_words.length,
                                 false -> {
                                     out_words[after_one] = 0u32;
@@ -1179,7 +1218,8 @@ machine rv_copy_relaxed_words(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rv_compute_data_offsets(
@@ -1189,17 +1229,18 @@ machine rv_compute_data_offsets(
     index: u64
 ) -> bool8
     requires index <= data_blob_lens.length && data_blob_lens.length <= data_offsets_out.length
-    terminates by data_blob_lens.length - index {
-    transition index >= data_blob_lens.length {
+    terminates by data_blob_lens.length - index
+{
+    let outcome: bool8 = match index >= data_blob_lens.length {
         true -> true,
         false -> {
-            transition cursor_bytes > 18446744073709551608u64 {
+            match cursor_bytes > 18446744073709551608u64 {
                 true -> false,
                 false -> {
                     let aligned: u64 = rv_align_up_8(cursor_bytes);
                     let blob_len: u64 = data_blob_lens[index];
                     let next_cur: u64 = aligned +% blob_len;
-                    transition aligned < cursor_bytes || next_cur < aligned {
+                    match aligned < cursor_bytes || next_cur < aligned {
                         true -> false,
                         false -> {
                             data_offsets_out[index] = aligned;
@@ -1209,7 +1250,8 @@ machine rv_compute_data_offsets(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rv_patch_one_reloc(
@@ -1221,14 +1263,15 @@ machine rv_patch_one_reloc(
     out_words: @mutable [u32],
     out_len: u64
 ) -> bool8
-    requires in_len <= expanded.length && out_len <= out_words.length {
-    transition rel.orig_site >= in_len {
+    requires in_len <= expanded.length && out_len <= out_words.length
+{
+    let outcome: bool8 = match rel.orig_site >= in_len {
         true -> false,
         false -> {
             let shift: u64 = rv_count_expanded_before(expanded, rel.orig_site, 0u64, 0u64);
             let site: u64 = rel.orig_site +% shift;
             let tgt: EncodeWordResult = rv_target_byte_offset(rel, label_word_defs, expanded, in_len, data_offsets);
-            transition shift > out_len || site < rel.orig_site || site >= out_len || !tgt.ok || site > 0x1FFF_FFFFu64 {
+            match shift > out_len || site < rel.orig_site || site >= out_len || !tgt.ok || site > 0x1FFF_FFFFu64 {
                 true -> false,
                 false -> {
                     let target_byte: i64 = tgt.word as i64;
@@ -1238,7 +1281,8 @@ machine rv_patch_one_reloc(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rv_apply_reloc_kind(
@@ -1250,12 +1294,13 @@ machine rv_apply_reloc_kind(
     target_byte: i64,
     offset: i64
 ) -> bool8
-    requires site < out_len && out_len <= out_words.length {
-    transition {
+    requires site < out_len && out_len <= out_words.length
+{
+    let outcome: bool8 = match {
         rel.kind == RV_RELOC_BRANCH -> rv_apply_branch_reloc(rel, is_expanded, out_words, out_len, site, target_byte, offset),
         rel.kind == RV_RELOC_JUMP -> {
             let jmp: EncodeWordResult = rv_jal(RV_ZERO, offset);
-            transition !jmp.ok {
+            match !jmp.ok {
                 true -> false,
                 false -> {
                     out_words[site] = jmp.word;
@@ -1266,7 +1311,8 @@ machine rv_apply_reloc_kind(
         rel.kind == RV_RELOC_CALL -> rv_apply_pair_reloc(false, rel.dest_reg, out_words, out_len, site, offset),
         rel.kind == RV_RELOC_DATA_ADDR -> rv_apply_pair_reloc(true, rel.dest_reg, out_words, out_len, site, offset),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine rv_apply_branch_reloc(
@@ -1278,14 +1324,15 @@ machine rv_apply_branch_reloc(
     target_byte: i64,
     offset: i64
 ) -> bool8
-    requires site < out_len && out_len <= out_words.length {
-    transition rel.is_data_label || rel.condition > 5u8 {
+    requires site < out_len && out_len <= out_words.length
+{
+    let outcome: bool8 = match rel.is_data_label || rel.condition > 5u8 {
         true -> false,
         false -> {
-            transition !is_expanded {
+            match !is_expanded {
                 true -> {
                     let br: EncodeWordResult = rv_branch(rel.condition, rel.left_reg, rel.right_reg, offset);
-                    transition !br.ok {
+                    match !br.ok {
                         true -> false,
                         false -> {
                             out_words[site] = br.word;
@@ -1295,14 +1342,14 @@ machine rv_apply_branch_reloc(
                 },
                 false -> {
                     let next_site: u64 = site + 1u64;
-                    transition next_site >= out_len || next_site > 0x1FFF_FFFFu64 || target_byte < 0i64 || target_byte > 0x7FFF_FFFFi64 {
+                    match next_site >= out_len || next_site > 0x1FFF_FFFFu64 || target_byte < 0i64 || target_byte > 0x7FFF_FFFFi64 {
                         true -> false,
                         false -> {
                             let inv: u8 = rv_invert_condition(rel.condition);
                             let skip: EncodeWordResult = rv_branch(inv, rel.left_reg, rel.right_reg, 8i64);
                             let jal_off: i64 = target_byte - ((next_site as i64) * 4i64);
                             let jmp: EncodeWordResult = rv_jal(RV_ZERO, jal_off);
-                            transition inv > 5u8 || !skip.ok || !jmp.ok {
+                            match inv > 5u8 || !skip.ok || !jmp.ok {
                                 true -> false,
                                 false -> {
                                     out_words[site] = skip.word;
@@ -1315,7 +1362,8 @@ machine rv_apply_branch_reloc(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rv_apply_pair_reloc(
@@ -1326,16 +1374,17 @@ machine rv_apply_pair_reloc(
     site: u64,
     offset: i64
 ) -> bool8
-    requires site < out_len && out_len <= out_words.length {
+    requires site < out_len && out_len <= out_words.length
+{
     let next_site: u64 = site + 1u64;
-    transition next_site >= out_len {
+    let outcome: bool8 = match next_site >= out_len {
         true -> false,
         false -> {
             let pair: EncodePairResult = match is_data_addr {
                 true -> rv_patch_data_address_pair(dest_reg, offset),
                 false -> rv_patch_call_pair(offset)
             };
-            transition !pair.ok {
+            match !pair.ok {
                 true -> false,
                 false -> {
                     out_words[site] = pair.word0;
@@ -1344,7 +1393,8 @@ machine rv_apply_pair_reloc(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rv_patch_all_relocs(
@@ -1358,17 +1408,19 @@ machine rv_patch_all_relocs(
     cursor: u64
 ) -> bool8
     requires in_len <= expanded.length && out_len <= out_words.length && cursor <= relocs.length
-    terminates by relocs.length - cursor {
-    transition cursor >= relocs.length {
+    terminates by relocs.length - cursor
+{
+    let outcome: bool8 = match cursor >= relocs.length {
         true -> true,
         false -> {
             let ok: bool8 = rv_patch_one_reloc(relocs[cursor], in_len, label_word_defs, data_offsets, expanded, out_words, out_len);
-            transition !ok {
+            match !ok {
                 true -> false,
                 false -> rv_patch_all_relocs(relocs, in_len, label_word_defs, data_offsets, expanded, out_words, out_len, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fixed-point relaxation of out-of-range conditional B-type branches (`[-4096, +4094]`)
@@ -1385,18 +1437,18 @@ public machine rv_relax_and_patch_text(
 ) -> RvRelaxResult {
     let fail_res: RvRelaxResult = RvRelaxResult { ok: false, out_word_count: 0u64, expanded_count: 0u64 };
     let in_len: u64 = in_words.length;
-    transition expanded_flags.length < in_len || data_offsets_out.length < data_blob_lens.length || out_words.length < in_len {
+    let outcome: RvRelaxResult = match expanded_flags.length < in_len || data_offsets_out.length < data_blob_lens.length || out_words.length < in_len {
         true -> fail_res,
         false -> {
             rv_clear_expanded(expanded_flags, in_len, 0u64);
             let fp: RvRelaxResult = rv_relax_fixpoint(relocs, label_word_defs, in_len, expanded_flags, relocs.length +% 1u64, 0u64);
             let total_bytes: u64 = fp.out_word_count *% 4u64;
-            transition !fp.ok || fp.out_word_count < in_len || fp.out_word_count > out_words.length || (total_bytes / 4u64) != fp.out_word_count {
+            match !fp.ok || fp.out_word_count < in_len || fp.out_word_count > out_words.length || (total_bytes / 4u64) != fp.out_word_count {
                 true -> fail_res,
                 false -> {
                     let copied: u64 = rv_copy_relaxed_words(in_words, @expanded_flags[..], out_words, 0u64, 0u64);
                     let data_ok: bool8 = rv_compute_data_offsets(data_blob_lens, data_offsets_out, total_bytes, 0u64);
-                    transition copied != fp.out_word_count || !data_ok {
+                    match copied != fp.out_word_count || !data_ok {
                         true -> fail_res,
                         false -> {
                             let patched: bool8 = rv_patch_all_relocs(
@@ -1409,7 +1461,7 @@ public machine rv_relax_and_patch_text(
                                 fp.out_word_count,
                                 0u64
                             );
-                            transition patched {
+                            match patched {
                                 true -> fp,
                                 false -> fail_res
                             }
@@ -1418,5 +1470,6 @@ public machine rv_relax_and_patch_text(
                 }
             }
         }
-    }
+    };
+    outcome
 }

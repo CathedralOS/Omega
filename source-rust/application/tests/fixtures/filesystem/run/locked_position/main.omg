@@ -12,7 +12,7 @@ blocks? crashes? Trap terminates? {
     machine acquire(file: |fs|::File) blocks? crashes? Trap terminates? {
         let initial: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, "ABC");
         let locked: |fs|::UnitResult = blocks? |fs|::Filesystem::lock(file);
-        transition count(initial, 3) && ok(locked) { true -> blocks? open_peer(file), false -> bad() }
+        match count(initial, 3) && ok(locked) { true -> blocks? open_peer(file), false -> bad() };
     }
     machine open_peer(file: |fs|::File) blocks? crashes? Trap terminates? {
         let peer: |fs|::OpenResult = blocks? |fs|::Filesystem::open("locked.tmp" as + |paths|::Path);
@@ -22,22 +22,22 @@ blocks? crashes? Trap terminates? {
         let lock: |fs|::TryLockResult = blocks? |fs|::Filesystem::try_lock(other);
         let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(other);
         let busy: bool8 = match lock { |fs|::TryLockResult::WouldBlock -> true, _ -> false };
-        transition busy && ok(closed) { true -> blocks? transfer(file), false -> bad() }
+        match busy && ok(closed) { true -> blocks? transfer(file), false -> bad() };
     }
     machine transfer(file: |fs|::File) blocks? crashes? Trap terminates? {
         let written: |fs|::IoResult = blocks? |fs|::Filesystem::write_at(file, "xy", 0);
         mutable bytes: [u8; 2];
         let read: |fs|::IoResult = blocks? |fs|::Filesystem::read_at(file, @mutable bytes[..], 2, 0);
-        transition count(written, 2) && count(read, 2) && bytes[0] == 120 && bytes[1] == 121 {
+        match count(written, 2) && count(read, 2) && bytes[0] == 120 && bytes[1] == 121 {
             true -> blocks? append(file), false -> bad()
-        }
+        };
     }
     machine append(file: |fs|::File) blocks? crashes? Trap terminates? {
         // Both transfers ended at offset 2. A sequential write must still start at 3.
         let written: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, "D");
         let unlocked: |fs|::UnitResult = blocks? |fs|::Filesystem::unlock(file);
         let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
-        transition count(written, 1) && ok(unlocked) && ok(closed) { true -> blocks? open_readonly(), false -> bad() }
+        match count(written, 1) && ok(unlocked) && ok(closed) { true -> blocks? open_readonly(), false -> bad() };
     }
     machine open_readonly() blocks? crashes? Trap terminates? {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open("locked.tmp" as + |paths|::Path);
@@ -58,8 +58,8 @@ blocks? crashes? Trap terminates? {
         let read: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable bytes[..], 5);
         let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
         let removed: |fs|::UnitResult = blocks? |fs|::Filesystem::remove("locked.tmp" as + |paths|::Path);
-        transition count(read, 4) && bytes[0] == 120 && bytes[1] == 121 && bytes[2] == 67
-            && bytes[3] == 68 && ok(closed) && ok(removed) { true -> {}, false -> bad() }
+        match count(read, 4) && bytes[0] == 120 && bytes[1] == 121 && bytes[2] == 67
+            && bytes[3] == 68 && ok(closed) && ok(removed) { true -> {}, false -> bad() };
     }
     machine bad() crashes? Trap { crash Trap; }
 }

@@ -11,7 +11,8 @@ public trait Stage06ArrivalsAndCapturedContractsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine assert_true(
 
 public machine test_block_invariant_admit_fast_and_sorted_paths()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let param_o: |arr|::ValueOriginRow = |arr|::ValueOriginRow { origin_kind: 0u64, block_id: 0u64 };
     let blk2_o: |arr|::ValueOriginRow = |arr|::ValueOriginRow { origin_kind: 1u64, block_id: 2u64 };
     let other_o: |arr|::ValueOriginRow = |arr|::ValueOriginRow { origin_kind: 2u64, block_id: 0u64 };
@@ -102,7 +104,8 @@ public machine test_block_invariant_admit_fast_and_sorted_paths()
 
 public machine test_callable_arrival_witnesses_and_unavailable_priority()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable w0: |carr|::ArrivalWitnessSpec = |carr|::empty_witness();
     w0.nominal_premises[0u64] = |carr|::NominalPremiseRow {
         path_root: 50u64,
@@ -159,7 +162,8 @@ public machine test_callable_arrival_witnesses_and_unavailable_priority()
 
 public machine test_captured_header_borrow_strip_and_lazy_clone()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let m_auth: |cap|::MembershipRow = |cap|::MembershipRow {
         root_place: 5u64,
         is_current: true,
@@ -220,7 +224,8 @@ public machine test_captured_header_borrow_strip_and_lazy_clone()
 
 public machine test_captured_header_strip_only_and_id_overflow()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let m_auth: |cap|::MembershipRow = |cap|::MembershipRow {
         root_place: 5u64,
         is_current: true,
@@ -270,7 +275,8 @@ public machine test_captured_header_strip_only_and_id_overflow()
 
 public machine test_oversized_counts_and_large_unproved_totals_fail_closed()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let param_o: |arr|::ValueOriginRow = |arr|::ValueOriginRow { origin_kind: 0u64, block_id: 0u64 };
     let a10: |arr|::ArrivalRow = |arr|::ArrivalRow {
         edge_id: 10u64,
@@ -340,7 +346,8 @@ public machine test_oversized_counts_and_large_unproved_totals_fail_closed()
 
 public machine test_wired_all_arrivals_and_captured_contracts_entrypoints()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable spec: |arr|::InvariantSpec;
     assert_true(!|entry|::arrivals_contracts_block_exists(@spec, 0u64));
 
@@ -357,8 +364,9 @@ machine fill_8_reverse_arrivals_step(
     index: u64
 )
     requires index <= 8u64
-    terminates by 8u64 - index {
-    transition index < 8u64 {
+    terminates by 8u64 - index
+{
+    match index < 8u64 {
         false -> {},
         true -> {
             let asc: u64 = (index + 1u64) * 10u64;
@@ -372,12 +380,13 @@ machine fill_8_reverse_arrivals_step(
             };
             fill_8_reverse_arrivals_step(inv, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_admit_invariant_8_reverse_arrivals_heapsort()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable inv: |arr|::InvariantSpec;
     inv.block_count = 2u64;
     inv.block_ids[0u64] = 1u64;
@@ -407,7 +416,8 @@ public machine test_admit_invariant_8_reverse_arrivals_heapsort()
 
 public machine test_captured_header_template_specialization_establishment_routes()
     satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let row_template_domain: |cap|::MembershipRow = |cap|::MembershipRow {
         root_place: 5u64,
         is_current: true,

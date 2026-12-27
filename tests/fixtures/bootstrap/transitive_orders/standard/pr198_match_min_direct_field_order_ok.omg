@@ -22,8 +22,9 @@ machine run_min_limit(left: SpanSpec, right: SpanSpec) -> u64 {
 public machine main() -> u8 {
     let a: SpanSpec = SpanSpec { path_start: 0u64, path_length: 5u64 };
     let b: SpanSpec = SpanSpec { path_start: 1u64, path_length: 3u64 };
-    match run_min_limit(a, b) == 42u64 {
+    let outcome: u8 = match run_min_limit(a, b) == 42u64 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

@@ -52,7 +52,7 @@ public machine is_candidate_conformance_occurrence(
     type_refs: @[TypeRefSummary],
     occurrence_index: u64
 ) -> bool8 {
-    match occurrence_index < type_refs.length {
+    let outcome: bool8 = match occurrence_index < type_refs.length {
         false -> false,
         true -> {
             let entry: TypeRefSummary = type_refs[occurrence_index];
@@ -62,7 +62,8 @@ public machine is_candidate_conformance_occurrence(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the early eligibility check in `close_type_reference` and `close_static_arguments`
@@ -86,8 +87,9 @@ machine collect_span_roots_loop(
 ) -> |output|::OutputCounts
     requires argument_start <= argument_indices.length, argument_count <= argument_indices.length - argument_start, offset <= argument_count, counts.written_count <= output_roots.length
     ensures result.written_count <= output_roots.length
-    terminates by argument_count - offset {
-    transition offset < argument_count {
+    terminates by argument_count - offset
+{
+    let outcome: |output|::OutputCounts = match offset < argument_count {
         false -> counts,
         true -> {
             let occurrence_index: u64 = argument_indices[argument_start + offset];
@@ -108,7 +110,8 @@ machine collect_span_roots_loop(
             };
             collect_span_roots_loop(owner_symbol, argument_indices, argument_start, argument_count, offset + 1u64, type_refs, output_roots, next_written)
         }
-    }
+    };
+    outcome
 }
 
 machine collect_all_spans_loop(
@@ -121,8 +124,9 @@ machine collect_all_spans_loop(
 ) -> |output|::OutputCounts
     requires span_index <= spans.length, counts.written_count <= output_roots.length
     ensures result.written_count <= output_roots.length
-    terminates by spans.length - span_index {
-    transition span_index < spans.length {
+    terminates by spans.length - span_index
+{
+    let outcome: |output|::OutputCounts = match span_index < spans.length {
         false -> counts,
         true -> {
             let span: OwnerArgumentSpan = spans[span_index];
@@ -142,7 +146,8 @@ machine collect_all_spans_loop(
             };
             collect_all_spans_loop(spans, span_index + 1u64, argument_indices, type_refs, output_roots, next_written)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `close_declared_applications` root collection across trait requirements,
@@ -153,7 +158,8 @@ public machine collect_declared_application_roots(
     type_refs: @[TypeRefSummary],
     output_roots: @mutable [CandidateConformanceRoot]
 ) -> |output|::OutputCounts
-    ensures result.written_count <= output_roots.length {
+    ensures result.written_count <= output_roots.length
+{
     collect_all_spans_loop(spans, 0u64, argument_indices, type_refs, output_roots, |output|::OutputCounts { .. })
 }
 
@@ -164,8 +170,9 @@ machine lookup_copied_member_loop(
     original_machine: u64
 ) -> CopiedMemberLookup
     requires record_index <= record_count, record_count <= records.length
-    terminates by record_count - record_index {
-    transition record_index < record_count {
+    terminates by record_count - record_index
+{
+    let outcome: CopiedMemberLookup = match record_index < record_count {
         false -> CopiedMemberLookup { found: false, closed_machine: 0u64, closed_state: 0u64 },
         true -> {
             let entry: CopiedMemberRecord = records[record_index];
@@ -178,7 +185,8 @@ machine lookup_copied_member_loop(
                 false -> lookup_copied_member_loop(records, record_index + 1u64, record_count, original_machine)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `copied_members` deduplication in `specialize_conformance`.
@@ -187,7 +195,8 @@ public machine lookup_copied_member(
     record_count: u64,
     original_machine: u64
 ) -> CopiedMemberLookup
-    requires record_count <= records.length {
+    requires record_count <= records.length
+{
     lookup_copied_member_loop(records, 0u64, record_count, original_machine)
 }
 
@@ -238,26 +247,28 @@ machine scan_applied_impl_headers_loop(
     requires cursor <= headers.length
     requires skipped_empty <= cursor
     requires selected <= cursor
-    terminates by headers.length - cursor {
-    transition cursor < headers.length {
+    terminates by headers.length - cursor
+{
+    let outcome: AppliedImplScanSummary = match cursor < headers.length {
         false -> AppliedImplScanSummary {
                 skipped_empty_spans: skipped_empty,
                 selected_targets: selected
             },
         true -> {
             let handle: AppliedImplHeaderSpec = headers[cursor];
-            transition handle.argument_count == 0u64 {
+            match handle.argument_count == 0u64 {
                 true -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty + 1u64, selected),
                 false -> {
                     let keep: bool8 = handle.has_generic_conformance_arg && !handle.has_lifetime_args && handle.is_closed_arg;
-                    transition keep {
+                    match keep {
                         true -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty, selected + 1u64),
                         false -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty, selected)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of Stage 04 `prepare_applied_implementation_arguments` empty-span skip
@@ -278,8 +289,9 @@ machine scan_closeable_generic_conformance(
     conformance_index: u64
 ) -> bool8
     requires conformance_index <= conformances.length
-    terminates by conformances.length - conformance_index {
-    transition conformance_index < conformances.length {
+    terminates by conformances.length - conformance_index
+{
+    let outcome: bool8 = match conformance_index < conformances.length {
         false -> false,
         true -> {
             let row: ConformanceTemplateRow = conformances[conformance_index];
@@ -288,7 +300,8 @@ machine scan_closeable_generic_conformance(
                 false -> scan_closeable_generic_conformance(conformances, conformance_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `close_declared_applications` early exit when no lifetime-free
@@ -306,11 +319,13 @@ public machine collect_declared_application_roots_gated(
     type_refs: @[TypeRefSummary],
     output_roots: @mutable [CandidateConformanceRoot]
 ) -> |output|::OutputCounts
-    ensures result.written_count <= output_roots.length {
-    match has_closeable_generic_conformance(conformances) {
+    ensures result.written_count <= output_roots.length
+{
+    let outcome: |output|::OutputCounts = match has_closeable_generic_conformance(conformances) {
         false -> |output|::OutputCounts { .. },
         true -> collect_declared_application_roots(spans, argument_indices, type_refs, output_roots)
-    }
+    };
+    outcome
 }
 
 public const RECEIVER_KIND_OTHER: u8 = 0u8;
@@ -329,7 +344,7 @@ public machine classify_record_receiver_symbol_kind(
     symbol_kind: u8,
     trait_is_boundary: bool8
 ) -> u8 {
-    match symbol_valid {
+    let outcome: u8 = match symbol_valid {
         false -> RECEIVER_ROUTE_SKIP,
         true ->
             match symbol_kind {
@@ -342,7 +357,8 @@ public machine classify_record_receiver_symbol_kind(
                 3u8 -> RECEIVER_ROUTE_NAMED_CONST,
                 _ -> RECEIVER_ROUTE_SKIP
             }
-    }
+    };
+    outcome
 }
 
 // --- #23864, #23886, #24021 Conformance default conflicts, refinement, and same-family transport ---
@@ -374,8 +390,9 @@ machine scan_default_conflict_inner_loop(
 ) -> u8
     requires candidate_count <= candidates.length
     requires other_index <= candidate_count
-    terminates by candidate_count - other_index {
-    match other_index == candidate_count {
+    terminates by candidate_count - other_index
+{
+    let outcome: u8 = match other_index == candidate_count {
         true -> DEFAULT_CONFLICT_OK,
         false -> {
             let second_candidate: InheritedDefaultCandidate = candidates[other_index];
@@ -386,7 +403,8 @@ machine scan_default_conflict_inner_loop(
                 false -> scan_default_conflict_inner_loop(candidates, candidate_count, first_candidate, other_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_default_conflict_outer_loop(
@@ -396,8 +414,9 @@ machine scan_default_conflict_outer_loop(
 ) -> u8
     requires candidate_count <= candidates.length
     requires first_index <= candidate_count
-    terminates by candidate_count - first_index {
-    match first_index == candidate_count {
+    terminates by candidate_count - first_index
+{
+    let outcome: u8 = match first_index == candidate_count {
         true -> DEFAULT_CONFLICT_OK,
         false -> {
             let inner_status: u8 = scan_default_conflict_inner_loop(candidates, candidate_count, candidates[first_index], first_index + 1u64);
@@ -406,7 +425,8 @@ machine scan_default_conflict_outer_loop(
                 false -> scan_default_conflict_outer_loop(candidates, candidate_count, first_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 const DEFAULT_FLAG_OCCUPIED: u8 = 1u8;
@@ -435,7 +455,8 @@ machine next_pow2_buckets(
     shifts_left: u64
 ) -> u64
     requires current > 0u64
-    terminates by shifts_left {
+    terminates by shifts_left
+{
     transition shifts_left == 0u64 || current >= needed || current >= 9223372036854775808u64 {
         true -> current,
         false -> next_pow2_buckets(needed, current + current, shifts_left - 1u64)
@@ -450,12 +471,13 @@ machine probe_default_method(
     probes_remaining: u64
 ) -> u8
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by probes_remaining {
-    transition probes_remaining == 0u64 {
+    terminates by probes_remaining
+{
+    let outcome: u8 = match probes_remaining == 0u64 {
         true -> DEFAULT_CONFLICT_AMBIGUOUS_PARENT,
         false -> {
             let entry: DefaultMethodSlot = slots[slot_index];
-            transition (entry.flags & DEFAULT_FLAG_OCCUPIED) == 0u8 {
+            match (entry.flags & DEFAULT_FLAG_OCCUPIED) == 0u8 {
                 true -> {
                     slots[slot_index] = DefaultMethodSlot {
                         method_name_id: candidate.method_name_id,
@@ -466,7 +488,7 @@ machine probe_default_method(
                     DEFAULT_CONFLICT_OK
                 },
                 false -> {
-                    transition entry.method_name_id == candidate.method_name_id {
+                    match entry.method_name_id == candidate.method_name_id {
                         false -> {
                             let next_slot: u64 = match slot_index + 1u64 == slots.length {
                                 true -> 0u64,
@@ -477,7 +499,7 @@ machine probe_default_method(
                         true -> {
                             let diff_parent: bool8 = candidate.parent_trait_id != entry.first_parent;
                             let diff_impl: bool8 = candidate.implementation_id != entry.first_impl;
-                            transition diff_parent && diff_impl {
+                            match diff_parent && diff_impl {
                                 true -> DEFAULT_CONFLICT_AMBIGUOUS_PARENT,
                                 false -> {
                                     let extra: u8 = match diff_parent {
@@ -489,7 +511,7 @@ machine probe_default_method(
                                             }
                                     };
                                     let next_flags: u8 = entry.flags | extra;
-                                    transition (next_flags & (DEFAULT_FLAG_DIFF_PARENT | DEFAULT_FLAG_DIFF_IMPL)) == (DEFAULT_FLAG_DIFF_PARENT | DEFAULT_FLAG_DIFF_IMPL) {
+                                    match (next_flags & (DEFAULT_FLAG_DIFF_PARENT | DEFAULT_FLAG_DIFF_IMPL)) == (DEFAULT_FLAG_DIFF_PARENT | DEFAULT_FLAG_DIFF_IMPL) {
                                         true -> DEFAULT_CONFLICT_AMBIGUOUS_PARENT,
                                         false -> {
                                             slots[slot_index] = DefaultMethodSlot {
@@ -508,7 +530,8 @@ machine probe_default_method(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_default_conflicts_hashed(
@@ -519,24 +542,26 @@ machine scan_default_conflicts_hashed(
     candidate_index: u64
 ) -> u8
     requires candidate_count <= candidates.length && candidate_index <= candidate_count && slots.length > 0u64
-    terminates by candidate_count - candidate_index {
-    transition candidate_index == candidate_count {
+    terminates by candidate_count - candidate_index
+{
+    let outcome: u8 = match candidate_index == candidate_count {
         true -> DEFAULT_CONFLICT_OK,
         false -> {
             let candidate: InheritedDefaultCandidate = candidates[candidate_index];
             let bucket: u64 = mix_default_method_id(candidate.method_name_id) & mask;
-            transition bucket >= slots.length {
+            match bucket >= slots.length {
                 true -> DEFAULT_CONFLICT_AMBIGUOUS_PARENT,
                 false -> {
                     let status: u8 = probe_default_method(slots, candidate, mask, bucket, slots.length);
-                    transition status != DEFAULT_CONFLICT_OK {
+                    match status != DEFAULT_CONFLICT_OK {
                         true -> status,
                         false -> scan_default_conflicts_hashed(candidates, candidate_count, slots, mask, candidate_index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#23864`: conflicting inherited default methods from distinct parent
@@ -549,11 +574,12 @@ public machine detect_inherited_default_conflict(
     candidate_count: u64
 ) -> u8
     requires candidate_count <= candidates.length
-    reaches |vm|::OsPageMemory {
-    transition candidate_count <= DEFAULT_HASH_THRESHOLD {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u8 = match candidate_count <= DEFAULT_HASH_THRESHOLD {
         true -> scan_default_conflict_outer_loop(candidates, candidate_count, 0u64),
         false -> {
-            transition candidate_count > 9223372036854775807u64 {
+            match candidate_count > 9223372036854775807u64 {
                 true -> scan_default_conflict_outer_loop(candidates, candidate_count, 0u64),
                 false -> {
                     let bucket_count: u64 = next_pow2_buckets(candidate_count + candidate_count, 64u64, 57u64);
@@ -573,7 +599,8 @@ public machine detect_inherited_default_conflict(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#23864` `ExpressionNode::RequirementBinding`: reject rebinding
@@ -593,7 +620,7 @@ public machine validate_conformance_requires_refinement(
     conformance_adds_extra_requires: bool8,
     conformance_requires_proved_by_trait: bool8
 ) -> bool8 {
-    match !conformance_adds_extra_requires {
+    transition !conformance_adds_extra_requires {
         true -> true,
         false -> trait_has_requires && conformance_requires_proved_by_trait
     }
@@ -630,8 +657,9 @@ machine preapplied_args_closed_loop(
 ) -> bool8
     reaches none
     requires argument_index <= arguments.length
-    terminates by arguments.length - argument_index {
-    match argument_index == arguments.length {
+    terminates by arguments.length - argument_index
+{
+    let outcome: bool8 = match argument_index == arguments.length {
         true -> true,
         false -> {
             let entry: PreappliedConformanceArg = arguments[argument_index];
@@ -647,7 +675,8 @@ machine preapplied_args_closed_loop(
                 true -> preapplied_args_closed_loop(arguments, argument_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24374` `specialization.rs::close_specializations`:
@@ -658,7 +687,8 @@ machine preapplied_args_closed_loop(
 public machine are_preapplied_conformance_args_closed(
     arguments: @[PreappliedConformanceArg]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     preapplied_args_closed_loop(arguments, 0u64)
 }
 
@@ -671,7 +701,8 @@ public machine open_conformance_allows_callback_invocation(
     base_param_count: u64,
     total_param_count: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     base_param_count <= total_param_count && parameter_index >= base_param_count && parameter_index < total_param_count
 }
 
@@ -684,7 +715,8 @@ public machine open_conformance_member_contracts_admitted(
     member_spec_arg_count: u64,
     contract_spec_arg_count: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     contract_lowering_ok && contract_spec_arg_count >= conformance_type_param_count && (contract_spec_arg_count - conformance_type_param_count) == member_spec_arg_count
 }
 
@@ -708,15 +740,17 @@ machine param_names_match_loop(
 ) -> bool8
     reaches none
     requires pair_index <= pairs.length
-    terminates by pairs.length - pair_index {
-    match pair_index == pairs.length {
+    terminates by pairs.length - pair_index
+{
+    let outcome: bool8 = match pair_index == pairs.length {
         true -> true,
         false ->
             match pairs[pair_index].signature_param_name_id == pairs[pair_index].concrete_param_name_id {
                 false -> false,
                 true -> param_names_match_loop(pairs, pair_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24227` Stage 03 `type_references.rs`:
@@ -725,7 +759,8 @@ machine param_names_match_loop(
 public machine nested_conformance_trait_args_match(
     check: ConformanceTraitArgCheck
 ) -> bool8
-    reaches none {
+    reaches none
+{
     check.conformance_trait_matches_bound && check.raw_arg_count == check.expected_arg_count && check.substituted_args_match_expected
 }
 
@@ -739,7 +774,8 @@ public machine use_concrete_inherited_member_types(
     concrete_param_count: u64,
     param_pairs: @[InheritedMemberParamPair]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     has_owner_type_params && signature_param_count == concrete_param_count && param_pairs.length == signature_param_count && param_names_match_loop(
         param_pairs,
         0u64
@@ -761,8 +797,9 @@ public machine resolve_tagged_spec_const_arg_status(
     is_decoded_spec_symbol: bool8,
     is_const_integer_type: bool8
 ) -> u8
-    reaches none {
-    match is_decoded_const_value || is_decoded_spec_symbol || is_const_integer_type {
+    reaches none
+{
+    transition is_decoded_const_value || is_decoded_spec_symbol || is_const_integer_type {
         true -> SPEC_CONST_OK,
         false -> SPEC_CONST_UNRESOLVED
     }

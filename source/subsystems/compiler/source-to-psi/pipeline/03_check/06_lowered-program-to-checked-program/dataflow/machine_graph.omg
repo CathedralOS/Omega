@@ -13,7 +13,8 @@ machine collect_machine_cfg_edges(
 ) -> u64
     requires block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start
     requires block_count <= |check_workspace|::MAX_MACHINE_BLOCKS
-    ensures result <= |check_workspace|::MAX_MACHINE_EDGES {
+    ensures result <= |check_workspace|::MAX_MACHINE_EDGES
+{
     let min_block_id: u64 = block_start + 1u64;
     let max_block_id: u64 = block_start + block_count;
     collect_step(program, machine_idx, block_start, 0u64, block_count, min_block_id, max_block_id, 0u64, workspace, verdict)
@@ -28,8 +29,9 @@ machine collect_machine_cfg_edges(
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> u64
         requires edge_count <= |check_workspace|::MAX_MACHINE_EDGES
-        ensures result <= |check_workspace|::MAX_MACHINE_EDGES {
-        match edge_count < |check_workspace|::MAX_MACHINE_EDGES {
+        ensures result <= |check_workspace|::MAX_MACHINE_EDGES
+    {
+        let outcome: u64 = match edge_count < |check_workspace|::MAX_MACHINE_EDGES {
             true -> {
                 |check_workspace|::set_cfg_edges(workspace, edge_count, |s6_cf|::EdgeRow { source_block: source_local_id, target_block: target_local_id });
                 edge_count + 1u64
@@ -38,7 +40,8 @@ machine collect_machine_cfg_edges(
                 |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_id, 0u32, 0u32);
                 edge_count
             }
-        }
+        };
+        outcome
     }
 
     machine collect_step(
@@ -56,8 +59,9 @@ machine collect_machine_cfg_edges(
         requires offset <= block_count && block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start
         requires block_count <= |check_workspace|::MAX_MACHINE_BLOCKS && edge_count <= |check_workspace|::MAX_MACHINE_EDGES
         ensures result <= |check_workspace|::MAX_MACHINE_EDGES
-        terminates by block_count - offset {
-        transition offset < block_count && |cverdict|::is_ok(verdict) {
+        terminates by block_count - offset
+    {
+        let outcome: u64 = match offset < block_count && |cverdict|::is_ok(verdict) {
             false -> edge_count,
             true -> {
                 let global_slot: u64 = block_start + offset;
@@ -134,7 +138,8 @@ machine collect_machine_cfg_edges(
                 };
                 collect_step(program, machine_idx, block_start, offset + 1u64, block_count, min_block_id, max_block_id, next_edges, workspace, verdict)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -148,8 +153,9 @@ machine scan_for_cyclic_block(
 )
     requires block_index <= block_count && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS
     requires block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start
-    terminates by block_count - block_index {
-    transition block_index < block_count && |cverdict|::is_ok(verdict) {
+    terminates by block_count - block_index
+{
+    match block_index < block_count && |cverdict|::is_ok(verdict) {
         true -> {
             match |check_workspace|::out_cyclic_at(workspace, block_index) != 0u8 {
                 true -> {
@@ -163,5 +169,5 @@ machine scan_for_cyclic_block(
             }
         },
         false -> {}
-    }
+    };
 }

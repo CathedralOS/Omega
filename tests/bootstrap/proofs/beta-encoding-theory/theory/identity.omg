@@ -93,18 +93,22 @@ public machine populate_partial_records(
         terminates by count {
         transition count > 0 {
             false -> {},
-            true -> {
+            true -> add_repeated_ctors_advance(catalog, sort_id, count)
+        }
+
+        machine add_repeated_ctors_advance(catalog: @mutable |encoding|::TheoryCatalog, sort_id: u32, count: u64)
+        terminates by count
+            requires count > 0 {
                 |encoding|::add_ctor0(catalog, sort_id);
                 add_repeated_ctors(catalog, sort_id, count - 1)
             }
-        }
     }
 
     machine is_table_admitted(
         table_kind: u64,
         byte_value: u64
     ) -> bool8 {
-        match table_kind {
+        transition table_kind {
             0 -> byte_value == 9 || byte_value == 10 || byte_value == 13 || (byte_value >= 32 && byte_value <= 126),
             1 -> byte_value == 9 || byte_value == 10 || byte_value == 13 || byte_value == 32 || byte_value == 44,
             2 -> byte_value == 10 || byte_value == 13,
@@ -130,7 +134,13 @@ public machine populate_partial_records(
             terminates by 256 - byte_value {
             transition byte_value < 256 {
                 false -> {},
-                true -> {
+                true -> add_bool_clauses_advance(catalog, function_index, table_kind, byte_value)
+            }
+
+            machine add_bool_clauses_advance(catalog: @mutable |encoding|::TheoryCatalog, function_index: u64, table_kind: u64, byte_value: u64)
+            requires byte_value <= 256
+            terminates by 256 - byte_value
+                requires byte_value < 256 {
                     let admitted: u32 = match is_table_admitted(table_kind, byte_value) {
                         true -> 1u32,
                         false -> 0u32
@@ -138,22 +148,22 @@ public machine populate_partial_records(
                     |encoding|::add_const_clause(catalog, function_index, (byte_value as u32) + 1u32, |encoding|::FALSE_CTOR + admitted);
                     add_bool_clauses(catalog, function_index, table_kind, byte_value + 1)
                 }
-            }
         }
     }
 
     machine hex_nibble_or_none(
         byte_value: u64
     ) -> u64 {
-        transition byte_value >= 48 && byte_value <= 57 {
+        let outcome: u64 = match byte_value >= 48 && byte_value <= 57 {
             true -> byte_value - 48,
             false -> {
-                transition byte_value >= 97 && byte_value <= 102 {
+                match byte_value >= 97 && byte_value <= 102 {
                     true -> (byte_value - 97) + 10,
                     false -> 99
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_hex_digit_function(
@@ -172,7 +182,13 @@ public machine populate_partial_records(
             terminates by 256 - byte_value {
             transition byte_value < 256 {
                 false -> {},
-                true -> {
+                true -> add_hex_clauses_advance(catalog, function_index, byte_value)
+            }
+
+            machine add_hex_clauses_advance(catalog: @mutable |encoding|::TheoryCatalog, function_index: u64, byte_value: u64)
+            requires byte_value <= 256
+            terminates by 256 - byte_value
+                requires byte_value < 256 {
                     let nibble: u64 = hex_nibble_or_none(byte_value);
                     let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, (byte_value as u32) + 1u32);
                     match nibble < 16 {
@@ -188,7 +204,6 @@ public machine populate_partial_records(
                     };
                     add_hex_clauses(catalog, function_index, byte_value + 1)
                 }
-            }
         }
     }
 
@@ -200,13 +215,18 @@ public machine populate_partial_records(
         terminates by 16 - high {
         transition high < 16 {
             false -> {},
-            true -> {
+            true -> add_nibble_high_functions_advance(catalog, high)
+        }
+
+        machine add_nibble_high_functions_advance(catalog: @mutable |encoding|::TheoryCatalog, high: u64)
+        requires high <= 16
+        terminates by 16 - high
+            requires high < 16 {
                 let args: [u32; 1] = [|encoding|::NIBBLE];
                 let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::BYTE, @args[..], 1u32, 0u32);
                 add_nibble_low_clauses(catalog, function_index, high, 0);
                 add_nibble_high_functions(catalog, high + 1)
             }
-        }
 
         machine add_nibble_low_clauses(
             catalog: @mutable |encoding|::TheoryCatalog,
@@ -218,11 +238,16 @@ public machine populate_partial_records(
             terminates by 16 - low {
             transition low < 16 {
                 false -> {},
-                true -> {
+                true -> add_nibble_low_clauses_advance(catalog, function_index, high, low)
+            }
+
+            machine add_nibble_low_clauses_advance(catalog: @mutable |encoding|::TheoryCatalog, function_index: u64, high: u64, low: u64)
+            requires high < 16 && low <= 16
+            terminates by 16 - low
+                requires low < 16 {
                     |encoding|::add_const_clause(catalog, function_index, 259u32 + (low as u32), ((16 * high) + low + 1) as u32);
                     add_nibble_low_clauses(catalog, function_index, high, low + 1)
                 }
-            }
         }
     }
 
@@ -242,14 +267,19 @@ public machine populate_partial_records(
             terminates by 16 - high {
             transition high < 16 {
                 false -> {},
-                true -> {
+                true -> add_join_clauses_advance(catalog, function_index, high)
+            }
+
+            machine add_join_clauses_advance(catalog: @mutable |encoding|::TheoryCatalog, function_index: u64, high: u64)
+            requires high <= 16
+            terminates by 16 - high
+                requires high < 16 {
                     let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, 259u32 + (high as u32));
                     let r1: u32 = |encoding|::row_var(catalog, clause_idx, 1u32);
                     let r2: u32 = |encoding|::row_fapp1(catalog, clause_idx, 5u32 + (high as u32), r1);
                     |encoding|::finish_clause(catalog, clause_idx, r2);
                     add_join_clauses(catalog, function_index, high + 1)
                 }
-            }
         }
     }
 
@@ -271,7 +301,13 @@ public machine populate_partial_records(
             terminates by 256 - byte_value {
             transition byte_value < 256 {
                 false -> {},
-                true -> {
+                true -> add_split_clauses_advance(catalog, function_index, high_half, byte_value)
+            }
+
+            machine add_split_clauses_advance(catalog: @mutable |encoding|::TheoryCatalog, function_index: u64, high_half: bool8, byte_value: u64)
+            requires byte_value <= 256
+            terminates by 256 - byte_value
+                requires byte_value < 256 {
                     let nibble: u64 = match high_half {
                         true -> byte_value / 16,
                         false -> byte_value % 16
@@ -279,7 +315,6 @@ public machine populate_partial_records(
                     |encoding|::add_const_clause(catalog, function_index, (byte_value as u32) + 1u32, 259u32 + (nibble as u32));
                     add_split_clauses(catalog, function_index, high_half, byte_value + 1)
                 }
-            }
         }
     }
 
@@ -304,11 +339,16 @@ public machine populate_partial_records(
             terminates by 8 - position {
             transition position < 8 {
                 false -> last_row,
-                true -> {
+                true -> push_cons_chain_advance(catalog, clause_idx, position)
+            }
+
+            machine push_cons_chain_advance(catalog: @mutable |encoding|::TheoryCatalog, clause_idx: u64, position: u64) -> u32
+            requires position <= 8
+            terminates by 8 - position
+                requires position < 8 {
                     let next_row: u32 = |encoding|::row_capp2(catalog, clause_idx, |encoding|::CONS, (8 - position) as u32, (9 + position) as u32);
                     push_cons_chain(catalog, clause_idx, position + 1, next_row)
                 }
-            }
         }
     }
 
@@ -328,11 +368,16 @@ public machine populate_partial_records(
             terminates by 256 - byte_value {
             transition byte_value < 256 {
                 false -> {},
-                true -> {
+                true -> add_inc_clauses_advance(catalog, function_index, byte_value)
+            }
+
+            machine add_inc_clauses_advance(catalog: @mutable |encoding|::TheoryCatalog, function_index: u64, byte_value: u64)
+            requires byte_value <= 256
+            terminates by 256 - byte_value
+                requires byte_value < 256 {
                     |encoding|::add_const_clause(catalog, function_index, (byte_value as u32) + 1u32, (((byte_value + 1) % 256) + 1) as u32);
                     add_inc_clauses(catalog, function_index, byte_value + 1)
                 }
-            }
         }
     }
 
@@ -352,7 +397,13 @@ public machine populate_partial_records(
             terminates by 256 - byte_value {
             transition byte_value < 256 {
                 false -> {},
-                true -> {
+                true -> add_max_clauses_advance(catalog, function_index, byte_value)
+            }
+
+            machine add_max_clauses_advance(catalog: @mutable |encoding|::TheoryCatalog, function_index: u64, byte_value: u64)
+            requires byte_value <= 256
+            terminates by 256 - byte_value
+                requires byte_value < 256 {
                     let is_max: u32 = match byte_value == 255 {
                         true -> 1u32,
                         false -> 0u32
@@ -360,7 +411,6 @@ public machine populate_partial_records(
                     |encoding|::add_const_clause(catalog, function_index, (byte_value as u32) + 1u32, |encoding|::FALSE_CTOR + is_max);
                     add_max_clauses(catalog, function_index, byte_value + 1)
                 }
-            }
         }
     }
 
@@ -441,13 +491,18 @@ public machine populate_partial_records(
         terminates by 16 - left {
         transition left < 16 {
             false -> {},
-            true -> {
+            true -> add_nibble_left_compare_functions_advance(catalog, left)
+        }
+
+        machine add_nibble_left_compare_functions_advance(catalog: @mutable |encoding|::TheoryCatalog, left: u64)
+        requires left <= 16
+        terminates by 16 - left
+            requires left < 16 {
                 let args: [u32; 1] = [|encoding|::NIBBLE];
                 let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::ORDERING, @args[..], 1u32, 0u32);
                 add_right_clauses(catalog, function_index, left, 0);
                 add_nibble_left_compare_functions(catalog, left + 1)
             }
-        }
 
         machine add_right_clauses(
             catalog: @mutable |encoding|::TheoryCatalog,
@@ -459,7 +514,13 @@ public machine populate_partial_records(
             terminates by 16 - right {
             transition right < 16 {
                 false -> {},
-                true -> {
+                true -> add_right_clauses_advance(catalog, function_index, left, right)
+            }
+
+            machine add_right_clauses_advance(catalog: @mutable |encoding|::TheoryCatalog, function_index: u64, left: u64, right: u64)
+            requires right <= 16
+            terminates by 16 - right
+                requires right < 16 {
                     let ordering: u32 = match left < right {
                         true -> |encoding|::LESS,
                         false ->
@@ -471,7 +532,6 @@ public machine populate_partial_records(
                     |encoding|::add_const_clause(catalog, function_index, 259u32 + (right as u32), ordering);
                     add_right_clauses(catalog, function_index, left, right + 1)
                 }
-            }
         }
     }
 
@@ -491,14 +551,19 @@ public machine populate_partial_records(
             terminates by 16 - left {
             transition left < 16 {
                 false -> {},
-                true -> {
+                true -> add_nibble_clauses_advance(catalog, function_index, left)
+            }
+
+            machine add_nibble_clauses_advance(catalog: @mutable |encoding|::TheoryCatalog, function_index: u64, left: u64)
+            requires left <= 16
+            terminates by 16 - left
+                requires left < 16 {
                     let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, 259u32 + (left as u32));
                     let r1: u32 = |encoding|::row_var(catalog, clause_idx, 1u32);
                     let r2: u32 = |encoding|::row_fapp1(catalog, clause_idx, 37u32 + (left as u32), r1);
                     |encoding|::finish_clause(catalog, clause_idx, r2);
                     add_nibble_clauses(catalog, function_index, left + 1)
                 }
-            }
         }
     }
 
@@ -562,12 +627,17 @@ public machine populate_partial_records(
             terminates by 8 - position {
             transition position < 8 {
                 false -> last_row,
-                true -> {
+                true -> combine_positions_advance(catalog, clause_idx, position, last_row)
+            }
+
+            machine combine_positions_advance(catalog: @mutable |encoding|::TheoryCatalog, clause_idx: u64, position: u64, last_row: u32) -> u32
+            requires position >= 1 && position <= 8
+            terminates by 8 - position
+                requires position < 8 {
                     let cmp_row: u32 = |encoding|::row_fapp2(catalog, clause_idx, |encoding|::F_BYTE_COMPARE, (position + 1) as u32, (position + 9) as u32);
                     let comb_row: u32 = |encoding|::row_fapp2(catalog, clause_idx, 54u32, cmp_row, last_row);
                     combine_positions(catalog, clause_idx, position + 1, comb_row)
                 }
-            }
         }
     }
 
@@ -594,11 +664,16 @@ public machine populate_partial_records(
         terminates by end - start {
         transition start < end {
             false -> {},
-            true -> {
+            true -> push_var_range_advance(catalog, clause_idx, start, end)
+        }
+
+        machine push_var_range_advance(catalog: @mutable |encoding|::TheoryCatalog, clause_idx: u64, start: u64, end: u64)
+        requires start <= end && end <= 64
+        terminates by end - start
+            requires start < end {
                 _ = |encoding|::row_var(catalog, clause_idx, start as u32);
                 push_var_range(catalog, clause_idx, start + 1, end)
             }
-        }
     }
 }
 
@@ -632,7 +707,7 @@ public machine test_fixed_identity()
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |stack_mod|::allocate_byte_arena(262144u64) {
+    match |stack_mod|::allocate_byte_arena(262144u64) {
         |stack_mod|::ByteArenaOutcome::Failed -> {
             crash Trap;
         },
@@ -649,25 +724,25 @@ public machine test_fixed_identity()
                 true -> compute_sha256_hex(buffer[0..FIXED_PACKAGE_BYTES], @mutable hex_out)
             };
             |stack_mod|::release_byte_arena(move live);
-            transition ok_sha && slices_equal(@hex_out[..], fixed_package_sha256()) {
+            match ok_sha && slices_equal(@hex_out[..], fixed_package_sha256()) {
                 true -> {},
                 false -> {
                     crash Trap;
                 }
             }
         }
-    }
+    };
 
     machine compute_sha256_hex(
         bytes: @[u8],
         out_hex: @mutable [u8; 64]
     ) -> bool8 {
-        transition bytes.length <= 2305843009213693951u64 {
+        let outcome: bool8 = match bytes.length <= 2305843009213693951u64 {
             false -> false,
             true -> {
                 mutable digest_state: |sha256|::Sha256;
                 |sha256|::digest_slice(@mutable digest_state, bytes);
-                transition digest_state.bad {
+                match digest_state.bad {
                     true -> false,
                     false -> {
                         encode_hex(@digest_state.out32, out_hex, 0);
@@ -675,7 +750,8 @@ public machine test_fixed_identity()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_hex(
@@ -687,7 +763,13 @@ public machine test_fixed_identity()
         terminates by 32 - index {
         transition index < 32 {
             false -> {},
-            true -> {
+            true -> encode_hex_advance(digest, out_hex, index)
+        }
+
+        machine encode_hex_advance(digest: @[u8; 32], out_hex: @mutable [u8; 64], index: u64)
+        requires index <= 32
+        terminates by 32 - index
+            requires index < 32 {
                 let digits: [u8; 16] = [
                     48u8,
                     49u8,
@@ -711,7 +793,6 @@ public machine test_fixed_identity()
                 out_hex[index * 2 + 1] = digits[byte_value & 15];
                 encode_hex(digest, out_hex, index + 1)
             }
-        }
     }
 
     machine slices_equal(
@@ -732,13 +813,18 @@ public machine test_fixed_identity()
             terminates by left.length - index {
             transition index < left.length {
                 false -> true,
-                true -> {
+                true -> eq_step_advance(left, right, index)
+            }
+
+            machine eq_step_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+            requires left.length == right.length && index <= left.length
+            terminates by left.length - index
+                requires index < left.length {
                     transition left[index] == right[index] {
                         false -> false,
                         true -> eq_step(left, right, index + 1)
                     }
                 }
-            }
         }
     }
 }

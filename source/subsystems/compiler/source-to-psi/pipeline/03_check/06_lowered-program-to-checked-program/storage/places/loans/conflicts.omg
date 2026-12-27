@@ -49,7 +49,7 @@ public const SEG_RUNTIME_INDEX: u64 = 2u64;
 public machine reference_access_of(
     structural_access: u64
 ) -> u64 {
-    match structural_access == STRUCT_SHARED_BORROW {
+    let outcome: u64 = match structural_access == STRUCT_SHARED_BORROW {
         true -> REF_SHARED,
         false ->
             match structural_access == STRUCT_MUTABLE_BORROW {
@@ -60,7 +60,8 @@ public machine reference_access_of(
                         false -> REF_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine access_is_exclusive(
@@ -76,7 +77,7 @@ public machine access_permits_child(
     upgrades_shared: bool8
 ) -> bool8 {
     let valid_child: bool8 = child_access == REF_SHARED || child_access == REF_MUTABLE || child_access == REF_WRITE_ONLY;
-    match valid_child {
+    let outcome: bool8 = match valid_child {
         false -> false,
         true ->
             match parent_access == REF_SHARED {
@@ -91,7 +92,8 @@ public machine access_permits_child(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -139,7 +141,7 @@ machine occ_key_less(
     left: LoanOccurrenceRow,
     right: LoanOccurrenceRow
 ) -> bool8 {
-    match left.point_block < right.point_block {
+    let outcome: bool8 = match left.point_block < right.point_block {
         true -> true,
         false ->
             match left.point_block > right.point_block {
@@ -162,21 +164,23 @@ machine occ_key_less(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine occ_row_less(
     left: LoanOccurrenceRow,
     right: LoanOccurrenceRow
 ) -> bool8 {
-    match occ_key_less(left, right) {
+    let outcome: bool8 = match occ_key_less(left, right) {
         true -> true,
         false ->
             match occ_key_less(right, left) {
                 true -> false,
                 false -> left.obligation < right.obligation
             }
-    }
+    };
+    outcome
 }
 
 machine occ_is_sorted_loop(
@@ -186,15 +190,17 @@ machine occ_is_sorted_loop(
 ) -> bool8
     requires count <= rows.length
     requires index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false ->
             match index > 0u64 && occ_row_less(rows[index], rows[index - 1u64]) {
                 true -> false,
                 false -> occ_is_sorted_loop(rows, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine occ_sift_down(
@@ -203,9 +209,10 @@ machine occ_sift_down(
     heap_len: u64
 )
     requires heap_len <= rows.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
-    transition root < remaining_after_root {
+    match root < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root;
             let left: u64 = heap_len - tail_count;
@@ -234,7 +241,7 @@ machine occ_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine occ_heapify_loop(
@@ -243,15 +250,16 @@ machine occ_heapify_loop(
     count: u64
 )
     requires count <= rows.length && index <= count
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             occ_sift_down(rows, parent, count);
             occ_heapify_loop(rows, parent, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine occ_extract_loop(
@@ -259,8 +267,9 @@ machine occ_extract_loop(
     end: u64
 )
     requires end <= rows.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: LoanOccurrenceRow = rows[0u64];
@@ -270,7 +279,7 @@ machine occ_extract_loop(
             occ_extract_loop(rows, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_occ_step(
@@ -279,15 +288,17 @@ machine sort_occ_step(
     _idx: u64
 ) -> u64
     requires count <= rows.length
-    requires _idx <= count {
-    match count > 1u64 && !occ_is_sorted_loop(rows, count, 1u64) {
+    requires _idx <= count
+{
+    let outcome: u64 = match count > 1u64 && !occ_is_sorted_loop(rows, count, 1u64) {
         true -> {
             occ_heapify_loop(rows, count / 2u64, count);
             occ_extract_loop(rows, count);
             count
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine init_next_cursors(
@@ -297,14 +308,16 @@ machine init_next_cursors(
 ) -> u64
     requires count <= next.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             next[index] = index;
             init_next_cursors(next, count, index + 1u64)
         },
         false -> index
-    }
+    };
+    outcome
 }
 
 machine occ_rows_sorted(
@@ -314,8 +327,9 @@ machine occ_rows_sorted(
 ) -> bool8
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index {
-    match row_index < count {
+    terminates by count - row_index
+{
+    let outcome: bool8 = match row_index < count {
         false -> true,
         true ->
             match row_index + 1u64 < count {
@@ -326,7 +340,8 @@ machine occ_rows_sorted(
                         false -> occ_rows_sorted(rows, count, row_index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine build_loan_occurrences(
@@ -335,7 +350,8 @@ public machine build_loan_occurrences(
     count: u64
 ) -> u64
     requires count <= rows.length
-    requires count <= next.length {
+    requires count <= next.length
+{
     let _s: u64 = match count > 1u64 && !occ_rows_sorted(rows, count, 0u64) {
         true -> sort_occ_step(rows, count, 1u64),
         false -> count
@@ -357,8 +373,9 @@ machine lower_bound_occ(
     requires max_bound <= rows.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let next_lo: u64 = mid + 1u64;
@@ -374,7 +391,8 @@ machine lower_bound_occ(
             }
         },
         false -> lo
-    }
+    };
+    outcome
 }
 
 public machine take_loan_occurrence(
@@ -387,7 +405,8 @@ public machine take_loan_occurrence(
     access: u64
 ) -> LoanTakeResult
     requires count <= rows.length
-    requires count <= next.length {
+    requires count <= next.length
+{
     let probe: LoanOccurrenceRow = LoanOccurrenceRow {
         point_block: point_block,
         point_pos: point_pos,
@@ -398,7 +417,7 @@ public machine take_loan_occurrence(
         lender_loan: 0u64
     };
     let first: u64 = lower_bound_occ(rows, 0u64, count, 0u64, count, probe);
-    match first < count {
+    let outcome: LoanTakeResult = match first < count {
         false -> LoanTakeResult {
                 found: false,
                 obligation: 0u64,
@@ -436,7 +455,8 @@ public machine take_loan_occurrence(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine advance_occ_group_end(
@@ -448,8 +468,9 @@ machine advance_occ_group_end(
     requires count <= rows.length
     requires index <= count
     ensures index <= result && result <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             let current: LoanOccurrenceRow = rows[index];
             match occ_key_eq(head, current) {
@@ -458,7 +479,8 @@ machine advance_occ_group_end(
             }
         },
         false -> index
-    }
+    };
+    outcome
 }
 
 machine first_unclaimed_step(
@@ -471,8 +493,9 @@ machine first_unclaimed_step(
     requires count <= rows.length
     requires count <= next.length
     requires group_start <= count
-    terminates by count - group_start {
-    match group_start < count {
+    terminates by count - group_start
+{
+    let outcome: u64 = match group_start < count {
         false -> best,
         true -> {
             let head: LoanOccurrenceRow = rows[group_start];
@@ -493,7 +516,8 @@ machine first_unclaimed_step(
                 false -> next_best
             }
         }
-    }
+    };
+    outcome
 }
 
 // Returns the minimum unclaimed `obligation` across all key groups, or `ABSENT_U64` if all claimed.
@@ -503,7 +527,8 @@ public machine first_unclaimed_loan_occurrence(
     count: u64
 ) -> u64
     requires count <= rows.length
-    requires count <= next.length {
+    requires count <= next.length
+{
     first_unclaimed_step(rows, next, count, 0u64, ABSENT_U64)
 }
 
@@ -538,8 +563,9 @@ machine paths_overlap_step(
     requires right_len <= segments.length - right_start
     requires offset <= left_len
     requires offset <= right_len
-    terminates by left_len - offset {
-    match offset < left_len && offset < right_len {
+    terminates by left_len - offset
+{
+    let outcome: bool8 = match offset < left_len && offset < right_len {
         false -> true,
         true -> {
             let lseg: PathSegment = segments[left_start + offset];
@@ -551,7 +577,8 @@ machine paths_overlap_step(
                 false -> paths_overlap_step(segments, left_start, left_len, right_start, right_len, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine storage_regions_overlap(
@@ -559,7 +586,7 @@ public machine storage_regions_overlap(
     right: LoanRegionSpec,
     segments: @[PathSegment]
 ) -> bool8 {
-    match left.root_place == right.root_place {
+    let outcome: bool8 = match left.root_place == right.root_place {
         false -> false,
         true ->
             match left.path_start <= segments.length && right.path_start <= segments.length {
@@ -570,7 +597,8 @@ public machine storage_regions_overlap(
                         true -> paths_overlap_step(segments, left.path_start, left.path_len, right.path_start, right.path_len, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine conflict_for_access_pair(
@@ -579,21 +607,22 @@ machine conflict_for_access_pair(
 ) -> u64 {
     let lex: bool8 = access_is_exclusive(left_access);
     let rex: bool8 = access_is_exclusive(right_access);
-    match lex && rex {
+    let outcome: u64 = match lex && rex {
         true -> CONFLICT_TWICE_EXCLUSIVE,
         false ->
             match lex || rex {
                 true -> CONFLICT_EXCLUSIVE_AND_SHARED,
                 false -> CONFLICT_NONE
             }
-    }
+    };
+    outcome
 }
 
 machine region_provider_exceeds(
     access: u64,
     region: LoanRegionSpec
 ) -> bool8 {
-    match {
+    transition {
         region.kind == REGION_IMMUTABLE_IMAGE_BYTES -> access_is_exclusive(access),
         region.kind == REGION_PROVIDER && region.provider_access == STRUCT_SHARED_BORROW -> access_is_exclusive(access),
         region.kind == REGION_PROVIDER && region.provider_access == STRUCT_WRITE_ONLY_BORROW -> access != REF_WRITE_ONLY,
@@ -604,7 +633,7 @@ machine region_provider_exceeds(
 machine region_spec_valid(
     region: LoanRegionSpec
 ) -> bool8 {
-    match {
+    transition {
         region.kind == REGION_PROVIDER || region.kind == REGION_PROVIDER_AND_STORAGE -> region.provider_access <= STRUCT_WRITE_ONLY_BORROW,
         region.kind <= REGION_PROVIDER_AND_STORAGE -> true,
         _ -> false
@@ -619,14 +648,15 @@ machine competing_provider_only(
 ) -> u64 {
     let left_exceeds: bool8 = region_provider_exceeds(left_access, left_region);
     let right_exceeds: bool8 = region_provider_exceeds(right_access, right_region);
-    match left_exceeds || right_exceeds {
+    let outcome: u64 = match left_exceeds || right_exceeds {
         true -> CONFLICT_ACCESS_EXCEEDS_PARENT,
         false ->
             match left_region.kind == REGION_PROVIDER && right_region.kind == REGION_PROVIDER {
                 true -> conflict_for_access_pair(left_access, right_access),
                 false -> CONFLICT_NONE
             }
-    }
+    };
+    outcome
 }
 
 machine competing_storage_pair(
@@ -636,10 +666,11 @@ machine competing_storage_pair(
     right_region: LoanRegionSpec,
     segments: @[PathSegment]
 ) -> u64 {
-    match storage_regions_overlap(left_region, right_region, segments) {
+    let outcome: u64 = match storage_regions_overlap(left_region, right_region, segments) {
         false -> CONFLICT_NONE,
         true -> conflict_for_access_pair(left_access, right_access)
-    }
+    };
+    outcome
 }
 
 machine region_has_storage(
@@ -651,7 +682,7 @@ machine region_has_storage(
 machine region_as_provider(
     region: LoanRegionSpec
 ) -> LoanRegionSpec {
-    match region.kind == REGION_PROVIDER_AND_STORAGE {
+    transition region.kind == REGION_PROVIDER_AND_STORAGE {
         true -> LoanRegionSpec {
                 kind: REGION_PROVIDER,
                 provider_access: region.provider_access,
@@ -674,7 +705,7 @@ public machine competing_borrows(
 ) -> u64 {
     let access_valid: bool8 = left_access >= REF_SHARED && left_access <= REF_WRITE_ONLY && right_access >= REF_SHARED && right_access <= REF_WRITE_ONLY;
     let region_valid: bool8 = region_spec_valid(left_region) && region_spec_valid(right_region);
-    match access_valid && region_valid {
+    let outcome: u64 = match access_valid && region_valid {
         false -> CONFLICT_ACCESS_EXCEEDS_PARENT,
         true -> {
             let prov_left: LoanRegionSpec = region_as_provider(left_region);
@@ -689,5 +720,6 @@ public machine competing_borrows(
                     }
             }
         }
-    }
+    };
+    outcome
 }

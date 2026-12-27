@@ -11,8 +11,9 @@ public trait ProductSourceTests {
 machine expect(
     ok: bool8
 )
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -45,7 +46,8 @@ machine primary(
 
 public machine nested_capture()
     satisfies ProductSourceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = "#src/main.omgold!";
     mutable path: [u8; 20];
     match |product|::select(primary(), pool, "/repo/", @mutable path[..]) {
@@ -69,7 +71,8 @@ public machine nested_capture()
 
 public machine staged_body_keeps_snapshot_and_siblings()
     satisfies ProductSourceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 21];
     _ = |text|::append_bytes(@mutable pool[..], 0, "#src/main.omgold!next");
     mutable original: [u8; 4];

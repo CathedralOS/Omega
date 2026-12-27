@@ -115,7 +115,7 @@ machine max_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -125,7 +125,7 @@ machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= 18446744073709551615u64 - right {
+    transition left <= 18446744073709551615u64 - right {
         true -> left + right,
         false -> 18446744073709551615u64
     }
@@ -137,21 +137,22 @@ machine ranges_overlap(
     start_b: u64,
     len_b: u64
 ) -> bool8 {
-    match len_a == 0u64 || len_b == 0u64 {
+    let outcome: bool8 = match len_a == 0u64 || len_b == 0u64 {
         true -> false,
         false -> {
             let end_a: u64 = saturating_add_u64(start_a, len_a);
             let end_b: u64 = saturating_add_u64(start_b, len_b);
             start_a < end_b && start_b < end_a
         }
-    }
+    };
+    outcome
 }
 
 machine read_u32_be(
     bytes: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    let outcome: ReadU32 = match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
         false -> ReadU32 { ok: false, value: 0u32 },
         true -> {
             let b0: u32 = bytes[offset] as u32;
@@ -163,7 +164,8 @@ machine read_u32_be(
                 value: (b0 << 24u32) | (b1 << 16u32) | (b2 << 8u32) | b3
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_u16_le_at(
@@ -171,13 +173,14 @@ machine read_u16_le_at(
     base: u64,
     delta: u64
 ) -> ReadU16 {
-    match base <= bytes.length && delta <= bytes.length - base {
+    let outcome: ReadU16 = match base <= bytes.length && delta <= bytes.length - base {
         false -> ReadU16 { ok: false, value: 0u16 },
         true -> {
             let range_value: |cb|::OptU16 = |cb|::u16_at(bytes, base + delta);
             ReadU16 { ok: range_value.some == true, value: range_value.value }
         }
-    }
+    };
+    outcome
 }
 
 machine read_u32_le_at(
@@ -185,13 +188,14 @@ machine read_u32_le_at(
     base: u64,
     delta: u64
 ) -> ReadU32 {
-    match base <= bytes.length && delta <= bytes.length - base {
+    let outcome: ReadU32 = match base <= bytes.length && delta <= bytes.length - base {
         false -> ReadU32 { ok: false, value: 0u32 },
         true -> {
             let range_value: |cb|::OptU32 = |cb|::u32_at(bytes, base + delta);
             ReadU32 { ok: range_value.some == true, value: range_value.value }
         }
-    }
+    };
+    outcome
 }
 
 machine read_u32_be_at(
@@ -199,7 +203,7 @@ machine read_u32_be_at(
     base: u64,
     delta: u64
 ) -> ReadU32 {
-    match base <= bytes.length && delta <= bytes.length - base {
+    transition base <= bytes.length && delta <= bytes.length - base {
         false -> ReadU32 { ok: false, value: 0u32 },
         true -> read_u32_be(bytes, base + delta)
     }
@@ -210,20 +214,21 @@ machine read_u64_le_at(
     base: u64,
     delta: u64
 ) -> ReadU64 {
-    match base <= bytes.length && delta <= bytes.length - base {
+    let outcome: ReadU64 = match base <= bytes.length && delta <= bytes.length - base {
         false -> ReadU64 { ok: false, value: 0u64 },
         true -> {
             let range_value: |cb|::OptU64 = |cb|::u64_at(bytes, base + delta);
             ReadU64 { ok: range_value.some == true, value: range_value.value }
         }
-    }
+    };
+    outcome
 }
 
 /// Auto-detect ELF64, PE32+, or Mach-O 64-bit from magic bytes and verify in place.
 public machine verify_binary_image(
     bytes: @[u8]
 ) -> VerifiedImageResult {
-    match bytes.length < 4u64 {
+    let outcome: VerifiedImageResult = match bytes.length < 4u64 {
         true -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
         false -> {
             let is_elf: bool8 = bytes[0u64] == 127u8 && bytes[1u64] == 69u8 && bytes[2u64] == 76u8 && bytes[3u64] == 70u8;
@@ -244,7 +249,8 @@ public machine verify_binary_image(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine elf_check_prev_overlap(
@@ -259,8 +265,9 @@ machine elf_check_prev_overlap(
 ) -> u8
     requires earlier <= index
     requires prev <= bytes.length
-    terminates by index - earlier {
-    transition earlier < index {
+    terminates by index - earlier
+{
+    let outcome: u8 = match earlier < index {
         false -> VERIFY_OK,
         true -> {
             match bytes.length >= 56u64 && prev <= bytes.length - 56u64 {
@@ -286,7 +293,8 @@ machine elf_check_prev_overlap(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine elf_scan_err(
@@ -309,8 +317,9 @@ machine elf_scan_program_headers(
     requires ph <= bytes.length
     requires index <= e_phnum
     requires load_count <= index
-    terminates by e_phnum - index {
-    transition index < e_phnum {
+    terminates by e_phnum - index
+{
+    let outcome: ElfLoadScan = match index < e_phnum {
         false -> ElfLoadScan {
                 error: VERIFY_OK,
                 load_count: load_count,
@@ -372,7 +381,8 @@ machine elf_scan_program_headers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine elf_scan_section_headers(
@@ -383,8 +393,9 @@ machine elf_scan_section_headers(
 ) -> u8
     requires sh <= bytes.length
     requires index <= e_shnum
-    terminates by e_shnum - index {
-    transition index < e_shnum {
+    terminates by e_shnum - index
+{
+    let outcome: u8 = match index < e_shnum {
         false -> VERIFY_OK,
         true -> {
             match bytes.length >= 64u64 && sh <= bytes.length - 64u64 {
@@ -406,7 +417,8 @@ machine elf_scan_section_headers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_elf64_sections_and_finish(
@@ -418,9 +430,10 @@ machine verify_elf64_sections_and_finish(
     e_shentsize: u64,
     e_shnum: u64
 ) -> VerifiedImageResult
-    requires e_shnum <= 65535u64 {
+    requires e_shnum <= 65535u64
+{
     let sh_bytes: u64 = e_shnum * 64u64;
-    match 0u8 {
+    let outcome: VerifiedImageResult = match 0u8 {
         _ if e_shnum == 0u64 -> verify_ok(VERIFIED_FORMAT_ELF64, arch, load_count, e_entry, bytes.length),
         _ if e_shentsize != 64u64 -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
         _ if e_shoff > bytes.length -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
@@ -432,14 +445,15 @@ machine verify_elf64_sections_and_finish(
                 false -> verify_ok(VERIFIED_FORMAT_ELF64, arch, load_count, e_entry, bytes.length)
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Verify an ELF64 executable (`ET_EXEC`) or shared library (`ET_DYN`) in place.
 public machine verify_elf64_image(
     bytes: @[u8]
 ) -> VerifiedImageResult {
-    match bytes.length < 64u64 {
+    let outcome: VerifiedImageResult = match bytes.length < 64u64 {
         true -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
         false -> {
             let magic_ok: bool8 = bytes[0u64] == 127u8 && bytes[1u64] == 69u8 && bytes[2u64] == 76u8 && bytes[3u64] == 70u8;
@@ -497,7 +511,8 @@ public machine verify_elf64_image(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pe_check_prev_overlap(
@@ -512,8 +527,9 @@ machine pe_check_prev_overlap(
 ) -> u8
     requires earlier <= index
     requires prev <= bytes.length
-    terminates by index - earlier {
-    transition earlier < index {
+    terminates by index - earlier
+{
+    let outcome: u8 = match earlier < index {
         false -> VERIFY_OK,
         true -> {
             match bytes.length >= 40u64 && prev <= bytes.length - 40u64 {
@@ -544,7 +560,8 @@ machine pe_check_prev_overlap(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pe_scan_err(
@@ -571,8 +588,9 @@ machine pe_scan_sections(
     requires index <= section_count
     requires section_alignment >= 1u64
     requires file_alignment >= 1u64
-    terminates by section_count - index {
-    transition index < section_count {
+    terminates by section_count - index
+{
+    let outcome: PeSectionScan = match index < section_count {
         false -> PeSectionScan { error: VERIFY_OK, entry_covered: entry_covered },
         true -> {
             match bytes.length >= 40u64 && header <= bytes.length - 40u64 {
@@ -629,7 +647,8 @@ machine pe_scan_sections(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_pe64_optional_and_sections(
@@ -641,8 +660,9 @@ machine verify_pe64_optional_and_sections(
     arch: u8
 ) -> VerifiedImageResult
     requires optional <= bytes.length
-    requires section_count <= 65535u64 {
-    match 64u64 <= bytes.length - optional {
+    requires section_count <= 65535u64
+{
+    let outcome: VerifiedImageResult = match 64u64 <= bytes.length - optional {
         false -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
         true -> {
             let opt_magic: ReadU16 = read_u16_le_at(bytes, optional, 0u64);
@@ -696,14 +716,15 @@ machine verify_pe64_optional_and_sections(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Verify a PE32+ executable or DLL image in place.
 public machine verify_pe64_image(
     bytes: @[u8]
 ) -> VerifiedImageResult {
-    match bytes.length < 64u64 {
+    let outcome: VerifiedImageResult = match bytes.length < 64u64 {
         true -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
         false -> {
             let pe_off_r: ReadU32 = read_u32_le_at(bytes, 0u64, 60u64);
@@ -740,7 +761,8 @@ public machine verify_pe64_image(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine macho_scan_sections(
@@ -755,8 +777,9 @@ machine macho_scan_sections(
 ) -> u8
     requires sect <= bytes.length
     requires sect_index <= nsects
-    terminates by nsects - sect_index {
-    transition sect_index < nsects {
+    terminates by nsects - sect_index
+{
+    let outcome: u8 = match sect_index < nsects {
         false -> VERIFY_OK,
         true -> {
             match bytes.length >= 80u64 && sect <= bytes.length - 80u64 {
@@ -784,7 +807,8 @@ machine macho_scan_sections(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine macho_check_prev_overlap(
@@ -801,8 +825,9 @@ machine macho_check_prev_overlap(
     requires prev_cursor <= cursor
     requires cursor <= bytes.length
     requires prev_index <= cmd_index
-    terminates by cmd_index - prev_index {
-    transition prev_index < cmd_index && prev_cursor < cursor {
+    terminates by cmd_index - prev_index
+{
+    let outcome: u8 = match prev_index < cmd_index && prev_cursor < cursor {
         false -> VERIFY_OK,
         true -> {
             let pc_r: ReadU32 = read_u32_le_at(bytes, prev_cursor, 0u64);
@@ -831,7 +856,8 @@ machine macho_check_prev_overlap(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine macho_scan_err(
@@ -854,8 +880,9 @@ machine macho_verify_segment_command(
     cmdsize: u64,
     cmd_index: u64
 ) -> u8
-    requires cursor <= bytes.length {
-    match cmdsize < 72u64 {
+    requires cursor <= bytes.length
+{
+    let outcome: u8 = match cmdsize < 72u64 {
         true -> VERIFY_ERR_INVALID_HEADER_LAYOUT,
         false -> {
             let va_r: ReadU64 = read_u64_le_at(bytes, cursor, 24u64);
@@ -894,7 +921,8 @@ machine macho_verify_segment_command(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine macho_verify_codesig_command(
@@ -903,8 +931,9 @@ machine macho_verify_codesig_command(
     cmdsize: u64,
     has_codesig: bool8
 ) -> u8
-    requires cursor <= bytes.length {
-    match cmdsize < 16u64 || has_codesig {
+    requires cursor <= bytes.length
+{
+    let outcome: u8 = match cmdsize < 16u64 || has_codesig {
         true -> VERIFY_ERR_INVALID_CODE_SIGNATURE,
         false -> {
             let doff_r: ReadU32 = read_u32_le_at(bytes, cursor, 8u64);
@@ -927,7 +956,8 @@ machine macho_verify_codesig_command(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine macho_scan_commands(
@@ -945,8 +975,9 @@ machine macho_scan_commands(
     requires cursor <= commands_end
     requires cmd_index <= command_count
     requires segment_count <= cmd_index
-    terminates by command_count - cmd_index {
-    transition cmd_index < command_count {
+    terminates by command_count - cmd_index
+{
+    let outcome: MachoCommandScan = match cmd_index < command_count {
         false ->
             MachoCommandScan {
                 error: VERIFY_OK,
@@ -1048,7 +1079,8 @@ machine macho_scan_commands(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine macho_check_entry_covered(
@@ -1062,8 +1094,9 @@ machine macho_check_entry_covered(
     requires commands_end <= bytes.length
     requires cursor <= commands_end
     requires cmd_index <= command_count
-    terminates by command_count - cmd_index {
-    transition cmd_index < command_count {
+    terminates by command_count - cmd_index
+{
+    let outcome: bool8 = match cmd_index < command_count {
         false -> false,
         true -> {
             match 8u64 <= commands_end - cursor {
@@ -1093,14 +1126,15 @@ machine macho_check_entry_covered(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Verify a 64-bit Mach-O executable (`MH_EXECUTE`) or dylib (`MH_DYLIB`) in place.
 public machine verify_macho64_image(
     bytes: @[u8]
 ) -> VerifiedImageResult {
-    match bytes.length < 32u64 {
+    let outcome: VerifiedImageResult = match bytes.length < 32u64 {
         true -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
         false -> {
             let magic_r: ReadU32 = read_u32_le_at(bytes, 0u64, 0u64);
@@ -1138,7 +1172,8 @@ public machine verify_macho64_image(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // After relocation the writer may pad the image but must preserve every text byte.
@@ -1149,11 +1184,12 @@ public machine verify_published_text(
     patched_text: @[u8]
 ) -> bool8 {
     mutable no_patches: [|placement|::PatchSpan; 0] = [];
-    match text_length > 0 && text_length <= patched_text.length && text_offset <= bytes.length && text_length <= bytes.length - text_offset {
+    let outcome: bool8 = match text_length > 0 && text_length <= patched_text.length && text_offset <= bytes.length && text_length <= bytes.length - text_offset {
         true ->
             |placement|::validate_unchanged_bytes(@patched_text[..text_length], @bytes[text_offset..text_offset + text_length], @mutable no_patches[..], 0) == |placement|::TPV_OK,
         false -> false
-    }
+    };
+    outcome
 }
 
 // Caller supplies the exact image extent. Entry addresses follow the container

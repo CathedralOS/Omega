@@ -14,7 +14,8 @@ public trait InterpreterFrameAndCleanupTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -25,7 +26,8 @@ machine assert_true(
 
 public machine test_frame_store_park_reuse_and_reenter()
     satisfies InterpreterFrameAndCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots: [|fs|::FrameSlot; 8];
     |fs|::init_frame_slots_slice(@mutable slots[..]);
     let s0: |fs|::FrameStoreState = |fs|::new_frame_store_state();
@@ -85,7 +87,8 @@ public machine test_frame_store_park_reuse_and_reenter()
 
 public machine test_cleanup_frontier_delta_and_home_retirement()
     satisfies InterpreterFrameAndCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Base contains ids 1 and 3 (mask = 2 + 8 = 10)
     let st0: |cd|::CleanupDeltaState = |cd|::CleanupDeltaState { base_mask: 10u64, added_mask: 0u64, removed_mask: 0u64 };
     assert_true(|cd|::delta_contains(st0, 1u64) && !|cd|::delta_contains(st0, 2u64));
@@ -114,7 +117,8 @@ public machine test_cleanup_frontier_delta_and_home_retirement()
 
 public machine test_scalar_spills_sign_extension_and_exclusions()
     satisfies InterpreterFrameAndCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Runtime-only identity is never spilled
     let rt: |sp|::SpillEncoded = |sp|::encode_spill_scalar(|sp|::SPILL_RUNTIME_ONLY, 64u64, 12345u64);
     assert_true(!rt.should_spill);
@@ -152,7 +156,8 @@ public machine test_scalar_spills_sign_extension_and_exclusions()
 
 public machine test_unified_frame_and_cleanup_entrypoints()
     satisfies InterpreterFrameAndCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // cleanup_delta: add/contains/discard round-trip + home retirement classification.
     let d0: |cd|::CleanupDeltaState = |cd|::CleanupDeltaState { base_mask: 0u64, added_mask: 0u64, removed_mask: 0u64 };
     let d1: |cd|::DeltaEditResult = |entry|::delta_add(d0, 3u64);
@@ -191,20 +196,23 @@ machine push_n_frames(
     requires push_count <= 32u64
     requires tag_base <= 10000u64
     terminates by push_count - step_index
-    crashes? Trap {
-    transition step_index < push_count {
+    crashes? Trap
+{
+    let outcome: |fs|::FrameStoreState = match step_index < push_count {
         false -> state,
         true -> {
             let pushed: |fs|::PushSliceResult = |entry|::push_frame_slice(state, slots, tag_base + step_index);
             assert_true(pushed.ok);
             push_n_frames(pushed.state, slots, step_index + 1u64, push_count, tag_base)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_frame_store_unbounded_slices()
     satisfies InterpreterFrameAndCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 16-slot frame store (> legacy MAX_FRAMES = 8): push 13 frames (slots 0..=13 active, len=14).
     mutable slots_16: [|fs|::FrameSlot; 16];
     |entry|::init_frame_slots_slice(@mutable slots_16[..]);
@@ -251,7 +259,8 @@ public machine test_frame_store_unbounded_slices()
 
 public machine test_frame_store_rejects_corrupted_freelist_and_cycles()
     satisfies InterpreterFrameAndCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unbounded slice store: corrupted non-sentinel vacant pointer, saved-slot reuse, and saved-leaf push fail closed.
     mutable slots_8: [|fs|::FrameSlot; 8];
     |entry|::init_frame_slots_slice(@mutable slots_8[..]);

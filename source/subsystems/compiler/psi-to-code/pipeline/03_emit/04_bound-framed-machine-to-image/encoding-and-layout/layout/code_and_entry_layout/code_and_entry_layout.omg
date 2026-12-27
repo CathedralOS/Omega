@@ -51,7 +51,8 @@ machine read_u32_le(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
     let b0: u32 = bytes[offset] as u32;
     let b1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
     let b2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
@@ -68,8 +69,9 @@ machine collect_spans_loop(
     written: u64
 ) -> CanonicalRegionsResult
     requires index <= spans.length && written <= out_regions.length
-    terminates by spans.length - index {
-    match index >= spans.length {
+    terminates by spans.length - index
+{
+    let outcome: CanonicalRegionsResult = match index >= spans.length {
         true -> CanonicalRegionsResult { ok: true, count: written },
         false -> {
             let span: AttributedSpan = spans[index];
@@ -94,7 +96,8 @@ machine collect_spans_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_and_collect_fragment_spans(
@@ -104,13 +107,14 @@ public machine validate_and_collect_fragment_spans(
     spans: @[AttributedSpan],
     out_regions: @mutable [NativeCodeRegion]
 ) -> CanonicalRegionsResult {
-    match fragment_section_offset <= text_length && fragment_byte_count <= text_length - fragment_section_offset {
+    let outcome: CanonicalRegionsResult = match fragment_section_offset <= text_length && fragment_byte_count <= text_length - fragment_section_offset {
         false -> CanonicalRegionsResult { ok: false, count: 0u64 },
         true -> {
             let function_end: u64 = fragment_section_offset + fragment_byte_count;
             collect_spans_loop(fragment_section_offset, function_end, spans, out_regions, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine region_lt(
@@ -126,9 +130,10 @@ machine sift_down_regions(
     heap_count: u64
 )
     requires heap_count <= regions.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -143,7 +148,7 @@ machine sift_down_regions(
                 },
                 false -> left_child
             };
-            transition heap_count - best_child < heap_count - root_index && region_lt(regions[root_index], regions[best_child]) {
+            match heap_count - best_child < heap_count - root_index && region_lt(regions[root_index], regions[best_child]) {
                 false -> {},
                 true -> {
                     let saved_root: NativeCodeRegion = regions[root_index];
@@ -153,7 +158,7 @@ machine sift_down_regions(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_regions_heap(
@@ -162,7 +167,8 @@ machine build_regions_heap(
     region_count: u64
 )
     requires region_count <= regions.length && remaining_roots <= region_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -170,7 +176,7 @@ machine build_regions_heap(
             sift_down_regions(regions, root_index, region_count);
             build_regions_heap(regions, root_index, region_count)
         }
-    }
+    };
 }
 
 machine drain_regions_heap(
@@ -178,7 +184,8 @@ machine drain_regions_heap(
     heap_count: u64
 )
     requires heap_count <= regions.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -189,21 +196,22 @@ machine drain_regions_heap(
             sift_down_regions(regions, 0u64, last_index);
             drain_regions_heap(regions, last_index)
         }
-    }
+    };
 }
 
 machine sort_regions_heapsort(
     regions: @mutable [NativeCodeRegion],
     region_count: u64
 )
-    requires region_count <= regions.length {
+    requires region_count <= regions.length
+{
     match region_count <= 1u64 {
         true -> {},
         false -> {
             build_regions_heap(regions, region_count / 2u64, region_count);
             drain_regions_heap(regions, region_count)
         }
-    }
+    };
 }
 
 machine coalesce_regions_loop(
@@ -214,8 +222,9 @@ machine coalesce_regions_loop(
     previous_end: u64
 ) -> CanonicalRegionsResult
     requires count <= regions.length && read_idx <= count && write_idx <= read_idx
-    terminates by count - read_idx {
-    match read_idx >= count {
+    terminates by count - read_idx
+{
+    let outcome: CanonicalRegionsResult = match read_idx >= count {
         true -> CanonicalRegionsResult { ok: true, count: write_idx },
         false -> {
             let span: NativeCodeRegion = regions[read_idx];
@@ -251,7 +260,8 @@ machine coalesce_regions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine regions_sorted_by_offset_loop(
@@ -261,23 +271,26 @@ machine regions_sorted_by_offset_loop(
 ) -> bool8
     requires count <= regions.length
     requires index >= 1u64 && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match regions[index - 1u64].section_offset <= regions[index].section_offset {
                 false -> false,
                 true -> regions_sorted_by_offset_loop(regions, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine regions_sorted_by_offset(
     regions: @[NativeCodeRegion],
     count: u64
 ) -> bool8
-    requires count <= regions.length {
-    match count <= 1u64 {
+    requires count <= regions.length
+{
+    transition count <= 1u64 {
         true -> true,
         false -> regions_sorted_by_offset_loop(regions, count, 1u64)
     }
@@ -287,7 +300,7 @@ public machine canonical_regions(
     regions: @mutable [NativeCodeRegion],
     count: u64
 ) -> CanonicalRegionsResult {
-    match count <= regions.length {
+    let outcome: CanonicalRegionsResult = match count <= regions.length {
         false -> CanonicalRegionsResult { ok: false, count: 0u64 },
         true -> {
             match count > 1u64 && !regions_sorted_by_offset(@regions[..], count) {
@@ -296,7 +309,8 @@ public machine canonical_regions(
             };
             coalesce_regions_loop(regions, count, 0u64, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine partition_point_regions_loop(
@@ -307,8 +321,9 @@ machine partition_point_regions_loop(
 ) -> u64
     requires lo <= regions.length && span <= regions.length - lo
     ensures result <= regions.length
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -324,7 +339,8 @@ machine partition_point_regions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine has_entry_instruction(
@@ -332,7 +348,7 @@ public machine has_entry_instruction(
     count: u64,
     entry: u64
 ) -> bool8 {
-    match count <= regions.length {
+    let outcome: bool8 = match count <= regions.length {
         false -> false,
         true -> {
             let pp: u64 = partition_point_regions_loop(regions, entry, 0u64, count);
@@ -344,7 +360,8 @@ public machine has_entry_instruction(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_hosted_fixup_word_admissible(
@@ -353,7 +370,7 @@ machine is_hosted_fixup_word_admissible(
     kind: u64,
     word: u32
 ) -> bool8 {
-    match arch == ARCH_X86_64 {
+    let outcome: bool8 = match arch == ARCH_X86_64 {
         true -> kind == FIXUP_X86_REL32 && word == 0u32,
         false ->
             match arch == ARCH_AARCH64 && offset % 4u64 == 0u64 {
@@ -372,7 +389,8 @@ machine is_hosted_fixup_word_admissible(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_hosted_fixups_loop(
@@ -384,8 +402,9 @@ machine validate_hosted_fixups_loop(
     previous_end: u64
 ) -> bool8
     requires index <= fixups.length
-    terminates by fixups.length - index {
-    match index >= fixups.length {
+    terminates by fixups.length - index
+{
+    let outcome: bool8 = match index >= fixups.length {
         true -> true,
         false -> {
             let field_value: HostedFixup = fixups[index];
@@ -405,7 +424,8 @@ machine validate_hosted_fixups_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_hosted_entry_fixups(
@@ -424,8 +444,9 @@ machine validate_physical_fixups_loop(
     previous_end: u64
 ) -> bool8
     requires index <= fixup_offsets.length
-    terminates by fixup_offsets.length - index {
-    match index >= fixup_offsets.length {
+    terminates by fixup_offsets.length - index
+{
+    let outcome: bool8 = match index >= fixup_offsets.length {
         true -> true,
         false -> {
             let offset: u64 = fixup_offsets[index];
@@ -440,7 +461,8 @@ machine validate_physical_fixups_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_physical_switch_fixups(
@@ -455,7 +477,7 @@ public machine unresolved_call_field(
     bytes: @[u8],
     field: u64
 ) -> AdapterCallFieldResult {
-    match arch == ARCH_X86_64 {
+    let outcome: AdapterCallFieldResult = match arch == ARCH_X86_64 {
         true ->
             match field >= 1u64 && bytes.length >= 5u64 && field <= bytes.length - 4u64 {
                 false -> AdapterCallFieldResult { ok: false, kind: ADAPTER_CALL_NONE, offset: 0u64 },
@@ -478,7 +500,8 @@ public machine unresolved_call_field(
                     },
                 false -> AdapterCallFieldResult { ok: false, kind: ADAPTER_CALL_NONE, offset: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public data BranchEdge [copy] {
@@ -493,14 +516,15 @@ machine clear_bools_loop(
 )
     requires index <= count
     requires count <= out.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
             out[index] = false;
             clear_bools_loop(out, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine is_identity_indexed_loop(
@@ -510,15 +534,17 @@ machine is_identity_indexed_loop(
 ) -> bool8
     requires index <= count
     requires count <= block_ids.length
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match block_ids[index] == index {
                 true -> is_identity_indexed_loop(block_ids, index + 1u64, count),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine block_ids_strictly_sorted_loop(
@@ -528,23 +554,26 @@ machine block_ids_strictly_sorted_loop(
 ) -> bool8
     requires count <= block_ids.length
     requires index >= 1u64 && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match block_ids[index - 1u64] < block_ids[index] {
                 false -> false,
                 true -> block_ids_strictly_sorted_loop(block_ids, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 public machine block_ids_strictly_sorted(
     block_ids: @[u64],
     count: u64
 ) -> bool8
-    requires count <= block_ids.length {
-    match count <= 1u64 {
+    requires count <= block_ids.length
+{
+    transition count <= 1u64 {
         true -> true,
         false -> block_ids_strictly_sorted_loop(block_ids, 1u64, count)
     }
@@ -560,8 +589,9 @@ machine find_block_index_binary(
     requires count <= block_ids.length
     requires lo <= count
     requires byte_length <= count - lo
-    terminates by byte_length {
-    match byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> count,
         false -> {
             let half: u64 = byte_length / 2u64;
@@ -581,7 +611,8 @@ machine find_block_index_binary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_block_index_loop(
@@ -592,15 +623,17 @@ machine find_block_index_loop(
 ) -> u64
     requires index <= count
     requires count <= block_ids.length
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> count,
         true ->
             match block_ids[index] == target {
                 true -> index,
                 false -> find_block_index_loop(block_ids, target, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine mark_loop_headers_loop(
@@ -617,7 +650,8 @@ machine mark_loop_headers_loop(
     requires block_count <= headers.length
     requires index <= edge_count
     requires edge_count <= edges.length
-    terminates by edge_count - index {
+    terminates by edge_count - index
+{
     match index < edge_count {
         false -> {},
         true -> {
@@ -642,7 +676,7 @@ machine mark_loop_headers_loop(
             };
             mark_loop_headers_loop(block_ids, block_count, identity_indexed, sorted_ids, edges, index + 1u64, edge_count, headers)
         }
-    }
+    };
 }
 
 // 1:1 port of `frame_application/branch_patching.rs::x86_64_loop_header_blocks` into caller-provided scratch.
@@ -656,9 +690,10 @@ public machine detect_x86_64_loop_headers_into(
 ) -> bool8
     requires block_count <= block_ids.length
     requires block_count <= headers.length
-    requires edge_count <= edges.length {
+    requires edge_count <= edges.length
+{
     clear_bools_loop(headers, 0u64, block_count);
-    match arch != ARCH_X86_64 || block_count <= 1u64 {
+    let outcome: bool8 = match arch != ARCH_X86_64 || block_count <= 1u64 {
         true -> false,
         false -> {
             let identity: bool8 = is_identity_indexed_loop(block_ids, 0u64, block_count);
@@ -669,7 +704,8 @@ public machine detect_x86_64_loop_headers_into(
             mark_loop_headers_loop(block_ids, block_count, identity, sorted_ids, edges, 0u64, edge_count, headers);
             identity
         }
-    }
+    };
+    outcome
 }
 
 machine clear_elided_fallthrough_loop_headers_loop(
@@ -683,8 +719,9 @@ machine clear_elided_fallthrough_loop_headers_loop(
     requires pred_ends_with_elided_jump.length == block_ids.length
     requires pred_elided_jump_target.length == block_ids.length
     requires index >= 1u64 && index <= block_ids.length
-    terminates by block_ids.length - index {
-    transition index < block_ids.length {
+    terminates by block_ids.length - index
+{
+    match index < block_ids.length {
         false -> {},
         true -> {
             let prev: u64 = index - 1u64;
@@ -696,7 +733,7 @@ machine clear_elided_fallthrough_loop_headers_loop(
             };
             clear_elided_fallthrough_loop_headers_loop(block_ids, pred_ends_with_elided_jump, pred_elided_jump_target, headers, index + 1u64)
         }
-    }
+    };
 }
 
 // 1:1 port of the `compact-loop-entry` pass in `frame_application/branch_patching.rs::x86_64_loop_header_blocks`.
@@ -710,8 +747,9 @@ public machine clear_elided_fallthrough_loop_headers(
 )
     requires block_ids.length == headers.length
     requires pred_ends_with_elided_jump.length == block_ids.length
-    requires pred_elided_jump_target.length == block_ids.length {
-    match block_ids.length <= 1u64 {
+    requires pred_elided_jump_target.length == block_ids.length
+{
+    transition block_ids.length <= 1u64 {
         true -> {},
         false -> clear_elided_fallthrough_loop_headers_loop(block_ids, pred_ends_with_elided_jump, pred_elided_jump_target, headers, 1u64)
     }
@@ -740,8 +778,9 @@ machine lower_bound_machine_index_span(
 ) -> u64
     requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
     ensures result <= entry_count
-    terminates by span_length {
-    transition (span_length == 0u64) {
+    terminates by span_length
+{
+    let outcome: u64 = match (span_length == 0u64) {
         true -> low_index,
         false -> {
             let half_span: u64 = span_length / 2u64;
@@ -764,7 +803,8 @@ machine lower_bound_machine_index_span(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `code_layout.rs::lookup_unique_by_machine`.
@@ -773,9 +813,10 @@ public machine lookup_unique_machine_sorted(
     entry_count: u64,
     machine_id: u64
 ) -> UniqueLookupResult
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     let start_index: u64 = lower_bound_machine_index_span(entries, entry_count, machine_id, 0u64, entry_count);
-    match start_index < entry_count && entries[start_index].machine_id == machine_id {
+    let outcome: UniqueLookupResult = match start_index < entry_count && entries[start_index].machine_id == machine_id {
         false -> UniqueLookupResult { status: UNIQUE_LOOKUP_MISSING, entry_index: 0u64 },
         true -> {
             let next_index: u64 = start_index + 1u64;
@@ -787,7 +828,8 @@ public machine lookup_unique_machine_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data SeenMachineBitset [copy] {
@@ -828,8 +870,9 @@ machine probe_seen_machine_overflow_loop(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step {
-    transition (probe_step == overflow_slots.length) {
+    terminates by overflow_slots.length - probe_step
+{
+    let outcome: u8 = match (probe_step == overflow_slots.length) {
         true -> SEEN_OVERFLOW_FULL,
         false -> {
             let slot_count: u64 = overflow_slots.length;
@@ -851,7 +894,8 @@ machine probe_seen_machine_overflow_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `SeenMachineSet::insert`: 256-bit inline bitset for dense IDs (< 256)
@@ -867,7 +911,7 @@ public machine seen_machine_insert(
         true -> current_count + 1u64,
         false -> MAX_U64
     };
-    match machine_id < 256u64 {
+    let outcome: SeenMachineInsertResult = match machine_id < 256u64 {
         true -> {
             let word_index: u64 = machine_id >> 6u64;
             let bit_offset: u64 = machine_id & 63u64;
@@ -901,5 +945,6 @@ public machine seen_machine_insert(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

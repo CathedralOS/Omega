@@ -13,8 +13,9 @@ machine append_x86_store_mem_fast(
     base_low: u8,
     disp: u32
 ) -> u64
-    requires reg_low < 8u8 && base_low < 8u8 {
-    match disp == 0u32 && base_low != 5u8 {
+    requires reg_low < 8u8 && base_low < 8u8
+{
+    let outcome: u64 = match disp == 0u32 && base_low != 5u8 {
         true -> {
             let seq3: [u8; 3] = [rex_w, 137u8, (reg_low << 3u8) | base_low];
             |text|::append_text_slice(@seq3[..], 3u64, position, text_store)
@@ -28,7 +29,8 @@ machine append_x86_store_mem_fast(
             ];
             |text|::append_text_slice(@seq4[..], 4u64, position, text_store)
         }
-    }
+    };
+    outcome
 }
 
 machine encode_x86_store_fast(
@@ -41,7 +43,7 @@ machine encode_x86_store_fast(
     cursor: |text|::EncodeCursor,
     ws: @mutable |pipeline|::EmitScratch
 ) -> |text|::EncodeCursor {
-    transition fast_lhs >= 16u8 || fast_rhs >= 16u8 {
+    let outcome: |text|::EncodeCursor = match fast_lhs >= 16u8 || fast_rhs >= 16u8 {
         true -> |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                 site: islot,
@@ -132,7 +134,8 @@ machine encode_x86_store_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_x86_mem_modrm_disp32(
@@ -143,11 +146,12 @@ machine append_x86_mem_modrm_disp32(
     text_len: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
-    requires reg_field < 16u8 && base_reg < 16u8 {
+    requires reg_field < 16u8 && base_reg < 16u8
+{
     let reg_low: u8 = reg_field & 7u8;
     let base_low: u8 = base_reg & 7u8;
     let needs_sib: bool8 = base_low == 4u8;
-    match {
+    let outcome: u64 = match {
         disp == 0u32 && base_low != 5u8 -> {
             let modrm: u8 = (reg_low << 3u8) | base_low;
             match needs_sib {
@@ -201,7 +205,8 @@ machine append_x86_mem_modrm_disp32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_x86_copy_i64(
@@ -211,8 +216,9 @@ machine append_x86_copy_i64(
     text_len: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
-    requires destination < 16u8 && source < 16u8 {
-    match destination == source || text_len > |text|::REL32_SPAN {
+    requires destination < 16u8 && source < 16u8
+{
+    let outcome: u64 = match destination == source || text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {
             let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(source, destination, @mutable workspace.instruction_scratch[..]);
@@ -221,7 +227,8 @@ machine append_x86_copy_i64(
                 false -> |text|::INVALID_OFFSET
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_x86_lea_disp(
@@ -233,7 +240,8 @@ machine append_x86_lea_disp(
     text_len: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
-    requires destination < 16u8 && base < 16u8 && imm_mag <= 2147483647u64 {
+    requires destination < 16u8 && base < 16u8 && imm_mag <= 2147483647u64
+{
     let signed_disp: u64 = match is_neg {
         true -> 0u64 -% imm_mag,
         false -> imm_mag
@@ -254,7 +262,7 @@ machine append_x86_lea_disp(
         false -> imm_mag <= 127u64
     };
     let needs_sib: bool8 = (base & 7u8) == 4u8;
-    match fits_disp8 {
+    let outcome: u64 = match fits_disp8 {
         true -> {
             let modrm: u8 = 64u8 | ((destination & 7u8) << 3u8) | (base & 7u8);
             let disp8: u8 = (signed_disp & 255u64) as u8;
@@ -287,7 +295,8 @@ machine append_x86_lea_disp(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_x86_mov_imm64(
@@ -298,8 +307,9 @@ machine append_x86_mov_imm64(
     text_len: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
-    requires destination < 16u8 {
-    match text_len > |text|::REL32_SPAN {
+    requires destination < 16u8
+{
+    let outcome: u64 = match text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {
             let allow_xor_zero: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION) == true;
@@ -314,5 +324,6 @@ machine append_x86_mov_imm64(
                 false -> |text|::INVALID_OFFSET
             }
         }
-    }
+    };
+    outcome
 }

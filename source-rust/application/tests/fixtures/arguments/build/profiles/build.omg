@@ -22,14 +22,14 @@ machine build(
 machine build_profile_shipping(
     builder: @mutable BuildPlan
 ) {
-    transition |options|::parse_u64(builder.arguments, "workers") {
+    match |options|::parse_u64(builder.arguments, "workers") {
         |options|::U64Argument::Parsed { value } ->
             match value == 8 {
                 true -> build(builder),
                 false -> reject(builder)
             },
         _ -> reject(builder)
-    }
+    };
 }
 
 machine reject(

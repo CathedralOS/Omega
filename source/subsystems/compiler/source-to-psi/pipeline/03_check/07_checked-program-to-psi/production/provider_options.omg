@@ -35,7 +35,8 @@ public machine read(
         at: u64
     ) -> Choice
         requires at <= shape.cases.length
-        terminates by shape.cases.length - at {
+        terminates by shape.cases.length - at
+    {
         transition {
             at == shape.cases.length -> Choice::Invalid,
             shape.cases[at] != active -> lookup(shape, active, at + 1),
@@ -55,25 +56,26 @@ public machine shape(
         true -> |product|::TARGET_COUNT as u64,
         false -> 2
     };
-    transition {
+    let outcome: Shape = match {
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> Shape { .. },
         _ -> {
             let ty: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
             let first: u64 = ty.first_case;
             let end: u64 = first +| ty.case_count;
-            transition {
+            match {
                 ty.id != storage || ty.shape_tag != |wire|::TAG_SUM || ty.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> Shape { .. },
                 ty.case_count != expected || first >= end || end > input.structural_case_count || end > input.structural_cases.length -> Shape { .. },
                 _ -> {
                     mutable result: Shape = Shape { target: target, storage: storage, .. };
-                    transition collect(input, first, end, expected, @mutable result) {
+                    match collect(input, first, end, expected, @mutable result) {
                         true -> result,
                         false -> Shape { .. }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -84,14 +86,15 @@ machine collect(
     result: @mutable Shape
 ) -> bool8
     requires at <= end && end <= input.structural_cases.length
-    terminates by end - at {
-    transition at < end {
+    terminates by end - at
+{
+    let outcome: bool8 = match at < end {
         false -> true,
         true -> {
             let row: |codec|::PublishedStructuralCase = input.structural_cases[at];
             let begin: u64 = row.name_start;
             let limit: u64 = begin +| row.name_len;
-            transition {
+            match {
                 row.id != at + 1 || row.field_count != 0 || begin >= limit || limit > input.name_len || limit > input.name_pool.length -> false,
                 _ -> {
                     let label: @[u8] = @input.name_pool[begin..limit];
@@ -99,7 +102,7 @@ machine collect(
                         true -> |product|::product_target_from_source_case(label) as u64,
                         false -> |product|::composition_mode_from_source_case(label) as u64
                     };
-                    transition {
+                    match {
                         code >= expected || code >= result.cases.length || result.cases[code] != 0 -> false,
                         _ -> {
                             result.cases[code] = row.id;
@@ -109,5 +112,6 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }

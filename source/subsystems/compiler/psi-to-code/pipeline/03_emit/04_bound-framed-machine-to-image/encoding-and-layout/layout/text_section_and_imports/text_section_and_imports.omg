@@ -68,9 +68,10 @@ machine sift_down_import_keys(
     heap_count: u64
 )
     requires heap_count <= items.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -85,7 +86,7 @@ machine sift_down_import_keys(
                 },
                 false -> left_child
             };
-            transition heap_count - best_child < heap_count - root_index && key_gt(items[best_child], items[root_index]) {
+            match heap_count - best_child < heap_count - root_index && key_gt(items[best_child], items[root_index]) {
                 false -> {},
                 true -> {
                     let saved_root: NormalizedImportDecl = items[root_index];
@@ -95,7 +96,7 @@ machine sift_down_import_keys(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_import_keys_heap(
@@ -104,7 +105,8 @@ machine build_import_keys_heap(
     item_count: u64
 )
     requires item_count <= items.length && remaining_roots <= item_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -112,7 +114,7 @@ machine build_import_keys_heap(
             sift_down_import_keys(items, root_index, item_count);
             build_import_keys_heap(items, root_index, item_count)
         }
-    }
+    };
 }
 
 machine drain_import_keys_heap(
@@ -120,7 +122,8 @@ machine drain_import_keys_heap(
     heap_count: u64
 )
     requires heap_count <= items.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -131,21 +134,22 @@ machine drain_import_keys_heap(
             sift_down_import_keys(items, 0u64, last_index);
             drain_import_keys_heap(items, last_index)
         }
-    }
+    };
 }
 
 machine sort_import_keys_heapsort(
     items: @mutable [NormalizedImportDecl],
     item_count: u64
 )
-    requires item_count <= items.length {
+    requires item_count <= items.length
+{
     match item_count <= 1u64 {
         true -> {},
         false -> {
             build_import_keys_heap(items, item_count / 2u64, item_count);
             drain_import_keys_heap(items, item_count)
         }
-    }
+    };
 }
 
 machine dedup_and_assign_symbols_loop(
@@ -156,8 +160,9 @@ machine dedup_and_assign_symbols_loop(
     write_idx: u64
 ) -> u64
     requires count <= items.length && read_idx <= count && write_idx <= read_idx && function_count <= 0xffffffffu64 && count <= 0xffffffffu64
-    terminates by count - read_idx {
-    match read_idx >= count {
+    terminates by count - read_idx
+{
+    let outcome: u64 = match read_idx >= count {
         true -> write_idx,
         false -> {
             let current: NormalizedImportDecl = items[read_idx];
@@ -173,7 +178,8 @@ machine dedup_and_assign_symbols_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_import_symbol_bsearch(
@@ -184,8 +190,9 @@ machine find_import_symbol_bsearch(
     span: u64
 ) -> u64
     requires lo <= imports.length && span <= imports.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> 0u64,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -206,7 +213,8 @@ machine find_import_symbol_bsearch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_import_symbol(
@@ -215,8 +223,9 @@ machine find_import_symbol(
     boundary: u64,
     ordinal: u64
 ) -> u64
-    requires import_count <= imports.length {
-    match import_count == 1u64 {
+    requires import_count <= imports.length
+{
+    let outcome: u64 = match import_count == 1u64 {
         true -> {
             let decl: NormalizedImportDecl = imports[0u64];
             match decl.boundary == boundary && decl.ordinal == ordinal {
@@ -225,7 +234,8 @@ machine find_import_symbol(
             }
         },
         false -> find_import_symbol_bsearch(imports, boundary, ordinal, 0u64, import_count)
-    }
+    };
+    outcome
 }
 
 data PartitionCounts [copy] {
@@ -241,8 +251,9 @@ machine validate_and_count_foreign_fields(
     fixed_count: u64
 ) -> PartitionCounts
     requires index <= fields.length && imp_count <= index && fixed_count <= index && fields.length <= 1073741824u64
-    terminates by fields.length - index {
-    match index >= fields.length {
+    terminates by fields.length - index
+{
+    let outcome: PartitionCounts = match index >= fields.length {
         true -> PartitionCounts {
                 ok: true,
                 import_fields: imp_count,
@@ -259,7 +270,8 @@ machine validate_and_count_foreign_fields(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_import_keys_loop(
@@ -270,8 +282,9 @@ machine collect_import_keys_loop(
     fixed_count: u64
 ) -> PartitionCounts
     requires index <= fields.length && imp_count <= out_imports.length && imp_count <= index && fixed_count <= index && fields.length <= 1073741824u64
-    terminates by fields.length - index {
-    match index >= fields.length {
+    terminates by fields.length - index
+{
+    let outcome: PartitionCounts = match index >= fields.length {
         true -> PartitionCounts {
                 ok: true,
                 import_fields: imp_count,
@@ -295,7 +308,8 @@ machine collect_import_keys_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_import_fields_loop(
@@ -307,8 +321,9 @@ machine bind_import_fields_loop(
     written: u64
 ) -> BuildImportsResult
     requires index <= fields.length && import_count <= imports.length && written <= out_bindings.length && fields.length <= 1073741824u64
-    terminates by fields.length - index {
-    match index >= fields.length {
+    terminates by fields.length - index
+{
+    let outcome: BuildImportsResult = match index >= fields.length {
         true -> BuildImportsResult {
                 ok: true,
                 import_count: import_count,
@@ -345,7 +360,8 @@ machine bind_import_fields_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine import_keys_sorted_loop(
@@ -354,15 +370,17 @@ machine import_keys_sorted_loop(
     index: u64
 ) -> bool8
     requires count <= items.length && index <= count && count <= 1073741824u64
-    terminates by count - index {
-    match index + 1u64 >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index + 1u64 >= count {
         true -> true,
         false ->
             match key_gt(items[index], items[index + 1u64]) {
                 true -> false,
                 false -> import_keys_sorted_loop(items, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine build_normalized_imports_and_bindings(
@@ -377,7 +395,7 @@ public machine build_normalized_imports_and_bindings(
         field_count: 0u64,
         fixed_activation_count: 0u64
     };
-    match function_count <= 0xffffffffu64 && fields.length <= 1073741824u64 && out_imports.length <= 1073741824u64 {
+    let outcome: BuildImportsResult = match function_count <= 0xffffffffu64 && fields.length <= 1073741824u64 && out_imports.length <= 1073741824u64 {
         false -> fail,
         true ->
             match fields.length == 0u64 {
@@ -439,7 +457,8 @@ public machine build_normalized_imports_and_bindings(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_imports_canonical_loop(
@@ -448,8 +467,9 @@ machine validate_imports_canonical_loop(
     index: u64
 ) -> bool8
     requires index <= imports.length && function_count <= 0xffffffffu64 && imports.length <= 1073741824u64
-    terminates by imports.length - index {
-    match index >= imports.length {
+    terminates by imports.length - index
+{
+    let outcome: bool8 = match index >= imports.length {
         true -> true,
         false -> {
             let current: NormalizedImportDecl = imports[index];
@@ -468,7 +488,8 @@ machine validate_imports_canonical_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_seen_overflow_loop(
@@ -477,14 +498,15 @@ machine clear_seen_overflow_loop(
     index: u64
 )
     requires count <= seen.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
             seen[index] = false;
             clear_seen_overflow_loop(seen, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine validate_bound_fields_loop(
@@ -509,8 +531,9 @@ machine validate_bound_fields_loop(
         && imports.length <= 1073741824u64
         && bindings.length <= 1073741824u64
         && (imports.length <= 64u64 || imports.length <= seen_overflow.length)
-    terminates by fields.length - field_idx {
-    match field_idx >= fields.length {
+    terminates by fields.length - field_idx
+{
+    let outcome: bool8 = match field_idx >= fields.length {
         true -> bound_idx == bindings.length && fixed_seen == expected_fixed_activation_count && used_count == imports.length,
         false -> {
             let row: ForeignFieldRow = fields[field_idx];
@@ -635,7 +658,8 @@ machine validate_bound_fields_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_bound_imports_from_fields(
@@ -646,7 +670,7 @@ public machine validate_bound_imports_from_fields(
     expected_fixed_activation_count: u64,
     seen_overflow: @mutable [bool8]
 ) -> bool8 {
-    match function_count <= 0xffffffffu64 && fields.length <= 1073741824u64 && imports.length <= 1073741824u64 && bindings.length <= 1073741824u64 {
+    let outcome: bool8 = match function_count <= 0xffffffffu64 && fields.length <= 1073741824u64 && imports.length <= 1073741824u64 && bindings.length <= 1073741824u64 {
         false -> false,
         true ->
             match imports.length <= 64u64 || imports.length <= seen_overflow.length {
@@ -675,7 +699,8 @@ public machine validate_bound_imports_from_fields(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_bound_imports_inline(
@@ -685,13 +710,14 @@ public machine validate_bound_imports_inline(
     bindings: @[BoundImportField],
     expected_fixed_activation_count: u64
 ) -> bool8 {
-    match imports.length <= 64u64 {
+    let outcome: bool8 = match imports.length <= 64u64 {
         false -> false,
         true -> {
             mutable empty_seen: [bool8; 1] = [false];
             validate_bound_imports_from_fields(function_count, fields, imports, bindings, expected_fixed_activation_count, @mutable empty_seen[0u64..0u64])
         }
-    }
+    };
+    outcome
 }
 
 machine write_u32_le(
@@ -699,7 +725,8 @@ machine write_u32_le(
     offset: u64,
     value: u32
 )
-    requires out.length >= 4u64 && offset <= out.length - 4u64 {
+    requires out.length >= 4u64 && offset <= out.length - 4u64
+{
     out[offset] = (value & 0xffu32) as u8;
     out[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
     out[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
@@ -719,7 +746,7 @@ public machine encode_import_stub_bytes(
         resolver_bytes: 0u64,
         resolver_operands: 0u64
     };
-    match recipe == RECIPE_EMPTY {
+    let outcome: ImportStubLayout = match recipe == RECIPE_EMPTY {
         true -> ImportStubLayout {
                 ok: true,
                 body_bytes: 0u64,
@@ -828,13 +855,14 @@ public machine encode_import_stub_bytes(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine helper_branch_opcode(
     cond: u64
 ) -> u8 {
-    match cond == BRANCH_COND_NONE {
+    let outcome: u8 = match cond == BRANCH_COND_NONE {
         true -> 0xebu8,
         false ->
             match cond == BRANCH_COND_UGE {
@@ -845,7 +873,8 @@ public machine helper_branch_opcode(
                         false -> 0u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine patch_short_helper_branch(
@@ -853,7 +882,7 @@ public machine patch_short_helper_branch(
     field: u64,
     target: u64
 ) -> bool8 {
-    match bytes.length >= 1u64 && field <= bytes.length - 1u64 && field <= 0xffffffffu64 {
+    let outcome: bool8 = match bytes.length >= 1u64 && field <= bytes.length - 1u64 && field <= 0xffffffffu64 {
         false -> false,
         true -> {
             let next_pc: u64 = field + 1u64;
@@ -880,5 +909,6 @@ public machine patch_short_helper_branch(
                 }
             }
         }
-    }
+    };
+    outcome
 }

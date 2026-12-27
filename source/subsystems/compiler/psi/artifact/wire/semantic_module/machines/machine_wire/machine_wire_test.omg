@@ -10,8 +10,9 @@ machine assert_true(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -21,7 +22,8 @@ machine assert_true(
 
 public machine test_call_formation_and_assembly_target_round_trip()
     satisfies MachineWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 64];
 
     // AssemblyTarget: 0/1/2 valid, 3 rejected.
@@ -53,7 +55,8 @@ public machine test_call_formation_and_assembly_target_round_trip()
 
 public machine test_ranked_scc_header_bounds_and_retired_tag()
     satisfies MachineWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 64];
 
     // Tag 0 => None.
@@ -88,7 +91,8 @@ public machine test_ranked_scc_header_bounds_and_retired_tag()
 
 public machine test_ranked_scc_component_tuple_and_edge_roundtrip_and_refusals()
     satisfies MachineWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 256];
     let i8_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
@@ -178,7 +182,8 @@ public machine test_ranked_scc_component_tuple_and_edge_roundtrip_and_refusals()
 
 public machine test_sync_retry_scc_roundtrip_and_refusals()
     satisfies MachineWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 160];
 
     // Positive: encode tag-4 header, 1 component, 2 blocks, and 3 edges covering all retry kinds.

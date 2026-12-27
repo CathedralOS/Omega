@@ -14,7 +14,7 @@ public machine main()
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_exit|::ProcessExit
     crashes? Trap
     crashes? Abort {
-    transition blocks? |suite|::try_find_repo_root_for_cli() {
+    match blocks? |suite|::try_find_repo_root_for_cli() {
         false -> {
             |stderr_console|::ErrorConsole::write("failed to locate repository root\n");
             |process_exit|::ProcessExit::exit_process(1i32);
@@ -37,5 +37,5 @@ public machine main()
             |console|::Console::write("test_closure_probe: 7 host tests passed\n");
             |process_exit|::ProcessExit::exit_process(0i32);
         }
-    }
+    };
 }

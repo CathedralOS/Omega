@@ -49,7 +49,7 @@ public machine select(
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
     let rows_view: @[|returned|::Binding] = |returned|::rows_slice(@buffers.returned_native);
-    transition {
+    let outcome: Selection = match {
         session.host.registrations.count != 0 || index >= rows_view.length -> Selection::Refused,
         !|requirements|::selected(build, file, product, typed, text) -> Selection::Refused,
         start > product_pool.length || size > product_pool.length - start || root >= roots.length -> Selection::Refused,
@@ -75,12 +75,13 @@ public machine select(
             let symbol: u32 = |lookup|::candidate(product, path, |symbols|::KIND_STATE, product.symbol_count as u64, 0);
             let owner: u32 = roots[root];
             let source: @[u8] = @product_pool[start..start + size];
-            transition {
+            match {
                 alias.length == 0 || path.length == 0 -> Selection::Refused,
                 !(|requirements|::requirement(file, source, text.sources[0].generation, product, typed, root, owner, symbol, definition, signatures, names, true) in |requirements|::Requirement::Closed) ->
                     Selection::Refused,
                 _ -> Selection::Requirement { owner: owner, symbol: symbol }
             }
         }
-    }
+    };
+    outcome
 }

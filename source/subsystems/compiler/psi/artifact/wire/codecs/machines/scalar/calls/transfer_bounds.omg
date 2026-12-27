@@ -34,7 +34,7 @@ public machine request(
 ) -> bool8 {
     let roots: u64 = body.requirements.count +| body.requirements.additional;
     let length: u64 = roots +| body.requirements.nested;
-    transition {
+    let outcome: bool8 = match {
         !body.ok || first > clauses.length || count > clauses.length - first || length > first -> false,
         body.operation_count > ops.length || body.operation_count > table.intervals.rows.length -> false,
         _ -> {
@@ -72,7 +72,8 @@ public machine request(
             clear(@mutable table.intervals.rows[..body.operation_count], @mutable ops[..body.operation_count], body.operation_count);
             checked
         }
-    }
+    };
+    outcome
 
     machine clear(
         intervals: @mutable [|ranges|::ScalarInterval],
@@ -80,8 +81,9 @@ public machine request(
         remaining: u64
     )
         requires remaining <= intervals.length && remaining <= ops.length
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 match ops[remaining - 1].transfer_parameter != 0 {
@@ -92,7 +94,7 @@ public machine request(
                 };
                 clear(intervals, ops, remaining - 1)
             }
-        }
+        };
     }
 }
 
@@ -108,8 +110,9 @@ public machine request_bytes(
     remaining: u64,
     pending: bool8
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> pending,
         remaining > ops.length -> false,
         _ -> {
@@ -128,7 +131,8 @@ public machine request_bytes(
             };
             request_bytes(records, blocks, body, ops, remaining - 1, pending || mask != 0)
         }
-    }
+    };
+    outcome
 
     machine required_bytes(
         records: @[|inputs|::Input],
@@ -138,14 +142,15 @@ public machine request_bytes(
         remaining: u64,
         mask: u8
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (span.first as u64) +| (remaining -| 1);
-        transition {
+        let outcome: u8 = match {
             remaining == 0 -> mask,
             slot >= records.length -> 0,
             _ -> {
                 let input: |inputs|::Input = records[slot];
-                transition {
+                match {
                     input.access == |tags|::ACCESS_SHARED_BORROW -> required_bytes(records, blocks, body, span, remaining - 1, mask),
                     input.access != |tags|::ACCESS_MUTABLE_BORROW || input.array_extent == 0 || input.count != 0 || input.via != 0 || input.reference || input.element.index != 0 || input.element.fixed_extent != 0 || input.projection.position != 0 ->
                         0,
@@ -155,7 +160,8 @@ public machine request_bytes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -180,9 +186,10 @@ machine prepare(
     remaining: u64,
     pending: bool8
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let slot: u64 = body.first_block +| (remaining -| 1);
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> pending,
         slot >= blocks.length -> false,
         _ -> {
@@ -196,7 +203,7 @@ machine prepare(
                         true -> blocks[target].first_param,
                         false -> parameters.length
                     };
-                    transition {
+                    match {
                         target >= blocks.length || count == 0 || count != blocks[target].param_count -> false,
                         first > arguments.length || count > arguments.length - first || first + count > body.argument_end -> false,
                         base > parameters.length || count > parameters.length - base -> false,
@@ -213,7 +220,8 @@ machine prepare(
             };
             prepare(facts, intervals, blocks, parameters, body, ops, arguments, remaining - 1, pending || added)
         }
-    }
+    };
+    outcome
 }
 
 public machine bind(
@@ -226,9 +234,10 @@ public machine bind(
     remaining: u64,
     pending: bool8
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let end: u64 = row.first_op +| row.op_count;
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> pending,
         remaining > parameters.length || remaining > arguments.length || row.first_op > end || end > ops.length || end > intervals.length -> false,
         _ -> {
@@ -250,7 +259,8 @@ public machine bind(
             };
             bind(facts, intervals, row, parameters, ops, arguments, remaining - 1, pending || added)
         }
-    }
+    };
+    outcome
 }
 
 machine bound(
@@ -268,8 +278,9 @@ public machine guaranteed(
     current: |ranges|::ScalarInterval,
     remaining: u64
 ) -> |ranges|::ScalarInterval
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: |ranges|::ScalarInterval = match {
         remaining == 0 || !current.valid -> current,
         remaining > body.result_bound.exit_conditions.rows.length -> |ranges|::ScalarInterval { .. },
         _ -> {
@@ -308,7 +319,8 @@ public machine guaranteed(
             };
             guaranteed(body, next, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 public machine discharged(
@@ -331,7 +343,8 @@ public machine complete(
     ops: @[|scalar|::ScalarOperation],
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> true,
         remaining > ops.length || ops[remaining - 1].transfer_parameter != 0 || ops[remaining - 1].transfer_bytes != 0 -> false,

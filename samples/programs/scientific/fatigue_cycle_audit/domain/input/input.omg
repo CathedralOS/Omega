@@ -44,7 +44,8 @@ public machine read(
     )
         blocks?
         terminates? {
-        transition blocks? |console|::Console::read_byte() {
+        let selected_branch: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition selected_branch {
             |console|::ByteRead::Error -> invalid(input),
             |console|::ByteRead::Eof -> finish(input),
             |console|::ByteRead::Byte { value } -> blocks? classify(input, value)

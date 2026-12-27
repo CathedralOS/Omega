@@ -18,7 +18,7 @@ public data DomainHeaderRow [copy] {
 public machine validate_progress_profile_domain(
     domain: DomainHeaderRow
 ) -> u8 {
-    match domain.classification == 1u8 {
+    let outcome: u8 = match domain.classification == 1u8 {
         false -> 0u8,
         true ->
             match domain.has_alias {
@@ -33,7 +33,8 @@ public machine validate_progress_profile_domain(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data CleanupMachineRow [copy] {
@@ -72,7 +73,7 @@ public machine bind_cleanup_lifetimes(
         looked_up_machine: true,
         ..
     };
-    transition {
+    let outcome: CleanupBindOutcome = match {
         lifetime_arguments.length == 0 -> CleanupBindOutcome { status: CLEANUP_BOUND, .. },
         symbol == 0 || symbol > machines.length -> invalid,
         _ -> {
@@ -80,7 +81,7 @@ public machine bind_cleanup_lifetimes(
             let start: u64 = declaration.lifetime_parameter_start as u64;
             let count: u64 = declaration.lifetime_parameter_count as u64;
             let end: u64 = start + count;
-            transition {
+            match {
                 declaration.machine_symbol != selected_symbol || lifetime_arguments.length != count || end > lifetime_parameters.length -> invalid,
                 count > bindings.length -> CleanupBindOutcome { status: CLEANUP_BINDINGS_FULL, looked_up_machine: true, .. },
                 _ -> {
@@ -93,7 +94,8 @@ public machine bind_cleanup_lifetimes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_bindings(
         parameters: @[u32],
@@ -104,8 +106,9 @@ public machine bind_cleanup_lifetimes(
         requires parameters.length == arguments.length
         requires parameters.length <= bindings.length
         requires position <= parameters.length
-        terminates by parameters.length - position {
-        transition position < parameters.length {
+        terminates by parameters.length - position
+    {
+        match position < parameters.length {
             true -> {
                 bindings[position] = CleanupLifetimeBinding {
                     parameter_name_id: parameters[position],
@@ -114,7 +117,7 @@ public machine bind_cleanup_lifetimes(
                 write_bindings(parameters, arguments, bindings, position + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -124,14 +127,15 @@ public machine check_type_alias_multiplicity(
     asserted_multiplicity: u8,
     actual_multiplicity: u8
 ) -> u8 {
-    match asserted_multiplicity == 0u8 {
+    let outcome: u8 = match asserted_multiplicity == 0u8 {
         true -> 0u8,
         false ->
             match asserted_multiplicity == actual_multiplicity {
                 true -> 0u8,
                 false -> 1u8
             }
-    }
+    };
+    outcome
 }
 
 public data ConformanceBindOutcome [copy] {
@@ -153,7 +157,8 @@ machine find_lifetime_ordinal(
 ) -> u64
     requires position <= parameters.length
     ensures result <= parameters.length
-    terminates by parameters.length - position {
+    terminates by parameters.length - position
+{
     transition {
         position == parameters.length -> parameters.length,
         parameters[position] == argument -> position,
@@ -170,19 +175,20 @@ public machine validate_conformance_target_and_bind_lifetimes(
     trait_lifetime_arguments: @[u32],
     ordinals: @mutable [u32]
 ) -> ConformanceBindOutcome {
-    transition {
+    let outcome: ConformanceBindOutcome = match {
         target_is_transparent_refinement -> ConformanceBindOutcome { status: CONFORMANCE_REFINEMENT, .. },
         trait_lifetime_arguments.length == 0 -> ConformanceBindOutcome { status: CONFORMANCE_BOUND, .. },
         trait_lifetime_arguments.length > ordinals.length || trait_lifetime_arguments.length > 4294967295 ->
             ConformanceBindOutcome { status: CONFORMANCE_ORDINALS_FULL, .. },
         _ -> {
             let checked: ConformanceBindOutcome = bind_trait_lifetimes(lifetime_parameters, trait_lifetime_arguments, ordinals, 0, false);
-            transition checked.status == CONFORMANCE_BOUND {
+            match checked.status == CONFORMANCE_BOUND {
                 true -> bind_trait_lifetimes(lifetime_parameters, trait_lifetime_arguments, ordinals, 0, true),
                 false -> checked
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_trait_lifetimes(
@@ -195,8 +201,9 @@ machine bind_trait_lifetimes(
     requires arguments.length <= ordinals.length
     requires arguments.length <= 4294967295
     requires slot <= arguments.length
-    terminates by arguments.length - slot {
-    transition {
+    terminates by arguments.length - slot
+{
+    let outcome: ConformanceBindOutcome = match {
         slot == arguments.length -> ConformanceBindOutcome {
                 status: CONFORMANCE_BOUND,
                 ordinal_count: arguments.length as u32
@@ -207,7 +214,7 @@ machine bind_trait_lifetimes(
                 true -> slot,
                 false -> find_lifetime_ordinal(parameters, argument, 0)
             };
-            transition {
+            match {
                 ordinal == parameters.length || ordinal > 4294967295 -> ConformanceBindOutcome { status: CONFORMANCE_INVALID_LIFETIME, .. },
                 _ -> {
                     match publish {
@@ -220,5 +227,6 @@ machine bind_trait_lifetimes(
                 }
             }
         }
-    }
+    };
+    outcome
 }

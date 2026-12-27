@@ -29,13 +29,14 @@ public data ParserTest = machine(workspace: @mutable Workspace) reaches |vm|::Os
 
 public machine with_workspace<const Test: ParserTest>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |tokens|::compact_token_stream_create() {
+    crashes? Trap
+{
+    match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
         },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream } -> {
-            transition |trees|::syntax_tree_tables_create() {
+            match |trees|::syntax_tree_tables_create() {
                 |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
                     |tokens|::compact_token_stream_release(move stream);
                     crash Trap;
@@ -47,16 +48,17 @@ public machine with_workspace<const Test: ParserTest>()
                     |trees|::syntax_tree_tables_release(move used_tables);
                     |tokens|::compact_token_stream_release(move used_stream);
                 }
-            }
+            };
         }
-    }
+    };
 }
 
 machine check(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
+    ensures condition
+{
     transition condition {
         true -> {},
         false -> {
@@ -71,7 +73,8 @@ machine prepare(
     workspace: @mutable Workspace,
     source: @[u8]
 ) -> |input|::ParserCursor
-    crashes? Trap {
+    crashes? Trap
+{
     check(source.length <= 4294967295u64);
     |trees|::clear(@mutable workspace.tables);
     |tokens|::stream_init(@mutable workspace.stream, source.length as u32);
@@ -91,8 +94,10 @@ machine prepare(
     ) -> u64
         requires position <= source.length
         ensures result >= position, result <= source.length
-        terminates by source.length - position {
-        transition position < source.length && (word_start(source[position]) || (source[position] >= 48u8 && source[position] <= 57u8)) {
+        terminates by source.length - position
+    {
+        let more: bool8 = position < source.length && (word_start(source[position]) || (source[position] >= 48u8 && source[position] <= 57u8));
+        transition more && position < source.length {
             true -> word_end(source, position + 1),
             false -> position
         }
@@ -105,20 +110,21 @@ machine prepare(
     )
         requires position <= source.length, source.length <= 4294967295u64
         terminates by source.length - position
-        crashes? Trap {
-        transition position < source.length {
-            false -> {},
+        crashes? Trap
+    {
+        let next: u64 = match position < source.length {
+            false -> position,
             true -> {
                 let byte: u8 = source[position];
                 let start: u32 = position as u32;
-                transition {
+                match {
                     byte == 32u8 -> {
                         check(|tokens|::stream_push_raw(stream, |tokens|::KIND_WHITESPACE, start));
-                        emit(stream, source, position + 1)
+                        position + 1
                     },
                     byte >= 48u8 && byte <= 57u8 -> {
                         check(|tokens|::stream_push_raw(stream, |tokens|::compact_encode_int(|tokens|::NUM_BASE_DECIMAL, false, false), start));
-                        emit(stream, source, position + 1)
+                        position + 1
                     },
                     word_start(byte) -> {
                         let end: u64 = word_end(source, position + 1);
@@ -129,16 +135,21 @@ machine prepare(
                             false -> |tokens|::KIND_IDENTIFIER
                         };
                         check(|tokens|::stream_push_raw(stream, kind, start));
-                        emit(stream, source, end)
+                        end
                     },
                     _ -> {
                         let token: |punctuation|::PunctuationMatch = |punctuation|::punctuation_matching_prefix(@source[position..]);
                         check(token.found && token.len > 0 && token.len <= source.length - position);
                         check(|tokens|::stream_push_raw(stream, |tokens|::compact_encode_punctuation(token.kind), start));
-                        emit(stream, source, position + token.len)
+                        position + token.len
                     }
                 }
             }
+        };
+        check(next <= source.length && (next > position || position == source.length));
+        transition next > position {
+            true -> emit(stream, source, next),
+            false -> {}
         }
     }
 }
@@ -147,70 +158,76 @@ machine parse(
     workspace: @mutable Workspace,
     source: @[u8]
 ) -> |sequence|::Result
-    crashes? Trap {
+    crashes? Trap
+{
     let cursor: |input|::ParserCursor = prepare(workspace, source);
     |sequence|::parse_statements(source, @workspace.stream, cursor, 1u32, true, @mutable workspace.tables)
 }
 
-public machine test_nested_dispatch_after_a_short_block_arm(
+public machine test_terminal_arms_admit_unit_and_direct_crash(
     workspace: @mutable Workspace
 )
     satisfies ParserTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    check_nested(
-        workspace,
-        "transition done { true -> { false }, false -> { let current: Record = records[index]; transition current.ready { true -> { true }, false -> { advance(index) } } } } }"
-    );
-    check_nested(
-        workspace,
-        "transition valid { true -> { OK }, false -> { let status: u64 = validate_user(input); transition (status != OK) { true -> { status }, false -> { check_length(input) } } } } }"
-    );
+    crashes? Trap
+{
+    check(parse(workspace, "transition done { true -> {}, false -> { crash Trap; } } }") in |sequence|::Result::Parsed);
+    let statements: @|flow|::StatementTable = @workspace.tables.statements;
+    check(statements.handle_count == 1 && statements.block_count == 1);
+    check(|flow|::stmt_targets_get(statements, 0) in |flow|::TransitionTargetNode::Terminal);
+    let at: u64 = |flow|::stmt_block_statements_get(statements, 0).arena_index as u64;
+    check(at > 0 && at <= statements.count as u64);
+    match |flow|::stmt_statements_get(statements, at - 1) {
+        |flow|::StatementNode::Transition { slot } -> check(|flow|::stmt_transitions_get(statements, slot as u64).exit in |flow|::TransitionExit::Crash),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
 
-    // Only the dispatch belongs to the body. The second arm owns the
-    // local and nested dispatch. The first value is solely a block tail.
-    machine check_nested(
+public machine test_block_refusals_point_to_the_opening_and_rewind(
+    workspace: @mutable Workspace
+)
+    satisfies ParserTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    refused(workspace, "transition flag { true -> { false }, false -> {} } }");
+    refused(workspace, "transition flag { true -> { OK }, false -> {} } }");
+    refused(workspace, "transition flag { true -> { asm; }, false -> {} } }");
+    refused(workspace, "transition flag { true -> { asm }, false -> {} } }");
+    refused(workspace, "transition flag { true -> { let (value; proof: witness) = produce(); }, false -> {} } }");
+    refused(workspace, "transition flag { true -> { transition current.ready { true -> true, false -> advance(index) } }, false -> {} } }");
+    check(parse(workspace, "transition flag { true -> false, false -> advance(index) } }") in |sequence|::Result::Parsed);
+
+    machine refused(
         workspace: @mutable Workspace,
         source: @[u8]
     )
-        crashes? Trap {
-        check(parse(workspace, source) in |sequence|::Result::Parsed);
-        let statements: @|flow|::StatementTable = @workspace.tables.statements;
-        check(statements.handle_count == 1 && statements.block_count == 2);
-        check(statement_at(statements, |flow|::stmt_handles_get(statements, 0).arena_index) in |flow|::StatementNode::Dispatch);
-        check(statement_at(statements, |flow|::stmt_block_statements_get(statements, 0).arena_index) in |flow|::StatementNode::LocalData);
-        check(statement_at(statements, |flow|::stmt_block_statements_get(statements, 1).arena_index) in |flow|::StatementNode::Dispatch);
-        let first: |flow|::TransitionTargetNode = |flow|::stmt_targets_get(statements, 0);
-        let block: u64 = |flow|::target_expression(first).arena_index as u64;
-        check(block > 0 && block <= workspace.tables.expressions.count);
-        match |values|::expr_nodes_get(@workspace.tables.expressions, block - 1) {
-            |values|::ExpressionNode::Block { value } -> check(value.statements.count == 0 && value.tail.arena_index != 0),
+        crashes? Trap
+    {
+        match parse(workspace, source) {
+            |sequence|::Result::Refused { issue, site } -> {
+                check(issue in |sequence|::Issue::TransitionArmBlock);
+                check(|tokens|::stream_span(@workspace.stream, site.pos as u64).start == 26);
+            },
             _ -> {
                 crash Trap;
             }
         };
-    }
-
-    machine statement_at(
-        statements: @|flow|::StatementTable,
-        index: u32
-    ) -> |flow|::StatementNode
-        crashes? Trap {
-        check(index > 0 && index <= statements.count);
-        |flow|::stmt_statements_get(statements, (index as u64) - 1)
+        check(workspace.tables.statements.count == 0 && workspace.tables.statements.handle_count == 0);
+        check(workspace.tables.statements.block_count == 0 && workspace.tables.expressions.count == 0);
     }
 }
 
-public machine test_block_refusals_point_to_the_statement_and_rewind(
+public machine test_local_match_block_still_checks_retired_root_binding(
     workspace: @mutable Workspace
 )
     satisfies ParserTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    refused(workspace, "transition flag { true -> { false }, false -> { asm; } } }");
-    refused(workspace, "transition flag { true -> { false }, false -> { asm } } }");
-    refused(workspace, "transition flag { true -> { false }, false -> { let (value; proof: witness) = produce(); } } }");
-    match parse(workspace, "transition flag { true -> { false }, false -> { builder.roots.bind(slot, entry); } } }") {
+    crashes? Trap
+{
+    match parse(workspace, "let ok: bool8 = match flag { true -> false, false -> { builder.roots.bind(slot, entry); true } }; }") {
         |sequence|::Result::Refused { issue,.. } -> {
             match issue {
                 |sequence|::Issue::Expression { error } -> check(error in |expressions|::ExpressionError::RetiredRootBinding),
@@ -223,25 +240,7 @@ public machine test_block_refusals_point_to_the_statement_and_rewind(
             crash Trap;
         }
     };
-    check(parse(workspace, "transition flag { true -> { false }, false -> { record.bind(slot, entry); true } } }") in |sequence|::Result::Parsed);
-
-    machine refused(
-        workspace: @mutable Workspace,
-        source: @[u8]
-    )
-        crashes? Trap {
-        match parse(workspace, source) {
-            |sequence|::Result::Refused { issue, site } -> {
-                check(issue in |sequence|::Issue::BlockStatement);
-                check(|tokens|::stream_span(@workspace.stream, site.pos as u64).start == 48);
-            },
-            _ -> {
-                crash Trap;
-            }
-        };
-        check(workspace.tables.statements.count == 0 && workspace.tables.statements.handle_count == 0);
-        check(workspace.tables.statements.block_count == 0 && workspace.tables.expressions.count == 0);
-    }
+    check(parse(workspace, "let ok: bool8 = match flag { true -> false, false -> { record.bind(slot, entry); true } }; }") in |sequence|::Result::Parsed);
 }
 
 public machine test_integer_and_lifetime_pages_grow_during_parsing(
@@ -249,7 +248,8 @@ public machine test_integer_and_lifetime_pages_grow_during_parsing(
 )
     satisfies ParserTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |dyn|::clear::<|values|::TableIntegerExpression>(@mutable workspace.tables.expressions.integer_expressions);
     check(parse(workspace, "[1, -2, 3] }") in |sequence|::Result::Parsed);
     check(workspace.tables.expressions.integer_count >= 3 && workspace.tables.expressions.integer_count <= workspace.tables.expressions.integer_expressions.length);

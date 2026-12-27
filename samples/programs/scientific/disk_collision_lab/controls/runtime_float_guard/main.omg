@@ -28,10 +28,10 @@ machine main(
         value: i32
     ) {
         main.values.x = |float_operations|::F64::from_i32(value) - 48.0;
-        transition |math|::abs_f64(main.values.x) <= 0.000000001 {
+        match |math|::abs_f64(main.values.x) <= 0.000000001 {
             true -> good(main),
             _ -> fail(main)
-        }
+        };
     }
 
     machine good(

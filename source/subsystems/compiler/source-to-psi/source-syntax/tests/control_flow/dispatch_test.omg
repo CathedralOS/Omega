@@ -1,0 +1,82 @@
+use source-syntax/dispatch.omg as rules;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use source-syntax/source_syntax.omg as syntax;
+
+public trait DispatchPolicyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool8
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine inspect_dispatch(
+    page: @mutable |syntax|::ParsedText,
+    text: @[u8]
+) -> |rules|::Kind
+    crashes? Trap
+{
+    |syntax|::parsed_text_reset(page);
+    let parsed: |syntax|::ParseResult = |syntax|::parse_text(text, page);
+    let kind: |rules|::Kind = match parsed {
+        |syntax|::ParseResult::Complete -> |rules|::Kind::Clean,
+        |syntax|::ParseResult::Parse { error } ->
+            match error.reason {
+                |expected|::Reason::DispatchRule { kind as rejected } -> rejected,
+                _ -> |rules|::Kind::Storage
+            },
+        _ -> |rules|::Kind::Storage
+    };
+    kind
+}
+
+public machine test_terminal_dispatch_policy()
+    satisfies DispatchPolicyTests::run
+    crashes? Trap
+{
+    let created: |syntax|::ParsedTextCreateOutcome = |syntax|::parsed_text_create();
+    match created {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
+            mutable page: |syntax|::ParsedText = move parsed;
+            check(inspect_dispatch(@mutable page, "machine m() {}") in |rules|::Kind::Clean);
+            check(inspect_dispatch(@mutable page, "machine m() { transition x { _ -> f() } machine child() { 1 } }") in |rules|::Kind::Clean);
+            check(inspect_dispatch(@mutable page, "machine m() { transition x { _ -> {} } let y: u32 = 1; y }") in |rules|::Kind::Nonterminal);
+            check(inspect_dispatch(@mutable page, "machine m() { let x: u32 = match b { true -> { let y: u32 = read(); y }, _ -> match a { _ -> 0 } }; x }") in |rules|::Kind::Clean);
+            check(inspect_dispatch(@mutable page, "machine m() { transition a { 0 -> {}, 1 -> { crash Abort; }, _ -> suspends? blocks? f(x + 1) } }") in |rules|::Kind::Clean);
+            check(inspect_dispatch(@mutable page, "machine m() { (match a { _ -> 0 }) }") in |rules|::Kind::TerminalMatch);
+            check(inspect_dispatch(@mutable page, "machine m() { 0 machine child() { match a { _ -> 0 } } }") in |rules|::Kind::TerminalMatch);
+            check(inspect_dispatch(@mutable page, "machine m() { let x: u32 = match a { _ -> { transition { _ -> 0 } } }; x }") in |rules|::Kind::NestedTransition);
+            check(inspect_dispatch(@mutable page, "machine m() { transition f(x) { _ -> 0 } }") in |rules|::Kind::Subject);
+            check(inspect_dispatch(@mutable page, "machine m() { transition { false && check(x) -> 0, _ -> 1 } }") in |rules|::Kind::Guard);
+            check(inspect_dispatch(@mutable page, "machine m() { transition a { _ -> { let x: u32 = 1; x } } }") in |rules|::Kind::Block);
+            check(inspect_dispatch(@mutable page, "machine m() { transition a { _ -> match a { _ -> 0 } } }") in |rules|::Kind::Match);
+            check(inspect_dispatch(@mutable page, "machine m() { transition a { _ -> f(g(x)) } }") in |rules|::Kind::Argument);
+            check(inspect_dispatch(@mutable page, "machine m() { transition x { _ -> factory().finish() } }") in |rules|::Kind::Argument);
+            check(inspect_dispatch(@mutable page, "machine m() { transition a { _ -> X { value: [1 + g(x)] } } }") in |rules|::Kind::Value);
+            check(inspect_dispatch(@mutable page, "machine m() { transition a { _ -> list[index()] } }") in |rules|::Kind::Value);
+            check(inspect_dispatch(@mutable page, "machine m() { transition { _ -> x in D::<u32, (g(x))> } }") in |rules|::Kind::Value);
+            check(inspect_dispatch(@mutable page, "machine m() { transition { _ -> x as +D<(g(x))> } }") in |rules|::Kind::Value);
+            check(inspect_dispatch(@mutable page, "machine m() { transition { _ -> x in D::<u32, (n + 1)> } }") in |rules|::Kind::Clean);
+            check(inspect_dispatch(@mutable page, "machine m() { transition { _ -> x in D::<(match x { _ -> 1 })> } }") in |rules|::Kind::Match);
+            check(inspect_dispatch(@mutable page, "machine m() { transition { _ -> g::<Nested<(f(x))>>(x) } }") in |rules|::Kind::Argument);
+            check(inspect_dispatch(@mutable page, "machine m() { transition { _ -> g::<Nested<(n + 1)>>(x) } }") in |rules|::Kind::Clean);
+            check(inspect_dispatch(@mutable page, "machine m() { transition { _ -> x + y } }") in |rules|::Kind::Clean);
+            let selected: [u32; 4] = [1u32, 1u32, 1u32, 1u32];
+            check(|rules|::check_operands(@page.roots.tables, @selected[..]).kind in |rules|::Kind::Operator);
+            |syntax|::parsed_text_release(move page);
+        }
+    };
+}

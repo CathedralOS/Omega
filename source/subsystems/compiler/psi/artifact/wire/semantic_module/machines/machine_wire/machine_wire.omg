@@ -178,13 +178,14 @@ public machine write_u8(
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset >= buffer.length {
+    let outcome: WireCursor = match offset >= buffer.length {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false -> {
             buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u32_le(
@@ -192,13 +193,14 @@ public machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u32_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 4u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u64_le(
@@ -206,20 +208,21 @@ public machine write_u64_le(
     offset: u64,
     value: u64
 ) -> WireCursor {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u64_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_u8(
     buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset >= buffer.length {
+    transition offset >= buffer.length {
         true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
         false -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
@@ -229,28 +232,30 @@ public machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: ReadU32 = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         true -> ReadU32 {
                 code: OK,
                 offset: offset + 4u64,
                 value: |byte_obs|::load_u32_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine read_u64_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU64 {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: ReadU64 = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
         true -> ReadU64 {
                 code: OK,
                 offset: offset + 8u64,
                 value: |byte_obs|::load_u64_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine read_bounded_count(
@@ -258,9 +263,10 @@ public machine read_bounded_count(
     offset: u64,
     min_elem_bytes: u64
 ) -> ReadU32
-    requires min_elem_bytes > 0u64 {
+    requires min_elem_bytes > 0u64
+{
     let range_value: ReadU32 = read_u32_le(buffer, offset);
-    match range_value.code == OK {
+    let outcome: ReadU32 = match range_value.code == OK {
         false -> range_value,
         true ->
             match range_value.offset > buffer.length {
@@ -274,7 +280,8 @@ public machine read_bounded_count(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_assembly_target(
@@ -282,7 +289,7 @@ public machine encode_assembly_target(
     offset: u64,
     target: u8
 ) -> WireCursor {
-    match target <= TAG_ASSEMBLY_TARGET_AARCH64 {
+    transition target <= TAG_ASSEMBLY_TARGET_AARCH64 {
         true -> write_u8(buffer, offset, target),
         false -> WireCursor { code: ERR_UNKNOWN_ASSEMBLY_TARGET, offset: offset }
     }
@@ -293,7 +300,7 @@ public machine decode_assembly_target(
     offset: u64
 ) -> ReadU8 {
     let range_value: ReadU8 = read_u8(buffer, offset);
-    match range_value.code == OK {
+    let outcome: ReadU8 = match range_value.code == OK {
         false -> range_value,
         true ->
             match range_value.value <= TAG_ASSEMBLY_TARGET_AARCH64 {
@@ -304,7 +311,8 @@ public machine decode_assembly_target(
                         value: 0u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_call_site(
@@ -312,7 +320,7 @@ public machine encode_call_site(
     offset: u64,
     site: CallSiteRecord
 ) -> WireCursor {
-    match site.tag != TAG_CALL_SITE_OPERATION && site.tag != TAG_CALL_SITE_EDGE {
+    let outcome: WireCursor = match site.tag != TAG_CALL_SITE_OPERATION && site.tag != TAG_CALL_SITE_EDGE {
         true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         false ->
             match site.id == 0u64 {
@@ -325,7 +333,8 @@ public machine encode_call_site(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_call_site(
@@ -334,7 +343,7 @@ public machine decode_call_site(
 ) -> DecodeCallSite {
     let fallback: CallSiteRecord = CallSiteRecord { tag: 0u8, id: 0u64 };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeCallSite = match first_value.code == OK {
         false -> DecodeCallSite { code: first_value.code, offset: offset, value: fallback },
         true ->
             match first_value.value != TAG_CALL_SITE_OPERATION && first_value.value != TAG_CALL_SITE_EDGE {
@@ -356,7 +365,8 @@ public machine decode_call_site(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_call_acknowledgement(
@@ -364,7 +374,8 @@ public machine encode_call_acknowledgement(
     offset: u64,
     acknowledgement: CallAcknowledgementRecord
 ) -> WireCursor {
-    match acknowledgement.origin > TAG_CALL_ORIGIN_COMPILER_GENERATED || acknowledgement.suspend_modality > TAG_MODALITY_MUST || acknowledgement.block_modality > TAG_MODALITY_MUST {
+    let outcome: WireCursor = match acknowledgement.origin > TAG_CALL_ORIGIN_COMPILER_GENERATED || acknowledgement.suspend_modality > TAG_MODALITY_MUST
+            || acknowledgement.block_modality > TAG_MODALITY_MUST {
         true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         false ->
             match buffer.length < 4u64 {
@@ -385,7 +396,8 @@ public machine encode_call_acknowledgement(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_call_acknowledgement(
@@ -398,7 +410,7 @@ public machine decode_call_acknowledgement(
         block_modality: 0u8,
         suspension_position: false
     };
-    match buffer.length < 4u64 {
+    let outcome: DecodeCallAcknowledgement = match buffer.length < 4u64 {
         true -> DecodeCallAcknowledgement { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
         false ->
             match offset > buffer.length - 4u64 {
@@ -428,7 +440,8 @@ public machine decode_call_acknowledgement(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_call_formation(
@@ -436,7 +449,7 @@ public machine encode_call_formation(
     offset: u64,
     form: CallFormationRecord
 ) -> WireCursor {
-    match form.has_tail_callee && form.tail_callee == 0u64 {
+    let outcome: WireCursor = match form.has_tail_callee && form.tail_callee == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
             let first_value: WireCursor = encode_call_site(buffer, offset, form.site);
@@ -461,7 +474,8 @@ public machine encode_call_formation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_call_formation(
@@ -480,7 +494,7 @@ public machine decode_call_formation(
         tail_callee: 0u64
     };
     let first_value: DecodeCallSite = decode_call_site(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeCallFormation = match first_value.code == OK {
         false -> DecodeCallFormation { code: first_value.code, offset: offset, value: fallback },
         true -> {
             let second_value: DecodeCallAcknowledgement = decode_call_acknowledgement(buffer, first_value.offset);
@@ -533,7 +547,8 @@ public machine decode_call_formation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_ranked_scc_header(
@@ -541,7 +556,7 @@ public machine encode_ranked_scc_header(
     offset: u64,
     hdr: RankedSccHeader
 ) -> WireCursor {
-    match hdr.is_present {
+    let outcome: WireCursor = match hdr.is_present {
         false -> write_u8(buffer, offset, TAG_RANKED_SCC_NONE),
         true ->
             match {
@@ -555,7 +570,8 @@ public machine encode_ranked_scc_header(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_ranked_scc_header(
@@ -564,7 +580,7 @@ public machine decode_ranked_scc_header(
 ) -> DecodeRankedSccHeader {
     let fallback: RankedSccHeader = RankedSccHeader { is_present: false, component_count: 0u32 };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeRankedSccHeader = match first_value.code == OK {
         false -> DecodeRankedSccHeader { code: first_value.code, offset: offset, value: fallback },
         true ->
             match first_value.value == TAG_RANKED_SCC_NONE {
@@ -598,7 +614,8 @@ public machine decode_ranked_scc_header(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_rank_tuple_count(
@@ -606,14 +623,15 @@ public machine decode_rank_tuple_count(
     offset: u64
 ) -> ReadU32 {
     let range_value: ReadU32 = read_bounded_count(buffer, offset, MIN_RANK_VALUE_BYTES);
-    match range_value.code == OK {
+    let outcome: ReadU32 = match range_value.code == OK {
         false -> range_value,
         true ->
             match range_value.value == 0u32 {
                 true -> ReadU32 { code: ERR_EMPTY_RANK_TUPLE, offset: offset, value: 0u32 },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_ranked_component_header(
@@ -632,14 +650,15 @@ public machine decode_ranked_component_header(
     offset: u64
 ) -> ReadU32 {
     let range_value: ReadU32 = read_bounded_count(buffer, offset, MIN_BLOCK_RANK_BYTES);
-    match range_value.code == OK {
+    let outcome: ReadU32 = match range_value.code == OK {
         false -> range_value,
         true ->
             match range_value.value == 0u32 {
                 true -> ReadU32 { code: ERR_EMPTY_CYCLIC_RANKS, offset: offset, value: 0u32 },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_ranked_edge_count(
@@ -673,14 +692,15 @@ public machine decode_rank_comparison(
     offset: u64
 ) -> ReadU8 {
     let range_value: ReadU8 = read_u8(buffer, offset);
-    match range_value.code == OK {
+    let outcome: ReadU8 = match range_value.code == OK {
         false -> range_value,
         true ->
             match range_value.value != TAG_RANK_COMPARISON_PRESERVING && range_value.value != TAG_RANK_COMPARISON_STRICT {
                 true -> ReadU8 { code: ERR_INVALID_TAG, offset: offset, value: 0u8 },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_rank_tuple_header(
@@ -688,7 +708,7 @@ public machine encode_rank_tuple_header(
     offset: u64,
     value_count: u32
 ) -> WireCursor {
-    match value_count == 0u32 {
+    transition value_count == 0u32 {
         true -> WireCursor { code: ERR_EMPTY_RANK_TUPLE, offset: offset },
         false -> write_u32_le(buffer, offset, value_count)
     }
@@ -697,7 +717,7 @@ public machine encode_rank_tuple_header(
 machine map_integer_type_encode_error(
     status: u8
 ) -> u32 {
-    match {
+    transition {
         status == |codec|::CODEC_ERR_UNEXPECTED_END -> ERR_BUFFER_TOO_SMALL,
         status == |codec|::CODEC_ERR_INVALID_TAG -> ERR_INVALID_TAG,
         _ -> ERR_INVALID_INTEGER_TYPE
@@ -707,7 +727,7 @@ machine map_integer_type_encode_error(
 machine rank_value_wire_bytes(
     entry: RankValueEntry
 ) -> u64 {
-    match entry.integer_type.sub_tag <= |places|::INT_WIRE_ADDRESS {
+    transition entry.integer_type.sub_tag <= |places|::INT_WIRE_ADDRESS {
         true -> 11u64,
         false -> 9u64
     }
@@ -717,7 +737,7 @@ machine validate_rank_value_entry(
     entry: RankValueEntry
 ) -> u32 {
     let kind: u8 = entry.integer_type.sub_tag;
-    match {
+    let outcome: u32 = match {
         entry.value_id == 0u64 -> ERR_ZERO_IDENTITY,
         entry.integer_type.tag != |places|::SCALAR_INTEGER -> ERR_INVALID_TAG,
         kind < |places|::INT_WIRE_SIGNED || kind > |places|::INT_WIRE_UNBOUNDED_UNSIGNED -> ERR_INVALID_TAG,
@@ -728,7 +748,8 @@ machine validate_rank_value_entry(
                 true -> ERR_INVALID_INTEGER_TYPE,
                 false -> OK
             }
-    }
+    };
+    outcome
 }
 
 machine validate_rank_values(
@@ -737,8 +758,9 @@ machine validate_rank_values(
     remaining_bytes: u64
 ) -> u32
     requires index <= values.length
-    terminates by values.length - index {
-    transition index < values.length {
+    terminates by values.length - index
+{
+    let outcome: u32 = match index < values.length {
         false -> OK,
         true -> {
             let entry: RankValueEntry = values[index];
@@ -754,7 +776,8 @@ machine validate_rank_values(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes one `TerminalIntegerRankValue` row: `integer_type_wire` followed by nonzero `value_id`.
@@ -765,7 +788,7 @@ public machine encode_rank_value(
 ) -> WireCursor {
     let check: u32 = validate_rank_value_entry(entry);
     let needed: u64 = rank_value_wire_bytes(entry);
-    match {
+    let outcome: WireCursor = match {
         check != OK -> WireCursor { code: check, offset: offset },
         offset > buffer.length || needed > buffer.length - offset -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
@@ -785,7 +808,8 @@ public machine encode_rank_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_rank_value(
@@ -798,7 +822,7 @@ public machine decode_rank_value(
     };
     mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: offset };
     let r_ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, buffer);
-    match r_ty.status != |codec|::CODEC_OK {
+    let outcome: DecodeRankValueEntry = match r_ty.status != |codec|::CODEC_OK {
         true -> {
             let code: u32 = match {
                 r_ty.status == |codec|::CODEC_ERR_UNEXPECTED_END -> ERR_UNEXPECTED_END,
@@ -819,7 +843,8 @@ public machine decode_rank_value(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_rank_values(
@@ -829,8 +854,9 @@ machine write_rank_values(
     index: u64
 ) -> WireCursor
     requires index <= values.length
-    terminates by values.length - index {
-    transition index < values.length {
+    terminates by values.length - index
+{
+    let outcome: WireCursor = match index < values.length {
         false -> WireCursor { code: OK, offset: offset },
         true -> {
             let range_value: WireCursor = encode_rank_value(buffer, offset, values[index]);
@@ -839,7 +865,8 @@ machine write_rank_values(
                 true -> write_rank_values(buffer, range_value.offset, values, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes a non-empty `RankTuple`: u32 count followed by `(integer_type_wire, value_id)` entries.
@@ -848,7 +875,7 @@ public machine encode_rank_tuple(
     offset: u64,
     values: @[RankValueEntry]
 ) -> WireCursor {
-    match {
+    let outcome: WireCursor = match {
         values.length == 0u64 -> WireCursor { code: ERR_EMPTY_RANK_TUPLE, offset: offset },
         values.length > 4294967295u64 -> WireCursor { code: ERR_COLLECTION_TOO_LONG, offset: offset },
         offset > buffer.length || buffer.length - offset < 4u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
@@ -871,7 +898,8 @@ public machine encode_rank_tuple(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes one `TerminalBlockNaturalRank`: nonzero `block_id` followed by its `RankTuple`.
@@ -881,7 +909,7 @@ public machine encode_ranked_block_rank(
     block_id: u64,
     values: @[RankValueEntry]
 ) -> WireCursor {
-    match {
+    let outcome: WireCursor = match {
         block_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         values.length == 0u64 -> WireCursor { code: ERR_EMPTY_RANK_TUPLE, offset: offset },
         values.length > 4294967295u64 -> WireCursor { code: ERR_COLLECTION_TOO_LONG, offset: offset },
@@ -905,7 +933,8 @@ public machine encode_ranked_block_rank(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes one `TerminalNaturalRankEdge`: edge_id, source_block, target_block,
@@ -916,7 +945,7 @@ public machine encode_ranked_edge(
     edge: RankedEdgeHeader,
     successor_ranks: @[RankValueEntry]
 ) -> WireCursor {
-    match {
+    let outcome: WireCursor = match {
         edge.edge_id == 0u64 || edge.source_block == 0u64 || edge.target_block == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         edge.comparison != TAG_RANK_COMPARISON_PRESERVING && edge.comparison != TAG_RANK_COMPARISON_STRICT ->
             WireCursor { code: ERR_INVALID_TAG, offset: offset },
@@ -952,7 +981,8 @@ public machine encode_ranked_edge(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_sync_retry_scc_header(
@@ -960,7 +990,7 @@ public machine encode_sync_retry_scc_header(
     offset: u64,
     component_count: u32
 ) -> WireCursor {
-    match {
+    let outcome: WireCursor = match {
         component_count == 0u32 -> WireCursor { code: ERR_EMPTY_RANKED_COMPONENTS, offset: offset },
         offset > buffer.length || buffer.length - offset < 5u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
@@ -970,7 +1000,8 @@ public machine encode_sync_retry_scc_header(
                 true -> write_u32_le(buffer, first_value.offset, component_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_sync_retry_scc_header(
@@ -978,7 +1009,7 @@ public machine decode_sync_retry_scc_header(
     offset: u64
 ) -> ReadU32 {
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
+    let outcome: ReadU32 = match first_value.code == OK {
         false -> ReadU32 { code: first_value.code, offset: offset, value: 0u32 },
         true ->
             match first_value.value != TAG_RANKED_SCC_SYNCHRONIZATION_RETRY {
@@ -999,7 +1030,8 @@ public machine decode_sync_retry_scc_header(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_sync_retry_block_count(
@@ -1007,7 +1039,7 @@ public machine encode_sync_retry_block_count(
     offset: u64,
     block_count: u32
 ) -> WireCursor {
-    match block_count == 0u32 {
+    transition block_count == 0u32 {
         true -> WireCursor { code: ERR_EMPTY_SYNC_RETRY_CYCLE, offset: offset },
         false -> write_u32_le(buffer, offset, block_count)
     }
@@ -1018,7 +1050,7 @@ public machine decode_sync_retry_block_count(
     offset: u64
 ) -> ReadU32 {
     let range_value: ReadU32 = read_bounded_count(buffer, offset, MIN_SYNC_RETRY_BLOCK_BYTES);
-    match range_value.code == OK {
+    let outcome: ReadU32 = match range_value.code == OK {
         false -> range_value,
         true ->
             match range_value.value == 0u32 {
@@ -1029,7 +1061,8 @@ public machine decode_sync_retry_block_count(
                     },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_sync_retry_edge_count(
@@ -1037,7 +1070,7 @@ public machine encode_sync_retry_edge_count(
     offset: u64,
     edge_count: u32
 ) -> WireCursor {
-    match edge_count == 0u32 {
+    transition edge_count == 0u32 {
         true -> WireCursor { code: ERR_EMPTY_SYNC_RETRY_CYCLE, offset: offset },
         false -> write_u32_le(buffer, offset, edge_count)
     }
@@ -1048,7 +1081,7 @@ public machine decode_sync_retry_edge_count(
     offset: u64
 ) -> ReadU32 {
     let range_value: ReadU32 = read_bounded_count(buffer, offset, MIN_SYNC_RETRY_EDGE_BYTES);
-    match range_value.code == OK {
+    let outcome: ReadU32 = match range_value.code == OK {
         false -> range_value,
         true ->
             match range_value.value == 0u32 {
@@ -1059,7 +1092,8 @@ public machine decode_sync_retry_edge_count(
                     },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_sync_retry_edge(
@@ -1067,7 +1101,7 @@ public machine encode_sync_retry_edge(
     offset: u64,
     edge: SyncRetryEdgeRecord
 ) -> WireCursor {
-    match {
+    let outcome: WireCursor = match {
         edge.edge_id == 0u64 || edge.source_block == 0u64 || edge.target_block == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         edge.kind < TAG_SYNC_RETRY_CONTROL_FLOW || edge.kind > TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION ->
             WireCursor { code: ERR_INVALID_TAG, offset: offset },
@@ -1091,7 +1125,8 @@ public machine encode_sync_retry_edge(
                 false -> WireCursor { code: r3.code, offset: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_sync_retry_edge(
@@ -1104,7 +1139,7 @@ public machine decode_sync_retry_edge(
         target_block: 0u64,
         kind: 0u8
     };
-    match offset > buffer.length || buffer.length - offset < MIN_SYNC_RETRY_EDGE_BYTES {
+    let outcome: DecodeSyncRetryEdge = match offset > buffer.length || buffer.length - offset < MIN_SYNC_RETRY_EDGE_BYTES {
         true -> DecodeSyncRetryEdge { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
         false -> {
             let first_value: ReadU64 = read_u64_le(buffer, offset);
@@ -1139,5 +1174,6 @@ public machine decode_sync_retry_edge(
                     }
             }
         }
-    }
+    };
+    outcome
 }

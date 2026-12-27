@@ -5,10 +5,14 @@ machine main() -> u8 terminates? {
     requires first <= middle + 2, middle <= 100, next <= 100, last <= 100 terminates? {
         transition again {
             true -> step(first, middle, next, last, false),
-            _ -> match middle + 3 <= next && next <= last + 1 {
+            _ -> step_finish(first, middle, next, last, again)
+        }
+
+        machine step_finish(first: u32, middle: u32, next: u32, last: u32, again: bool8) -> u8
+    requires first <= middle + 2, middle <= 100, next <= 100, last <= 100 terminates?
+            requires !(again) { transition middle + 3 <= next && next <= last + 1 {
                 true -> accept(first, last),
                 _ -> 7
-            }
-        }
+            } }
     }
 }

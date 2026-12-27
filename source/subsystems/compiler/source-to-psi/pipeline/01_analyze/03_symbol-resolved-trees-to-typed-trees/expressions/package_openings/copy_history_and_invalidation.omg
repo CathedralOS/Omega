@@ -37,7 +37,7 @@ machine rewrite_place_before_assign(
     destination_place: u32,
     source_place: u32
 ) -> u32 {
-    match place == destination_place {
+    transition place == destination_place {
         true -> source_place,
         false -> place
     }
@@ -52,8 +52,9 @@ machine join_already_visited(
     scan_index: u64
 ) -> bool8
     requires scan_index <= visited.length
-    terminates by visited.length - scan_index {
-    transition scan_index >= visited_count || scan_index >= visited.length {
+    terminates by visited.length - scan_index
+{
+    let outcome: bool8 = match scan_index >= visited_count || scan_index >= visited.length {
         true -> false,
         false -> {
             let row: VisitedJoinRow = visited[scan_index];
@@ -62,7 +63,8 @@ machine join_already_visited(
                 false -> join_already_visited(visited, visited_count, join_point, left_place, right_place, scan_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Follow two places backward through an assignment/join copy history to decide
@@ -76,13 +78,13 @@ public machine copy_history_places_related(
     work_stack: @mutable [HistoryWorkItem],
     visited_joins: @mutable [VisitedJoinRow]
 ) -> bool8 {
-    match left_place == right_place {
+    let outcome: bool8 = match left_place == right_place {
         true -> true,
         false ->
             match head_point == HISTORY_ABSENT {
                 true -> false,
                 false -> {
-                    transition work_stack.length == 0u64 {
+                    match work_stack.length == 0u64 {
                         true -> false,
                         false -> {
                             work_stack[0u64] = HistoryWorkItem {
@@ -95,7 +97,8 @@ public machine copy_history_places_related(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine drain_history_stack(
         changes: @[CopyHistoryChangeRow],
@@ -105,8 +108,9 @@ public machine copy_history_places_related(
         visited_count: u64,
         remaining_steps: u32
     ) -> bool8
-        terminates by remaining_steps {
-        transition {
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match {
             stack_depth == 0u64 -> true,
             remaining_steps == 0u32 -> false,
             stack_depth - 1u64 >= work_stack.length -> false,
@@ -114,13 +118,13 @@ public machine copy_history_places_related(
                 let popped_depth: u64 = stack_depth - 1u64;
                 let item: HistoryWorkItem = work_stack[popped_depth];
                 let change_slot: u64 = item.point as u64;
-                transition {
+                match {
                     item.left_place == item.right_place ->
                         drain_history_stack(changes, work_stack, popped_depth, visited_joins, visited_count, remaining_steps - 1u32),
                     item.point == HISTORY_ABSENT || change_slot >= changes.length -> false,
                     _ -> {
                         let change: CopyHistoryChangeRow = changes[change_slot];
-                        transition {
+                        match {
                             change.change_kind == CHANGE_KIND_ASSIGN -> {
                                 let next_left: u32 = rewrite_place_before_assign(item.left_place, change.destination_place, change.source_place);
                                 let next_right: u32 = rewrite_place_before_assign(item.right_place, change.destination_place, change.source_place);
@@ -169,7 +173,8 @@ public machine copy_history_places_related(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -197,8 +202,9 @@ public machine has_conflicting_named_openings(
         row_index: u64
     ) -> bool8
         requires row_index >= 1u64 && row_index <= sorted_rows.length
-        terminates by sorted_rows.length - row_index {
-        transition row_index >= sorted_rows.length {
+        terminates by sorted_rows.length - row_index
+    {
+        let outcome: bool8 = match row_index >= sorted_rows.length {
             true -> false,
             false -> {
                 let previous_row: SortedNamedOpeningRow = sorted_rows[row_index - 1u64];
@@ -208,6 +214,7 @@ public machine has_conflicting_named_openings(
                     false -> scan_adjacent(sorted_rows, row_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

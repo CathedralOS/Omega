@@ -63,8 +63,9 @@ public data ComponentStackDemandResult [copy] {
 machine hex_nibble(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8 {
-    match nibble < 10u8 {
+    requires nibble < 16u8
+{
+    transition nibble < 10u8 {
         true -> 48u8 + nibble,
         false -> 87u8 + nibble
     }
@@ -76,7 +77,8 @@ public machine component_export_symbol(
     commitment: @[u8; 32],
     out_bytes: @mutable [u8]
 )
-    requires out_bytes.length >= 77u64 {
+    requires out_bytes.length >= 77u64
+{
     // "__omega_slot_"
     out_bytes[0u64] = 95u8;
     out_bytes[1u64] = 95u8;
@@ -99,8 +101,9 @@ public machine component_export_symbol(
         byte_index: u64
     )
         requires byte_index <= 32u64 && out_bytes.length >= 77u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
             false -> {},
             true -> {
                 let raw_byte: u8 = commitment[byte_index];
@@ -111,7 +114,7 @@ public machine component_export_symbol(
                 out_bytes[output_offset + 1u64] = hex_nibble(low_nibble);
                 write_hex(commitment, out_bytes, byte_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -125,16 +128,18 @@ public machine slot_commitment_is_zero(
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             false -> true,
             true -> {
-                transition commitment[byte_index] != 0u8 {
+                match commitment[byte_index] != 0u8 {
                     true -> false,
                     false -> scan(commitment, byte_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -152,17 +157,19 @@ machine find_matching_region(
         byte_count: u64
     ) -> u64
         requires region_index <= regions.length
-        terminates by regions.length - region_index {
-        transition region_index < regions.length {
+        terminates by regions.length - region_index
+    {
+        let outcome: u64 = match region_index < regions.length {
             false -> regions.length,
             true -> {
                 let row: ExecutableRegionSpan = regions[region_index];
-                transition row.section_offset == section_offset && row.byte_count == byte_count {
+                match row.section_offset == section_offset && row.byte_count == byte_count {
                     true -> region_index,
                     false -> scan(regions, region_index + 1u64, section_offset, byte_count)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -171,7 +178,7 @@ machine find_matching_region(
 public machine regions_sorted_by_offset(
     section_offsets: @[u64]
 ) -> bool8 {
-    match section_offsets.length <= 1u64 {
+    transition section_offsets.length <= 1u64 {
         true -> true,
         false -> scan_sorted(section_offsets, 1u64)
     }
@@ -181,15 +188,17 @@ public machine regions_sorted_by_offset(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= section_offsets.length
-        terminates by section_offsets.length - index {
-        transition index < section_offsets.length {
+        terminates by section_offsets.length - index
+    {
+        let outcome: bool8 = match index < section_offsets.length {
             false -> true,
             true ->
                 match section_offsets[index - 1u64] <= section_offsets[index] {
                     false -> false,
                     true -> scan_sorted(section_offsets, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -204,14 +213,16 @@ public machine find_matching_region_soa(
     is_sorted: bool8
 ) -> u64
     requires section_offsets.length == byte_counts.length
-    ensures result <= section_offsets.length {
-    match is_sorted {
+    ensures result <= section_offsets.length
+{
+    let outcome: u64 = match is_sorted {
         true -> {
             let start: u64 = lower_bound(section_offsets, 0u64, section_offsets.length, target_offset);
             scan_same_offset(section_offsets, byte_counts, start, target_offset, target_size)
         },
         false -> scan_linear(section_offsets, byte_counts, 0u64, target_offset, target_size)
-    }
+    };
+    outcome
 
     machine lower_bound(
         section_offsets: @[u64],
@@ -221,8 +232,9 @@ public machine find_matching_region_soa(
     ) -> u64
         requires lo <= section_offsets.length && byte_length <= section_offsets.length - lo
         ensures result <= section_offsets.length
-        terminates by byte_length {
-        transition byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -237,7 +249,8 @@ public machine find_matching_region_soa(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_same_offset(
@@ -249,8 +262,9 @@ public machine find_matching_region_soa(
     ) -> u64
         requires section_offsets.length == byte_counts.length && index <= section_offsets.length
         ensures result <= section_offsets.length
-        terminates by section_offsets.length - index {
-        transition index < section_offsets.length {
+        terminates by section_offsets.length - index
+    {
+        let outcome: u64 = match index < section_offsets.length {
             false -> section_offsets.length,
             true ->
                 match section_offsets[index] != target_offset {
@@ -261,7 +275,8 @@ public machine find_matching_region_soa(
                             false -> scan_same_offset(section_offsets, byte_counts, index + 1u64, target_offset, target_size)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_linear(
@@ -273,15 +288,17 @@ public machine find_matching_region_soa(
     ) -> u64
         requires section_offsets.length == byte_counts.length && index <= section_offsets.length
         ensures result <= section_offsets.length
-        terminates by section_offsets.length - index {
-        transition index < section_offsets.length {
+        terminates by section_offsets.length - index
+    {
+        let outcome: u64 = match index < section_offsets.length {
             false -> section_offsets.length,
             true ->
                 match section_offsets[index] == target_offset && byte_counts[index] == target_size {
                     true -> index,
                     false -> scan_linear(section_offsets, byte_counts, index + 1u64, target_offset, target_size)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -292,7 +309,7 @@ public machine prepare_component_function_plan(
 ) -> ComponentPreparePlan {
     let invalid_slot_or_entry: bool8 = slot_commitment_is_zero(@input.slot_commitment) || input.has_hosted_receiver_binding || input.has_physical_entry_binding
         || input.private_function_count != 0u64;
-    transition invalid_slot_or_entry {
+    let outcome: ComponentPreparePlan = match invalid_slot_or_entry {
         true ->
             ComponentPreparePlan {
                 status: COMP_OBJ_ERR_INVALID_SLOT_OR_ENTRY,
@@ -304,7 +321,7 @@ public machine prepare_component_function_plan(
                 append_compiler_region: false
             },
         false -> {
-            transition input.has_entry_bridge {
+            match input.has_entry_bridge {
                 false -> {
                     let body_span_ok: bool8 = input.body_entry_size > 0u64 && input.body_entry_offset <= input.body_text_len && input.body_entry_size <= input.body_text_len - input.body_entry_offset;
                     match body_span_ok {
@@ -346,7 +363,7 @@ public machine prepare_component_function_plan(
                     }
                 },
                 true -> {
-                    transition input.bridge_target_id != input.body_target_id {
+                    match input.bridge_target_id != input.body_target_id {
                         true ->
                             ComponentPreparePlan {
                                 status: COMP_OBJ_ERR_BRIDGE_TARGET_MISMATCH,
@@ -358,7 +375,7 @@ public machine prepare_component_function_plan(
                                 append_compiler_region: false
                             },
                         false -> {
-                            transition input.body_text_len <= 18446744073709551615u64 - 15u64 {
+                            match input.body_text_len <= 18446744073709551615u64 - 15u64 {
                                 false ->
                                     ComponentPreparePlan {
                                         status: COMP_OBJ_ERR_BRIDGE_OFFSET_OVERFLOW,
@@ -371,7 +388,7 @@ public machine prepare_component_function_plan(
                                     },
                                 true -> {
                                     let bridge_offset: u64 = (input.body_text_len + 15u64) & 18446744073709551600u64;
-                                    transition input.bridge_byte_len > 0u64 && bridge_offset <= 18446744073709551615u64 - input.bridge_byte_len {
+                                    match input.bridge_byte_len > 0u64 && bridge_offset <= 18446744073709551615u64 - input.bridge_byte_len {
                                         false ->
                                             ComponentPreparePlan {
                                                 status: COMP_OBJ_ERR_BRIDGE_OFFSET_OVERFLOW,
@@ -383,7 +400,7 @@ public machine prepare_component_function_plan(
                                                 append_compiler_region: false
                                             },
                                         true -> {
-                                            transition input.bridge_call_relocation_offset < input.bridge_byte_len && bridge_offset <= 18446744073709551615u64 - input.bridge_call_relocation_offset {
+                                            match input.bridge_call_relocation_offset < input.bridge_byte_len && bridge_offset <= 18446744073709551615u64 - input.bridge_call_relocation_offset {
                                                 false ->
                                                     ComponentPreparePlan {
                                                         status: COMP_OBJ_ERR_BRIDGE_CALL_OFFSET_OVERFLOW,
@@ -430,14 +447,15 @@ public machine prepare_component_function_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine max_u32(
     left: u32,
     right: u32
 ) -> u32 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -459,7 +477,7 @@ public machine component_shared_stack_demand(
     bridge_inbound_alignment: u16,
     bridge_internal_alignment: u16
 ) -> ComponentStackDemandResult {
-    match !is_power_of_two_u32(base_alignment) {
+    let outcome: ComponentStackDemandResult = match !is_power_of_two_u32(base_alignment) {
         true -> ComponentStackDemandResult {
                 status: COMP_OBJ_ERR_STACK_DEMAND_OVERFLOW,
                 demand_bytes: 0u64,
@@ -525,14 +543,15 @@ public machine component_shared_stack_demand(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `component_shared_image.rs::emit_foreign_shared_library_container` format dispatch.
 public machine select_shared_container_format(
     object_format: u32
 ) -> u32 {
-    match object_format == OBJECT_FORMAT_ELF {
+    let outcome: u32 = match object_format == OBJECT_FORMAT_ELF {
         true -> CONTAINER_ELF,
         false ->
             match object_format == OBJECT_FORMAT_MACHO {
@@ -543,5 +562,6 @@ public machine select_shared_container_format(
                         false -> CONTAINER_UNSUPPORTED
                     }
             }
-    }
+    };
+    outcome
 }

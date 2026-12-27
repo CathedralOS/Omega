@@ -166,15 +166,17 @@ machine find_vreg_loop(
     index: u64
 ) -> u64
     requires index <= vregs.length
-    terminates by vregs.length - index {
-    match index >= vregs.length {
+    terminates by vregs.length - index
+{
+    let outcome: u64 = match index >= vregs.length {
         true -> vregs.length,
         false ->
             match vregs[index].id == target_id {
                 true -> index,
                 false -> find_vreg_loop(vregs, target_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine scalar_return_view(
@@ -188,7 +190,7 @@ public machine scalar_return_view(
     vregs: @[VirtualRegInfo],
     operands: @[SelectedOperandInfo]
 ) -> ReturnViewResult {
-    match instruction_kind != KIND_RETURN_SCALAR {
+    let outcome: ReturnViewResult = match instruction_kind != KIND_RETURN_SCALAR {
         true -> ReturnViewResult { status: STATUS_OK, view_id: integer_result_view },
         false ->
             match operands.length != 1u64 {
@@ -233,7 +235,8 @@ public machine scalar_return_view(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_aggregate_fragments_loop(
@@ -243,8 +246,9 @@ machine check_aggregate_fragments_loop(
     index: u64
 ) -> bool8
     requires index <= count && count <= selected_ops.length && count <= machine_ops.length
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
             let sel: SelectedOperandInfo = selected_ops[index];
@@ -256,7 +260,8 @@ machine check_aggregate_fragments_loop(
                 true -> check_aggregate_fragments_loop(selected_ops, machine_ops, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_return_value(
@@ -267,7 +272,7 @@ public machine prepare_return_value(
     selected_ops: @[SelectedOperandInfo],
     machine_ops: @[MachineOperandFootprint]
 ) -> ReturnEvidenceResult {
-    match instruction_kind == KIND_RETURN_UNIT {
+    let outcome: ReturnEvidenceResult = match instruction_kind == KIND_RETURN_UNIT {
         true ->
             match selected_ops.length == 0u64 && machine_ops.length == 0u64 {
                 true -> ReturnEvidenceResult {
@@ -340,13 +345,14 @@ public machine prepare_return_value(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine prepare_trap(
     input: TrapCheckInput
 ) -> TrapCheckResult {
-    match input.instruction_kind == KIND_CRASH || input.instruction_kind == KIND_PRIVILEGED_CRASH {
+    let outcome: TrapCheckResult = match input.instruction_kind == KIND_CRASH || input.instruction_kind == KIND_PRIVILEGED_CRASH {
         false -> TrapCheckResult {
                 status: ERR_NON_RETURN_CONTROL_EFFECT,
                 control_effect: 0u64,
@@ -405,7 +411,8 @@ public machine prepare_trap(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine balanced_temporary_stack(
@@ -414,7 +421,7 @@ public machine balanced_temporary_stack(
     x86_rsp_view: u64,
     effects: EncodedEffectsSummary
 ) -> bool8 {
-    match architecture != ARCH_X86_64 {
+    let outcome: bool8 = match architecture != ARCH_X86_64 {
         true -> false,
         false ->
             match kind == KIND_INTERRUPT_CPU_CHECK {
@@ -476,13 +483,14 @@ public machine balanced_temporary_stack(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine expected_non_return_control(
     kind: u64
 ) -> u64 {
-    match kind == KIND_INTERRUPT_TASK_COMMIT {
+    let outcome: u64 = match kind == KIND_INTERRUPT_TASK_COMMIT {
         true -> CTRL_FALL_THROUGH_OR_STOP,
         false ->
             match kind == KIND_PRIVILEGE_EXIT {
@@ -509,7 +517,8 @@ public machine expected_non_return_control(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_non_return_effects(
@@ -519,7 +528,7 @@ public machine validate_non_return_effects(
     effects: EncodedEffectsSummary
 ) -> u64 {
     let expected_control: u64 = expected_non_return_control(kind);
-    match effects.stack_kind == STACK_UNCHANGED && effects.memory_kind == MEM_NONE {
+    let outcome: u64 = match effects.stack_kind == STACK_UNCHANGED && effects.memory_kind == MEM_NONE {
         true ->
             match effects.control == expected_control {
                 true -> STATUS_OK,
@@ -549,5 +558,6 @@ public machine validate_non_return_effects(
                 }
             }
         }
-    }
+    };
+    outcome
 }

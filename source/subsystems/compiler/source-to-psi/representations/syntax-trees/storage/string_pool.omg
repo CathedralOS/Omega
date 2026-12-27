@@ -61,17 +61,18 @@ public data StringPoolCreateOutcome {
 
 public machine string_pool_create(
 ) -> StringPoolCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<BucketSlot>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: StringPoolCreateOutcome = match |dyn|::allocate::<BucketSlot>(0u64) {
         |dyn|::CreateOutcome::Failed -> StringPoolCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as bucket_slots } -> {
-            transition |dyn|::allocate::<Occurrence>(0u64) {
+            match |dyn|::allocate::<Occurrence>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<BucketSlot>(move bucket_slots);
                     StringPoolCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as entries } -> {
-                    transition |dyn|::allocate::<u8>(0u64) {
+                    match |dyn|::allocate::<u8>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<Occurrence>(move entries);
                             |dyn|::release::<BucketSlot>(move bucket_slots);
@@ -96,13 +97,15 @@ public machine string_pool_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine string_pool_release(
     pool: StringPool
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         length as _,
         used as _,
@@ -124,7 +127,8 @@ public machine string_pool_bytes(
     pool: @StringPool
 ) -> @[u8]
     ensures result.length == pool.bytes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u8>(@pool.bytes)
 }
 
@@ -132,7 +136,8 @@ public machine string_pool_bytes_mut(
     pool: @mutable StringPool
 ) -> @mutable [u8]
     ensures result.length == pool.bytes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u8>(@mutable pool.bytes)
 }
 
@@ -140,7 +145,8 @@ public machine string_pool_entries(
     pool: @StringPool
 ) -> @[Occurrence]
     ensures result.length == pool.entries.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<Occurrence>(@pool.entries)
 }
 
@@ -148,7 +154,8 @@ public machine string_pool_entries_mut(
     pool: @mutable StringPool
 ) -> @mutable [Occurrence]
     ensures result.length == pool.entries.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<Occurrence>(@mutable pool.entries)
 }
 
@@ -156,9 +163,10 @@ public machine string_pool_bucket_meta(
     pool: @StringPool,
     index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let view: @[BucketSlot] = |dyn|::as_slice::<BucketSlot>(@pool.bucket_slots);
-    match index < view.length {
+    transition index < view.length {
         true -> view[index].meta,
         false -> 0u64
     }
@@ -169,27 +177,25 @@ public machine string_pool_set_bucket_meta(
     index: u64,
     meta: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition index < BUCKETS && |dyn|::ensure_len_zeroed_in_place::<BucketSlot>(@mutable pool.bucket_slots, BUCKETS) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match index < BUCKETS && |dyn|::ensure_len_zeroed_in_place::<BucketSlot>(@mutable pool.bucket_slots, BUCKETS) {
         false -> false,
         true -> {
             let view: @mutable [BucketSlot] = |dyn|::as_mut_slice::<BucketSlot>(@mutable pool.bucket_slots);
-            match index < view.length {
-                true -> {
-                    view[index].meta = meta;
-                    true
-                },
-                false -> false
-            }
+            view[index].meta = meta;
+            true
         }
-    }
+    };
+    outcome
 }
 
 public machine string_pool_reserve_bytes(
     pool: @mutable StringPool,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable pool.bytes, needed)
 }
 
@@ -197,14 +203,16 @@ public machine string_pool_reserve_entries(
     pool: @mutable StringPool,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<Occurrence>(@mutable pool.entries, needed)
 }
 
 machine ensure_buckets(
     pool: @mutable StringPool
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<BucketSlot>(@mutable pool.bucket_slots, BUCKETS)
 }
 
@@ -216,13 +224,23 @@ machine clear_rows(
     end: u64
 )
     requires end <= rows.length
-    terminates by end {
+    terminates by end
+{
     transition end > 0 {
         false -> {},
-        true -> {
-            rows[end - 1] = 0;
-            clear_rows(rows, end - 1)
-        }
+        true -> clear_rows_advance(rows, end)
+    }
+
+    machine clear_rows_advance(
+        rows: @mutable [u32],
+        end: u64
+    )
+        requires end <= rows.length
+        terminates by end
+        requires end > 0
+    {
+        rows[end - 1] = 0;
+        clear_rows(rows, end - 1)
     }
 }
 
@@ -231,13 +249,23 @@ machine clear_bucket_slots(
     end: u64
 )
     requires end <= slots.length
-    terminates by end {
+    terminates by end
+{
     transition end > 0 {
         false -> {},
-        true -> {
-            slots[end - 1] = BucketSlot { meta: 0u64, key: 0u64 };
-            clear_bucket_slots(slots, end - 1)
-        }
+        true -> clear_bucket_slots_advance(slots, end)
+    }
+
+    machine clear_bucket_slots_advance(
+        slots: @mutable [BucketSlot],
+        end: u64
+    )
+        requires end <= slots.length
+        terminates by end
+        requires end > 0
+    {
+        slots[end - 1] = BucketSlot { meta: 0u64, key: 0u64 };
+        clear_bucket_slots(slots, end - 1)
     }
 }
 
@@ -260,7 +288,7 @@ public machine clear(
     pool.count = 0;
     let saved_epoch: u32 = pool.last_start;
     pool.last_start = 0u32;
-    transition {
+    match {
         pool.epoch == 0u32 -> {
             // Fresh zero-initialized buckets hold epoch 0, so epoch 1 sees an empty table.
             pool.epoch = 1u32;
@@ -268,7 +296,7 @@ public machine clear(
         pool.epoch == DIRECT_FULL_SOURCE_EPOCH -> {
             // Direct full-source mode never touches bucket_slots or fixed_epochs;
             // restore the saved epoch (stashed in last_start) and bump safely.
-            transition {
+            match {
                 saved_epoch == 0u32 -> {
                     pool.epoch = 1u32;
                 },
@@ -288,7 +316,7 @@ public machine clear(
             pool.epoch = 1u32;
             clear_all_buckets(pool);
         }
-    }
+    };
 }
 
 machine hash_words_loop(
@@ -298,18 +326,41 @@ machine hash_words_loop(
     acc_b: u64
 ) -> u64
     requires index <= text.length && text.length >= 8u64 && text.length <= BYTE_CAPACITY
-    terminates by text.length - index {
+    terminates by text.length - index
+{
     transition {
-        text.length - index >= 16u64 -> {
-            let word_a: u64 = |byte_obs|::load_u64_le(text, index);
-            let word_b: u64 = |byte_obs|::load_u64_le(text, index + 8u64);
-            hash_words_loop(text, index + 16u64, (acc_a ^ word_a) *% HASH_MIX_PRIME, (acc_b ^ word_b) *% FIB_HASH_PRIME)
-        },
-        text.length - index >= 8u64 -> {
-            let word: u64 = |byte_obs|::load_u64_le(text, index);
-            ((acc_a +% acc_b) ^ word) *% HASH_MIX_PRIME
-        },
+        text.length - index >= 16u64 -> hash_words_loop_advance(text, index, acc_a, acc_b),
+        text.length - index >= 8u64 -> hash_words_loop_finish(text, index, acc_a, acc_b),
         _ -> acc_a +% acc_b
+    }
+
+    machine hash_words_loop_advance(
+        text: @[u8],
+        index: u64,
+        acc_a: u64,
+        acc_b: u64
+    ) -> u64
+        requires index <= text.length && text.length >= 8u64 && text.length <= BYTE_CAPACITY
+        terminates by text.length - index
+        requires text.length - index >= 16u64
+    {
+        let word_a: u64 = |byte_obs|::load_u64_le(text, index);
+        let word_b: u64 = |byte_obs|::load_u64_le(text, index + 8u64);
+        hash_words_loop(text, index + 16u64, (acc_a ^ word_a) *% HASH_MIX_PRIME, (acc_b ^ word_b) *% FIB_HASH_PRIME)
+    }
+
+    machine hash_words_loop_finish(
+        text: @[u8],
+        index: u64,
+        acc_a: u64,
+        acc_b: u64
+    ) -> u64
+        requires index <= text.length && text.length >= 8u64 && text.length <= BYTE_CAPACITY
+        terminates by text.length - index
+        requires text.length - index >= 8u64
+    {
+        let word: u64 = |byte_obs|::load_u64_le(text, index);
+        ((acc_a +% acc_b) ^ word) *% HASH_MIX_PRIME
     }
 }
 
@@ -317,14 +368,16 @@ machine hash_words_loop(
 machine pack_short_key(
     text: @[u8]
 ) -> u64
-    requires text.length > 0u64 && text.length <= 8u64 {
+    requires text.length > 0u64 && text.length <= 8u64
+{
     let size: u64 = text.length;
-    transition {
+    let outcome: u64 = match {
         size == 8u64 -> |byte_obs|::load_u64_le(text, 0u64),
         size >= 4u64 -> (|byte_obs|::load_u32_le(text, 0u64) as u64) | ((|byte_obs|::load_u32_le(text, size - 4u64) as u64) << 32u64),
         size == 1u64 -> text[0u64] as u64,
         _ -> (text[0u64] as u64) | ((text[1u64] as u64) << 8u64) | ((text[size - 1u64] as u64) << 16u64)
-    }
+    };
+    outcome
 }
 
 machine same_words_loop(
@@ -333,14 +386,27 @@ machine same_words_loop(
     index: u64
 ) -> bool8
     requires index <= left.length && left.length == right.length && left.length >= 8u64 && left.length <= BYTE_CAPACITY
-    terminates by left.length - index {
+    terminates by left.length - index
+{
     transition index + 8u64 <= left.length {
         false -> true,
-        true ->
-            match |byte_obs|::load_u64_le(left, index) == |byte_obs|::load_u64_le(right, index) {
-                false -> false,
-                true -> same_words_loop(left, right, index + 8u64)
-            }
+        true -> same_words_loop_advance(left, right, index)
+    }
+
+    machine same_words_loop_advance(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= left.length && left.length == right.length && left.length >= 8u64 && left.length <= BYTE_CAPACITY
+        terminates by left.length - index
+        requires index + 8u64 <= left.length
+    {
+        let selected_branch: bool8 = |byte_obs|::load_u64_le(left, index) == |byte_obs|::load_u64_le(right, index);
+        transition selected_branch {
+            false -> false,
+            true -> same_words_loop(left, right, index + 8u64)
+        }
     }
 }
 
@@ -348,9 +414,10 @@ machine same(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    requires left.length == right.length && left.length > 0u64 && left.length <= BYTE_CAPACITY {
+    requires left.length == right.length && left.length > 0u64 && left.length <= BYTE_CAPACITY
+{
     let size: u64 = left.length;
-    transition {
+    let outcome: bool8 = match {
         size >= 4u64 && size < 8u64 ->
             |byte_obs|::load_u32_le(left, 0u64) == |byte_obs|::load_u32_le(right, 0u64) && |byte_obs|::load_u32_le(left, size - 4u64) == |byte_obs|::load_u32_le(
                 right,
@@ -370,7 +437,8 @@ machine same(
             },
         size == 1u64 -> left[0u64] == right[0u64],
         _ -> left[0u64] == right[0u64] && left[1u64] == right[1u64] && left[size - 1u64] == right[size - 1u64]
-    }
+    };
+    outcome
 }
 
 machine lookup(
@@ -380,25 +448,49 @@ machine lookup(
     limit: u64
 ) -> u64
     requires text.length > 0u64 && text.length <= BYTE_CAPACITY
-    terminates by limit {
+    terminates by limit
+{
     transition {
         link == 0 || link > limit || link > CAPACITY -> BYTE_CAPACITY,
-        _ -> {
-            let entries: @[Occurrence] = |dyn|::as_slice::<Occurrence>(@pool.entries);
+        _ -> lookup_advance(pool, text, link, limit)
+    }
+
+    machine lookup_advance(
+        pool: @StringPool,
+        text: @[u8],
+        link: u64,
+        limit: u64
+    ) -> u64
+        requires text.length > 0u64 && text.length <= BYTE_CAPACITY
+        requires link >= 1u64 && link <= limit
+        terminates by limit
+    {
+        let entries: @[Occurrence] = |dyn|::as_slice::<Occurrence>(@pool.entries);
+        transition link - 1 < entries.length {
+            false -> BYTE_CAPACITY,
+            true -> lookup_entry(pool, text, link, limit, entries[link - 1])
+        }
+
+        machine lookup_entry(
+            pool: @StringPool,
+            text: @[u8],
+            link: u64,
+            limit: u64,
+            entry: Occurrence
+        ) -> u64
+            requires text.length > 0u64 && text.length <= BYTE_CAPACITY
+            terminates by limit
+            requires link >= 1u64 && link <= limit
+        {
             let bytes: @[u8] = |dyn|::as_slice::<u8>(@pool.bytes);
-            match link - 1 < entries.length {
-                false -> BYTE_CAPACITY,
-                true -> {
-                    let entry: Occurrence = entries[link - 1];
-                    let base: u64 = entry.offset as u64;
-                    transition text.length == entry.length as u64 && base <= bytes.length && text.length <= bytes.length - base && same(
-                            @bytes[base..base + text.length],
-                            text
-                        ) {
-                        true -> base,
-                        false -> lookup(pool, text, entry.previous as u64, link - 1)
-                    }
-                }
+            let base: u64 = entry.offset as u64;
+            let selected_branch: bool8 = text.length == entry.length as u64 && base <= bytes.length && text.length <= bytes.length - base && same(
+                @bytes[base..base + text.length],
+                text
+            );
+            transition selected_branch {
+                true -> base,
+                false -> lookup(pool, text, entry.previous as u64, link - 1)
             }
         }
     }
@@ -410,13 +502,24 @@ machine copy_words_loop(
     index: u64
 )
     requires index <= source.length && source.length == destination.length && source.length >= 8u64 && source.length <= BYTE_CAPACITY
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     transition index + 8u64 <= source.length {
         false -> {},
-        true -> {
-            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
-            copy_words_loop(destination, source, index + 8u64)
-        }
+        true -> copy_words_loop_advance(destination, source, index)
+    }
+
+    machine copy_words_loop_advance(
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && source.length == destination.length && source.length >= 8u64 && source.length <= BYTE_CAPACITY
+        terminates by source.length - index
+        requires index + 8u64 <= source.length
+    {
+        |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+        copy_words_loop(destination, source, index + 8u64)
     }
 }
 
@@ -424,9 +527,10 @@ machine copy_text(
     bytes: @mutable [u8],
     text: @[u8]
 )
-    requires text.length > 0u64 && text.length == bytes.length && text.length <= BYTE_CAPACITY {
+    requires text.length > 0u64 && text.length == bytes.length && text.length <= BYTE_CAPACITY
+{
     let size: u64 = text.length;
-    transition {
+    match {
         size >= 4u64 && size < 8u64 -> {
             let tail_offset: u64 = size - 4u64;
             let tail_word: u32 = |byte_obs|::load_u32_le(text, tail_offset);
@@ -453,7 +557,7 @@ machine copy_text(
             bytes[1u64] = text[1u64];
             bytes[size - 1u64] = text[size - 1u64];
         }
-    }
+    };
 }
 
 // Fast O(1) intern for standalone fixed-spelling tokens (keywords, `|`, `::`),
@@ -464,11 +568,12 @@ public machine intern_fixed(
     code: u8,
     text: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = pool.count;
     let raw_epoch: u32 = pool.epoch;
-    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || text.length == 0u64 || text.length > BYTE_CAPACITY
-            || (slot > 0u64 && pool.last_start >= start) {
+    let outcome: bool8 = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || text.length == 0u64
+            || text.length > BYTE_CAPACITY || (slot > 0u64 && pool.last_start >= start) {
         true -> false,
         false -> {
             let epoch: u32 = match raw_epoch == 0u32 {
@@ -478,31 +583,26 @@ public machine intern_fixed(
                 },
                 false -> raw_epoch
             };
-            transition pool.fixed_epochs[code as u64] == epoch {
+            match pool.fixed_epochs[code as u64] == epoch {
                 true -> {
-                    transition |dyn|::ensure_len_zeroed_in_place::<Occurrence>(@mutable pool.entries, slot + 1u64) {
+                    match |dyn|::ensure_len_zeroed_in_place::<Occurrence>(@mutable pool.entries, slot + 1u64) {
                         false -> false,
                         true -> {
                             let entries_mut: @mutable [Occurrence] = |dyn|::as_mut_slice::<Occurrence>(@mutable pool.entries);
-                            transition slot < entries_mut.length {
-                                false -> false,
-                                true -> {
-                                    entries_mut[slot] = Occurrence {
-                                        start: start,
-                                        offset: pool.fixed_offsets[code as u64],
-                                        length: text.length as u32,
-                                        previous: 0u32
-                                    };
-                                    pool.count = slot + 1u64;
-                                    pool.last_start = start;
-                                    true
-                                }
-                            }
+                            entries_mut[slot] = Occurrence {
+                                start: start,
+                                offset: pool.fixed_offsets[code as u64],
+                                length: text.length as u32,
+                                previous: 0u32
+                            };
+                            pool.count = slot + 1u64;
+                            pool.last_start = start;
+                            true
                         }
                     }
                 },
                 false -> {
-                    transition intern(pool, start, text) {
+                    match intern(pool, start, text) {
                         false -> false,
                         true -> {
                             let entries: @[Occurrence] = |dyn|::as_slice::<Occurrence>(@pool.entries);
@@ -519,7 +619,8 @@ public machine intern_fixed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_head_long(
@@ -530,9 +631,10 @@ machine lookup_head_long(
     full_hash: u64,
     slot: u64
 ) -> u64
-    requires text.length > 8u64 && text.length <= BYTE_CAPACITY {
+    requires text.length > 8u64 && text.length <= BYTE_CAPACITY
+{
     let size: u64 = text.length;
-    transition {
+    let outcome: u64 = match {
         head == 0u64 || head > slot || head > CAPACITY -> BYTE_CAPACITY,
         _ -> {
             let meta: u64 = slot_entry.meta;
@@ -543,7 +645,7 @@ machine lookup_head_long(
                 true -> raw_offset,
                 false -> bytes.length
             };
-            transition meta_len_m1 < META_LONG_SENTINEL && slot_entry.key == full_hash && meta_len_m1 + 1u64 == size && meta_offset < bytes.length
+            match meta_len_m1 < META_LONG_SENTINEL && slot_entry.key == full_hash && meta_len_m1 + 1u64 == size && meta_offset < bytes.length
                     && size <= bytes.length - meta_offset {
                 false -> lookup(pool, text, head, head),
                 true ->
@@ -553,16 +655,18 @@ machine lookup_head_long(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_short_text(
     bytes: @mutable [u8],
     text: @[u8]
 )
-    requires text.length > 0u64 && text.length <= 8u64 && text.length == bytes.length {
+    requires text.length > 0u64 && text.length <= 8u64 && text.length == bytes.length
+{
     let size: u64 = text.length;
-    transition {
+    match {
         size == 8u64 -> {
             |byte_obs|::store_u64_le(bytes, 0u64, |byte_obs|::load_u64_le(text, 0u64));
         },
@@ -580,7 +684,7 @@ machine copy_short_text(
             bytes[1u64] = text[1u64];
             bytes[size - 1u64] = text[size - 1u64];
         }
-    }
+    };
 }
 
 public machine intern_short(
@@ -589,14 +693,15 @@ public machine intern_short(
     text: @[u8]
 ) -> bool8
     requires text.length > 0u64 && text.length <= 8u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = pool.count;
     let raw_epoch: u32 = pool.epoch;
     let size: u64 = text.length;
-    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
+    let outcome: bool8 = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
         true -> false,
         false -> {
-            transition ensure_buckets(pool) && |dyn|::ensure_len_zeroed_in_place::<Occurrence>(@mutable pool.entries, slot + 1u64) {
+            match ensure_buckets(pool) && |dyn|::ensure_len_zeroed_in_place::<Occurrence>(@mutable pool.entries, slot + 1u64) {
                 false -> false,
                 true -> {
                     let epoch: u32 = match raw_epoch == 0u32 {
@@ -609,7 +714,7 @@ public machine intern_short(
                     let short_key: u64 = pack_short_key(text);
                     let bucket: u64 = ((short_key ^ (size << 24u64)) *% FIB_HASH_PRIME) >> BUCKET_SHIFT;
                     let buckets_view: @[BucketSlot] = |dyn|::as_slice::<BucketSlot>(@pool.bucket_slots);
-                    transition bucket < buckets_view.length {
+                    match bucket < buckets_view.length {
                         false -> false,
                         true -> {
                             let slot_entry: BucketSlot = buckets_view[bucket];
@@ -620,23 +725,18 @@ public machine intern_short(
                             };
                             let meta_len_m1: u64 = meta & META_LEN_MASK;
                             let meta_offset: u64 = (meta >> META_OFFSET_SHIFT) & META_OFFSET_MASK;
-                            transition head != 0u64 && meta_len_m1 + 1u64 == size && slot_entry.key == short_key && meta_offset < BYTE_CAPACITY {
+                            match head != 0u64 && meta_len_m1 + 1u64 == size && slot_entry.key == short_key && meta_offset < BYTE_CAPACITY {
                                 true -> {
                                     let entries_mut: @mutable [Occurrence] = |dyn|::as_mut_slice::<Occurrence>(@mutable pool.entries);
-                                    transition slot < entries_mut.length {
-                                        false -> false,
-                                        true -> {
-                                            entries_mut[slot] = Occurrence {
-                                                start: start,
-                                                offset: meta_offset as u32,
-                                                length: size as u32,
-                                                previous: 0u32
-                                            };
-                                            pool.count = slot + 1u64;
-                                            pool.last_start = start;
-                                            true
-                                        }
-                                    }
+                                    entries_mut[slot] = Occurrence {
+                                        start: start,
+                                        offset: meta_offset as u32,
+                                        length: size as u32,
+                                        previous: 0u32
+                                    };
+                                    pool.count = slot + 1u64;
+                                    pool.last_start = start;
+                                    true
                                 },
                                 false -> {
                                     let known: u64 = match head == 0u64 {
@@ -644,23 +744,18 @@ public machine intern_short(
                                         false -> lookup(pool, text, head, head)
                                     };
                                     let base: u64 = pool.used;
-                                    transition {
+                                    match {
                                         known < BYTE_CAPACITY -> {
                                             let entries_mut: @mutable [Occurrence] = |dyn|::as_mut_slice::<Occurrence>(@mutable pool.entries);
-                                            transition slot < entries_mut.length {
-                                                false -> false,
-                                                true -> {
-                                                    entries_mut[slot] = Occurrence {
-                                                        start: start,
-                                                        offset: known as u32,
-                                                        length: size as u32,
-                                                        previous: 0u32
-                                                    };
-                                                    pool.count = slot + 1u64;
-                                                    pool.last_start = start;
-                                                    true
-                                                }
-                                            }
+                                            entries_mut[slot] = Occurrence {
+                                                start: start,
+                                                offset: known as u32,
+                                                length: size as u32,
+                                                previous: 0u32
+                                            };
+                                            pool.count = slot + 1u64;
+                                            pool.last_start = start;
+                                            true
                                         },
                                         base >= BYTE_CAPACITY || size > BYTE_CAPACITY - base -> false,
                                         !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable pool.bytes, base + size) -> false,
@@ -668,7 +763,7 @@ public machine intern_short(
                                             let bytes_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable pool.bytes);
                                             let entries_mut: @mutable [Occurrence] = |dyn|::as_mut_slice::<Occurrence>(@mutable pool.entries);
                                             let buckets_mut: @mutable [BucketSlot] = |dyn|::as_mut_slice::<BucketSlot>(@mutable pool.bucket_slots);
-                                            transition base + size <= bytes_mut.length && slot < entries_mut.length && bucket < buckets_mut.length {
+                                            match base + size <= bytes_mut.length && slot < entries_mut.length && bucket < buckets_mut.length {
                                                 false -> false,
                                                 true -> {
                                                     copy_short_text(@mutable bytes_mut[base..base + size], text);
@@ -697,7 +792,8 @@ public machine intern_short(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine intern_long(
@@ -706,14 +802,15 @@ public machine intern_long(
     text: @[u8]
 ) -> bool8
     requires text.length > 8u64 && text.length <= BYTE_CAPACITY
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = pool.count;
     let raw_epoch: u32 = pool.epoch;
     let size: u64 = text.length;
-    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
+    let outcome: bool8 = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
         true -> false,
         false -> {
-            transition ensure_buckets(pool) && |dyn|::ensure_len_zeroed_in_place::<Occurrence>(@mutable pool.entries, slot + 1u64) {
+            match ensure_buckets(pool) && |dyn|::ensure_len_zeroed_in_place::<Occurrence>(@mutable pool.entries, slot + 1u64) {
                 false -> false,
                 true -> {
                     let epoch: u32 = match raw_epoch == 0u32 {
@@ -731,7 +828,7 @@ public machine intern_long(
                     };
                     let bucket: u64 = full_hash >> BUCKET_SHIFT;
                     let buckets_view: @[BucketSlot] = |dyn|::as_slice::<BucketSlot>(@pool.bucket_slots);
-                    transition bucket < buckets_view.length {
+                    match bucket < buckets_view.length {
                         false -> false,
                         true -> {
                             let slot_entry: BucketSlot = buckets_view[bucket];
@@ -745,23 +842,18 @@ public machine intern_long(
                                 false -> lookup_head_long(pool, text, slot_entry, head, full_hash, slot)
                             };
                             let base: u64 = pool.used;
-                            transition {
+                            match {
                                 known < BYTE_CAPACITY -> {
                                     let entries_mut: @mutable [Occurrence] = |dyn|::as_mut_slice::<Occurrence>(@mutable pool.entries);
-                                    transition slot < entries_mut.length {
-                                        false -> false,
-                                        true -> {
-                                            entries_mut[slot] = Occurrence {
-                                                start: start,
-                                                offset: known as u32,
-                                                length: size as u32,
-                                                previous: 0u32
-                                            };
-                                            pool.count = slot + 1u64;
-                                            pool.last_start = start;
-                                            true
-                                        }
-                                    }
+                                    entries_mut[slot] = Occurrence {
+                                        start: start,
+                                        offset: known as u32,
+                                        length: size as u32,
+                                        previous: 0u32
+                                    };
+                                    pool.count = slot + 1u64;
+                                    pool.last_start = start;
+                                    true
                                 },
                                 base >= BYTE_CAPACITY || size > BYTE_CAPACITY - base -> false,
                                 !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable pool.bytes, base + size) -> false,
@@ -769,7 +861,7 @@ public machine intern_long(
                                     let bytes_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable pool.bytes);
                                     let entries_mut: @mutable [Occurrence] = |dyn|::as_mut_slice::<Occurrence>(@mutable pool.entries);
                                     let buckets_mut: @mutable [BucketSlot] = |dyn|::as_mut_slice::<BucketSlot>(@mutable pool.bucket_slots);
-                                    transition base + size <= bytes_mut.length && slot < entries_mut.length && bucket < buckets_mut.length {
+                                    match base + size <= bytes_mut.length && slot < entries_mut.length && bucket < buckets_mut.length {
                                         false -> false,
                                         true -> {
                                             copy_text(@mutable bytes_mut[base..base + size], text);
@@ -800,7 +892,8 @@ public machine intern_long(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Bulk-copy the unit source into `pool.bytes` so `retain_spellings` can record
@@ -811,12 +904,13 @@ public machine copy_source_bytes(
     pool: @mutable StringPool,
     source: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let size: u64 = source.length;
-    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || pool.used != 0u64 || pool.count != 0u64 || size > BYTE_CAPACITY {
+    let outcome: bool8 = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || pool.used != 0u64 || pool.count != 0u64 || size > BYTE_CAPACITY {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable pool.bytes, size) {
+            match |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable pool.bytes, size) {
                 false -> false,
                 true -> {
                     let bytes_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable pool.bytes);
@@ -826,7 +920,8 @@ public machine copy_source_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_source_words(
         destination: @mutable [u8],
@@ -834,28 +929,83 @@ public machine copy_source_bytes(
         index: u64
     )
         requires index <= source.length && source.length == destination.length && source.length <= BYTE_CAPACITY
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition (source.length - index >= 16u64) {
-            true -> {
+            true -> copy_source_words_advance(destination, source, index),
+            false -> copy_source_words_advance_2(destination, source, index)
+        }
+
+        machine copy_source_words_advance(
+            destination: @mutable [u8],
+            source: @[u8],
+            index: u64
+        )
+            requires index <= source.length && source.length == destination.length && source.length <= BYTE_CAPACITY
+            terminates by source.length - index
+            requires (source.length - index >= 16u64)
+        {
+            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
+            copy_source_words(destination, source, index + 16u64)
+        }
+
+        machine copy_source_words_advance_2(
+            destination: @mutable [u8],
+            source: @[u8],
+            index: u64
+        )
+            requires index <= source.length && source.length == destination.length && source.length <= BYTE_CAPACITY
+            terminates by source.length - index
+            requires (source.length - index < 16u64)
+        {
+            transition (source.length - index >= 8u64) {
+                true -> copy_source_words_step_2(destination, source, index),
+                false -> copy_source_words_step_3(destination, source, index)
+            }
+
+            machine copy_source_words_step_2(
+                destination: @mutable [u8],
+                source: @[u8],
+                index: u64
+            )
+                requires index <= source.length && source.length == destination.length && source.length <= BYTE_CAPACITY
+                terminates by source.length - index
+                requires (source.length - index < 16u64)
+                requires (source.length - index >= 8u64)
+            {
                 |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
-                |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
-                copy_source_words(destination, source, index + 16u64)
-            },
-            false -> {
-                transition (source.length - index >= 8u64) {
-                    true -> {
-                        |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
-                        copy_source_words(destination, source, index + 8u64)
-                    },
-                    false -> {
-                        transition (index < source.length) {
-                            true -> {
-                                destination[index] = source[index];
-                                copy_source_words(destination, source, index + 1u64)
-                            },
-                            false -> {}
-                        }
-                    }
+                copy_source_words(destination, source, index + 8u64)
+            }
+
+            machine copy_source_words_step_3(
+                destination: @mutable [u8],
+                source: @[u8],
+                index: u64
+            )
+                requires index <= source.length && source.length == destination.length && source.length <= BYTE_CAPACITY
+                terminates by source.length - index
+                requires (source.length - index < 16u64)
+                requires (source.length - index < 8u64)
+            {
+                transition (index < source.length) {
+                    true -> copy_source_words_step_4(destination, source, index),
+                    false -> {}
+                }
+
+                machine copy_source_words_step_4(
+                    destination: @mutable [u8],
+                    source: @[u8],
+                    index: u64
+                )
+                    requires index <= source.length && source.length == destination.length && source.length <= BYTE_CAPACITY
+                    terminates by source.length - index
+                    requires (source.length - index < 16u64)
+                    requires (source.length - index < 8u64)
+                    requires (index < source.length)
+                {
+                    destination[index] = source[index];
+                    copy_source_words(destination, source, index + 1u64)
                 }
             }
         }
@@ -868,20 +1018,17 @@ public machine record_direct_at(
     start: u32,
     length: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition slot >= CAPACITY || !|dyn|::ensure_len_zeroed_in_place::<Occurrence>(@mutable pool.entries, slot + 1u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot >= CAPACITY || !|dyn|::ensure_len_zeroed_in_place::<Occurrence>(@mutable pool.entries, slot + 1u64) {
         true -> false,
         false -> {
             let entries_mut: @mutable [Occurrence] = |dyn|::as_mut_slice::<Occurrence>(@mutable pool.entries);
-            transition slot < entries_mut.length {
-                false -> false,
-                true -> {
-                    entries_mut[slot] = Occurrence { start: start, offset: start, length: length, previous: 0u32 };
-                    true
-                }
-            }
+            entries_mut[slot] = Occurrence { start: start, offset: start, length: length, previous: 0u32 };
+            true
         }
-    }
+    };
+    outcome
 }
 
 public machine finish_direct(
@@ -889,7 +1036,8 @@ public machine finish_direct(
     count: u64,
     last_start: u32
 )
-    requires count <= CAPACITY {
+    requires count <= CAPACITY
+{
     pool.count = count;
     pool.last_start = last_start;
 }
@@ -899,16 +1047,18 @@ public machine intern(
     start: u32,
     text: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let size: u64 = text.length;
-    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || size == 0u64 || size > BYTE_CAPACITY {
+    let outcome: bool8 = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || size == 0u64 || size > BYTE_CAPACITY {
         true -> false,
         false ->
             match size <= 8u64 {
                 true -> intern_short(pool, start, text),
                 false -> intern_long(pool, start, text)
             }
-    }
+    };
+    outcome
 }
 
 machine locate(
@@ -918,20 +1068,43 @@ machine locate(
     high: u64
 ) -> u64
     requires low <= high && high <= CAPACITY && high <= entries.length
-    terminates by high - low {
+    terminates by high - low
+{
     transition low == high {
-        true ->
-            match low == 0 {
-                true -> CAPACITY,
-                false -> low - 1
-            },
-        false -> {
-            let middle: u64 = low + (high - low) / 2;
-            transition {
-                middle < low || middle >= high || middle >= CAPACITY -> CAPACITY,
-                (entries[middle].start as u64) > start -> locate(entries, start, low, middle),
-                _ -> locate(entries, start, middle + 1, high)
-            }
+        true -> locate_finish(entries, low, high),
+        false -> locate_advance(entries, start, low, high)
+    }
+
+    machine locate_finish(
+        entries: @[Occurrence],
+        low: u64,
+        high: u64
+    ) -> u64
+        requires low <= high && high <= CAPACITY && high <= entries.length
+        terminates by high - low
+        requires low == high
+    {
+        transition low == 0 {
+            true -> CAPACITY,
+            false -> low - 1
+        }
+    }
+
+    machine locate_advance(
+        entries: @[Occurrence],
+        start: u64,
+        low: u64,
+        high: u64
+    ) -> u64
+        requires low <= high && high <= CAPACITY && high <= entries.length
+        terminates by high - low
+        requires low != high
+    {
+        let middle: u64 = low + (high - low) / 2;
+        transition {
+            middle < low || middle >= high || middle >= CAPACITY -> CAPACITY,
+            (entries[middle].start as u64) > start -> locate(entries, start, low, middle),
+            _ -> locate(entries, start, middle + 1, high)
         }
     }
 }
@@ -959,7 +1132,7 @@ public machine spelling(
 ) -> @[u8] {
     let bytes: @[u8] = |dyn|::as_slice::<u8>(@pool.bytes);
     let entries: @[Occurrence] = |dyn|::as_slice::<Occurrence>(@pool.entries);
-    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) {
+    let outcome: @[u8] = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) {
         true ->
             match start < end && end <= pool.used && end <= bytes.length {
                 true -> @bytes[start..end],
@@ -970,7 +1143,8 @@ public machine spelling(
                 true -> read(bytes, occurrence_at(@entries[..pool.count], start), start, end),
                 false -> @bytes[..0]
             }
-    }
+    };
+    outcome
 }
 
 // Digits and suffixes may occupy just part of a numeric token.
@@ -983,7 +1157,7 @@ public machine read(
     let first: u64 = item.start as u64;
     let base: u64 = item.offset as u64;
     let size: u64 = item.length as u64;
-    transition start < end && first <= start && end <= first + size && base <= bytes.length && size <= bytes.length - base {
+    let outcome: @[u8] = match start < end && first <= start && end <= first + size && base <= bytes.length && size <= bytes.length - base {
         false -> @bytes[..0],
         true -> {
             let left: u64 = base + (start - first);
@@ -993,5 +1167,6 @@ public machine read(
                 false -> @bytes[..0]
             }
         }
-    }
+    };
+    outcome
 }

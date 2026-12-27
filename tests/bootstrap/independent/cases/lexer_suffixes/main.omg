@@ -21,10 +21,11 @@ machine push_nl_decl(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |buf|::buffer_push_byte(move output, 10u8) {
+    let outcome: |buf|::BufferGrowOutcome = match |buf|::buffer_push_byte(move output, 10u8) {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> |src|::push_declaration(defs, header, move b1)
-    }
+    };
+    outcome
 }
 
 machine add_suffix_reader_case(
@@ -37,7 +38,7 @@ machine add_suffix_reader_case(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_open(65536u64) {
+    let outcome: |run|::StoreAndEncoderOutcome = match |buf|::buffer_open(65536u64) {
         |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
         |buf|::BufferOpenOutcome::Ok { buffer as lex_init } ->
             match blocks? |src|::read_repo_file(root, "source/subsystems/source/lexer-literals/lexer.omg", move lex_init) {
@@ -67,7 +68,8 @@ machine add_suffix_reader_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine run_with_sources(
         lex_buf: @|buf|::ByteBuffer,
@@ -95,7 +97,7 @@ machine add_suffix_reader_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buf|::buffer_push_slice(move main_init, "use part1.omg as numbers;\n") {
+        let outcome: |buf|::BufferGrowOutcome = match |buf|::buffer_push_slice(move main_init, "use part1.omg as numbers;\n") {
             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |buf|::BufferGrowOutcome::Ok { buffer as b0 } ->
                 match |src|::push_matching_lines(lexer, "public const INT_SUF_", move b0) {
@@ -129,7 +131,7 @@ machine add_suffix_reader_case(
                                                                             |buf|::BufferGrowOutcome::Ok { buffer as b8 } ->
                                                                                 |buf|::buffer_push_slice(
                                                                                     move b8,
-                                                                                    "\nmachine main() -> u8 {\n    match compact_suffix(suffix_at(\"u64\", 0, 3)) == INT_SUF_U64\n        && compact_suffix(suffix_at(\"+i8\", 1, 3)) == INT_SUF_I8\n        && compact_suffix(suffix_at(\"i16\", 0, 3)) == INT_SUF_I16\n        && compact_suffix(suffix_at(\"i12\", 0, 3)) == INT_SUF_IW_BASE + 12\n        && compact_suffix(suffix_at(\"i1x\", 0, 3)) == INT_SUF_NONE\n        && compact_suffix(suffix_at(\"u\", 0, 2)) == INT_SUF_NONE {\n        true -> 42, _ -> 7\n    }\n}\n"
+                                                                                    "\nmachine main() -> u8 {\n    let selected_output: u8 = match compact_suffix(suffix_at(\"u64\", 0, 3)) == INT_SUF_U64\n        && compact_suffix(suffix_at(\"+i8\", 1, 3)) == INT_SUF_I8\n        && compact_suffix(suffix_at(\"i16\", 0, 3)) == INT_SUF_I16\n        && compact_suffix(suffix_at(\"i12\", 0, 3)) == INT_SUF_IW_BASE + 12\n        && compact_suffix(suffix_at(\"i1x\", 0, 3)) == INT_SUF_NONE\n        && compact_suffix(suffix_at(\"u\", 0, 2)) == INT_SUF_NONE {\n        true -> 42, _ -> 7\n    }; selected_output\n}\n"
                                                                                 )
                                                                         }
                                                                 }
@@ -139,7 +141,8 @@ machine add_suffix_reader_case(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_and_add(
@@ -153,7 +156,7 @@ machine add_suffix_reader_case(
         crashes? Trap
         crashes? Abort {
         let dig_sp: |src|::Span = |src|::declaration_span(numbers, "public machine digit_value(");
-        transition dig_sp.ok && dig_sp.start <= dig_sp.end && dig_sp.end <= numbers.length {
+        let outcome: |run|::StoreAndEncoderOutcome = match dig_sp.ok && dig_sp.start <= dig_sp.end && dig_sp.end <= numbers.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true ->
                 match |buf|::buffer_open(16384u64) {
@@ -176,7 +179,8 @@ machine add_suffix_reader_case(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_main_buf(
@@ -206,7 +210,7 @@ machine add_suffix_reader_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |wire|::encoder_add_package(move encoder, "app", 0u32) {
+        let outcome: |run|::StoreAndEncoderOutcome = match |wire|::encoder_add_package(move encoder, "app", 0u32) {
             |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
             |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
                 match |wire|::encoder_add_unit(move e1, 0u32, main_src, "main.omg") {
@@ -224,7 +228,8 @@ machine add_suffix_reader_case(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_ready(
             ready: |wire|::PacketEncoder,
@@ -285,11 +290,11 @@ public machine main()
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
         let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
-        transition root_buf.length <= root_raw.length {
+        let outcome: i32 = match root_buf.length <= root_raw.length {
             false -> 1i32,
             true -> {
                 let root: @[u8] = @root_raw[0..root_buf.length];
-                transition |run|::case_store_open() {
+                match |run|::case_store_open() {
                     |run|::CaseStoreOutcome::Failed -> 1i32,
                     |run|::CaseStoreOutcome::Ok { store } ->
                         match |wire|::encoder_open() {
@@ -322,6 +327,7 @@ public machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

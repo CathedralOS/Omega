@@ -94,14 +94,15 @@ public machine unit_mask_empty(
 public machine unit_mask_singleton(
     unit: u16
 ) -> UnitMask {
-    match unit < 64u16 {
+    let outcome: UnitMask = match unit < 64u16 {
         true -> UnitMask { low: 1u64 << ((unit as u64) & 63u64), high: 0u64 },
         false ->
             match unit < 128u16 {
                 true -> UnitMask { low: 0u64, high: 1u64 << (((unit - 64u16) as u64) & 63u64) },
                 false -> UnitMask { low: 0u64, high: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine unit_mask_union(
@@ -147,8 +148,9 @@ machine first_set_bit_loop(
 ) -> u16
     requires index <= 64u16
     ensures result <= 64u16
-    terminates by 64u16 - index {
-    transition (index < 64u16) {
+    terminates by 64u16 - index
+{
+    let outcome: u16 = match (index < 64u16) {
         false -> 64u16,
         true -> {
             match (bits & (1u64 << ((index as u64) & 63u64))) != 0u64 {
@@ -156,20 +158,22 @@ machine first_set_bit_loop(
                 false -> first_set_bit_loop(bits, index + 1u16)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unit_mask_first_unit(
     mask: UnitMask
 ) -> u16 {
-    match mask.low != 0u64 {
+    let outcome: u16 = match mask.low != 0u64 {
         true -> first_set_bit_loop(mask.low, 0u16),
         false ->
             match mask.high != 0u64 {
                 true -> 64u16 + first_set_bit_loop(mask.high, 0u16),
                 false -> 128u16
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `instructions.rs::call_memory_stack_effects_match`.
@@ -213,7 +217,7 @@ public machine validate_return_row(
         && row.byte_len == 1u64 && row.opcode_tag == 195u32;
     let aarch64_ok: bool8 = arch == ARCH_AARCH64 && row.eff_memory == EFF_MEM_NONE && row.eff_stack == EFF_STACK_UNCHANGED && row.eff_control == EFF_CTRL_RET_LINK
         && row.byte_len == 4u64 && row.opcode_tag == 3596551104u32;
-    match {
+    transition {
         row.has_branch -> EXIT_ERR_RETURN_ENCODING_MISMATCH,
         !placement_ok -> EXIT_ERR_RETURN_PLACEMENT_MISMATCH,
         row.eff_trap != EFF_TRAP_MAY_FAULT -> EXIT_ERR_RETURN_EFFECTS_MISMATCH,
@@ -229,8 +233,9 @@ machine rows_strictly_increasing_loop(
     prev_id: u32
 ) -> bool8
     requires byte_length <= rows.length && index <= byte_length
-    terminates by byte_length - index {
-    transition (index < byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index < byte_length) {
         false -> true,
         true -> {
             let current: u32 = rows[index].instruction_id;
@@ -239,15 +244,17 @@ machine rows_strictly_increasing_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rows_strictly_increasing_inst_ids(
     rows: @[ExitInstRow],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= rows.length {
-    match byte_length <= 1u64 {
+    requires byte_length <= rows.length
+{
+    transition byte_length <= 1u64 {
         true -> true,
         false -> rows_strictly_increasing_loop(rows, byte_length, 1u64, rows[0u64].instruction_id)
     }
@@ -260,8 +267,9 @@ machine has_dup_inst_inner_loop(
     index: u64
 ) -> bool8
     requires byte_length <= rows.length && index <= byte_length
-    terminates by byte_length - index {
-    transition (index < byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index < byte_length) {
         false -> false,
         true -> {
             match rows[index].instruction_id == target_id {
@@ -269,7 +277,8 @@ machine has_dup_inst_inner_loop(
                 false -> has_dup_inst_inner_loop(rows, byte_length, target_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_dup_inst_loop(
@@ -279,8 +288,9 @@ machine find_dup_inst_loop(
 ) -> u64
     requires byte_length <= rows.length && index <= byte_length
     ensures result <= byte_length
-    terminates by byte_length - index {
-    transition (index < byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match (index < byte_length) {
         false -> byte_length,
         true -> {
             match has_dup_inst_inner_loop(rows, byte_length, rows[index].instruction_id, index + 1u64) {
@@ -288,7 +298,8 @@ machine find_dup_inst_loop(
                 false -> find_dup_inst_loop(rows, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_dup_inst(
@@ -296,11 +307,13 @@ machine find_dup_inst(
     byte_length: u64
 ) -> u64
     requires byte_length <= rows.length
-    ensures result <= byte_length {
-    match rows_strictly_increasing_inst_ids(rows, byte_length) {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match rows_strictly_increasing_inst_ids(rows, byte_length) {
         true -> byte_length,
         false -> find_dup_inst_loop(rows, byte_length, 0u64)
-    }
+    };
+    outcome
 }
 
 machine exit_check_result(
@@ -330,7 +343,7 @@ machine validate_exit_row_control(
     writes_stack: bool8,
     row: ExitInstRow
 ) -> u32 {
-    match {
+    let outcome: u32 = match {
         row.control_kind == CTRL_RETURN -> validate_return_row(arch, row),
         row.control_kind == CTRL_TRAP -> {
             let trap_ok: bool8 = row.byte_len > 0u64 && !row.has_branch && row.byte_len <= row.block_end && row.offset == row.block_end - row.byte_len
@@ -391,7 +404,8 @@ machine validate_exit_row_control(
                 false -> EXIT_OK
             },
         _ -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT
-    }
+    };
+    outcome
 }
 
 machine check_exit_rows_loop(
@@ -412,8 +426,9 @@ machine check_exit_rows_loop(
     trap_cnt: u64
 ) -> ExitCheckResult
     requires row_count <= rows.length && index <= row_count && ret_cnt <= index && exit_cnt <= index && trap_cnt <= index
-    terminates by row_count - index {
-    transition (index < row_count) {
+    terminates by row_count - index
+{
+    let outcome: ExitCheckResult = match (index < row_count) {
         false ->
             match has_frame && !unit_mask_eq(modified, allowed_callee_saved) {
                 true -> exit_check_result(EXIT_ERR_FRAME_PRESERVATION_MISMATCH, 0u32, 0u16, modified, ret_cnt, exit_cnt, trap_cnt),
@@ -483,7 +498,8 @@ machine check_exit_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_function_exit_contract(
@@ -498,8 +514,9 @@ public machine verify_function_exit_contract(
     rows: @[ExitInstRow],
     row_count: u64
 ) -> ExitCheckResult
-    requires row_count <= rows.length {
-    match arch == ARCH_X86_64 || arch == ARCH_AARCH64 {
+    requires row_count <= rows.length
+{
+    let outcome: ExitCheckResult = match arch == ARCH_X86_64 || arch == ARCH_AARCH64 {
         false ->
             ExitCheckResult {
                 status: EXIT_ERR_RETURN_EFFECTS_MISMATCH,
@@ -543,7 +560,8 @@ public machine verify_function_exit_contract(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Dense SoA strict monotonicity check mirroring `exit_contract::instructions::layout_rows_strictly_increasing`.
@@ -560,8 +578,9 @@ public machine exit_instruction_ids_strictly_increasing(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: bool8 = match index < ids.length {
             false -> true,
             true -> {
                 let prev: u32 = ids[index - 1u64];
@@ -571,7 +590,8 @@ public machine exit_instruction_ids_strictly_increasing(
                     true -> scan_strictly_increasing(ids, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -584,23 +604,26 @@ public machine find_exit_instruction_index(
     target_id: u32,
     is_strictly_increasing: bool8
 ) -> u64
-    ensures result <= inst_ids.length {
-    match hint_index < inst_ids.length {
+    ensures result <= inst_ids.length
+{
+    let outcome: u64 = match hint_index < inst_ids.length {
         true ->
             match inst_ids[hint_index] == target_id {
                 true -> hint_index,
                 false -> lookup_fallback(inst_ids, target_id, is_strictly_increasing)
             },
         false -> lookup_fallback(inst_ids, target_id, is_strictly_increasing)
-    }
+    };
+    outcome
 
     machine lookup_fallback(
         ids: @[u32],
         target: u32,
         sorted: bool8
     ) -> u64
-        ensures result <= ids.length {
-        match sorted {
+        ensures result <= ids.length
+    {
+        let outcome: u64 = match sorted {
             true -> {
                 let position: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
                 match position < ids.length {
@@ -613,7 +636,8 @@ public machine find_exit_instruction_index(
                 }
             },
             false -> scan_linear_u32(ids, target, 0u64)
-        }
+        };
+        outcome
     }
 
     machine lower_bound_u32(
@@ -624,8 +648,9 @@ public machine find_exit_instruction_index(
     ) -> u64
         requires lo <= ids.length && byte_length <= ids.length - lo
         ensures result <= ids.length
-        terminates by byte_length {
-        match byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -640,7 +665,8 @@ public machine find_exit_instruction_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear_u32(
@@ -650,14 +676,16 @@ public machine find_exit_instruction_index(
     ) -> u64
         requires index <= ids.length
         ensures result <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: u64 = match index < ids.length {
             false -> ids.length,
             true ->
                 match ids[index] == target {
                     true -> index,
                     false -> scan_linear_u32(ids, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

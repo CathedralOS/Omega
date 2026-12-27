@@ -27,7 +27,8 @@ public trait VerifiedOptInputTests {
 public data VerifiedOptInputTestFn = machine(bufs: @mutable VerifiedOptInputTestBufs) crashes? Trap;
 
 public machine with_verified_opt_input_bufs<const Test: VerifiedOptInputTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: VerifiedOptInputTestBufs;
     Test(@mutable bufs);
 }
@@ -35,7 +36,8 @@ public machine with_verified_opt_input_bufs<const Test: VerifiedOptInputTestFn>(
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -49,7 +51,8 @@ public machine test_root_machine_selection_and_private_entry_roots(
     bufs: @mutable VerifiedOptInputTestBufs
 )
     satisfies VerifiedOptInputTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: [|pe|::ModuleMachineEntry; 3] = [
         |pe|::ModuleMachineEntry {
             machine_id: 1u64,
@@ -169,7 +172,8 @@ public machine test_borrowed_storage_roots_and_replay(
     bufs: @mutable VerifiedOptInputTestBufs
 )
     satisfies VerifiedOptInputTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [|bs|::StructuralTypeEntry; 4] = [
         |bs|::StructuralTypeEntry {
             id: 1u64,
@@ -239,7 +243,8 @@ public machine test_cleanup_custody_lowered_input_and_emission_ownership(
     bufs: @mutable VerifiedOptInputTestBufs
 )
     satisfies VerifiedOptInputTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let src_machines: [|voi|::SourceCleanupMachineSpec; 1] = [|voi|::SourceCleanupMachineSpec { machine_id: 1u64, source_cleanups_start: 0u64, source_cleanups_len: 2u64 }];
     let plan_fns: [|voi|::PlanCleanupFunctionSpec; 1] = [|voi|::PlanCleanupFunctionSpec { machine_id: 1u64, lowered_cleanups_start: 0u64, lowered_cleanups_len: 2u64 }];
     let src_cleanups: [|voi|::CleanupActionSpec; 2] = [
@@ -380,7 +385,8 @@ public machine test_verified_optimization_input_entrypoints(
     bufs: @mutable VerifiedOptInputTestBufs
 )
     satisfies VerifiedOptInputTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // borrowed_storage
     let empty_types: [|bs|::StructuralTypeEntry; 0] = [];
     let empty_roots: [u64; 0] = [];
@@ -419,7 +425,8 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
     _bufs: @mutable VerifiedOptInputTestBufs
 )
     satisfies VerifiedOptInputTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Borrowed storage: 140 structural types (> legacy 128 roots cap) and
     //    80 boundary results (> legacy 64 result_types cap).
     //    Types 1..=60 are non-ref targets; types 61..=140 are references to ((i-61) % 60) + 1.
@@ -592,8 +599,9 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
         index: u64
     )
         requires out_types.length == 140u64 && out_bounds.length == 80u64 && index <= 140u64
-        terminates by 140u64 - index {
-        transition index < 140u64 {
+        terminates by 140u64 - index
+    {
+        match index < 140u64 {
             false -> {},
             true -> {
                 let id: u64 = index + 1u64;
@@ -626,7 +634,7 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
                 };
                 fill_borrowed_140(out_types, out_bounds, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_private_80(
@@ -637,8 +645,9 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
         index: u64
     )
         requires out_m.length == 80u64 && out_bc.length == 80u64 && out_req.length == 80u64 && out_w.length == 80u64 && index <= 80u64
-        terminates by 80u64 - index {
-        transition index < 80u64 {
+        terminates by 80u64 - index
+    {
+        match index < 80u64 {
             false -> {},
             true -> {
                 // Reverse machine ordering in `machines` so `out_roots` arrives unsorted!
@@ -653,7 +662,7 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
                 out_w[index] = |pe|::PreparedWorkerSpec { boundary_id: 1000u64 + mid, entry_machine_id: 2000u64 + mid };
                 fill_private_80(out_m, out_bc, out_req, out_w, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_callbacks_72(
@@ -661,8 +670,9 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
         index: u64
     )
         requires out_cb.length == 72u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 out_cb[index] = |pe|::AdmittedCallbackEntrySpec {
@@ -672,7 +682,7 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
                 };
                 fill_callbacks_72(out_cb, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_sorted_roots(
@@ -681,14 +691,15 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
     )
         requires roots.length == 80u64 && index <= 80u64
         terminates by 80u64 - index
-        crashes? Trap {
-        transition index < 80u64 {
+        crashes? Trap
+    {
+        match index < 80u64 {
             false -> {},
             true -> {
                 let expected_mid: u64 = index + 1u64;
                 require_true(roots[index].caller_machine_id == expected_mid && roots[index].operation_id == expected_mid * 10u64);
                 verify_sorted_roots(roots, index + 1u64)
             }
-        }
+        };
     }
 }

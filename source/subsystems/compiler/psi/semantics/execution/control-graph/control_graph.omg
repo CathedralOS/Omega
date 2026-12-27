@@ -12,7 +12,7 @@ const MAX_BLOCKS: u64 = 64u64;
 public machine bit_u64(
     index: u64
 ) -> u64 {
-    match index < 64u64 {
+    transition index < 64u64 {
         true -> 1u64 << index,
         false -> 0u64
     }
@@ -30,7 +30,8 @@ public machine reach_from(
     count: u64,
     start_mask: u64
 ) -> u64
-    requires count <= MAX_BLOCKS && count <= adj_masks.length {
+    requires count <= MAX_BLOCKS && count <= adj_masks.length
+{
     let valid_mask: u64 = match count == 64u64 {
         true -> 18446744073709551615u64,
         false -> (1u64 << count) - 1u64
@@ -46,10 +47,11 @@ public machine reach_from(
         remaining: u64
     ) -> u64
         requires count <= MAX_BLOCKS && count <= adj_masks.length && remaining <= count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 {
             true -> {
-                transition frontier == 0u64 {
+                match frontier == 0u64 {
                     true -> visited,
                     false -> {
                         let node_index: u64 = |integer|::trailing_zeros_u64(frontier);
@@ -66,7 +68,8 @@ public machine reach_from(
                 }
             },
             false -> visited
-        }
+        };
+        outcome
     }
 }
 
@@ -77,12 +80,13 @@ public machine validate_control_graph(
     succ_masks: @[u64],
     count: u64
 ) -> u32
-    requires count <= MAX_BLOCKS && count <= sorted_block_ids.length && count <= succ_masks.length {
+    requires count <= MAX_BLOCKS && count <= sorted_block_ids.length && count <= succ_masks.length
+{
     let dup: bool8 = match count < 2u64 {
         true -> false,
         false -> has_duplicate(sorted_block_ids, count, 1u64)
     };
-    match dup {
+    let outcome: u32 = match dup {
         true -> ERR_DUPLICATE_BLOCK,
         false -> {
             let entry_index: u64 = find_sorted_block_id(sorted_block_ids, entry_id, 0u64, count);
@@ -105,7 +109,8 @@ public machine validate_control_graph(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine has_duplicate(
         ids: @[u64],
@@ -113,15 +118,17 @@ public machine validate_control_graph(
         block_index: u64
     ) -> bool8
         requires count <= ids.length && block_index >= 1u64 && block_index <= count
-        terminates by count - block_index {
-        transition block_index < count {
+        terminates by count - block_index
+    {
+        let outcome: bool8 = match block_index < count {
             true ->
                 match ids[block_index - 1u64] == ids[block_index] {
                     true -> true,
                     false -> has_duplicate(ids, count, block_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine find_sorted_block_id(
@@ -132,24 +139,25 @@ public machine validate_control_graph(
     ) -> u64
         requires low_index <= ids.length
         requires remaining_span <= ids.length - low_index
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> ids.length,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < ids.length - low_index {
+                match half_span < remaining_span && half_span < ids.length - low_index {
                     false -> ids.length,
                     true -> {
                         let mid_index: u64 = low_index + half_span;
                         let mid_id: u64 = ids[mid_index];
-                        transition mid_id == target_id {
+                        match mid_id == target_id {
                             true -> mid_index,
                             false -> {
-                                transition mid_id < target_id {
+                                match mid_id < target_id {
                                     true -> {
                                         let next_low: u64 = mid_index + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= ids.length && next_span <= ids.length - next_low && next_span < remaining_span {
+                                        match next_low <= ids.length && next_span <= ids.length - next_low && next_span < remaining_span {
                                             true -> find_sorted_block_id(ids, target_id, next_low, next_span),
                                             false -> ids.length
                                         }
@@ -161,7 +169,8 @@ public machine validate_control_graph(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_unknown_target(
@@ -170,8 +179,9 @@ public machine validate_control_graph(
         index: u64
     ) -> bool8
         requires count <= MAX_BLOCKS && count <= succ_masks.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
                 let valid_mask: u64 = match count == 64u64 {
                     true -> 18446744073709551615u64,
@@ -183,7 +193,8 @@ public machine validate_control_graph(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -198,14 +209,15 @@ machine csr_zero_u64_loop(
 )
     requires limit <= values.length
     requires slot_index <= limit
-    terminates by limit - slot_index {
-    transition slot_index >= limit {
+    terminates by limit - slot_index
+{
+    match slot_index >= limit {
         true -> {},
         false -> {
             values[slot_index] = 0u64;
             csr_zero_u64_loop(values, limit, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine csr_count_incoming_loop(
@@ -218,8 +230,9 @@ machine csr_count_incoming_loop(
     requires edge_count <= target_slots.length
     requires block_count < incoming_offsets.length
     requires edge_index <= edge_count
-    terminates by edge_count - edge_index {
-    transition edge_index >= edge_count {
+    terminates by edge_count - edge_index
+{
+    match edge_index >= edge_count {
         true -> {},
         false -> {
             let target_block: u64 = target_slots[edge_index];
@@ -242,7 +255,7 @@ machine csr_count_incoming_loop(
             };
             csr_count_incoming_loop(target_slots, edge_count, block_count, incoming_offsets, edge_index + 1u64)
         }
-    }
+    };
 }
 
 machine csr_prefix_sum_loop(
@@ -255,8 +268,9 @@ machine csr_prefix_sum_loop(
     requires block_count < incoming_offsets.length
     requires block_count <= write_cursors.length
     requires block_index <= block_count
-    terminates by block_count - block_index {
-    transition block_index >= block_count {
+    terminates by block_count - block_index
+{
+    match block_index >= block_count {
         true -> {},
         false -> {
             let base_offset: u64 = incoming_offsets[block_index];
@@ -273,7 +287,7 @@ machine csr_prefix_sum_loop(
             };
             csr_prefix_sum_loop(incoming_offsets, write_cursors, block_count, edge_count, block_index + 1u64)
         }
-    }
+    };
 }
 
 machine csr_scatter_block_edges_loop(
@@ -288,8 +302,9 @@ machine csr_scatter_block_edges_loop(
     requires block_count <= write_cursors.length
     requires edge_cursor <= edge_end
     requires edge_end <= target_slots.length
-    terminates by edge_end - edge_cursor {
-    transition edge_cursor >= edge_end {
+    terminates by edge_end - edge_cursor
+{
+    match edge_cursor >= edge_end {
         true -> {},
         false -> {
             let target_block: u64 = target_slots[edge_cursor];
@@ -308,7 +323,7 @@ machine csr_scatter_block_edges_loop(
             };
             csr_scatter_block_edges_loop(target_slots, source_block, block_count, edge_cursor + 1u64, edge_end, write_cursors, incoming_slots)
         }
-    }
+    };
 }
 
 machine csr_scatter_all_blocks_loop(
@@ -324,8 +339,9 @@ machine csr_scatter_all_blocks_loop(
     requires edge_count <= target_slots.length
     requires block_count <= write_cursors.length
     requires source_block <= block_count
-    terminates by block_count - source_block {
-    transition source_block >= block_count {
+    terminates by block_count - source_block
+{
+    match source_block >= block_count {
         true -> {},
         false -> {
             let edge_start: u64 = target_offsets[source_block];
@@ -338,7 +354,7 @@ machine csr_scatter_all_blocks_loop(
             };
             csr_scatter_all_blocks_loop(target_offsets, target_slots, block_count, edge_count, write_cursors, incoming_slots, source_block + 1u64)
         }
-    }
+    };
 }
 
 /// Two-pass counting-sort transpose of a flat CSR control-flow graph.
@@ -355,7 +371,8 @@ public machine csr_build_incoming(
     requires block_count < incoming_offsets.length
     requires block_count <= write_cursors.length
     requires edge_count <= target_slots.length
-    requires edge_count <= incoming_slots.length {
+    requires edge_count <= incoming_slots.length
+{
     csr_zero_u64_loop(incoming_offsets, block_count + 1u64, 0u64);
     csr_count_incoming_loop(target_slots, edge_count, block_count, incoming_offsets, 0u64);
     csr_prefix_sum_loop(incoming_offsets, write_cursors, block_count, edge_count, 0u64);
@@ -369,14 +386,15 @@ machine csr_zero_bool_loop(
 )
     requires limit <= flags.length
     requires slot_index <= limit
-    terminates by limit - slot_index {
-    transition slot_index >= limit {
+    terminates by limit - slot_index
+{
+    match slot_index >= limit {
         true -> {},
         false -> {
             flags[slot_index] = false;
             csr_zero_bool_loop(flags, limit, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine csr_push_unreached_edges_loop(
@@ -393,15 +411,16 @@ machine csr_push_unreached_edges_loop(
     requires edge_end <= target_slots.length
     requires stack_length <= pending_stack.length
     ensures result <= pending_stack.length
-    terminates by edge_end - edge_cursor {
-    transition edge_cursor >= edge_end {
+    terminates by edge_end - edge_cursor
+{
+    let outcome: u64 = match edge_cursor >= edge_end {
         true -> stack_length,
         false -> {
             let target_block: u64 = target_slots[edge_cursor];
-            transition target_block < block_count && target_block < reached.length {
+            match target_block < block_count && target_block < reached.length {
                 false -> csr_push_unreached_edges_loop(target_slots, block_count, edge_cursor + 1u64, edge_end, reached, pending_stack, stack_length),
                 true -> {
-                    transition !reached[target_block] && stack_length < pending_stack.length {
+                    match !reached[target_block] && stack_length < pending_stack.length {
                         true -> {
                             reached[target_block] = true;
                             pending_stack[stack_length] = target_block;
@@ -412,7 +431,8 @@ machine csr_push_unreached_edges_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_reach_drain_loop(
@@ -428,8 +448,9 @@ machine csr_reach_drain_loop(
     requires block_count < target_offsets.length
     requires block_count <= reached.length
     requires stack_length <= pending_stack.length
-    terminates by remaining_steps {
-    transition remaining_steps == 0u64 || stack_length == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: u64 = match remaining_steps == 0u64 || stack_length == 0u64 {
         true -> reached_count,
         false -> {
             let popped_length: u64 = stack_length - 1u64;
@@ -438,7 +459,7 @@ machine csr_reach_drain_loop(
                 true -> reached_count + 1u64,
                 false -> reached_count
             };
-            transition current_block < block_count {
+            match current_block < block_count {
                 false ->
                     csr_reach_drain_loop(
                         target_offsets,
@@ -453,7 +474,7 @@ machine csr_reach_drain_loop(
                 true -> {
                     let edge_start: u64 = target_offsets[current_block];
                     let edge_end: u64 = target_offsets[current_block + 1u64];
-                    transition edge_start <= edge_end && edge_end <= target_slots.length {
+                    match edge_start <= edge_end && edge_end <= target_slots.length {
                         false ->
                             csr_reach_drain_loop(
                                 target_offsets,
@@ -490,7 +511,8 @@ machine csr_reach_drain_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Stack-based DFS reachability over a flat CSR graph, returning reached block count.
@@ -504,7 +526,8 @@ public machine csr_reachable_from(
 ) -> u64
     requires block_count < target_offsets.length
     requires block_count <= reached.length
-    requires block_count <= pending_stack.length {
+    requires block_count <= pending_stack.length
+{
     csr_reachable_avoiding(target_offsets, target_slots, block_count, entry_index, block_count, reached, pending_stack)
 }
 
@@ -522,7 +545,7 @@ public machine csr_validate_control_graph(
     reached: @mutable [bool8],
     pending_stack: @mutable [u64]
 ) -> u32 {
-    match block_count == 0u64 || block_count > sorted_block_ids.length || block_count >= target_offsets.length || block_count > reached.length
+    let outcome: u32 = match block_count == 0u64 || block_count > sorted_block_ids.length || block_count >= target_offsets.length || block_count > reached.length
             || block_count > pending_stack.length {
         true -> ERR_MISSING_ENTRY,
         false -> {
@@ -570,7 +593,8 @@ public machine csr_validate_control_graph(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine has_duplicate_or_unsorted(
         ids: @[u64],
@@ -578,15 +602,17 @@ public machine csr_validate_control_graph(
         index: u64
     ) -> bool8
         requires count <= ids.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true ->
                 match ids[index - 1u64] >= ids[index] {
                     true -> true,
                     false -> has_duplicate_or_unsorted(ids, count, index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine find_sorted_id(
@@ -597,19 +623,20 @@ public machine csr_validate_control_graph(
         remaining: u64
     ) -> u64
         requires low <= high && high <= ids.length
-        terminates by remaining {
-        transition remaining == 0u64 || low >= high {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 || low >= high {
             true -> ids.length,
             false -> {
                 let mid: u64 = low + (high - low) / 2u64;
-                transition mid >= low && mid < high {
+                match mid >= low && mid < high {
                     false -> ids.length,
                     true -> {
                         let mid_id: u64 = ids[mid];
-                        transition mid_id == target_id {
+                        match mid_id == target_id {
                             true -> mid,
                             false -> {
-                                transition mid_id < target_id {
+                                match mid_id < target_id {
                                     true -> find_sorted_id(ids, target_id, mid + 1u64, high, remaining - 1u64),
                                     false -> find_sorted_id(ids, target_id, low, mid, remaining - 1u64)
                                 }
@@ -618,7 +645,8 @@ public machine csr_validate_control_graph(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -629,15 +657,17 @@ machine csr_offsets_valid(
     index: u64
 ) -> bool8
     requires count < offsets.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> offsets[count] <= edge_len,
         true ->
             match offsets[index] > offsets[index + 1u64] || offsets[index + 1u64] > edge_len {
                 true -> false,
                 false -> csr_offsets_valid(offsets, edge_len, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_oob_target(
@@ -647,15 +677,17 @@ machine has_oob_target(
     edge_end: u64
 ) -> bool8
     requires edge_idx <= edge_end && edge_end <= slots.length
-    terminates by edge_end - edge_idx {
-    transition edge_idx < edge_end {
+    terminates by edge_end - edge_idx
+{
+    let outcome: bool8 = match edge_idx < edge_end {
         false -> false,
         true ->
             match slots[edge_idx] >= count {
                 true -> true,
                 false -> has_oob_target(slots, count, edge_idx + 1u64, edge_end)
             }
-    }
+    };
+    outcome
 }
 
 // Remove one vertex for a dominance query. An out-of-range exclusion
@@ -671,9 +703,10 @@ public machine csr_reachable_avoiding(
 ) -> u64
     requires block_count < target_offsets.length
     requires block_count <= reached.length
-    requires block_count <= pending_stack.length {
+    requires block_count <= pending_stack.length
+{
     csr_zero_bool_loop(reached, block_count, 0u64);
-    transition entry_index < block_count && entry_index != excluded {
+    let outcome: u64 = match entry_index < block_count && entry_index != excluded {
         false -> 0u64,
         true -> {
             match excluded < block_count {
@@ -693,7 +726,8 @@ public machine csr_reachable_avoiding(
             };
             count
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 Omega mirror of Rust `finished_indices_with_cycle_flag`: single 3-color
@@ -711,14 +745,15 @@ machine csr_zero_u8_loop(
     cursor_index: u64
 )
     requires count <= buffer.length && cursor_index <= count
-    terminates by count - cursor_index {
-    transition cursor_index >= count {
+    terminates by count - cursor_index
+{
+    match cursor_index >= count {
         true -> {},
         false -> {
             buffer[cursor_index] = 0u8;
             csr_zero_u8_loop(buffer, count, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine csr_postorder_cycle_step_loop(
@@ -742,15 +777,16 @@ machine csr_postorder_cycle_step_loop(
     requires stack_depth <= block_count
     requires finished_count <= block_count
     ensures result.finished_count <= block_count
-    terminates by remaining_steps {
-    transition {
+    terminates by remaining_steps
+{
+    let outcome: PostorderCycleResult = match {
         stack_depth == 0 -> PostorderCycleResult { finished_count: finished_count, has_back_edge: has_back_edge },
         remaining_steps == 0 || finished_count >= block_count -> PostorderCycleResult { finished_count: 0, has_back_edge: false },
         _ -> {
             let top: u64 = stack_depth - 1;
             let block: u64 = stack_blocks[top];
             let edge: u64 = stack_edge_cursors[top];
-            transition {
+            match {
                 block >= block_count -> PostorderCycleResult { finished_count: 0, has_back_edge: false },
                 edge == target_offsets[block + 1] -> {
                     visit_state[block] = 2;
@@ -773,7 +809,7 @@ machine csr_postorder_cycle_step_loop(
                 _ -> {
                     let target: u64 = target_slots[edge];
                     stack_edge_cursors[top] = edge + 1;
-                    transition {
+                    match {
                         target >= block_count -> PostorderCycleResult { finished_count: 0, has_back_edge: false },
                         visit_state[target] != 0 -> {
                             let cyclic: bool8 = has_back_edge || visit_state[target] == 1;
@@ -814,7 +850,8 @@ machine csr_postorder_cycle_step_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine csr_postorder_and_cycle_check(
@@ -834,11 +871,12 @@ public machine csr_postorder_and_cycle_check(
     requires block_count <= stack_blocks.length
     requires block_count <= stack_edge_cursors.length
     requires block_count <= finished_out.length
-    ensures result.finished_count <= block_count {
+    ensures result.finished_count <= block_count
+{
     csr_zero_u8_loop(visit_state, block_count, 0u64);
     // The active prefix must describe the complete edge table. Never
     // truncate a malformed row or skip a foreign successor during DFS.
-    transition {
+    let outcome: PostorderCycleResult = match {
         entry_index >= block_count || block_count > 18446744073709551615u64 - edge_count -> PostorderCycleResult { finished_count: 0, has_back_edge: false },
         target_offsets[0] != 0 || target_offsets[block_count] != edge_count -> PostorderCycleResult { finished_count: 0, has_back_edge: false },
         !csr_offsets_valid(target_offsets, edge_count, block_count, 0) || has_oob_target(target_slots, block_count, 0, edge_count) ->
@@ -863,7 +901,8 @@ public machine csr_postorder_and_cycle_check(
                 step_budget
             )
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -898,13 +937,14 @@ public machine block_index_pool_init(
     ranges: @mutable [MachineBlockIndexRange],
     machine_count: u64
 ) -> bool8 {
-    transition machine_count <= ranges.length {
+    let outcome: bool8 = match machine_count <= ranges.length {
         false -> false,
         true -> {
             fill_unset(ranges, machine_count, 0u64);
             true
         }
-    }
+    };
+    outcome
 
     machine fill_unset(
         ranges: @mutable [MachineBlockIndexRange],
@@ -912,14 +952,15 @@ public machine block_index_pool_init(
         index: u64
     )
         requires count <= ranges.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 ranges[index] = MachineBlockIndexRange { start: BLOCK_INDEX_UNSET_U32, end: BLOCK_INDEX_UNSET_U32 };
                 fill_unset(ranges, count, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -932,8 +973,9 @@ public machine block_index_pool_register(
     block_count: u64
 ) -> BlockIndexRegisterOutcome
     requires pool_len <= entries.length && block_count <= block_ids.length
-    ensures result.next_pool_len <= entries.length {
-    transition machine_slot < ranges.length && block_count <= entries.length - pool_len && pool_len + block_count < 4294967295u64 {
+    ensures result.next_pool_len <= entries.length
+{
+    let outcome: BlockIndexRegisterOutcome = match machine_slot < ranges.length && block_count <= entries.length - pool_len && pool_len + block_count < 4294967295u64 {
         false -> BlockIndexRegisterOutcome { ok: false, next_pool_len: pool_len },
         true -> {
             let final_end: u64 = pool_len + block_count;
@@ -946,7 +988,8 @@ public machine block_index_pool_register(
             ranges[machine_slot] = MachineBlockIndexRange { start: pool_len as u32, end: final_end as u32 };
             BlockIndexRegisterOutcome { ok: true, next_pool_len: final_end }
         }
-    }
+    };
+    outcome
 
     machine entry_less(
         left: MachineBlockIndexEntry,
@@ -962,14 +1005,15 @@ public machine block_index_pool_register(
         slot: u64
     )
         requires block_count <= destination.length && block_count <= block_ids.length && block_count <= 4294967295u64 && slot <= block_count
-        terminates by block_count - slot {
-        transition slot < block_count {
+        terminates by block_count - slot
+    {
+        match slot < block_count {
             false -> {},
             true -> {
                 destination[slot] = MachineBlockIndexEntry { block_id: block_ids[slot], block_slot: slot as u32 };
                 fill_entries(destination, block_ids, block_count, slot + 1u64)
             }
-        }
+        };
     }
 
     machine is_entries_sorted(
@@ -978,15 +1022,17 @@ public machine block_index_pool_register(
         index: u64
     ) -> bool8
         requires count <= array.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match entry_less(array[index], array[index - 1u64]) {
                     true -> false,
                     false -> is_entries_sorted(array, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine sift_down_entries(
@@ -995,9 +1041,10 @@ public machine block_index_pool_register(
         root: u64
     )
         requires heap_len <= array.length && root < heap_len
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
                 let left: u64 = heap_len - rem_after_left;
@@ -1022,7 +1069,7 @@ public machine block_index_pool_register(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine heapify_entries(
@@ -1031,15 +1078,16 @@ public machine block_index_pool_register(
         remaining: u64
     )
         requires byte_length <= array.length && remaining <= byte_length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 let root: u64 = remaining - 1u64;
                 sift_down_entries(array, byte_length, root);
                 heapify_entries(array, byte_length, root)
             }
-        }
+        };
     }
 
     machine extract_entries(
@@ -1047,8 +1095,9 @@ public machine block_index_pool_register(
         heap_len: u64
     )
         requires heap_len <= array.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             false -> {},
             true -> {
                 let last: u64 = heap_len - 1u64;
@@ -1058,21 +1107,22 @@ public machine block_index_pool_register(
                 sift_down_entries(array, last, 0u64);
                 extract_entries(array, last)
             }
-        }
+        };
     }
 
     machine heapsort_entries(
         array: @mutable [MachineBlockIndexEntry],
         byte_length: u64
     )
-        requires byte_length <= array.length {
-        transition byte_length > 1u64 {
+        requires byte_length <= array.length
+    {
+        match byte_length > 1u64 {
             false -> {},
             true -> {
                 heapify_entries(array, byte_length, byte_length / 2u64);
                 extract_entries(array, byte_length)
             }
-        }
+        };
     }
 }
 
@@ -1083,24 +1133,26 @@ public machine block_index_pool_lookup(
     machine_slot: u64,
     target_block_id: u64
 ) -> BlockIndexLookupOutcome
-    requires pool_len <= entries.length {
-    transition machine_slot < ranges.length {
+    requires pool_len <= entries.length
+{
+    let outcome: BlockIndexLookupOutcome = match machine_slot < ranges.length {
         false -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
         true -> {
             let range_value: MachineBlockIndexRange = ranges[machine_slot];
-            transition range_value.start == BLOCK_INDEX_UNSET_U32 && range_value.end == BLOCK_INDEX_UNSET_U32 {
+            match range_value.start == BLOCK_INDEX_UNSET_U32 && range_value.end == BLOCK_INDEX_UNSET_U32 {
                 true -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
                 false -> {
                     let lo: u64 = range_value.start as u64;
                     let hi: u64 = range_value.end as u64;
-                    transition lo <= hi && hi <= pool_len {
+                    match lo <= hi && hi <= pool_len {
                         false -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
                         true -> bsearch(entries, lo, hi, target_block_id)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         entries: @[MachineBlockIndexEntry],
@@ -1109,17 +1161,18 @@ public machine block_index_pool_lookup(
         target: u64
     ) -> BlockIndexLookupOutcome
         requires lo <= hi && hi <= entries.length
-        terminates by hi - lo {
+        terminates by hi - lo
+    {
         let mid: u64 = lo + (hi - lo) / 2;
-        transition lo <= mid && mid < hi && mid - lo < hi - lo {
+        let outcome: BlockIndexLookupOutcome = match lo <= mid && mid < hi && mid - lo < hi - lo {
             false -> BlockIndexLookupOutcome { registered: true, found: false, block_slot: 0 },
             true -> {
                 let entry: MachineBlockIndexEntry = entries[mid];
-                transition {
+                match {
                     entry.block_id == target -> BlockIndexLookupOutcome { registered: true, found: true, block_slot: entry.block_slot },
                     entry.block_id < target -> {
                         let next: u64 = mid + 1;
-                        transition next <= hi && hi - next < hi - lo {
+                        match next <= hi && hi - next < hi - lo {
                             true -> bsearch(entries, next, hi, target),
                             false -> BlockIndexLookupOutcome { registered: true, found: false, block_slot: 0 }
                         }
@@ -1127,6 +1180,7 @@ public machine block_index_pool_lookup(
                     _ -> bsearch(entries, lo, mid, target)
                 }
             }
-        }
+        };
+        outcome
     }
 }

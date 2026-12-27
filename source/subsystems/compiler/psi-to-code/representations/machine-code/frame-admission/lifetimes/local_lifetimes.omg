@@ -40,14 +40,15 @@ machine sort_accesses(
     accesses: @mutable [LocalAccess],
     count: u64
 )
-    requires count <= accesses.length {
+    requires count <= accesses.length
+{
     match count > 1u64 {
         true -> {
             build_heap(accesses, count, count / 2u64);
             extract_heap(accesses, count)
         },
         false -> {}
-    }
+    };
 
     machine sift_down(
         accesses: @mutable [LocalAccess],
@@ -55,9 +56,10 @@ machine sort_accesses(
         root_index: u64
     )
         requires heap_len <= accesses.length && root_index < heap_len
-        terminates by heap_len - root_index {
+        terminates by heap_len - root_index
+    {
         let tail_count: u64 = heap_len - root_index;
-        transition tail_count > root_index + 1u64 {
+        match tail_count > root_index + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root_index + 1u64);
                 let left_child: u64 = heap_len - rem_after_left;
@@ -71,7 +73,7 @@ machine sort_accesses(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && access_comes_before(
+                match largest_child > root_index && heap_len - largest_child < heap_len - root_index && access_comes_before(
                         accesses[root_index],
                         accesses[largest_child]
                     ) {
@@ -85,7 +87,7 @@ machine sort_accesses(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -94,15 +96,16 @@ machine sort_accesses(
         remaining: u64
     )
         requires count <= accesses.length && remaining <= count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
                 sift_down(accesses, count, node_index);
                 build_heap(accesses, count, node_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_heap(
@@ -110,8 +113,9 @@ machine sort_accesses(
         heap_len: u64
     )
         requires heap_len <= accesses.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last_index: u64 = heap_len - 1u64;
                 let top_item: LocalAccess = accesses[0u64];
@@ -121,7 +125,7 @@ machine sort_accesses(
                 extract_heap(accesses, last_index)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -129,14 +133,15 @@ machine sort_boundaries_u32(
     values: @mutable [u32],
     count: u64
 )
-    requires count <= values.length {
+    requires count <= values.length
+{
     match count > 1u64 {
         true -> {
             build_heap(values, count, count / 2u64);
             extract_heap(values, count)
         },
         false -> {}
-    }
+    };
 
     machine sift_down(
         values: @mutable [u32],
@@ -144,9 +149,10 @@ machine sort_boundaries_u32(
         root_index: u64
     )
         requires heap_len <= values.length && root_index < heap_len
-        terminates by heap_len - root_index {
+        terminates by heap_len - root_index
+    {
         let tail_count: u64 = heap_len - root_index;
-        transition tail_count > root_index + 1u64 {
+        match tail_count > root_index + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root_index + 1u64);
                 let left_child: u64 = heap_len - rem_after_left;
@@ -160,7 +166,7 @@ machine sort_boundaries_u32(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && values[largest_child] > values[root_index] {
+                match largest_child > root_index && heap_len - largest_child < heap_len - root_index && values[largest_child] > values[root_index] {
                     true -> {
                         let temporary: u32 = values[root_index];
                         values[root_index] = values[largest_child];
@@ -171,7 +177,7 @@ machine sort_boundaries_u32(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -180,15 +186,16 @@ machine sort_boundaries_u32(
         remaining: u64
     )
         requires count <= values.length && remaining <= count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
                 sift_down(values, count, node_index);
                 build_heap(values, count, node_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_heap(
@@ -196,8 +203,9 @@ machine sort_boundaries_u32(
         heap_len: u64
     )
         requires heap_len <= values.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last_index: u64 = heap_len - 1u64;
                 let top_val: u32 = values[0u64];
@@ -207,7 +215,7 @@ machine sort_boundaries_u32(
                 extract_heap(values, last_index)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -216,7 +224,8 @@ machine dedup_boundaries_u32(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count {
+    ensures result <= count
+{
     transition count <= 1u64 {
         true -> count,
         false -> step(values, count, 1u64, 1u64)
@@ -230,13 +239,14 @@ machine dedup_boundaries_u32(
     ) -> u64
         requires read_index <= count && write_index <= read_index && write_index >= 1u64 && count <= values.length
         ensures result <= count
-        terminates by count - read_index {
-        transition read_index < count {
+        terminates by count - read_index
+    {
+        let outcome: u64 = match read_index < count {
             false -> write_index,
             true -> {
                 let current_val: u32 = values[read_index];
                 let prev_val: u32 = values[write_index - 1u64];
-                transition current_val != prev_val {
+                match current_val != prev_val {
                     true -> {
                         match write_index != read_index {
                             true -> {
@@ -249,7 +259,8 @@ machine dedup_boundaries_u32(
                     false -> step(values, count, read_index + 1u64, write_index)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -264,14 +275,15 @@ machine sort_occupied_ranges(
     ranges: @mutable [OccupiedRange],
     count: u64
 )
-    requires count <= ranges.length {
+    requires count <= ranges.length
+{
     match count > 1u64 {
         true -> {
             build_heap(ranges, count, count / 2u64);
             extract_heap(ranges, count)
         },
         false -> {}
-    }
+    };
 
     machine sift_down(
         ranges: @mutable [OccupiedRange],
@@ -279,9 +291,10 @@ machine sort_occupied_ranges(
         root_index: u64
     )
         requires heap_len <= ranges.length && root_index < heap_len
-        terminates by heap_len - root_index {
+        terminates by heap_len - root_index
+    {
         let tail_count: u64 = heap_len - root_index;
-        transition tail_count > root_index + 1u64 {
+        match tail_count > root_index + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root_index + 1u64);
                 let left_child: u64 = heap_len - rem_after_left;
@@ -295,7 +308,7 @@ machine sort_occupied_ranges(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && range_comes_before(
+                match largest_child > root_index && heap_len - largest_child < heap_len - root_index && range_comes_before(
                         ranges[root_index],
                         ranges[largest_child]
                     ) {
@@ -309,7 +322,7 @@ machine sort_occupied_ranges(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -318,15 +331,16 @@ machine sort_occupied_ranges(
         remaining: u64
     )
         requires count <= ranges.length && remaining <= count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
                 sift_down(ranges, count, node_index);
                 build_heap(ranges, count, node_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_heap(
@@ -334,8 +348,9 @@ machine sort_occupied_ranges(
         heap_len: u64
     )
         requires heap_len <= ranges.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last_index: u64 = heap_len - 1u64;
                 let top_range: OccupiedRange = ranges[0u64];
@@ -345,7 +360,7 @@ machine sort_occupied_ranges(
                 extract_heap(ranges, last_index)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -355,14 +370,15 @@ machine zero_pred_csr_buf_loop(
     slot_index: u64
 )
     requires limit <= buffer.length && slot_index <= limit
-    terminates by limit - slot_index {
-    transition slot_index >= limit {
+    terminates by limit - slot_index
+{
+    match slot_index >= limit {
         true -> {},
         false -> {
             buffer[slot_index] = 0u64;
             zero_pred_csr_buf_loop(buffer, limit, slot_index + 1u64)
         }
-    }
+    };
 }
 
 public data PredecessorCsrResult [copy] {
@@ -383,8 +399,9 @@ machine count_pred_csr_loop(
     edge_index: u64
 ) -> bool8
     requires edge_count <= edge_targets.length && block_count < pred_offsets.length && edge_index <= edge_count
-    terminates by edge_count - edge_index {
-    transition edge_index >= edge_count {
+    terminates by edge_count - edge_index
+{
+    let outcome: bool8 = match edge_index >= edge_count {
         true -> true,
         false -> {
             let target_slot: u64 = edge_targets[edge_index];
@@ -402,7 +419,8 @@ machine count_pred_csr_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prefix_sum_pred_csr_loop(
@@ -415,14 +433,15 @@ machine prefix_sum_pred_csr_loop(
 ) -> PredecessorCsrResult
     requires block_count < pred_offsets.length && block_count <= write_cursors.length && block_index <= block_count
     requires running_total <= capacity
-    terminates by block_count - block_index {
-    transition block_index >= block_count {
+    terminates by block_count - block_index
+{
+    let outcome: PredecessorCsrResult = match block_index >= block_count {
         true -> PredecessorCsrResult { ok: true, total_preds: running_total },
         false -> {
             let next_slot: u64 = block_index + 1u64;
             write_cursors[block_index] = running_total;
             let deg: u64 = pred_offsets[next_slot];
-            transition deg <= capacity - running_total {
+            match deg <= capacity - running_total {
                 false -> PredecessorCsrResult { ok: false, total_preds: running_total },
                 true -> {
                     let next_total: u64 = running_total + deg;
@@ -431,7 +450,8 @@ machine prefix_sum_pred_csr_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scatter_pred_csr_loop(
@@ -445,8 +465,9 @@ machine scatter_pred_csr_loop(
 ) -> bool8
     requires edge_count <= edge_sources.length && edge_count <= edge_targets.length
     requires block_count <= write_cursors.length && edge_index <= edge_count
-    terminates by edge_count - edge_index {
-    transition edge_index >= edge_count {
+    terminates by edge_count - edge_index
+{
+    let outcome: bool8 = match edge_index >= edge_count {
         true -> true,
         false -> {
             let target_slot: u64 = edge_targets[edge_index];
@@ -465,7 +486,8 @@ machine scatter_pred_csr_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors 2-pass flat CSR `PredecessorCsr` construction in `local_lifetimes.rs`.
@@ -480,9 +502,10 @@ public machine build_predecessor_csr(
     pred_blocks: @mutable [u64]
 ) -> PredecessorCsrResult
     requires block_count < pred_offsets.length && block_count <= write_cursors.length
-    requires edge_count <= edge_sources.length && edge_count <= edge_targets.length {
+    requires edge_count <= edge_sources.length && edge_count <= edge_targets.length
+{
     zero_pred_csr_buf_loop(pred_offsets, block_count + 1u64, 0u64);
-    match count_pred_csr_loop(block_count, edge_targets, edge_count, pred_offsets, 0u64) {
+    let outcome: PredecessorCsrResult = match count_pred_csr_loop(block_count, edge_targets, edge_count, pred_offsets, 0u64) {
         false -> PredecessorCsrResult { ok: false, total_preds: 0u64 },
         true -> {
             let sum: PredecessorCsrResult = prefix_sum_pred_csr_loop(block_count, pred_offsets, write_cursors, 0u64, 0u64, pred_blocks.length);
@@ -495,7 +518,8 @@ public machine build_predecessor_csr(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors intrusive per-group slot linking (`group_homes`, `group_tails`, `group_next_slot`)
@@ -507,16 +531,18 @@ public machine append_intrusive_overlay_member(
     group_tails: @mutable [u64],
     group_next_slot: @mutable [u64]
 ) -> bool8
-    requires group_index < group_tails.length && member_slot < group_next_slot.length {
+    requires group_index < group_tails.length && member_slot < group_next_slot.length
+{
     let prev_tail: u64 = group_tails[group_index];
-    match prev_tail < group_next_slot.length && member_slot < 18446744073709551615u64 {
+    let outcome: bool8 = match prev_tail < group_next_slot.length && member_slot < 18446744073709551615u64 {
         true -> {
             group_next_slot[prev_tail] = member_slot + 1u64;
             group_tails[group_index] = member_slot;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine walk_intrusive_overlay_loop(
@@ -528,8 +554,9 @@ machine walk_intrusive_overlay_loop(
 ) -> OverlayGroupResult
     requires written <= out_members.length
     ensures result.count <= out_members.length
-    terminates by remaining_steps {
-    transition remaining_steps == 0u64 || current_slot >= group_next_slot.length || written >= out_members.length {
+    terminates by remaining_steps
+{
+    let outcome: OverlayGroupResult = match remaining_steps == 0u64 || current_slot >= group_next_slot.length || written >= out_members.length {
         true -> OverlayGroupResult { ok: false, count: written },
         false -> {
             out_members[written] = current_slot;
@@ -539,7 +566,8 @@ machine walk_intrusive_overlay_loop(
                 false -> walk_intrusive_overlay_loop(next_encoded - 1u64, group_next_slot, out_members, written + 1u64, remaining_steps - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_intrusive_overlay_group(
@@ -547,7 +575,8 @@ public machine collect_intrusive_overlay_group(
     group_next_slot: @[u64],
     out_members: @mutable [u64]
 ) -> OverlayGroupResult
-    ensures result.count <= out_members.length {
+    ensures result.count <= out_members.length
+{
     let step_budget: u64 = group_next_slot.length;
     walk_intrusive_overlay_loop(home_slot, group_next_slot, out_members, 0u64, step_budget)
 }
@@ -586,7 +615,8 @@ public machine ranges_disjoint_slices(
     right_count: u64
 ) -> bool8
     requires left_count <= 1000000u64 && right_count <= 1000000u64
-    requires left_count <= left.length && right_count <= right.length {
+    requires left_count <= left.length && right_count <= right.length
+{
     scan(left, left_count, right, right_count, 0u64, 0u64)
 
     machine scan(
@@ -599,23 +629,25 @@ public machine ranges_disjoint_slices(
     ) -> bool8
         requires left_index <= left_count && left_count <= 1000000u64 && left_count <= left.length
         requires right_index <= right_count && right_count <= 1000000u64 && right_count <= right.length
-        terminates by left_count - left_index + (right_count - right_index) {
-        transition left_index < left_count && right_index < right_count {
+        terminates by left_count - left_index + (right_count - right_index)
+    {
+        let outcome: bool8 = match left_index < left_count && right_index < right_count {
             false -> true,
             true -> {
                 let lr: OccupiedRange = left[left_index];
                 let rr: OccupiedRange = right[right_index];
-                transition rr.end_point < lr.start_point {
+                match rr.end_point < lr.start_point {
                     true -> scan(left, left_count, right, right_count, left_index, right_index + 1u64),
                     false -> {
-                        transition rr.start_point <= lr.end_point {
+                        match rr.start_point <= lr.end_point {
                             true -> false,
                             false -> scan(left, left_count, right, right_count, left_index + 1u64, right_index)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -642,8 +674,9 @@ public machine solve_local_lifetime_csr(
     requires block_count + 1u64 <= pred_offsets.length && block_count + 1u64 <= block_offsets.length
     requires block_count <= block_state.length && block_count <= pending.length && block_count <= block_end.length
     requires initial_occupied_count <= occupied.length
-    ensures result.occupied_count <= occupied.length {
-    match access_count == 0u64 {
+    ensures result.occupied_count <= occupied.length
+{
+    let outcome: LifetimeCsrResult = match access_count == 0u64 {
         true -> LifetimeCsrResult { pinned: false, occupied_count: initial_occupied_count },
         false ->
             match block_count == 0u64 || entry_block >= block_count {
@@ -743,7 +776,8 @@ public machine solve_local_lifetime_csr(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine accesses_sorted_csr(
         accesses: @[LocalAccess],
@@ -751,12 +785,13 @@ public machine solve_local_lifetime_csr(
         index: u64
     ) -> bool8
         requires index <= byte_length && byte_length <= accesses.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true -> {
                 let next: u64 = index + 1u64;
-                transition next < byte_length {
+                match next < byte_length {
                     false -> true,
                     true ->
                         match access_comes_before(accesses[next], accesses[index]) {
@@ -765,7 +800,8 @@ public machine solve_local_lifetime_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine uniform_span_csr(
@@ -776,8 +812,9 @@ public machine solve_local_lifetime_csr(
         index: u64
     ) -> bool8
         requires index <= byte_length && byte_length <= accesses.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true -> {
                 let accumulator: LocalAccess = accesses[index];
@@ -786,7 +823,8 @@ public machine solve_local_lifetime_csr(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_boundaries_csr(
@@ -796,8 +834,9 @@ public machine solve_local_lifetime_csr(
         index: u64
     )
         requires index <= byte_length && byte_length <= accesses.length && byte_length <= 500000u64 && byte_length * 2u64 <= boundaries.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             false -> {},
             true -> {
                 let accumulator: LocalAccess = accesses[index];
@@ -812,7 +851,7 @@ public machine solve_local_lifetime_csr(
                 };
                 collect_boundaries_csr(accesses, byte_length, boundaries, index + 1u64)
             }
-        }
+        };
     }
 
     machine clear_block_state_csr(
@@ -821,14 +860,15 @@ public machine solve_local_lifetime_csr(
         index: u64
     )
         requires index <= block_count && block_count <= block_state.length
-        terminates by block_count - index {
-        transition index < block_count {
+        terminates by block_count - index
+    {
+        match index < block_count {
             false -> {},
             true -> {
                 block_state[index] = 0u8;
                 clear_block_state_csr(block_state, block_count, index + 1u64)
             }
-        }
+        };
     }
 
     machine seed_segment_csr(
@@ -845,8 +885,9 @@ public machine solve_local_lifetime_csr(
         requires block_count <= block_state.length && block_count <= pending.length
         requires pending_count <= block_count
         ensures result.pending_count <= block_count
-        terminates by access_count - index {
-        transition index < access_count {
+        terminates by access_count - index
+    {
+        let outcome: PendingPushResult = match index < access_count {
             false -> PendingPushResult { failed: false, pending_count: pending_count },
             true -> {
                 let accumulator: LocalAccess = accesses[index];
@@ -899,7 +940,8 @@ public machine solve_local_lifetime_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine propagate_pred_span_csr(
@@ -915,8 +957,9 @@ public machine solve_local_lifetime_csr(
         requires block_count <= block_state.length && block_count <= pending.length
         requires pending_count <= block_count
         ensures result.pending_count <= block_count
-        terminates by end_cursor - cursor {
-        transition cursor < end_cursor {
+        terminates by end_cursor - cursor
+    {
+        let outcome: PendingPushResult = match cursor < end_cursor {
             false -> PendingPushResult { failed: false, pending_count: pending_count },
             true -> {
                 let pred: u64 = pred_blocks[cursor];
@@ -942,7 +985,8 @@ public machine solve_local_lifetime_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_pending_csr(
@@ -957,11 +1001,12 @@ public machine solve_local_lifetime_csr(
         requires block_count <= 1000000u64 && block_count + 1u64 <= pred_offsets.length
         requires block_count <= block_state.length && block_count <= pending.length
         requires pending_count <= block_count
-        terminates by remaining_steps {
-        transition pending_count == 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match pending_count == 0u64 {
             true -> false,
             false -> {
-                transition remaining_steps == 0u64 {
+                match remaining_steps == 0u64 {
                     true -> true,
                     false -> {
                         let next_pending: u64 = pending_count - 1u64;
@@ -1003,7 +1048,8 @@ public machine solve_local_lifetime_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine init_block_ends_csr(
@@ -1016,8 +1062,9 @@ public machine solve_local_lifetime_csr(
         requires block_count <= 1000000u64 && block_count + 1u64 <= block_offsets.length
         requires block_count <= block_state.length && block_count <= block_end.length
         requires index <= block_count
-        terminates by block_count - index {
-        transition index < block_count {
+        terminates by block_count - index
+    {
+        match index < block_count {
             false -> {},
             true -> {
                 let next_off: u64 = block_offsets[index + 1u64];
@@ -1027,7 +1074,7 @@ public machine solve_local_lifetime_csr(
                 };
                 init_block_ends_csr(block_offsets, block_state, block_end, block_count, index + 1u64)
             }
-        }
+        };
     }
 
     machine emit_reverse_csr(
@@ -1043,8 +1090,9 @@ public machine solve_local_lifetime_csr(
         requires remaining <= accesses.length && block_count <= block_offsets.length && block_count <= block_end.length
         requires occ_count <= occupied.length
         ensures result.occupied_count <= occupied.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: EmitRangesResult = match remaining > 0u64 {
             false -> EmitRangesResult { failed: false, occupied_count: occ_count },
             true -> {
                 let index: u64 = remaining - 1u64;
@@ -1101,7 +1149,8 @@ public machine solve_local_lifetime_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_prefixes_csr(
@@ -1115,8 +1164,9 @@ public machine solve_local_lifetime_csr(
         requires index <= block_count && block_count <= block_offsets.length && block_count <= block_end.length
         requires occ_count <= occupied.length
         ensures result.occupied_count <= occupied.length
-        terminates by block_count - index {
-        transition index < block_count {
+        terminates by block_count - index
+    {
+        let outcome: EmitRangesResult = match index < block_count {
             false -> EmitRangesResult { failed: false, occupied_count: occ_count },
             true -> {
                 let end_pt: u64 = block_end[index];
@@ -1132,7 +1182,8 @@ public machine solve_local_lifetime_csr(
                     false -> emit_prefixes_csr(block_offsets, block_end, block_count, occupied, occ_count, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine segment_needs_cfg_csr(
@@ -1144,8 +1195,9 @@ public machine solve_local_lifetime_csr(
         last_block: u64
     ) -> bool8
         requires index <= access_count && access_count <= accesses.length
-        terminates by access_count - index {
-        transition index < access_count {
+        terminates by access_count - index
+    {
+        let outcome: bool8 = match index < access_count {
             false -> false,
             true -> {
                 let accumulator: LocalAccess = accesses[index];
@@ -1166,7 +1218,8 @@ public machine solve_local_lifetime_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_block_local_reverse_csr(
@@ -1183,8 +1236,9 @@ public machine solve_local_lifetime_csr(
         requires remaining <= accesses.length && block_count <= 1000000u64 && block_count + 1u64 <= block_offsets.length
         requires occ_count <= occupied.length
         ensures result.occupied_count <= occupied.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: EmitRangesResult = match remaining > 0u64 {
             false -> EmitRangesResult { failed: false, occupied_count: occ_count },
             true -> {
                 let index: u64 = remaining - 1u64;
@@ -1251,7 +1305,8 @@ public machine solve_local_lifetime_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine solve_segments_csr(
@@ -1277,8 +1332,9 @@ public machine solve_local_lifetime_csr(
         requires block_count <= block_state.length && block_count <= pending.length && block_count <= block_end.length
         requires occ_count <= occupied.length
         ensures result.occupied_count <= occupied.length
-        terminates by seg_count - seg_idx {
-        transition seg_idx < seg_count {
+        terminates by seg_count - seg_idx
+    {
+        let outcome: EmitRangesResult = match seg_idx < seg_count {
             false -> EmitRangesResult { failed: false, occupied_count: occ_count },
             true -> {
                 let byte_pos: u32 = boundaries[seg_idx];
@@ -1387,7 +1443,8 @@ public machine solve_local_lifetime_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine occupied_disjoint_asc_csr(
@@ -1396,8 +1453,9 @@ public machine solve_local_lifetime_csr(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= byte_length && byte_length <= occupied.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true -> {
                 let prev: OccupiedRange = occupied[index - 1u64];
@@ -1411,7 +1469,8 @@ public machine solve_local_lifetime_csr(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine merge_occupied_csr(
@@ -1423,8 +1482,9 @@ public machine solve_local_lifetime_csr(
     ) -> u64
         requires index <= byte_length && byte_length <= occupied.length && byte_length <= merged.length && written <= index
         ensures result <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: u64 = match index < byte_length {
             false -> written,
             true -> {
                 let current: OccupiedRange = occupied[index];
@@ -1456,7 +1516,8 @@ public machine solve_local_lifetime_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_occupied_csr(
@@ -1466,14 +1527,15 @@ public machine solve_local_lifetime_csr(
         index: u64
     )
         requires index <= byte_length && byte_length <= source.length && byte_length <= destination.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             false -> {},
             true -> {
                 destination[index] = source[index];
                 copy_occupied_csr(source, destination, byte_length, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1493,10 +1555,11 @@ public machine color_uniform_intervals_csr(
     requires slot_count <= 1000000u64
     requires slot_count <= starts.length && slot_count <= ends.length && slot_count <= eligible.length
     requires slot_count <= candidates.length && slot_count <= heap_last_use.length
-    requires slot_count <= heap_home_slot.length && slot_count <= backing.length {
+    requires slot_count <= heap_home_slot.length && slot_count <= backing.length
+{
     fill_no_backing(backing, slot_count, 0u64);
     let cand_count: u64 = collect_eligible(eligible, slot_count, candidates, 0u64, 0u64);
-    match cand_count < 2u64 {
+    let outcome: IntervalColoringCsrResult = match cand_count < 2u64 {
         true -> IntervalColoringCsrResult { ok: true, has_any_sharing: false, home_count: cand_count },
         false -> {
             match !cands_sorted(starts, slot_count, @candidates[..], cand_count, 0u64) {
@@ -1505,7 +1568,8 @@ public machine color_uniform_intervals_csr(
             };
             sweep_min_heap(starts, ends, slot_count, @candidates[..], cand_count, 0u64, 0u64, heap_last_use, heap_home_slot, backing, false)
         }
-    }
+    };
+    outcome
 
     machine fill_no_backing(
         backing: @mutable [u64],
@@ -1513,14 +1577,15 @@ public machine color_uniform_intervals_csr(
         index: u64
     )
         requires index <= byte_length && byte_length <= backing.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             false -> {},
             true -> {
                 backing[index] = NO_OVERLAY_BACKING;
                 fill_no_backing(backing, byte_length, index + 1u64)
             }
-        }
+        };
     }
 
     machine collect_eligible(
@@ -1532,8 +1597,9 @@ public machine color_uniform_intervals_csr(
     ) -> u64
         requires index <= slot_count && slot_count <= eligible.length && slot_count <= candidates.length && written <= index
         ensures result <= slot_count
-        terminates by slot_count - index {
-        transition index < slot_count {
+        terminates by slot_count - index
+    {
+        let outcome: u64 = match index < slot_count {
             false -> written,
             true ->
                 match eligible[index] {
@@ -1543,7 +1609,8 @@ public machine color_uniform_intervals_csr(
                     },
                     false -> collect_eligible(eligible, slot_count, candidates, index + 1u64, written)
                 }
-        }
+        };
+        outcome
     }
 
     machine cand_lt(
@@ -1552,8 +1619,9 @@ public machine color_uniform_intervals_csr(
         left: u64,
         right: u64
     ) -> bool8
-        requires slot_count <= starts.length {
-        match left < slot_count && right < slot_count {
+        requires slot_count <= starts.length
+    {
+        transition left < slot_count && right < slot_count {
             true -> starts[left] < starts[right] || (starts[left] == starts[right] && left < right),
             false -> left < right
         }
@@ -1567,12 +1635,13 @@ public machine color_uniform_intervals_csr(
         index: u64
     ) -> bool8
         requires slot_count <= starts.length && index <= byte_length && byte_length <= candidates.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true -> {
                 let next: u64 = index + 1u64;
-                transition next < byte_length {
+                match next < byte_length {
                     false -> true,
                     true ->
                         match cand_lt(starts, slot_count, candidates[next], candidates[index]) {
@@ -1581,7 +1650,8 @@ public machine color_uniform_intervals_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sift_down_cands(
@@ -1592,9 +1662,10 @@ public machine color_uniform_intervals_csr(
         end: u64
     )
         requires slot_count <= starts.length && end <= candidates.length && start < end
-        terminates by end - start {
+        terminates by end - start
+    {
         let tail_count: u64 = end - start;
-        transition tail_count > start + 1u64 {
+        match tail_count > start + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (start + 1u64);
                 let left: u64 = end - rem_after_left;
@@ -1608,7 +1679,7 @@ public machine color_uniform_intervals_csr(
                     },
                     false -> left
                 };
-                transition best > start && end - best < end - start && cand_lt(starts, slot_count, candidates[start], candidates[best]) {
+                match best > start && end - best < end - start && cand_lt(starts, slot_count, candidates[start], candidates[best]) {
                     true -> {
                         let temporary: u64 = candidates[start];
                         candidates[start] = candidates[best];
@@ -1619,7 +1690,7 @@ public machine color_uniform_intervals_csr(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_cand_heap(
@@ -1630,14 +1701,15 @@ public machine color_uniform_intervals_csr(
         current: u64
     )
         requires slot_count <= starts.length && byte_length <= candidates.length && current <= byte_length
-        terminates by current {
-        transition current > 0u64 {
+        terminates by current
+    {
+        match current > 0u64 {
             true -> {
                 sift_down_cands(starts, slot_count, candidates, current - 1u64, byte_length);
                 build_cand_heap(starts, slot_count, candidates, byte_length, current - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_cand_heap(
@@ -1647,8 +1719,9 @@ public machine color_uniform_intervals_csr(
         end: u64
     )
         requires slot_count <= starts.length && end <= candidates.length
-        terminates by end {
-        transition end > 1u64 {
+        terminates by end
+    {
+        match end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
                 let temporary: u64 = candidates[0u64];
@@ -1658,7 +1731,7 @@ public machine color_uniform_intervals_csr(
                 drain_cand_heap(starts, slot_count, candidates, last)
             },
             false -> {}
-        }
+        };
     }
 
     machine sort_cands(
@@ -1667,7 +1740,8 @@ public machine color_uniform_intervals_csr(
         candidates: @mutable [u64],
         byte_length: u64
     )
-        requires slot_count <= starts.length && byte_length <= candidates.length {
+        requires slot_count <= starts.length && byte_length <= candidates.length
+    {
         build_cand_heap(starts, slot_count, candidates, byte_length, byte_length / 2u64);
         drain_cand_heap(starts, slot_count, candidates, byte_length);
     }
@@ -1688,8 +1762,9 @@ public machine color_uniform_intervals_csr(
         requires slot_count <= 1000000u64 && slot_count <= starts.length && slot_count <= ends.length && slot_count <= backing.length
         requires cand_count <= slot_count && cand_count <= candidates.length && index <= cand_count
         requires heap_len <= index && slot_count <= heap_last_use.length && slot_count <= heap_home_slot.length
-        terminates by cand_count - index {
-        transition index < cand_count {
+        terminates by cand_count - index
+    {
+        let outcome: IntervalColoringCsrResult = match index < cand_count {
             false -> IntervalColoringCsrResult { ok: true, has_any_sharing: shared, home_count: heap_len },
             true -> {
                 let slot: u64 = candidates[index];
@@ -1740,7 +1815,8 @@ public machine color_uniform_intervals_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1759,11 +1835,12 @@ machine overlay_min_heap_sift_up(
     index: u64
 )
     requires index < heap_last_use.length && index < heap_home_slot.length
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = (index - 1u64) / 2u64;
-            transition parent < index && overlay_min_heap_lt(heap_last_use[index], heap_home_slot[index], heap_last_use[parent], heap_home_slot[parent]) {
+            match parent < index && overlay_min_heap_lt(heap_last_use[index], heap_home_slot[index], heap_last_use[parent], heap_home_slot[parent]) {
                 true -> {
                     let tmp_l: u64 = heap_last_use[parent];
                     let tmp_h: u64 = heap_home_slot[parent];
@@ -1777,7 +1854,7 @@ machine overlay_min_heap_sift_up(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine overlay_min_heap_sift_down(
@@ -1787,9 +1864,10 @@ machine overlay_min_heap_sift_down(
     index: u64
 )
     requires heap_len <= heap_last_use.length && heap_len <= heap_home_slot.length && index < heap_len
-    terminates by heap_len - index {
+    terminates by heap_len - index
+{
     let tail_count: u64 = heap_len - index;
-    transition tail_count > index + 1u64 {
+    match tail_count > index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (index + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -1803,7 +1881,7 @@ machine overlay_min_heap_sift_down(
                 },
                 false -> left
             };
-            transition smallest > index && heap_len - smallest < heap_len - index && overlay_min_heap_lt(
+            match smallest > index && heap_len - smallest < heap_len - index && overlay_min_heap_lt(
                     heap_last_use[smallest],
                     heap_home_slot[smallest],
                     heap_last_use[index],
@@ -1822,7 +1900,7 @@ machine overlay_min_heap_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 // Unbounded local storage overlay colorer over flat CSR occupied ranges and
@@ -1846,10 +1924,11 @@ public machine color_local_storage_overlays_csr(
     requires slot_count <= slots.length && slot_count <= pinned.length
     requires slot_count + 1u64 <= occ_offsets.length
     requires slot_count <= candidates.length && slot_count <= group_homes.length
-    requires slot_count <= group_tails.length && slot_count <= group_next_slot.length && slot_count <= backing.length {
+    requires slot_count <= group_tails.length && slot_count <= group_next_slot.length && slot_count <= backing.length
+{
     fill_u64_const(backing, slot_count, NO_OVERLAY_BACKING, 0u64);
     fill_u64_const(group_next_slot, slot_count, NO_OVERLAY_BACKING, 0u64);
-    match validate_occ_offsets(occ_offsets, slot_count, occ_ranges.length, 0u64) {
+    let outcome: IntervalColoringCsrResult = match validate_occ_offsets(occ_offsets, slot_count, occ_ranges.length, 0u64) {
         false -> IntervalColoringCsrResult { ok: false, has_any_sharing: false, home_count: 0u64 },
         true -> {
             let cand_count: u64 = collect_general_candidates(pinned, occ_offsets, slot_count, candidates, 0u64, 0u64);
@@ -1908,7 +1987,8 @@ public machine color_local_storage_overlays_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine all_slots_uniform_geometry_csr(
         slots: @[OverlaySlotGeometry],
@@ -1916,8 +1996,9 @@ public machine color_local_storage_overlays_csr(
         index: u64
     ) -> bool8
         requires slot_count > 0u64 && slot_count <= slots.length && index <= slot_count
-        terminates by slot_count - index {
-        transition index < slot_count {
+        terminates by slot_count - index
+    {
+        let outcome: bool8 = match index < slot_count {
             false -> true,
             true -> {
                 let first: OverlaySlotGeometry = slots[0u64];
@@ -1927,7 +2008,8 @@ public machine color_local_storage_overlays_csr(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_cands_single_interval_csr(
@@ -1938,8 +2020,9 @@ public machine color_local_storage_overlays_csr(
         index: u64
     ) -> bool8
         requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length && cand_count <= candidates.length && index <= cand_count
-        terminates by cand_count - index {
-        transition index < cand_count {
+        terminates by cand_count - index
+    {
+        let outcome: bool8 = match index < cand_count {
             false -> true,
             true -> {
                 let slot: u64 = candidates[index];
@@ -1961,7 +2044,8 @@ public machine color_local_storage_overlays_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine uniform_cand_start(
@@ -1970,8 +2054,9 @@ public machine color_local_storage_overlays_csr(
         slot_count: u64,
         slot: u64
     ) -> u64
-        requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length {
-        match slot < slot_count {
+        requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length
+    {
+        let outcome: u64 = match slot < slot_count {
             false -> 0u64,
             true -> {
                 let position: u64 = occ_offsets[slot];
@@ -1980,7 +2065,8 @@ public machine color_local_storage_overlays_csr(
                     false -> 0u64
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine uniform_cand_lt(
@@ -1990,7 +2076,8 @@ public machine color_local_storage_overlays_csr(
         left: u64,
         right: u64
     ) -> bool8
-        requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length {
+        requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length
+    {
         let sa: u64 = uniform_cand_start(occ_offsets, occ_ranges, slot_count, left);
         let sb: u64 = uniform_cand_start(occ_offsets, occ_ranges, slot_count, right);
         sa < sb || (sa == sb && left < right)
@@ -2005,12 +2092,13 @@ public machine color_local_storage_overlays_csr(
         index: u64
     ) -> bool8
         requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length && index <= byte_length && byte_length <= candidates.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true -> {
                 let next: u64 = index + 1u64;
-                transition next < byte_length {
+                match next < byte_length {
                     false -> true,
                     true ->
                         match uniform_cand_lt(occ_offsets, occ_ranges, slot_count, candidates[next], candidates[index]) {
@@ -2019,7 +2107,8 @@ public machine color_local_storage_overlays_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sift_down_uniform_cands(
@@ -2031,9 +2120,10 @@ public machine color_local_storage_overlays_csr(
         end: u64
     )
         requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length && end <= candidates.length && start < end
-        terminates by end - start {
+        terminates by end - start
+    {
         let tail_count: u64 = end - start;
-        transition tail_count > start + 1u64 {
+        match tail_count > start + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (start + 1u64);
                 let left: u64 = end - rem_after_left;
@@ -2047,7 +2137,7 @@ public machine color_local_storage_overlays_csr(
                     },
                     false -> left
                 };
-                transition best > start && end - best < end - start && uniform_cand_lt(occ_offsets, occ_ranges, slot_count, candidates[start], candidates[best]) {
+                match best > start && end - best < end - start && uniform_cand_lt(occ_offsets, occ_ranges, slot_count, candidates[start], candidates[best]) {
                     true -> {
                         let temporary: u64 = candidates[start];
                         candidates[start] = candidates[best];
@@ -2058,7 +2148,7 @@ public machine color_local_storage_overlays_csr(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_uniform_cand_heap(
@@ -2070,14 +2160,15 @@ public machine color_local_storage_overlays_csr(
         current: u64
     )
         requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length && byte_length <= candidates.length && current <= byte_length
-        terminates by current {
-        transition current > 0u64 {
+        terminates by current
+    {
+        match current > 0u64 {
             true -> {
                 sift_down_uniform_cands(occ_offsets, occ_ranges, slot_count, candidates, current - 1u64, byte_length);
                 build_uniform_cand_heap(occ_offsets, occ_ranges, slot_count, candidates, byte_length, current - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_uniform_cand_heap(
@@ -2088,8 +2179,9 @@ public machine color_local_storage_overlays_csr(
         end: u64
     )
         requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length && end <= candidates.length
-        terminates by end {
-        transition end > 1u64 {
+        terminates by end
+    {
+        match end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
                 let temporary: u64 = candidates[0u64];
@@ -2099,7 +2191,7 @@ public machine color_local_storage_overlays_csr(
                 drain_uniform_cand_heap(occ_offsets, occ_ranges, slot_count, candidates, last)
             },
             false -> {}
-        }
+        };
     }
 
     machine sort_uniform_cands(
@@ -2109,7 +2201,8 @@ public machine color_local_storage_overlays_csr(
         candidates: @mutable [u64],
         byte_length: u64
     )
-        requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length && byte_length <= candidates.length {
+        requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length && byte_length <= candidates.length
+    {
         build_uniform_cand_heap(occ_offsets, occ_ranges, slot_count, candidates, byte_length, byte_length / 2u64);
         drain_uniform_cand_heap(occ_offsets, occ_ranges, slot_count, candidates, byte_length);
     }
@@ -2130,8 +2223,9 @@ public machine color_local_storage_overlays_csr(
         requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length && slot_count <= backing.length
         requires cand_count <= slot_count && cand_count <= candidates.length && index <= cand_count
         requires heap_len <= index && slot_count <= heap_last_use.length && slot_count <= heap_home_slot.length
-        terminates by cand_count - index {
-        transition index < cand_count {
+        terminates by cand_count - index
+    {
+        let outcome: IntervalColoringCsrResult = match index < cand_count {
             false -> IntervalColoringCsrResult { ok: true, has_any_sharing: shared, home_count: heap_len },
             true -> {
                 let slot: u64 = candidates[index];
@@ -2187,7 +2281,8 @@ public machine color_local_storage_overlays_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_u64_const(
@@ -2197,14 +2292,15 @@ public machine color_local_storage_overlays_csr(
         index: u64
     )
         requires index <= byte_length && byte_length <= destination.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             false -> {},
             true -> {
                 destination[index] = value;
                 fill_u64_const(destination, byte_length, value, index + 1u64)
             }
-        }
+        };
     }
 
     machine validate_occ_offsets(
@@ -2214,8 +2310,9 @@ public machine color_local_storage_overlays_csr(
         index: u64
     ) -> bool8
         requires index <= slot_count && slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length
-        terminates by slot_count - index {
-        transition index < slot_count {
+        terminates by slot_count - index
+    {
+        let outcome: bool8 = match index < slot_count {
             false -> occ_offsets[slot_count] <= range_len,
             true -> {
                 let state: u64 = occ_offsets[index];
@@ -2225,7 +2322,8 @@ public machine color_local_storage_overlays_csr(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_general_candidates(
@@ -2239,8 +2337,9 @@ public machine color_local_storage_overlays_csr(
         requires index <= slot_count && slot_count <= 1000000u64 && slot_count <= pinned.length && slot_count + 1u64 <= occ_offsets.length
         requires slot_count <= candidates.length && written <= index
         ensures result <= slot_count
-        terminates by slot_count - index {
-        transition index < slot_count {
+        terminates by slot_count - index
+    {
+        let outcome: u64 = match index < slot_count {
             false -> written,
             true ->
                 match !pinned[index] && occ_offsets[index] < occ_offsets[index + 1u64] {
@@ -2250,7 +2349,8 @@ public machine color_local_storage_overlays_csr(
                     },
                     false -> collect_general_candidates(pinned, occ_offsets, slot_count, candidates, index + 1u64, written)
                 }
-        }
+        };
+        outcome
     }
 
     // Order candidates by `(byte_size DESC, alignment DESC, slot_index ASC)`.
@@ -2260,8 +2360,9 @@ public machine color_local_storage_overlays_csr(
         left: u64,
         right: u64
     ) -> bool8
-        requires slot_count <= slots.length {
-        match left < slot_count && right < slot_count {
+        requires slot_count <= slots.length
+    {
+        let outcome: bool8 = match left < slot_count && right < slot_count {
             false -> left < right,
             true -> {
                 let sa: OverlaySlotGeometry = slots[left];
@@ -2275,7 +2376,8 @@ public machine color_local_storage_overlays_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine general_cands_sorted(
@@ -2286,12 +2388,13 @@ public machine color_local_storage_overlays_csr(
         index: u64
     ) -> bool8
         requires slot_count <= slots.length && index <= byte_length && byte_length <= candidates.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true -> {
                 let next: u64 = index + 1u64;
-                transition next < byte_length {
+                match next < byte_length {
                     false -> true,
                     true ->
                         match general_cand_lt(slots, slot_count, candidates[next], candidates[index]) {
@@ -2300,7 +2403,8 @@ public machine color_local_storage_overlays_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sift_down_general_cands(
@@ -2311,9 +2415,10 @@ public machine color_local_storage_overlays_csr(
         end: u64
     )
         requires slot_count <= slots.length && end <= candidates.length && start < end
-        terminates by end - start {
+        terminates by end - start
+    {
         let tail_count: u64 = end - start;
-        transition tail_count > start + 1u64 {
+        match tail_count > start + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (start + 1u64);
                 let left: u64 = end - rem_after_left;
@@ -2327,7 +2432,7 @@ public machine color_local_storage_overlays_csr(
                     },
                     false -> left
                 };
-                transition best > start && end - best < end - start && general_cand_lt(slots, slot_count, candidates[start], candidates[best]) {
+                match best > start && end - best < end - start && general_cand_lt(slots, slot_count, candidates[start], candidates[best]) {
                     true -> {
                         let temporary: u64 = candidates[start];
                         candidates[start] = candidates[best];
@@ -2338,7 +2443,7 @@ public machine color_local_storage_overlays_csr(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_general_cand_heap(
@@ -2349,14 +2454,15 @@ public machine color_local_storage_overlays_csr(
         current: u64
     )
         requires slot_count <= slots.length && byte_length <= candidates.length && current <= byte_length
-        terminates by current {
-        transition current > 0u64 {
+        terminates by current
+    {
+        match current > 0u64 {
             true -> {
                 sift_down_general_cands(slots, slot_count, candidates, current - 1u64, byte_length);
                 build_general_cand_heap(slots, slot_count, candidates, byte_length, current - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_general_cand_heap(
@@ -2366,8 +2472,9 @@ public machine color_local_storage_overlays_csr(
         end: u64
     )
         requires slot_count <= slots.length && end <= candidates.length
-        terminates by end {
-        transition end > 1u64 {
+        terminates by end
+    {
+        match end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
                 let temporary: u64 = candidates[0u64];
@@ -2377,7 +2484,7 @@ public machine color_local_storage_overlays_csr(
                 drain_general_cand_heap(slots, slot_count, candidates, last)
             },
             false -> {}
-        }
+        };
     }
 
     machine sort_general_cands(
@@ -2386,7 +2493,8 @@ public machine color_local_storage_overlays_csr(
         candidates: @mutable [u64],
         byte_length: u64
     )
-        requires slot_count <= slots.length && byte_length <= candidates.length {
+        requires slot_count <= slots.length && byte_length <= candidates.length
+    {
         build_general_cand_heap(slots, slot_count, candidates, byte_length, byte_length / 2u64);
         drain_general_cand_heap(slots, slot_count, candidates, byte_length);
     }
@@ -2403,8 +2511,9 @@ public machine color_local_storage_overlays_csr(
     ) -> bool8
         requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length && slot_count <= group_next_slot.length
         requires cand_start <= cand_end && cand_end <= occ_ranges.length
-        terminates by remaining {
-        transition member_slot != NO_OVERLAY_BACKING && remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match member_slot != NO_OVERLAY_BACKING && remaining > 0u64 {
             false -> member_slot == NO_OVERLAY_BACKING,
             true ->
                 match member_slot < slot_count {
@@ -2435,7 +2544,8 @@ public machine color_local_storage_overlays_csr(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine find_compatible_group(
@@ -2456,8 +2566,9 @@ public machine color_local_storage_overlays_csr(
         requires group_count <= slot_count && group <= group_count && cand < slot_count
         requires cand_start <= cand_end && cand_end <= occ_ranges.length
         ensures result <= group_count
-        terminates by group_count - group {
-        transition group < group_count {
+        terminates by group_count - group
+    {
+        let outcome: u64 = match group < group_count {
             false -> group_count,
             true -> {
                 let home: u64 = group_homes[group];
@@ -2508,7 +2619,8 @@ public machine color_local_storage_overlays_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine assign_groups(
@@ -2530,8 +2642,9 @@ public machine color_local_storage_overlays_csr(
         requires slot_count <= group_homes.length && slot_count <= group_tails.length
         requires slot_count <= group_next_slot.length && slot_count <= backing.length
         requires cand_count <= slot_count && cand_count <= candidates.length && index <= cand_count && group_count <= index
-        terminates by cand_count - index {
-        transition index < cand_count {
+        terminates by cand_count - index
+    {
+        let outcome: IntervalColoringCsrResult = match index < cand_count {
             false -> IntervalColoringCsrResult { ok: true, has_any_sharing: shared, home_count: group_count },
             true -> {
                 let cand: u64 = candidates[index];
@@ -2609,6 +2722,7 @@ public machine color_local_storage_overlays_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

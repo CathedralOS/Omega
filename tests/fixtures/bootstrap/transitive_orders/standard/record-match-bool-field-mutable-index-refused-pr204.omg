@@ -15,7 +15,7 @@ machine check_open(schemas: @[u64], init: u64) -> u64 {
         _ -> OpenOut { ok: true, needs_opening: false }
     };
     sidx = 999u64;
-    match open_res.needs_opening {
+    transition open_res.needs_opening {
         true -> schemas[sidx],
         _ -> 0u64
     }

@@ -19,7 +19,7 @@ const KW = new Set([
   "ensures", "where", "in", "as", "blocks", "suspends", "crashes", "terminates", "by", "domain", "move",
 ]);
 const TY = new Set([
-  "u8", "u16", "u32", "u64", "i32", "i64", "bool", "Wrapping", "Saturating",
+  "u8", "u16", "u32", "u64", "i32", "i64", "bool", "bool8", "Wrapping", "Saturating",
   "Trapping", "copy", "true", "false", "result", "Console", "StandardInput", "StandardOutput", "ProcessExit",
   "Build", "BuildPlan", "BuildProduct", "Source", "linear", "ProgramEntry",
 ]);

@@ -11,7 +11,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -24,7 +25,8 @@ machine seal(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     bytes: @mutable [u8]
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     let written: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, bytes);
     check(written.ok && written.written != 0);
     written.written
@@ -35,7 +37,8 @@ public machine verify_progress(
     bytes: @mutable [u8],
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     _ = seal(workspace, bytes);
     mutable encoded: [u8; 48];
     let end: u64 = |recursive_calls|::write(
@@ -55,8 +58,9 @@ public machine verify_progress(
     )
         requires slot <= encoded.length
         terminates by encoded.length - slot
-        crashes? Trap {
-        transition slot < encoded.length {
+        crashes? Trap
+    {
+        match slot < encoded.length {
             true -> {
                 // All test IDs and ordinals fit in the first byte of a
                 // little-endian u32. Check the other three bytes too.
@@ -72,7 +76,7 @@ public machine verify_progress(
                 check_words(encoded, expected, slot + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -80,12 +84,13 @@ public machine verify_scalar(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     bytes: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let length: u64 = seal(workspace, bytes);
     mutable parameters: [|scalar|::ScalarValue; 16];
     mutable decoded: [|scalar|::ScalarOperation; 16];
     mutable arguments: [u64; 16];
-    transition length <= bytes.length {
+    match length <= bytes.length {
         false -> {
             crash Trap;
         },
@@ -100,13 +105,14 @@ public machine verify_scalar(
             check(verified.ok && verified.machine_count == 3 && verified.entry_machine_id == 1);
             check(decoded[0].kind == |scalar|::SCALAR_CALL && decoded[0].callee == 2);
         }
-    }
+    };
 }
 
 public machine verify_published_envelope(
     bytes: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let decoded: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(bytes, |closed|::default_load_limits());
     check(decoded.status == |artifact|::ENV_OK && decoded.slices.marker == |artifact|::PUBLISHED_ARTIFACT_FORMAT_MARKER);
     check(decoded.slices.has_publication && decoded.slices.semantic_len > 0 && decoded.slices.publication_len > 0);
@@ -116,9 +122,10 @@ public machine verify_structural(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     bytes: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let length: u64 = seal(workspace, bytes);
-    transition length <= bytes.length {
+    match length <= bytes.length {
         false -> {
             crash Trap;
         },
@@ -128,14 +135,15 @@ public machine verify_structural(
             check(input.struct_op_count == 2 && input.struct_ops[1].op_tag == |operations|::OP_CALL_STRUCTURAL_SCALAR);
             check(input.struct_ops[1].id_a == 2);
         }
-    }
+    };
 }
 
 public machine verify_parameter_result_bound(
     workspace: @|stage|::CanonicalPsiPublishWorkspace,
     bound: i128
 )
-    crashes? Trap {
+    crashes? Trap
+{
     check(workspace.input.machines[0].contract_require_count == 1 && workspace.input.machines[0].contract_ensure_count == 1);
     let premise: |facts|::ScalarContractProp = workspace.input.contract_requires[0];
     let conclusion: |facts|::ScalarContractProp = workspace.input.contract_ensures[0];
@@ -147,7 +155,8 @@ public machine verify_appended_guarantee(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     bytes: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // Only the appended literal producer can own this guarantee. Attaching
     // it to the existing unit entry or the forwarding call prevents sealing.
     let length: u64 = seal(workspace, bytes);

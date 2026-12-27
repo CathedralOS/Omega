@@ -1,1 +1,1 @@
-machine main()->u8 {transition {_-> {let n:u8=42;}}}
+machine main()->u8 {let outcome: u8 = match {_-> {let n:u8=42;}}; outcome}

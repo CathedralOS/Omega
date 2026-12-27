@@ -103,7 +103,7 @@ public machine verify_checked_default_application(
 ) -> bool8
     crashes? Trap
 {
-    transition {
+    let outcome: bool8 = match {
         !check_default_application(checked, slot) -> false,
         _ -> {
             let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
@@ -115,7 +115,8 @@ public machine verify_checked_default_application(
             );
             verify_portable_application(published, slot.owner, workspace, artifact_buf) in Outcome::Portable
         }
-    }
+    };
+    outcome
 }
 
 // Re-verify a Build-bound checked application for `omega --check --verify`.
@@ -145,13 +146,14 @@ public machine emit_default_application(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition {
+    let outcome: Outcome = match {
         !admits_slot(checked, slot) -> Outcome::UnsupportedEntry,
         _ -> {
             let staged: |frontend|::ApplicationPublication = |frontend|::stage_checked_application("main", slot.owner, checked, @mutable workspace.publication);
             finish_staged_application(staged, slot, portable, installed_policy, workspace, artifact_buf, image)
         }
-    }
+    };
+    outcome
 }
 
 public machine stage_bound_application(
@@ -163,17 +165,18 @@ public machine stage_bound_application(
 ) -> |frontend|::ApplicationPublication
     crashes? Trap
 {
-    transition {
+    let outcome: |frontend|::ApplicationPublication = match {
         expected == 0 || name.length == 0 || !slot.exists || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->
             |frontend|::ApplicationPublication { ok: false, .. },
         _ -> {
             let staged: |frontend|::ApplicationPublication = |frontend|::stage_checked_application(name, slot.owner, checked, publication);
-            transition staged.ok && staged.entry_machine_id == expected {
+            match staged.ok && staged.entry_machine_id == expected {
                 true -> staged,
                 false -> |frontend|::ApplicationPublication { ok: false, .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check the closed entry against the exact body selected from the executed
@@ -188,17 +191,18 @@ public machine publish_bound_application(
 ) -> |frontend|::ApplicationPublication
     crashes? Trap
 {
-    transition {
+    let outcome: |frontend|::ApplicationPublication = match {
         expected == 0 || name.length == 0 || !slot.exists || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->
             |frontend|::ApplicationPublication { ok: false, .. },
         _ -> {
             let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(name, slot.owner, checked, publication, artifact);
-            transition published.ok && published.entry_machine_id == expected {
+            match published.ok && published.entry_machine_id == expected {
                 true -> published,
                 false -> |frontend|::ApplicationPublication { ok: false, .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_bound_application(
@@ -231,7 +235,7 @@ public machine finish_staged_application(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition {
+    let outcome: Outcome = match {
         !staged.ok || staged.entry_machine_id == 0 -> Outcome::PublicationFailed,
         !portable && image.length == 0 -> Outcome::ImageBufferTooSmall,
         _ -> {
@@ -246,7 +250,7 @@ public machine finish_staged_application(
                 artifact_buf
             );
             mutable imports: |native|::ExternalImports = |native|::no_imports();
-            transition {
+            match {
                 !published.ok -> Outcome::PublicationFailed,
                 portable -> verify_portable_application(published, slot.owner, workspace, artifact_buf),
                 !|publication_api|::populate_external_imports(slot.owner, @workspace.publication.publication, @mutable imports) ->
@@ -269,7 +273,8 @@ public machine finish_staged_application(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Metadata is a slice of the artifact. The identity directory includes
@@ -279,7 +284,7 @@ machine nonempty(
 ) -> u64
     ensures result >= 1u64
 {
-    match count == 0u64 {
+    transition count == 0u64 {
         true -> 1u64,
         false -> count
     }
@@ -312,7 +317,7 @@ machine alloc_manifest_scratch(
     requires decl_cap >= 1u64, goals_cap >= 1u64
     reaches |vm|::OsPageMemory
 {
-    match |dyn|::allocate_zeroed::<u8>(decl_cap) {
+    let outcome: ManifestScratchOutcome = match |dyn|::allocate_zeroed::<u8>(decl_cap) {
         |dyn|::CreateOutcome::Failed -> ManifestScratchOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as decl_buf } ->
             match |dyn|::allocate_zeroed::<|evidence|::GoalLink>(goals_cap) {
@@ -325,7 +330,8 @@ machine alloc_manifest_scratch(
                         bufs: ManifestScratchBuffers { decl: move decl_buf, goals: move goals_buf }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine release_manifest_scratch(
@@ -357,7 +363,7 @@ machine alloc_scalar_verify_buffers(
     requires params_cap >= 1u64, ops_cap >= 1u64, args_cap >= 1u64
     reaches |vm|::OsPageMemory
 {
-    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(params_cap) {
+    let outcome: ScalarVerifyBuffersOutcome = match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(params_cap) {
         |dyn|::CreateOutcome::Failed -> ScalarVerifyBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as p_buf } ->
             match |dyn|::allocate_zeroed::<|scalar_body|::ScalarOperation>(ops_cap) {
@@ -382,7 +388,8 @@ machine alloc_scalar_verify_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine release_scalar_verify_buffers(
@@ -419,7 +426,7 @@ machine alloc_app_retained_tail(
     requires domains_cap >= 1u64, clauses_cap >= 1u64
     reaches |vm|::OsPageMemory
 {
-    match |dyn|::allocate_zeroed::<|retained|::DomainRow>(domains_cap) {
+    let outcome: AppRetainedBuffersOutcome = match |dyn|::allocate_zeroed::<|retained|::DomainRow>(domains_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|retained|::Place>(move p_buf);
             |dyn|::release::<|retained|::Field>(move f_buf);
@@ -446,7 +453,8 @@ machine alloc_app_retained_tail(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_app_retained_buffers(
@@ -459,7 +467,7 @@ machine alloc_app_retained_buffers(
     requires places_cap >= 1u64, fields_cap >= 1u64, keys_cap >= 1u64, domains_cap >= 1u64, clauses_cap >= 1u64
     reaches |vm|::OsPageMemory
 {
-    match |dyn|::allocate_zeroed::<|retained|::Place>(places_cap) {
+    let outcome: AppRetainedBuffersOutcome = match |dyn|::allocate_zeroed::<|retained|::Place>(places_cap) {
         |dyn|::CreateOutcome::Failed -> AppRetainedBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as p_buf } ->
             match |dyn|::allocate_zeroed::<|retained|::Field>(fields_cap) {
@@ -477,7 +485,8 @@ machine alloc_app_retained_buffers(
                         |dyn|::CreateOutcome::Ok { buffer as k_buf } -> alloc_app_retained_tail(move p_buf, move f_buf, move k_buf, domains_cap, clauses_cap)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine release_app_retained_buffers(
@@ -515,7 +524,7 @@ machine alloc_app_inspection_tail(
     requires rows >= 1u64
     reaches |vm|::OsPageMemory
 {
-    match |dyn|::allocate_zeroed::<|scope|::GraphMachine>(rows) {
+    let outcome: AppInspectionBuffersOutcome = match |dyn|::allocate_zeroed::<|scope|::GraphMachine>(rows) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move decl_buf);
             |dyn|::release::<|evidence|::GoalLink>(move goals_buf);
@@ -542,7 +551,8 @@ machine alloc_app_inspection_tail(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_app_inspection_buffers(
@@ -551,7 +561,7 @@ machine alloc_app_inspection_buffers(
 ) -> AppInspectionBuffersOutcome
     reaches |vm|::OsPageMemory
 {
-    match |dyn|::allocate_zeroed::<u8>(nonempty(bytes)) {
+    let outcome: AppInspectionBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(nonempty(bytes)) {
         |dyn|::CreateOutcome::Failed -> AppInspectionBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as decl_buf } ->
             match |dyn|::allocate_zeroed::<|evidence|::GoalLink>(nonempty(identities)) {
@@ -570,7 +580,8 @@ machine alloc_app_inspection_buffers(
                             alloc_app_inspection_tail(initial_rows(bytes), move decl_buf, move goals_buf, move types_buf)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine release_app_inspection_buffers(
@@ -623,23 +634,20 @@ public machine verify_portable_application(
     workspace: @mutable Workspace,
     artifact_buf: @[u8]
 ) -> Outcome {
-    transition {
+    let outcome: Outcome = match {
         !published.ok || published.written == 0 || published.written > artifact_buf.length -> Outcome::PublicationFailed,
         _ -> {
             mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
             policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
             policy.bodies = |verify|::BodyInspection::Catalog;
-            transition |verify|::verify_psiart_v4_module(@artifact_buf[..published.written], @policy, @mutable workspace.verification) {
+            match |verify|::verify_psiart_v4_module(@artifact_buf[..published.written], @policy, @mutable workspace.verification) {
                 |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
                     match reason {
                         |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
                         _ -> Outcome::PublicationFailed
                     },
                 |refusals|::ArtifactVerifyOutcome::Verified { summary } -> {
-                    transition summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(
-                            @summary.program_fingerprint,
-                            @published.fingerprint
-                        ) {
+                    match summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(@summary.program_fingerprint, @published.fingerprint) {
                         true -> {
                             Outcome::Portable {
                                 length: published.written,
@@ -651,7 +659,8 @@ public machine verify_portable_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_artifact(
@@ -718,7 +727,7 @@ machine sized_identity_slots(
     ensures result >= 1u64, result <= |prefix|::MAX_DECODE_IDENTITIES
 {
     let needed: u64 = |records|::identity_slots(artifact, |closed|::default_load_limits());
-    match {
+    transition {
         needed == 0u64 -> |prefix|::MAX_DECODE_IDENTITIES,
         needed > |prefix|::MAX_DECODE_IDENTITIES -> |prefix|::MAX_DECODE_IDENTITIES,
         _ -> needed
@@ -737,7 +746,7 @@ machine emit_artifact(
     reaches |vm|::OsPageMemory
 {
     let identity_slot_capacity: u64 = sized_identity_slots(artifact);
-    match identity_slot_capacity <= 256u64 {
+    let selected_outcome: Outcome = match identity_slot_capacity <= 256u64 {
         true -> {
             mutable stack_identity_slots: [|prefix|::IdentitySlot; 256];
             emit_with_slots(artifact, origin, target, optimizations, imports, @mutable stack_identity_slots[..identity_slot_capacity], workspace, image)
@@ -761,7 +770,8 @@ machine emit_artifact(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 // Verify a saved `.psi` artifact crossing the `omega run` trust boundary
@@ -776,7 +786,7 @@ public machine verify_saved_for_execution(
 ) -> SavedExecutionCheck
     reaches |vm|::OsPageMemory
 {
-    match alloc_manifest_scratch(nonempty(artifact.length), nonempty(ids.length)) {
+    let outcome: SavedExecutionCheck = match alloc_manifest_scratch(nonempty(artifact.length), nonempty(ids.length)) {
         ManifestScratchOutcome::Failed -> SavedExecutionCheck::Refused,
         ManifestScratchOutcome::Ok { bufs as ready_scratch } -> {
             mutable mscratch: ManifestScratchBuffers = move ready_scratch;
@@ -805,7 +815,8 @@ public machine verify_saved_for_execution(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data VerifiedBlockBuffers [linear] {
@@ -843,7 +854,7 @@ machine alloc_verified_block_buffers_exact(
     requires m_cap >= 1u64, m_cap <= |canonical|::CANONICAL_MAX_MACHINES, b_cap >= 1u64, b_cap <= |scalar_body|::MAX_BLOCKS, bp_cap >= 1u64, bp_cap <= |scalar_body|::MAX_BLOCK_PARAMS, lit_cap >= 1u64, lit_cap <= |scalar_body|::MAX_BYTE_LITERAL_POOL, rec_cap >= 1u64, rec_cap <= |inputs|::MAX_INPUTS, prf_cap >= 1u64, prf_cap <= |scalar_body|::MAX_COLD_PROOFS, rt_cap >= 1u64, rt_cap <= |scalar_body|::MAX_COLD_RUNTIME_INDICES, rr_cap >= 1u64, rr_cap <= |scalar_body|::MAX_COLD_RECORD_RESULTS
     reaches |vm|::OsPageMemory
 {
-    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(m_cap) {
+    let outcome: VerifiedBlockBuffersOutcome = match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(m_cap) {
         |dyn|::CreateOutcome::Failed -> VerifiedBlockBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as m_buf } ->
             match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(b_cap) {
@@ -877,7 +888,8 @@ machine alloc_verified_block_buffers_exact(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_verified_block_buffers(
@@ -916,7 +928,7 @@ machine admit_for_emit(
 ) -> Admission {
     // Both readers populate the same ScalarProgram and rows. For a foreign
     // file the verifier also checks custody, target and body closure in place.
-    match origin {
+    let selected_outcome: Admission = match origin {
         Origin::Published { entry, fingerprint } -> {
             let decoded: |native|::Inspection = |native|::inspect_published_program(
                 artifact,
@@ -1003,7 +1015,8 @@ machine admit_for_emit(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 data Admission [copy] {
@@ -1054,19 +1067,20 @@ machine admit_for_emit_with_grow(
     };
     // Unsupported shape can also denote a real refusal. Bound growth by
     // the supplied record stream even for malformed or adversarial input.
-    transition !can_grow || rows >= artifact.length {
+    let selected_outcome: Admission = match !can_grow || rows >= artifact.length {
         true -> admission,
         false -> {
             let next: u64 = match rows <= artifact.length - rows {
                 true -> rows + rows,
                 false -> artifact.length
             };
-            transition next > rows && next <= artifact.length && grow_inspection(ibufs, sbufs, next) {
+            match next > rows && next <= artifact.length && grow_inspection(ibufs, sbufs, next) {
                 true -> admit_for_emit_with_grow(artifact, origin, imports, target, ids, vbufs, ibufs, sbufs, verification, next),
                 false -> admission
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine decode_and_emit_with_grow(
@@ -1085,7 +1099,18 @@ machine decode_and_emit_with_grow(
 ) -> Outcome
     reaches |vm|::OsPageMemory
 {
-    match admit_for_emit_with_grow(artifact, origin, @imports, target, ids, vbufs, ibufs, sbufs, @mutable workspace.verification, rows) {
+    let selected_outcome: Outcome = match admit_for_emit_with_grow(
+            artifact,
+            origin,
+            @imports,
+            target,
+            ids,
+            vbufs,
+            ibufs,
+            sbufs,
+            @mutable workspace.verification,
+            rows
+        ) {
         Admission::Refused { outcome } -> outcome,
         Admission::Ready { entry, fingerprint } -> {
             let block_literals: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable vbufs.slab.tree.lo.lo.b);
@@ -1119,7 +1144,8 @@ machine decode_and_emit_with_grow(
             );
             native_outcome(emitted, target, entry, fingerprint, image.length)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine emit_with_slots_with_ibufs(
@@ -1138,7 +1164,7 @@ machine emit_with_slots_with_ibufs(
 {
     let rows: u64 = initial_rows(artifact.length);
     let scalar_rows: u64 = nonempty(artifact.length / 20u64);
-    match alloc_scalar_verify_buffers(scalar_rows, scalar_rows, nonempty(artifact.length / 8u64)) {
+    let selected_outcome: Outcome = match alloc_scalar_verify_buffers(scalar_rows, scalar_rows, nonempty(artifact.length / 8u64)) {
         ScalarVerifyBuffersOutcome::Failed -> Outcome::PublicationFailed,
         ScalarVerifyBuffersOutcome::Ok { bufs as ready_sbufs } -> {
             mutable sbufs: ScalarVerifyBuffers = move ready_sbufs;
@@ -1159,7 +1185,8 @@ machine emit_with_slots_with_ibufs(
             release_scalar_verify_buffers(move sbufs);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine emit_with_slots_with_vbufs(
@@ -1175,7 +1202,7 @@ machine emit_with_slots_with_vbufs(
 ) -> Outcome
     reaches |vm|::OsPageMemory
 {
-    match alloc_app_inspection_buffers(artifact.length, ids.length) {
+    let selected_outcome: Outcome = match alloc_app_inspection_buffers(artifact.length, ids.length) {
         AppInspectionBuffersOutcome::Failed -> Outcome::PublicationFailed,
         AppInspectionBuffersOutcome::Ok { bufs as ready_ibufs } -> {
             mutable ibufs: AppInspectionBuffers = move ready_ibufs;
@@ -1183,7 +1210,8 @@ machine emit_with_slots_with_vbufs(
             release_app_inspection_buffers(move ibufs);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine emit_with_slots(
@@ -1198,7 +1226,7 @@ machine emit_with_slots(
 ) -> Outcome
     reaches |vm|::OsPageMemory
 {
-    match alloc_verified_block_buffers() {
+    let selected_outcome: Outcome = match alloc_verified_block_buffers() {
         VerifiedBlockBuffersOutcome::Failed -> Outcome::PublicationFailed,
         VerifiedBlockBuffersOutcome::Ok { bufs as ready_bufs } -> {
             mutable vbufs: VerifiedBlockBuffers = move ready_bufs;
@@ -1206,7 +1234,8 @@ machine emit_with_slots(
             release_verified_block_buffers(move vbufs);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine emit_published_image(
@@ -1268,7 +1297,7 @@ public machine native_outcome(
     fingerprint: [u8; 32],
     capacity: u64
 ) -> Outcome {
-    transition {
+    let outcome: Outcome = match {
         emitted.failed_stage == |native|::STAGE_EMIT && emitted.status_code == |native|::EMIT_REFUSAL_BUFFER_TOO_SMALL -> Outcome::ImageBufferTooSmall,
         !emitted.admitted || emitted.failed_stage != |native|::STAGE_NONE || emitted.image_byte_length == 0 || emitted.image_byte_length > capacity || emitted.wit_byte_length >= emitted.image_byte_length || (emitted.wit_byte_length != 0) != (target == |targets|::PROFILE_WASM32_WASI_P2) ->
             Outcome::EmissionFailed {
@@ -1283,7 +1312,8 @@ public machine native_outcome(
                 length: emitted.image_byte_length,
                 wit_length: emitted.wit_byte_length
             }
-    }
+    };
+    outcome
 }
 
 // Sites belong to the failing stage. Only the bridge identifies these
@@ -1352,7 +1382,7 @@ public machine retain_portable(
     length: u64,
     manifest: [u8; 32]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         length == 0 || length > artifact_buf.length || length > retained_bytes.length -> false,
         retained.length == 0 -> {
             retained.length = length;
@@ -1367,7 +1397,8 @@ public machine retain_portable(
             );
             true
         }
-    }
+    };
+    outcome
 }
 
 public data SavedInspection {
@@ -1386,7 +1417,7 @@ public machine inspect_saved_application(
     reaches |vm|::OsPageMemory
 {
     let identity_slot_capacity: u64 = sized_identity_slots(artifact);
-    match identity_slot_capacity <= 256u64 {
+    let outcome: SavedInspection = match identity_slot_capacity <= 256u64 {
         true -> {
             mutable stack_identity_slots: [|prefix|::IdentitySlot; 256];
             inspect_saved_input(artifact, manifest, @mutable stack_identity_slots[..identity_slot_capacity], @mutable workspace.verification)
@@ -1409,7 +1440,8 @@ public machine inspect_saved_application(
                     res
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine inspect_saved_with_slots(
@@ -1431,7 +1463,7 @@ machine inspect_saved_input(
 ) -> SavedInspection
     reaches |vm|::OsPageMemory
 {
-    match alloc_manifest_scratch(nonempty(artifact.length), nonempty(ids.length)) {
+    let outcome: SavedInspection = match alloc_manifest_scratch(nonempty(artifact.length), nonempty(ids.length)) {
         ManifestScratchOutcome::Failed ->
             SavedInspection::Malformed {
                 reason: |inspection|::ModuleInspection::InvalidCatalog { status: 0u8, failed_section: 0u8, failed_offset: 0u64 }
@@ -1456,5 +1488,6 @@ machine inspect_saved_input(
                 |verify|::ManifestInspection::Failed { reason } -> SavedInspection::Malformed { reason: reason }
             }
         }
-    }
+    };
+    outcome
 }

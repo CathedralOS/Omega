@@ -235,13 +235,13 @@ machine clear_value_slot_owners(
     requires index <= values.length
     terminates by values.length - index
 {
-    transition index < values.length {
+    match index < values.length {
         true -> {
             values[index].owner = 0u64;
             clear_value_slot_owners(values, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine zero_machine_entry_row(
@@ -396,12 +396,12 @@ machine bind_machine_values(
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         sites.goal_head == 0 && !sites.uses_call_operands -> |codec|::CODEC_OK,
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: contract.parameters_start };
             let status: u8 = |machine_body|::read_values(@mutable reader, bytes, sites, values);
-            transition {
+            match {
                 sites.exhausted -> |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED,
                 status != |codec|::CODEC_OK -> status,
                 reader.offset != contract.parameter_order_start || sites.pending_operands != 0 || (sites.uses_call_operands && sites.duplicate_value) ->
@@ -413,7 +413,8 @@ machine bind_machine_values(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_machines_loop(
@@ -440,7 +441,7 @@ machine decode_machines_loop(
     requires machine_index <= machine_count && machine_count <= out_machines.length
     terminates by machine_count - machine_index
 {
-    match machine_index == machine_count {
+    let outcome: u8 = match machine_index == machine_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let start_offset: u64 = reader.offset;
@@ -471,7 +472,7 @@ machine decode_machines_loop(
                     let contract_status: u8 = |callable_contract|::decode_machine_contract(reader, bytes, @mutable out_machines[machine_index].contract);
                     let end_offset: u64 = reader.offset;
                     let current_machine_id: u64 = out_machines[machine_index].body.machine_id;
-                    transition {
+                    match {
                         contract_status != |codec|::CODEC_OK -> {
                             out_machines[machine_index] = zero_machine_entry_row();
                             contract_status
@@ -482,7 +483,7 @@ machine decode_machines_loop(
                         },
                         _ -> {
                             let bound: u8 = bind_machine_values(bytes, @out_machines[machine_index].contract, sites, goals, values);
-                            transition {
+                            match {
                                 bound != |codec|::CODEC_OK -> {
                                     out_machines[machine_index] = zero_machine_entry_row();
                                     bound
@@ -519,7 +520,8 @@ machine decode_machines_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes `module_wire::Module::machines` (`List<TerminalMachine>`), chaining
@@ -565,7 +567,7 @@ public machine decode_machines_catalog_with_sites(
 ) -> MachinesCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    transition {
+    let outcome: MachinesCatalogResult = match {
         count_result.status != |codec|::CODEC_OK -> MachinesCatalogResult {
                 status: count_result.status,
                 machine_count: 0u64,
@@ -625,7 +627,8 @@ public machine decode_machines_catalog_with_sites(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_machines_catalog_with_values(
@@ -720,7 +723,7 @@ machine decode_machines_catalog_with_values_body(
         goals,
         values
     );
-    match status == |codec|::CODEC_OK {
+    transition status == |codec|::CODEC_OK {
         true -> MachinesCatalogResult {
                 status: |codec|::CODEC_OK,
                 machine_count: machine_count,
@@ -764,7 +767,7 @@ machine decode_module_tail_stages(
         section_offset,
         declaration_contracts
     );
-    match decl_contracts_result.status != |codec|::CODEC_OK {
+    let outcome: ModuleCatalogResult = match decl_contracts_result.status != |codec|::CODEC_OK {
         true -> failed_module_catalog(decl_contracts_result.status, SECTION_DECLARATION_CONTRACTS, section_offset, origin_offset),
         false -> {
             counts.declaration_contract_count = decl_contracts_result.contract_count;
@@ -800,7 +803,8 @@ machine decode_module_tail_stages(
                 machines_result
             )
         }
-    }
+    };
+    outcome
 }
 
 machine decode_module_tail_stages_in_tables(
@@ -831,7 +835,7 @@ machine decode_module_tail_stages_in_tables(
         section_offset,
         declaration_contracts
     );
-    match decl_contracts_result.status != |codec|::CODEC_OK {
+    let outcome: ModuleCatalogResult = match decl_contracts_result.status != |codec|::CODEC_OK {
         true -> failed_module_catalog(decl_contracts_result.status, SECTION_DECLARATION_CONTRACTS, section_offset, origin_offset),
         false -> {
             counts.declaration_contract_count = decl_contracts_result.contract_count;
@@ -867,7 +871,8 @@ machine decode_module_tail_stages_in_tables(
                 machines_result
             )
         }
-    }
+    };
+    outcome
 }
 
 machine decode_module_layout_and_tail_stages(
@@ -880,7 +885,7 @@ machine decode_module_layout_and_tail_stages(
     counts: @mutable ModuleSectionCounts,
     machines_result: MachinesCatalogResult
 ) -> ModuleCatalogResult {
-    match machines_result.status != |codec|::CODEC_OK {
+    let outcome: ModuleCatalogResult = match machines_result.status != |codec|::CODEC_OK {
         true -> failed_module_catalog(machines_result.status, SECTION_MACHINES, tables.expanded.layout.machines, origin_offset),
         false -> {
             counts.machine_count = machines_result.machine_count;
@@ -937,7 +942,8 @@ machine decode_module_layout_and_tail_stages(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data MiddleStagesResult [copy] {
@@ -1035,7 +1041,7 @@ machine decode_access_stage_tiered(
         calling_abi_signatures,
         calling_policy_requests
     );
-    transition small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
+    let outcome: |access_calling|::AccessAndCallingCatalogsResult = match small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
         false -> small,
         true -> {
             let medium: |access_calling|::AccessAndCallingCatalogsResult = decode_access_stage_medium(
@@ -1046,12 +1052,13 @@ machine decode_access_stage_tiered(
                 calling_abi_signatures,
                 calling_policy_requests
             );
-            transition medium.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
+            match medium.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
                 false -> medium,
                 true -> decode_access_stage_large(bytes, section_offset, tables, boundary_machines, calling_abi_signatures, calling_policy_requests)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_callables_stage_small(
@@ -1134,7 +1141,7 @@ machine decode_callables_stage_tiered(
         machine_envelopes,
         boundary_envelopes
     );
-    transition small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
+    let outcome: |callable_contract|::CallableCatalogResult = match small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
         false -> small,
         true -> {
             let medium: |callable_contract|::CallableCatalogResult = decode_callables_stage_medium(
@@ -1145,12 +1152,13 @@ machine decode_callables_stage_tiered(
                 machine_envelopes,
                 boundary_envelopes
             );
-            transition medium.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
+            match medium.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
                 false -> medium,
                 true -> decode_callables_stage_large(bytes, callables_offset, callable_contracts, callable_descriptors, machine_envelopes, boundary_envelopes)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_module_middle_stages_with_scratch(
@@ -1189,7 +1197,7 @@ machine decode_module_middle_stages_with_scratch(
             ),
         false -> decode_access_stage_tiered(bytes, section_offset, tables, boundary_machines, calling_abi_signatures, calling_policy_requests)
     };
-    match access_result.status != |codec|::CODEC_OK {
+    let outcome: MiddleStagesResult = match access_result.status != |codec|::CODEC_OK {
         true ->
             MiddleStagesResult {
                 ready: false,
@@ -1325,7 +1333,8 @@ machine decode_module_middle_stages_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_scalar_invariant_prefix(
@@ -1343,7 +1352,7 @@ machine clear_scalar_invariant_prefix(
             spans[index] = |proof_crash|::InvariantSpan { start: 0u64, end: 0u64 };
             clear_scalar_invariant_prefix(spans, index + 1u64, limit)
         }
-    }
+    };
 }
 
 machine sift_down_u64(
@@ -1355,7 +1364,7 @@ machine sift_down_u64(
     terminates by heap_len - root_index
 {
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -1369,7 +1378,7 @@ machine sift_down_u64(
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && values[largest_child] > values[root_index] {
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && values[largest_child] > values[root_index] {
                 true -> {
                     let saved: u64 = values[root_index];
                     values[root_index] = values[largest_child];
@@ -1380,7 +1389,7 @@ machine sift_down_u64(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_u64_heap(
@@ -1391,14 +1400,14 @@ machine build_u64_heap(
     requires count <= values.length && remaining <= count
     terminates by remaining
 {
-    transition remaining == 0u64 {
+    match remaining == 0u64 {
         true -> {},
         false -> {
             let current: u64 = remaining - 1u64;
             sift_down_u64(values, count, current);
             build_u64_heap(values, count, current)
         }
-    }
+    };
 }
 
 machine extract_u64_heap(
@@ -1408,7 +1417,7 @@ machine extract_u64_heap(
     requires heap_len <= values.length
     terminates by heap_len
 {
-    transition heap_len <= 1u64 {
+    match heap_len <= 1u64 {
         true -> {},
         false -> {
             let last: u64 = heap_len - 1u64;
@@ -1418,14 +1427,14 @@ machine extract_u64_heap(
             sift_down_u64(values, last, 0u64);
             extract_u64_heap(values, last)
         }
-    }
+    };
 }
 
 machine unique_nonempty_identities_inplace(
     names: @mutable [u64]
 ) -> bool8 {
     let count: u64 = names.length;
-    transition count == 0u64 {
+    let outcome: bool8 = match count == 0u64 {
         true -> true,
         false -> {
             match count > 1u64 {
@@ -1437,7 +1446,8 @@ machine unique_nonempty_identities_inplace(
             };
             check_sorted_unique(@names[..count], 0u64)
         }
-    }
+    };
+    outcome
 
     machine check_sorted_unique(
         values: @[u64],
@@ -1465,19 +1475,19 @@ machine structural_catalog_error(
     identity_count: u64,
     names: @mutable [u64]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         type_count > structural_types.length || type_count > names.length -> SECTION_STRUCTURAL_TYPES,
         referent_count > structural_referents.length || referent_count > names.length - type_count -> SECTION_STRUCTURAL_REFERENTS,
         _ -> {
             let count: u64 = type_count + referent_count;
             let section: u8 = collect_names(structural_types, structural_referents, @mutable names[..count], type_count, identity_count, 0);
-            transition {
+            match {
                 section != SECTION_NONE -> section,
                 !unique_nonempty_identities_inplace(@mutable names[..type_count]) -> SECTION_STRUCTURAL_TYPES,
                 referent_count == 0u64 -> structural_reference_error(structural_types, structural_referents, type_count, referent_count),
                 _ -> {
                     let ref_section: u8 = collect_names(structural_types, structural_referents, @mutable names[..count], type_count, identity_count, 0);
-                    transition {
+                    match {
                         ref_section != SECTION_NONE -> ref_section,
                         !unique_nonempty_identities_inplace(@mutable names[..count]) -> SECTION_STRUCTURAL_REFERENTS,
                         _ -> structural_reference_error(structural_types, structural_referents, type_count, referent_count)
@@ -1485,7 +1495,8 @@ machine structural_catalog_error(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_names(
         structural_types: @[|structural|::StructuralRow],
@@ -1498,10 +1509,10 @@ machine structural_catalog_error(
         requires index <= names.length
         terminates by names.length - index
     {
-        transition {
+        let outcome: u8 = match {
             index == names.length -> SECTION_NONE,
             index < type_count -> {
-                transition {
+                match {
                     index >= structural_types.length -> SECTION_STRUCTURAL_TYPES,
                     _ -> {
                         names[index] = structural_types[index].header.identity as u64;
@@ -1511,7 +1522,7 @@ machine structural_catalog_error(
             },
             _ -> {
                 let position: u64 = index - type_count;
-                transition {
+                match {
                     position >= structural_referents.length -> SECTION_STRUCTURAL_REFERENTS,
                     (structural_referents[position].identity as u64) >= identity_count -> SECTION_STRUCTURAL_REFERENTS,
                     _ -> {
@@ -1520,7 +1531,8 @@ machine structural_catalog_error(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1533,13 +1545,14 @@ machine structural_reference_error(
     referent_count: u64
 ) -> u8 {
     mutable used: [bool8; 256];
-    transition {
+    let outcome: u8 = match {
         type_count > structural_types.length -> SECTION_STRUCTURAL_TYPES,
         referent_count > structural_referents.length || referent_count > used.length -> SECTION_STRUCTURAL_REFERENTS,
         !references(structural_types, structural_referents, type_count, @mutable used[..referent_count], 0) -> SECTION_STRUCTURAL_TYPES,
         !all_used(@used[..referent_count], 0) -> SECTION_STRUCTURAL_REFERENTS,
         _ -> SECTION_NONE
-    }
+    };
+    outcome
 
     machine references(
         structural_types: @[|structural|::StructuralRow],
@@ -1551,11 +1564,11 @@ machine structural_reference_error(
         requires index <= type_count && type_count <= structural_types.length
         terminates by type_count - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == type_count -> true,
             _ -> {
                 let target: u64 = structural_types[index].target_type;
-                transition {
+                match {
                     target == 0 -> references(structural_types, structural_referents, type_count, used, index + 1),
                     structural_types[index].target_access == |fields|::TAG_ACCESS_OWNED -> false,
                     find(structural_types, structural_referents, false, target, 0, type_count) != 0 ->
@@ -1563,7 +1576,7 @@ machine structural_reference_error(
                     structural_types[index].header.shape.shape_tag != |types|::TAG_REFERENCE -> false,
                     _ -> {
                         let slot: u64 = find(structural_types, structural_referents, true, target, 0, used.length);
-                        transition {
+                        match {
                             slot == 0 || slot > used.length -> false,
                             _ -> {
                                 used[slot - 1] = true;
@@ -1573,7 +1586,8 @@ machine structural_reference_error(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_used(
@@ -1604,7 +1618,7 @@ machine structural_reference_error(
     {
         let half: u64 = remaining / 2;
         let middle: u64 = start +% half;
-        transition half < remaining && middle >= start {
+        let outcome: u64 = match half < remaining && middle >= start {
             true -> {
                 let candidate: u64 = match {
                     identity_only && middle < structural_referents.length -> structural_referents[middle].referent_id,
@@ -1613,11 +1627,11 @@ machine structural_reference_error(
                 };
                 let next: u64 = middle +% 1;
                 let consumed: u64 = half + 1;
-                transition {
+                match {
                     candidate == 0 -> 0,
                     candidate == target -> next,
                     candidate < target -> {
-                        transition consumed <= remaining {
+                        match consumed <= remaining {
                             true -> find(structural_types, structural_referents, identity_only, target, next, remaining - consumed),
                             false -> 0
                         }
@@ -1626,7 +1640,8 @@ machine structural_reference_error(
                 }
             },
             false -> 0
-        }
+        };
+        outcome
     }
 }
 
@@ -1653,25 +1668,26 @@ machine valid_declaration_names(
         requires index <= names.length
         terminates by names.length - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == names.length -> true,
             section == SECTION_STRUCTURAL_DOMAINS && index < structural_domains.length -> {
                 let row: |domains|::StructuralDomainRow = structural_domains[index];
                 names[index] = row.identity as u64;
-                transition {
+                match {
                     names[index] >= identity_count || (row.subject_identity as u64) >= identity_count -> false,
                     _ -> collect(structural_domains, services, section, names, identity_count, index + 1)
                 }
             },
             section == SECTION_POST_DOMAIN_SERVICE_REACH && index < services.length -> {
                 names[index] = services[index].identity as u64;
-                transition {
+                match {
                     names[index] >= identity_count -> false,
                     _ -> collect(structural_domains, services, section, names, identity_count, index + 1)
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1789,7 +1805,7 @@ public machine decode_module_catalog_in_tables(
         descriptor_edges,
         @mutable counts
     );
-    match mid.ready {
+    transition mid.ready {
         true ->
             decode_module_tail_stages_in_tables(
                 bytes,
@@ -1866,7 +1882,7 @@ public machine decode_module_catalog_with_sites(
         descriptor_edges,
         @mutable counts
     );
-    match mid.ready {
+    let outcome: ModuleCatalogResult = match mid.ready {
         true -> {
             let tail_result: ModuleCatalogResult = decode_module_tail_stages(
                 bytes,
@@ -1894,7 +1910,8 @@ public machine decode_module_catalog_with_sites(
             tail_result
         },
         false -> mid.failure
-    }
+    };
+    outcome
 }
 
 // Unbounded caller-supplied scratch variant eliminating stack caps on
@@ -1960,7 +1977,7 @@ public machine decode_module_catalog_with_sites_and_scratch(
         true,
         @mutable counts
     );
-    match mid.ready {
+    let outcome: ModuleCatalogResult = match mid.ready {
         true -> {
             let tail_result: ModuleCatalogResult = decode_module_tail_stages(
                 bytes,
@@ -1988,7 +2005,8 @@ public machine decode_module_catalog_with_sites_and_scratch(
             tail_result
         },
         false -> mid.failure
-    }
+    };
+    outcome
 }
 
 // A projected byte predicate refers to the complete storage carrier.
@@ -2001,20 +2019,20 @@ machine index_byte_domains(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         type_count > types.length || remaining > domains.length -> false,
         remaining == 0 -> true,
         _ -> {
             let domain: |domains|::StructuralDomainRow = domains[remaining - 1];
-            transition {
+            match {
                 domain.byte_predicate_mask == |domains|::BYTE_PREDICATE_NONE || domain.has_access_policy || domain.has_content_projection || domain.has_establishment_routes || domain.required_membership_count != 0 ->
                     index_byte_domains(types, type_count, domains, remaining - 1),
                 _ -> {
                     let slot: u64 = |structural|::structural_type_position(@types[..type_count], domain.carrier);
-                    transition {
+                    match {
                         domain.id == 0 || slot >= type_count -> false,
                         _ -> {
-                            transition |domains|::record_byte_domain(@mutable types[slot].byte_domains, domain.byte_predicate_mask, domain.id) {
+                            match |domains|::record_byte_domain(@mutable types[slot].byte_domains, domain.byte_predicate_mask, domain.id) {
                                 true -> index_byte_domains(types, type_count, domains, remaining - 1),
                                 false -> false
                             }
@@ -2023,7 +2041,8 @@ machine index_byte_domains(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_module_prefix_and_middle(
@@ -2091,7 +2110,7 @@ machine decode_module_prefix_and_middle_with_scratch(
     counts: @mutable ModuleSectionCounts
 ) -> MiddleStagesResult {
     let identity_count: u64 = identity_scratch.length;
-    match first_table_offset > bytes.length {
+    let outcome: MiddleStagesResult = match first_table_offset > bytes.length {
         true ->
             MiddleStagesResult {
                 ready: false,
@@ -2190,7 +2209,7 @@ machine decode_module_prefix_and_middle_with_scratch(
                                     ),
                                 false -> SECTION_NONE
                             };
-                            transition {
+                            match {
                                 referents_result.status != |codec|::CODEC_OK ->
                                     MiddleStagesResult {
                                         ready: false,
@@ -2234,7 +2253,7 @@ machine decode_module_prefix_and_middle_with_scratch(
                                         @mutable tables.structural_domains[..],
                                         @mutable tables.path_scratch[..]
                                     );
-                                    transition {
+                                    match {
                                         domains_result.status != |codec|::CODEC_OK ->
                                             MiddleStagesResult {
                                                 ready: false,
@@ -2299,7 +2318,8 @@ machine decode_module_prefix_and_middle_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_module_stage6_reach(
@@ -2337,7 +2357,7 @@ machine decode_module_stage6_reach(
         @mutable tables.reach_dependencies[..],
         @mutable tables.reach_upper_bounds[..]
     );
-    transition {
+    let outcome: MiddleStagesResult = match {
         reach_result.status != |codec|::CODEC_OK ->
             MiddleStagesResult {
                 ready: false,
@@ -2394,7 +2414,8 @@ machine decode_module_stage6_reach(
                 counts
             )
         }
-    }
+    };
+    outcome
 }
 
 // Machine IDs need not be dense. Only the decoded rows are executable.
@@ -2464,7 +2485,7 @@ public machine decode_semantic_module(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> SemanticModuleResult {
     let account_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(|loading|::psi_load_limits_default(), bytes.length);
-    match account_open.status != |loading|::LOAD_OK {
+    let outcome: SemanticModuleResult = match account_open.status != |loading|::LOAD_OK {
         true -> failed_semantic_module(|codec|::CODEC_ERR_INPUT_TOO_LARGE, SECTION_SEMANTIC_PREFIX, 0u64),
         false -> {
             mutable work: |loading|::LoadAccount = account_open.account;
@@ -2497,7 +2518,7 @@ public machine decode_semantic_module(
                                 native_layouts
                             )
                     };
-                    transition {
+                    match {
                         catalog_result.status != |codec|::CODEC_OK ->
                             failed_semantic_module(catalog_result.status, catalog_result.failed_section, catalog_result.failed_offset),
                         !valid_portable_entry(entry, @catalog_result.counts, @machines[..]) ->
@@ -2531,7 +2552,8 @@ public machine decode_semantic_module(
                 |prefix|::PrefixResult::ResourceLimit -> failed_semantic_module(|codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED, SECTION_SEMANTIC_PREFIX, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine semantic<'catalog>(

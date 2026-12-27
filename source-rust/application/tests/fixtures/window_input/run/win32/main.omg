@@ -63,7 +63,7 @@ public machine main()
     blocks?
     terminates? {
     mutable window: |api|::Window;
-    transition |api|::WindowHost::open(@mutable window, 128, 96) {
+    match |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
             let changed: bool8 = |api|::PointerCursor::set(@mutable window, |api|::Cursor::Text);
             let text_cursor: u64 = Test::current_cursor();
@@ -74,7 +74,7 @@ public machine main()
             let correct: bool8 = changed && text_cursor != 0 && restored && ready && drain(@mutable window, 0, 256) && resize(@mutable window)
                 && draw_client(window.handle);
             |api|::WindowHost::close(@mutable window);
-            transition correct && window.backend == 0 && window.handle == 0 && custom_client(@mutable window) {
+            match correct && window.backend == 0 && window.handle == 0 && custom_client(@mutable window) {
                 true -> {},
                 false -> {
                     crash Trap;
@@ -84,7 +84,7 @@ public machine main()
         false -> {
             |process|::ProcessExit::exit_process(77);
         }
-    }
+    };
 }
 
 // This caller and the system dependency both omit filesystem authority.
@@ -93,7 +93,7 @@ machine draw_client(
 ) -> bool8
     reaches |presentation|::SurfacePresentation {
     let device: u64 = |gui|::WindowsGuiHost::get_dc(handle);
-    transition device != 0 {
+    let outcome: bool8 = match device != 0 {
         false -> false,
         true -> {
             mutable pixels: [i32; 4096];
@@ -104,7 +104,8 @@ machine draw_client(
             let released: i32 = |gui|::WindowsGuiHost::release_dc(handle, device);
             direct > 0 && fixed > 0 && released != 0
         }
-    }
+    };
+    outcome
 }
 
 machine drain(
@@ -128,11 +129,12 @@ machine wheel_at_expected_point(
     position: |input|::ScrollPosition
 ) -> bool8 {
     mutable point: [i32; 2] = [-12, 17];
-    transition position {
+    let outcome: bool8 = match position {
         |input|::ScrollPosition::Client { x, y } ->
             |user_input|::UserInput::screen_to_client(handle, @mutable point) != 0 && x == |floats|::F64::from_i32(point[0]) && y == |floats|::F64::from_i32(point[1]),
         |input|::ScrollPosition::Unavailable -> false
-    }
+    };
+    outcome
 }
 
 machine checked(
@@ -141,7 +143,7 @@ machine checked(
 ) -> u32 {
     let buttons: |input|::PointerButtons = event.input.motion_buttons;
     let keys: u32 = event.input.modifiers & (|input|::SHIFT | |input|::CONTROL);
-    transition {
+    let outcome: u32 = match {
         event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed -> 1,
         event.kind == |input|::TEXT && event.input.scalar == 0x1F600 && !event.input.repeated -> 2,
         event.kind == |input|::TEXT && event.input.scalar == 32 && event.input.repeated -> 64,
@@ -152,7 +154,7 @@ machine checked(
         event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed && event.input.click_count == 1 && keys == |input|::CONTROL ->
             8,
         event.kind == |input|::BUTTON && event.input.pressed && event.input.click_count == 2 -> {
-            transition event.input.button {
+            match event.input.button {
                 2 -> 256,
                 3 -> 512,
                 5 -> 1024,
@@ -163,7 +165,8 @@ machine checked(
             16,
         event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && !event.input.pressed && event.input.click_count == 0 && keys == 0 -> 32,
         _ -> 0
-    }
+    };
+    outcome
 }
 
 // SetWindowPos delivers WM_SIZE synchronously, outside the queued messages.
@@ -175,7 +178,7 @@ machine resize(
     // Resize twice without polling. Hide the window and avoid moving,
     // activating or reordering it. Only the final client size should arrive.
     let changed: bool8 = Test::position(window.handle, 0, 0, 0, 384, 256, 0x96) != 0 && Test::position(window.handle, 0, 0, 0, 512, 384, 0x96) != 0;
-    transition changed && |gui|::WindowsGuiHost::client_rectangle(window.handle, @mutable client) != 0 && client.right > 0 && client.bottom > 0 {
+    let outcome: bool8 = match changed && |gui|::WindowsGuiHost::client_rectangle(window.handle, @mutable client) != 0 && client.right > 0 && client.bottom > 0 {
         false -> false,
         true -> {
             mutable pixels: [u32; 12288];
@@ -184,7 +187,8 @@ machine resize(
                 @pixels[..]
             )
         }
-    }
+    };
+    outcome
 }
 
 machine resized(
@@ -212,7 +216,7 @@ machine custom_client(
     terminates? {
     let class_name: [u8; 7] = "STATIC\0";
     let title: [u8; 7] = "Hidden\0";
-    transition |windows|::open_client(window, @class_name[..], @title[..], 0x00CF0100, 40, 40, 384, 256) {
+    let outcome: bool8 = match |windows|::open_client(window, @class_name[..], @title[..], 0x00CF0100, 40, 40, 384, 256) {
         false -> false,
         true -> {
             let handle: u64 = window.handle;
@@ -224,7 +228,8 @@ machine custom_client(
             |api|::WindowHost::close(window);
             captured && disconnected && window.backend == 0 && window.handle == 0 && !window.win32_dispatched
         }
-    }
+    };
+    outcome
 }
 
 // Transfer capture directly. No WM_CAPTURECHANGED is posted to the queue.
@@ -235,7 +240,7 @@ machine drag_capture(
     mutable other: |api|::Window;
     let class_name: [u8; 7] = "STATIC\0";
     let title: [u8; 6] = "Other\0";
-    transition |windows|::open_client(@mutable other, @class_name[..], @title[..], 0x00CF0100, 80, 80, 256, 128) {
+    let outcome: bool8 = match |windows|::open_client(@mutable other, @class_name[..], @title[..], 0x00CF0100, 80, 80, 256, 128) {
         false -> false,
         true -> {
             let released: bool8 = |api|::DragCapture::begin(window) && |api|::DragCapture::release(window) && !|api|::DragCapture::release(window);
@@ -251,7 +256,8 @@ machine drag_capture(
             |api|::WindowHost::close(@mutable other);
             released && transferred && lost && preserved
         }
-    }
+    };
+    outcome
 }
 
 machine messages(
@@ -263,19 +269,31 @@ machine messages(
     mutable event: |api|::Event;
     let delivered: bool8 = |api|::WindowHost::poll(window, @mutable event);
     let client: bool8 = window.win32_dispatched && |gui|::windows_message_window(@window.win32_message) == window.handle;
-    transition {
-        remaining == 0 -> false,
-        client && |gui|::windows_message_kind(@window.win32_message) == 0x8000 -> {
-            transition !delivered && event.kind == 0 && |gui|::windows_message_word_parameter(@window.win32_message) == 123 {
-                true -> messages(window, true, remaining - 1),
-                false -> false
-            }
-        },
-        client && |gui|::windows_message_kind(@window.win32_message) == 0x0203 ->
+    let chosen_arm: u32 = match {
+        remaining == 0 -> 0u32,
+        client && |gui|::windows_message_kind(@window.win32_message) == 0x8000 -> 1u32,
+        client && |gui|::windows_message_kind(@window.win32_message) == 0x0203 -> 2u32,
+        _ -> 3u32,
+    };
+    transition chosen_arm {
+        0u32 -> false,
+        1u32 -> messages_advance(window, remaining, delivered, event),
+        2u32 ->
             seen && delivered && event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed && event.input.click_count == 2
                 && event.input.timestamp_ms == (window.win32_message.words[4] & 0xFFFF_FFFF),
         _ -> messages(window, seen, remaining - 1)
     }
+
+    machine messages_advance(window: @mutable |api|::Window, remaining: u32, delivered: bool8, initial_event: |api|::Event) -> bool8
+    terminates? {
+        mutable event: |api|::Event = initial_event;
+
+            let selected_branch: bool8 = !delivered && event.kind == 0 && |gui|::windows_message_word_parameter(@window.win32_message) == 123;
+            transition selected_branch {
+                true -> messages(window, true, remaining - 1),
+                false -> false
+            }
+        }
 }
 
 machine wait_for_close(
@@ -284,10 +302,18 @@ machine wait_for_close(
 ) -> bool8
     terminates? {
     mutable event: |api|::Event;
-    transition {
-        remaining == 0 -> false,
-        |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::DISCONNECTED ->
-            window.win32_dispatched && |gui|::windows_message_kind(@window.win32_message) == 0x0010,
+    let chosen_arm: u32 = match {
+        remaining == 0 -> 0u32,
+        |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::DISCONNECTED -> 1u32,
+        _ -> 2u32,
+    };
+    transition chosen_arm {
+        0u32 -> false,
+        1u32 ->
+            wait_for_close_finish(window),
         _ -> wait_for_close(window, remaining - 1)
     }
+
+    machine wait_for_close_finish(window: @mutable |api|::Window) -> bool8
+    terminates? { window.win32_dispatched && |gui|::windows_message_kind(@window.win32_message) == 0x0010 }
 }

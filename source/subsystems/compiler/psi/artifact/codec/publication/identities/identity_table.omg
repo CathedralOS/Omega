@@ -19,7 +19,8 @@ machine identity_bucket(
     value: u64
 ) -> u64
     requires offset <= text.length
-    terminates by text.length - offset {
+    terminates by text.length - offset
+{
     let wrapped: u64 in |numeric_policy|::Wrapping = step_wrap(text, offset, value as + |numeric_policy|::Wrapping);
     let plain: u64 = wrapped as - |numeric_policy|::Wrapping;
     plain & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64)
@@ -30,8 +31,9 @@ machine identity_bucket(
         accumulator: u64 in |numeric_policy|::Wrapping
     ) -> u64 in |numeric_policy|::Wrapping
         requires position <= bytes.length
-        terminates by bytes.length - position {
-        transition {
+        terminates by bytes.length - position
+    {
+        let outcome: u64 in |numeric_policy|::Wrapping = match {
             bytes.length >= 4u64 && position <= bytes.length - 4u64 -> {
                 let p4: u64 in |numeric_policy|::Wrapping = 1874161u64 as + |numeric_policy|::Wrapping;
                 let p3: u64 in |numeric_policy|::Wrapping = 50653u64 as + |numeric_policy|::Wrapping;
@@ -59,7 +61,8 @@ machine identity_bucket(
                 step_wrap(bytes, position + 1u64, next)
             },
             _ -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -68,7 +71,7 @@ machine intern_identity(
     text: @[u8]
 ) -> u32 {
     let bucket: u64 = identity_bucket(text, 0, 0);
-    transition text.length == 0 || bucket >= scratch.identity_heads.length {
+    let outcome: u32 = match text.length == 0 || bucket >= scratch.identity_heads.length {
         true -> 0,
         false -> {
             // Only links in this publication's live prefix can name a head.
@@ -76,13 +79,14 @@ machine intern_identity(
             // head behind. Reusing it for the same bucket rewrites the head.
             let head: u64 = scratch.identity_heads[bucket] as u64;
             let slot: u64 = head -% 1;
-            transition {
+            match {
                 slot >= scratch.identity_count || slot >= scratch.identity_links.length || scratch.identity_links[slot].bucket as u64 != bucket ->
                     append_new(scratch, text, bucket, 0),
                 _ -> find_or_append(scratch, text, bucket, head as u32, head)
             }
         }
-    }
+    };
+    outcome
 
     machine find_or_append(
         scratch: @mutable |canon|::CanonicalPublishScratch,
@@ -91,20 +95,22 @@ machine intern_identity(
         first: u32,
         id: u64
     ) -> u32
-        terminates by id {
-        transition {
+        terminates by id
+    {
+        let outcome: u32 = match {
             id == 0 -> append_new(scratch, text, bucket, first),
             id > scratch.identity_count || id > |canon|::CANONICAL_MAX_IDENTITIES -> 0,
             _ -> {
                 let slot: |prefix|::IdentitySlot = scratch.identity_slots[id - 1];
                 let previous: u64 = scratch.identity_links[id - 1].previous as u64;
-                transition {
+                match {
                     slot.start >= slot.end || slot.end > |canon|::CANONICAL_MAX_ID_TEXT || previous >= id -> 0,
                     |publication_lists|::bytes_equal(@scratch.identity_text[slot.start..slot.end], text, 0) -> id as u32,
                     _ -> find_or_append(scratch, text, bucket, first, previous)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_new(
@@ -115,7 +121,7 @@ machine intern_identity(
     ) -> u32 {
         let count: u64 = scratch.identity_count;
         let text_len: u64 = scratch.identity_text_len;
-        transition bucket < scratch.identity_heads.length && count < |canon|::CANONICAL_MAX_IDENTITIES && text_len <= |canon|::CANONICAL_MAX_ID_TEXT
+        let outcome: u32 = match bucket < scratch.identity_heads.length && count < |canon|::CANONICAL_MAX_IDENTITIES && text_len <= |canon|::CANONICAL_MAX_ID_TEXT
                 && text.length <= |canon|::CANONICAL_MAX_ID_TEXT - text_len {
             true -> {
                 |publication_lists|::copy_bytes(@mutable scratch.identity_text[..], text_len, text, 0u64);
@@ -131,7 +137,8 @@ machine intern_identity(
                 (count + 1u64) as u32
             },
             false -> 0u32
-        }
+        };
+        outcome
     }
 }
 
@@ -139,7 +146,7 @@ machine intern_scalar_type(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     scalar_type: |scalar|::ScalarType
 ) -> u32 {
-    transition scalar_type.tag == 255u8 {
+    let outcome: u32 = match scalar_type.tag == 255u8 {
         true -> intern_identity(scratch, "unit"),
         false -> {
             mutable text: [u8; 48];
@@ -147,12 +154,13 @@ machine intern_scalar_type(
             |identity|::append(@mutable text[..], @mutable writer, "named(name(compiler-type\\(atom\\(");
             |canon|::scalar_spelling(@mutable text[..], @mutable writer, scalar_type);
             |identity|::append(@mutable text[..], @mutable writer, "\\)\\)))");
-            transition writer.ok && writer.length <= 48 {
+            match writer.ok && writer.length <= 48 {
                 true -> intern_identity(scratch, @text[0..writer.length]),
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // The public signature describes the source-level parameter, while the
@@ -166,8 +174,9 @@ machine parameter_coordinates(
     writer: @mutable |identity|::Writer
 )
     requires offset <= count, first <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first
-    terminates by count - offset {
-    transition offset < count && writer.ok {
+    terminates by count - offset
+{
+    match offset < count && writer.ok {
         true -> {
             let parameter: |canon|::PublishedParameter = input.params[first + offset];
             match offset != 0 {
@@ -185,7 +194,7 @@ machine parameter_coordinates(
             parameter_coordinates(input, first, count, offset + 1, output, writer)
         },
         false -> {}
-    }
+    };
 }
 
 machine storage_parameter_coordinate(
@@ -196,9 +205,10 @@ machine storage_parameter_coordinate(
     output: @mutable [u8],
     writer: @mutable |identity|::Writer
 )
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES {
+    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+{
     let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, storage, 0u64);
-    transition tslot < input.structural_type_count {
+    match tslot < input.structural_type_count {
         false -> {
             writer.ok = false;
         },
@@ -206,7 +216,7 @@ machine storage_parameter_coordinate(
             let ts: |canon|::PublishedStructuralTypeSpec = input.structural_types[tslot];
             let ns: u64 = ts.name_start;
             let nl: u64 = ts.name_len;
-            transition nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns {
+            match nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns {
                 false -> {
                     writer.ok = false;
                 },
@@ -244,7 +254,7 @@ machine storage_parameter_coordinate(
                 }
             }
         }
-    }
+    };
 }
 
 machine mixed_parameter_coordinates(
@@ -263,10 +273,11 @@ machine mixed_parameter_coordinates(
     requires spec.first_param <= |canon|::CANONICAL_MAX_PARAMS, spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
-    terminates by order_count - order_off {
-    transition order_off < order_count && writer.ok {
+    terminates by order_count - order_off
+{
+    match order_off < order_count && writer.ok {
         false -> {
-            transition order_off == order_count && scalar_off == spec.param_count && struct_off == (spec.structural_param_count as u64) {
+            match order_off == order_count && scalar_off == spec.param_count && struct_off == (spec.structural_param_count as u64) {
                 true -> {},
                 false -> {
                     writer.ok = false;
@@ -279,7 +290,7 @@ machine mixed_parameter_coordinates(
                 true -> |identity|::append(output, writer, ","),
                 false -> {}
             };
-            transition {
+            match {
                 kind == |contract|::PARAM_KIND_SCALAR && scalar_off < spec.param_count -> {
                     let parameter: |canon|::PublishedParameter = input.params[spec.first_param + scalar_off];
                     |identity|::append(output, writer, "parameter(mutable(");
@@ -295,7 +306,7 @@ machine mixed_parameter_coordinates(
                 kind == |contract|::PARAM_KIND_STRUCTURAL -> {
                     let sp_first: u64 = spec.first_structural_param as u64;
                     let sp_cnt: u64 = spec.structural_param_count as u64;
-                    transition struct_off < sp_cnt && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
+                    match struct_off < sp_cnt && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
                             && sp_first <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && struct_off < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS - sp_first {
                         false -> {
                             writer.ok = false;
@@ -312,7 +323,7 @@ machine mixed_parameter_coordinates(
                 }
             }
         }
-    }
+    };
 }
 
 // The semantic table assigns IDs in first-use order. Rust visits the
@@ -323,7 +334,8 @@ machine intern_formals(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     index: u64
 ) -> bool8
-    requires index < |canon|::CANONICAL_MAX_MACHINES {
+    requires index < |canon|::CANONICAL_MAX_MACHINES
+{
     let first: u64 = input.machines[index].first_param;
     let count: u64 = input.machines[index].param_count;
     transition {
@@ -339,19 +351,21 @@ machine intern_formals(
         param_offset: u64
     ) -> bool8
         requires param_offset <= count, first_param <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first_param
-        terminates by count - param_offset {
-        transition param_offset == count {
+        terminates by count - param_offset
+    {
+        let outcome: bool8 = match param_offset == count {
             true -> true,
             false -> {
                 let param_index: u64 = first_param + param_offset;
                 let type_idx: u32 = intern_scalar_type(scratch, input.params[param_index].value.scalar_type);
                 scratch.param_type_idx[param_index] = type_idx;
-                transition type_idx != 0u32 {
+                match type_idx != 0u32 {
                     true -> intern_params(input, scratch, first_param, count, param_offset + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -370,7 +384,8 @@ machine intern_declaration(
     requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
-    requires machine_text.length >= 8192 && coordinates.length >= 8192 && callable.length >= 8192 {
+    requires machine_text.length >= 8192 && coordinates.length >= 8192 && callable.length >= 8192
+{
     let spec: |canon|::PublishedMachineSpec = input.machines[index];
     mutable nominal: |identity|::Writer = |identity|::start();
     |identity|::nominal(machine_text, @mutable nominal, @input.machines[index].package_key, path);
@@ -391,11 +406,11 @@ machine intern_declaration(
     };
     let nominal_length: u64 = nominal.length;
     let parameter_length: u64 = parameters.length;
-    transition nominal.ok && nominal_length <= 8192 && parameters.ok && parameter_length <= 8192 {
+    let outcome: bool8 = match nominal.ok && nominal_length <= 8192 && parameters.ok && parameter_length <= 8192 {
         true -> {
             mutable signature: |identity|::Writer = |identity|::start();
             |identity|::named_callable(callable, @mutable signature, @machine_text[0..nominal_length], @coordinates[0..parameter_length], "");
-            transition signature.ok && signature.length <= 8192 {
+            match signature.ok && signature.length <= 8192 {
                 true ->
                     intern_names(
                         input,
@@ -412,7 +427,8 @@ machine intern_declaration(
             }
         },
         false -> false
-    }
+    };
+    outcome
 
     machine intern_names(
         input: @|canon|::CanonicalPublishInput,
@@ -425,20 +441,21 @@ machine intern_declaration(
         callable: @[u8],
         text: @mutable [u8]
     ) -> bool8
-        requires index < |canon|::CANONICAL_MAX_MACHINES && nominal_len <= 8192 && nominal_buf.length >= 8192 && text.length >= 8192 {
+        requires index < |canon|::CANONICAL_MAX_MACHINES && nominal_len <= 8192 && nominal_buf.length >= 8192 && text.length >= 8192
+    {
         mutable declaration: |identity|::Writer = |identity|::start();
         |identity|::append(text, @mutable declaration, "package:");
         |identity|::hex(text, @mutable declaration, @owner[..]);
         |identity|::append(text, @mutable declaration, "::");
         |identity|::callable_declaration_path(text, @mutable declaration, path, callable);
-        transition declaration.ok && declaration.length <= 8192 {
+        let outcome: bool8 = match declaration.ok && declaration.length <= 8192 {
             true -> {
                 let declared: u32 = intern_identity(scratch, @text[0..declaration.length]);
                 let machine_name: u32 = intern_identity(scratch, @nominal_buf[0..nominal_len]);
                 mutable entry: |identity|::Writer = |identity|::start();
                 |identity|::append(nominal_buf, @mutable entry, path);
                 |identity|::append(nominal_buf, @mutable entry, "::entry");
-                transition entry.ok && entry.length <= 8192 {
+                match entry.ok && entry.length <= 8192 {
                     true -> {
                         mutable state_name: |identity|::Writer = |identity|::start();
                         |identity|::nominal(text, @mutable state_name, owner, @nominal_buf[0..entry.length]);
@@ -460,7 +477,8 @@ machine intern_declaration(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -476,12 +494,13 @@ machine declaration(
 ) -> Declaration {
     let count: u64 = input.interfaces.entry_count;
     let entry: u64 = |interfaces|::policy_entry(@input.interfaces, spec.id, count);
-    transition {
+    let outcome: Declaration = match {
         entry < count -> Declaration::Policy { entry: entry },
         |interfaces|::policy_member(@input.interfaces, spec.id, count) -> Declaration::Helper { installed: true },
         spec.nested || spec.callback.len != 0 -> Declaration::Helper { installed: false },
         _ -> Declaration::Scalar
-    }
+    };
+    outcome
 }
 
 // PlannedDeclaration uses the unqualified template leaf for its side-table
@@ -495,7 +514,8 @@ machine intern_helper(
     bytes: @mutable [u8],
     entry: @mutable [u8]
 ) -> bool8
-    requires index < |canon|::CANONICAL_MAX_MACHINES && bytes.length >= 8192 && entry.length >= 8192 {
+    requires index < |canon|::CANONICAL_MAX_MACHINES && bytes.length >= 8192 && entry.length >= 8192
+{
     let leaf: u64 = |side_table|::leaf_start(path, path.length);
     mutable state: |identity|::Writer = |identity|::start();
     |identity|::append(@mutable entry[..], @mutable state, path);
@@ -522,7 +542,7 @@ machine intern_helper(
     };
     let machine_end: u64 = state.length;
     |identity|::append(@mutable entry[..], @mutable state, "::entry");
-    transition {
+    let outcome: bool8 = match {
         !state.ok || state.length > entry.length || machine_end > state.length || leaf >= path.length -> false,
         _ -> {
             let revision: @[u8; 32] = @input.machines[index].package_key;
@@ -545,7 +565,7 @@ machine intern_helper(
             |identity|::append(@mutable bytes[..], @mutable name, @path[leaf..]);
             |identity|::append(@mutable bytes[..], @mutable name, "#");
             |identity|::decimal(@mutable bytes[..], @mutable name, input.machines[index].id);
-            transition {
+            match {
                 !name.ok || prefix >= name.length || name.length > bytes.length || machine_name == 0 || entry_name == 0 -> false,
                 _ -> {
                     let declaration: u32 = intern_identity(scratch, @bytes[prefix..name.length]);
@@ -558,14 +578,15 @@ machine intern_helper(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine save(
         scratch: @mutable |canon|::CanonicalPublishScratch,
         bytes: @[u8],
         writer: |identity|::Writer
     ) -> u32 {
-        match writer.ok && writer.length <= bytes.length {
+        transition writer.ok && writer.length <= bytes.length {
             true -> intern_identity(scratch, @bytes[..writer.length]),
             false -> 0
         }

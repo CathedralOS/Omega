@@ -4,7 +4,7 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 machine unreported(
     count: |core_wait|::WakeCount
 ) -> bool8 {
-    match count {
+    transition count {
         |core_wait|::WakeCount::Unreported -> true,
         |core_wait|::WakeCount::Known { .. } -> false
     }
@@ -26,10 +26,10 @@ public machine main()
     let after_one: u64 = notifications.load(Receive);
     let all: |core_wait|::WakeCount = |wait_wake|::AtomicWaitWake::wake_many(@notifications, 18446744073709551615u64);
     let total: u64 = notifications.load(Receive);
-    transition empty && before == 0u64 && unreported(pair) && after_pair == 2u64 && unreported(one) && after_one == 3u64 && unreported(all) && total == 103u64 {
+    match empty && before == 0u64 && unreported(pair) && after_pair == 2u64 && unreported(one) && after_one == 3u64 && unreported(all) && total == 103u64 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }

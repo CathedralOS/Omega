@@ -10,7 +10,7 @@ data Lookup<T [copy]> [copy] {
 }
 
 machine find(key: u64) -> Lookup<u64> {
-    match key == 7 { true -> Lookup::Found { value: 41 }, false -> Lookup::Missing {} }
+    transition key == 7 { true -> Lookup::Found { value: 41 }, false -> Lookup::Missing {} }
 }
 
 machine read(found: Lookup<u64>) -> u64 {
@@ -21,7 +21,7 @@ machine read(found: Lookup<u64>) -> u64 {
 }
 
 machine main() crashes? Trap {
-    transition read(find(7)) == 41 && read(find(8)) == 0 { true -> done(), _ -> bad() }
+    match read(find(7)) == 41 && read(find(8)) == 0 { true -> done(), _ -> bad() };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

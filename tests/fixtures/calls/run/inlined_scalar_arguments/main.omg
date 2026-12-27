@@ -11,7 +11,8 @@ machine validate(value: u32, expected: bool8) terminates? crashes? Trap {
     machine next(value: u32, expected: bool8) terminates? crashes? Trap
     requires value > 0u32
     {
-        transition even(value) == expected {
+        let selected_branch: bool8 = even(value) == expected;
+        transition selected_branch {
             true -> recur(value, expected),
             _ -> fail()
         }

@@ -72,8 +72,9 @@ public machine find_field_qual_row(
     sorted_rows: @[FieldQualRow],
     field_id: u64
 ) -> u64
-    ensures result <= sorted_rows.length {
-    match sorted_rows.length == 0u64 {
+    ensures result <= sorted_rows.length
+{
+    let outcome: u64 = match sorted_rows.length == 0u64 {
         true -> 0u64,
         false -> {
             let first: u64 = sorted_rows[0u64].field_id;
@@ -97,7 +98,8 @@ public machine find_field_qual_row(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         rows: @[FieldQualRow],
@@ -107,8 +109,9 @@ public machine find_field_qual_row(
     ) -> u64
         requires lo <= hi
         ensures result <= rows.length
-        terminates by hi - lo {
-        match lo >= hi {
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo >= hi {
             true -> rows.length,
             false -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -127,7 +130,8 @@ public machine find_field_qual_row(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -140,7 +144,7 @@ public machine validate_write(
     actual_doms: @[u64]
 ) -> u32 {
     let index: u64 = find_field_qual_row(sorted_field_rows, field_id);
-    match index >= sorted_field_rows.length {
+    let outcome: u32 = match index >= sorted_field_rows.length {
         true -> ERR_OK,
         false -> {
             let row: FieldQualRow = sorted_field_rows[index];
@@ -173,7 +177,8 @@ public machine validate_write(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine contains_u64(
         haystack: @[u64],
@@ -181,15 +186,17 @@ public machine validate_write(
         index: u64
     ) -> bool8
         requires index <= haystack.length
-        terminates by haystack.length - index {
-        match index >= haystack.length {
+        terminates by haystack.length - index
+    {
+        let outcome: bool8 = match index >= haystack.length {
             true -> false,
             false ->
                 match haystack[index] == needle {
                     true -> true,
                     false -> contains_u64(haystack, needle, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine all_contained(
@@ -202,15 +209,17 @@ public machine validate_write(
         requires start <= pool.length
         requires count <= pool.length - start
         requires index <= count
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> true,
             false ->
                 match contains_u64(actual, pool[start + index], 0u64) {
                     false -> false,
                     true -> all_contained(pool, start, count, actual, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -221,7 +230,7 @@ public machine validate_primitive_reference_presentation(
     storage_field_id: u64,
     sorted_field_rows: @[FieldQualRow]
 ) -> u32 {
-    match access == ACCESS_SHARED_BORROW {
+    let outcome: u32 = match access == ACCESS_SHARED_BORROW {
         true -> ERR_OK,
         false ->
             match !has_place_type {
@@ -248,7 +257,8 @@ public machine validate_primitive_reference_presentation(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const MAX_MEMBERSHIP_PENDING: u64 = 1048576u64;
@@ -263,14 +273,16 @@ public machine contains_membership_into(
     pending: @mutable [u64],
     visited: @mutable [bool8]
 ) -> MembershipCheck {
-    match pending.length == 0u64 || pending.length > MAX_MEMBERSHIP_PENDING || nodes.length > MAX_MEMBERSHIP_NODES || nodes.length > visited.length {
+    let outcome: MembershipCheck = match pending.length == 0u64 || pending.length > MAX_MEMBERSHIP_PENDING || nodes.length > MAX_MEMBERSHIP_NODES
+            || nodes.length > visited.length {
         true -> MembershipCheck { code: ERR_CAPACITY, found: false },
         false -> {
             zero_visited(visited, nodes.length, 0u64);
             pending[0u64] = root_type_id;
             walk(nodes, edges, sorted_field_rows, pending, 1u64, visited, nodes.length)
         }
-    }
+    };
+    outcome
 
     machine zero_visited(
         visited: @mutable [bool8],
@@ -279,14 +291,15 @@ public machine contains_membership_into(
     )
         requires count <= visited.length
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         match index >= count {
             true -> {},
             false -> {
                 visited[index] = false;
                 zero_visited(visited, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine find_node(
@@ -296,15 +309,17 @@ public machine contains_membership_into(
     ) -> u64
         requires index <= nodes.length
         ensures result <= nodes.length
-        terminates by nodes.length - index {
-        match index >= nodes.length {
+        terminates by nodes.length - index
+    {
+        let outcome: u64 = match index >= nodes.length {
             true -> nodes.length,
             false ->
                 match nodes[index].type_id == type_id {
                     true -> index,
                     false -> find_node(nodes, type_id, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_edges(
@@ -321,8 +336,9 @@ public machine contains_membership_into(
         requires count <= edges.length - start
         requires index <= count
         ensures result.next_p_len <= pending.length
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: EdgeScan = match index >= count {
             true -> EdgeScan { code: ERR_OK, found: false, next_p_len: p_len },
             false -> {
                 let edge: TypeFieldEdge = edges[start + index];
@@ -366,7 +382,8 @@ public machine contains_membership_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -383,8 +400,9 @@ public machine contains_membership_into(
         requires nodes.length <= visited.length
         requires p_len <= pending.length
         requires rem_v <= nodes.length
-        terminates by MEMBERSHIP_MEASURE_STRIDE * rem_v + p_len {
-        match p_len == 0u64 {
+        terminates by MEMBERSHIP_MEASURE_STRIDE * rem_v + p_len
+    {
+        let outcome: MembershipCheck = match p_len == 0u64 {
             true -> MembershipCheck { code: ERR_OK, found: false },
             false -> {
                 let next_p: u64 = p_len - 1u64;
@@ -457,7 +475,8 @@ public machine contains_membership_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -473,7 +492,7 @@ public machine validate_storage_interpretation_into(
     pending: @mutable [u64],
     visited: @mutable [bool8]
 ) -> u32 {
-    match !has_ref_type {
+    let outcome: u32 = match !has_ref_type {
         true -> ERR_INTERP_NO_REF_TYPE,
         false -> {
             let ref_check: MembershipCheck = contains_membership_into(nodes, edges, sorted_field_rows, referent_type_id, pending, visited);
@@ -502,5 +521,6 @@ public machine validate_storage_interpretation_into(
                     }
             }
         }
-    }
+    };
+    outcome
 }

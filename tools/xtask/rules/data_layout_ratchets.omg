@@ -11,14 +11,15 @@ machine skip_ident(
     ensures result >= position && result <= text.length
     reaches none
     terminates by text.length - position {
-    transition position < text.length {
+    let outcome: u64 = match position < text.length {
         false -> position,
         true ->
             match |subset|::is_ident_byte(text[position]) {
                 true -> skip_ident(text, position + 1),
                 false -> position
             }
-    }
+    };
+    outcome
 }
 
 machine ascii_lower(
@@ -49,14 +50,15 @@ machine slice_equal_ascii_ci(
         requires word.length == target_lower.length && offset <= word.length
         reaches none
         terminates by word.length - offset {
-        transition offset < word.length {
+        let outcome: bool8 = match offset < word.length {
             false -> true,
             true ->
                 match ascii_lower(word[offset]) == target_lower[offset] {
                     false -> false,
                     true -> step(word, target_lower, offset + 1)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -81,14 +83,15 @@ machine is_performance_cap(
             |byte_helpers|::FindOutcome::Found { index } -> index
         };
         let part: @[u8] = @word[start..end];
-        transition after_max && (slice_equal_ascii_ci(part, "capture") || slice_equal_ascii_ci(part, "reuse") || slice_equal_ascii_ci(part, "cache")) {
+        let outcome: bool8 = match after_max && (slice_equal_ascii_ci(part, "capture") || slice_equal_ascii_ci(part, "reuse") || slice_equal_ascii_ci(part, "cache")) {
             true -> !slice_equal_ascii_ci(@word[word.length -| 6..word.length], "_bytes"),
             false ->
                 match end < word.length {
                     false -> false,
                     true -> scan(word, end + 1, after_max || slice_equal_ascii_ci(part, "max"))
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -118,14 +121,15 @@ machine skip_line_comment(
     ensures result >= position && result <= source.length
     reaches none
     terminates by source.length - position {
-    transition position < source.length {
+    let outcome: u64 = match position < source.length {
         false -> position,
         true ->
             match source[position] == 10 {
                 true -> position + 1,
                 false -> skip_line_comment(source, position + 1)
             }
-    }
+    };
+    outcome
 }
 
 machine skip_block_comment(
@@ -136,14 +140,15 @@ machine skip_block_comment(
     ensures result >= position && result <= source.length
     reaches none
     terminates by source.length - position {
-    transition source.length >= 2 && position <= source.length - 2 {
+    let outcome: u64 = match source.length >= 2 && position <= source.length - 2 {
         false -> source.length,
         true ->
             match source[position] == 42 && source[position + 1] == 47 {
                 true -> position + 2,
                 false -> skip_block_comment(source, position + 1)
             }
-    }
+    };
+    outcome
 }
 
 machine skip_double_quoted(
@@ -154,7 +159,7 @@ machine skip_double_quoted(
     ensures result >= position && result <= source.length
     reaches none
     terminates by source.length - position {
-    transition position < source.length {
+    let outcome: u64 = match position < source.length {
         false -> position,
         true ->
             match source[position] {
@@ -166,7 +171,8 @@ machine skip_double_quoted(
                 34 -> position + 1,
                 _ -> skip_double_quoted(source, position + 1)
             }
-    }
+    };
+    outcome
 }
 
 machine skip_single_char_literal(
@@ -176,14 +182,15 @@ machine skip_single_char_literal(
     requires position < source.length
     ensures result > position && result <= source.length
     reaches none {
-    transition source.length >= 3 && position <= source.length - 3 && source[position + 2] == 39 {
+    let outcome: u64 = match source.length >= 3 && position <= source.length - 3 && source[position + 2] == 39 {
         true -> position + 3,
         false ->
             match source.length >= 4 && position <= source.length - 4 && source[position + 1] == 92 && source[position + 3] == 39 {
                 true -> position + 4,
                 false -> position + 1
             }
-    }
+    };
+    outcome
 }
 
 data PerfStep [copy] {
@@ -206,13 +213,14 @@ public machine count_performance_fallbacks_rust_clean(
         requires position <= clean.length
         reaches none
         terminates by clean.length - position {
-        transition position < clean.length {
+        let outcome: u64 = match position < clean.length {
             false -> count,
             true -> {
                 let stepped: PerfStep = step_identifier(clean, position);
                 scan(clean, stepped.next_position, count +| stepped.delta)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -230,13 +238,14 @@ public machine count_performance_fallbacks_omega(
         requires position <= source.length
         reaches none
         terminates by source.length - position {
-        transition position < source.length {
+        let outcome: u64 = match position < source.length {
             false -> count,
             true -> {
                 let stepped: PerfStep = step_byte(source, position);
                 scan(source, stepped.next_position, count +| stepped.delta)
             }
-        }
+        };
+        outcome
     }
 
     machine step_byte(
@@ -247,7 +256,7 @@ public machine count_performance_fallbacks_omega(
         ensures result.next_position > position && result.next_position <= source.length
         reaches none {
         let current_byte: u8 = source[position];
-        transition current_byte {
+        let outcome: PerfStep = match current_byte {
             47 -> step_slash(source, position),
             34 -> PerfStep {
                     next_position: skip_double_quoted(source, position + 1),
@@ -258,7 +267,8 @@ public machine count_performance_fallbacks_omega(
                     delta: 0
                 },
             _ -> step_identifier(source, position)
-        }
+        };
+        outcome
     }
 
     machine step_slash(
@@ -268,7 +278,7 @@ public machine count_performance_fallbacks_omega(
         requires position < source.length
         ensures result.next_position > position && result.next_position <= source.length
         reaches none {
-        transition source.length >= 2 && position <= source.length - 2 {
+        let outcome: PerfStep = match source.length >= 2 && position <= source.length - 2 {
             false -> PerfStep { next_position: position + 1, delta: 0 },
             true ->
                 match source[position + 1] {
@@ -282,7 +292,8 @@ public machine count_performance_fallbacks_omega(
                         },
                     _ -> PerfStep { next_position: position + 1, delta: 0 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -293,7 +304,7 @@ machine step_identifier(
     requires position < source.length
     ensures result.next_position > position && result.next_position <= source.length
     reaches none {
-    transition |subset|::is_ident_byte(source[position]) {
+    let outcome: PerfStep = match |subset|::is_ident_byte(source[position]) {
         false -> PerfStep { next_position: position + 1, delta: 0 },
         true -> {
             let word_end: u64 = skip_ident(source, position + 1);
@@ -304,5 +315,6 @@ machine step_identifier(
             };
             PerfStep { next_position: word_end, delta: delta }
         }
-    }
+    };
+    outcome
 }

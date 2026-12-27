@@ -35,6 +35,7 @@
 
 mod copying;
 pub mod declarations;
+pub mod dispatch;
 mod expressions;
 mod files;
 mod statements;

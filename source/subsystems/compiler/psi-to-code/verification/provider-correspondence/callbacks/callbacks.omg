@@ -78,10 +78,11 @@ machine find_body_for_app_iter(
     found_id: u32
 ) -> ThunkResolveOutcome
     requires index <= machines.length
-    terminates by machines.length - index {
-    transition (index >= machines.length) {
+    terminates by machines.length - index
+{
+    let outcome: ThunkResolveOutcome = match (index >= machines.length) {
         true -> {
-            transition (found_count == 0u64) {
+            match (found_count == 0u64) {
                 true ->
                     ThunkResolveOutcome {
                         status: CALLBACK_ERR_NO_BODY,
@@ -97,10 +98,10 @@ machine find_body_for_app_iter(
         false -> {
             let machine_entry: CallbackMachineRecord = machines[index];
             let matched: bool8 = machine_entry.machine_id != 0u32 && machine_entry.has_declaration && body_identity_eq(machine_entry.declaration, target);
-            transition (!matched) {
+            match (!matched) {
                 true -> find_body_for_app_iter(machines, target, index + 1u64, found_count, found_id),
                 false -> {
-                    transition (found_count == 0u64) {
+                    match (found_count == 0u64) {
                         true -> find_body_for_app_iter(machines, target, index + 1u64, 1u64, machine_entry.machine_id),
                         false ->
                             ThunkResolveOutcome {
@@ -111,7 +112,8 @@ machine find_body_for_app_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_callback_thunk_for_application(
@@ -120,7 +122,7 @@ public machine resolve_callback_thunk_for_application(
     machines: @[CallbackMachineRecord],
     application_index: u32
 ) -> ThunkResolveOutcome {
-    transition (artifact_identity == 0u64) {
+    let outcome: ThunkResolveOutcome = match (artifact_identity == 0u64) {
         true ->
             ThunkResolveOutcome {
                 status: CALLBACK_ERR_DIFFERENT_PROGRAM,
@@ -128,7 +130,7 @@ public machine resolve_callback_thunk_for_application(
             },
         false -> {
             let app_idx: u64 = application_index as u64;
-            transition (app_idx >= applications.length) {
+            match (app_idx >= applications.length) {
                 true ->
                     ThunkResolveOutcome {
                         status: CALLBACK_ERR_NO_APPLICATION,
@@ -137,7 +139,7 @@ public machine resolve_callback_thunk_for_application(
                 false -> {
                     let app: CallbackApplicationRecord = applications[app_idx];
                     let found: ThunkResolveOutcome = find_body_for_app_iter(machines, app.body_identity, 0u64, 0u64, 0u32);
-                    transition (found.status != CALLBACK_OK) {
+                    match (found.status != CALLBACK_OK) {
                         true -> found,
                         false ->
                             ThunkResolveOutcome {
@@ -151,7 +153,8 @@ public machine resolve_callback_thunk_for_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_machine_iter(
@@ -162,21 +165,22 @@ machine find_machine_iter(
     found_index: u64
 ) -> u64
     requires index <= machines.length
-    terminates by machines.length - index {
-    transition (machine_id == 0u32) {
+    terminates by machines.length - index
+{
+    let outcome: u64 = match (machine_id == 0u32) {
         true -> 18446744073709551615u64,
         false -> {
-            transition (index >= machines.length) {
+            match (index >= machines.length) {
                 true -> {
-                    transition (found_count == 1u64) {
+                    match (found_count == 1u64) {
                         true -> found_index,
                         false -> 18446744073709551615u64
                     }
                 },
                 false -> {
-                    transition (machines[index].machine_id == machine_id) {
+                    match (machines[index].machine_id == machine_id) {
                         true -> {
-                            transition (found_count == 0u64) {
+                            match (found_count == 0u64) {
                                 true -> find_machine_iter(machines, machine_id, index + 1u64, 1u64, index),
                                 false -> 18446744073709551615u64
                             }
@@ -186,7 +190,8 @@ machine find_machine_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_boundary_call_op_iter(
@@ -199,17 +204,18 @@ machine has_boundary_call_op_iter(
     found_is_boundary: bool8
 ) -> bool8
     requires start <= ops.length && byte_length <= ops.length - start && offset <= byte_length
-    terminates by byte_length - offset {
-    transition (op_id == 0u32) {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match (op_id == 0u32) {
         true -> false,
         false -> {
-            transition (offset >= byte_length) {
+            match (offset >= byte_length) {
                 true -> found_count == 1u64 && found_is_boundary,
                 false -> {
                     let operation: CallbackOperationRecord = ops[start + offset];
-                    transition (operation.operation_id == op_id) {
+                    match (operation.operation_id == op_id) {
                         true -> {
-                            transition (found_count == 0u64) {
+                            match (found_count == 0u64) {
                                 true -> has_boundary_call_op_iter(ops, start, byte_length, op_id, offset + 1u64, 1u64, operation.is_boundary_call),
                                 false -> false
                             }
@@ -219,7 +225,8 @@ machine has_boundary_call_op_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_registrar_boundary_call(
@@ -229,7 +236,7 @@ machine validate_registrar_boundary_call(
     registrar_operation_id: u32
 ) -> u32 {
     let registrar_index: u64 = find_machine_iter(machines, registrar_machine_id, 0u64, 0u64, 0u64);
-    match {
+    let outcome: u32 = match {
         registrar_machine_id == 0u32 || registrar_operation_id == 0u32 -> CALLBACK_ERR_LOST_REGISTRAR,
         registrar_index >= machines.length -> CALLBACK_ERR_LOST_REGISTRAR,
         _ -> {
@@ -245,7 +252,8 @@ machine validate_registrar_boundary_call(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_entry_body_declaration(
@@ -256,7 +264,7 @@ machine validate_entry_body_declaration(
 ) -> u32 {
     let entry_machine_id: u32 = occurrence.thunk_artifact.entry_machine_id;
     let body_index: u64 = find_machine_iter(machines, entry_machine_id, 0u64, 0u64, 0u64);
-    match {
+    let outcome: u32 = match {
         entry_machine_id == 0u32 || body_index >= machines.length -> CALLBACK_ERR_NO_ENTRY_DECL,
         _ -> {
             let body_machine: CallbackMachineRecord = machines[body_index];
@@ -272,7 +280,8 @@ machine validate_entry_body_declaration(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_one_join(
@@ -283,7 +292,7 @@ machine validate_one_join(
     occurrence: TerminalCallbackOccurrenceProposal
 ) -> u32 {
     let application_index: u64 = occurrence.application_index as u64;
-    match {
+    let outcome: u32 = match {
         caller_identity == 0u64 || occurrence.thunk_artifact.artifact_identity != caller_identity -> CALLBACK_ERR_DIFFERENT_PROGRAM,
         application_index >= applications.length -> CALLBACK_ERR_NO_APPLICATION,
         _ -> {
@@ -294,7 +303,8 @@ machine validate_one_join(
                 false -> validate_entry_body_declaration(caller_identity, machines, application, occurrence)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_joins_iter(
@@ -306,8 +316,9 @@ machine validate_joins_iter(
     occurrence_index: u64
 ) -> u32
     requires occurrence_index <= occurrences.length
-    terminates by occurrences.length - occurrence_index {
-    match occurrence_index >= occurrences.length {
+    terminates by occurrences.length - occurrence_index
+{
+    let outcome: u32 = match occurrence_index >= occurrences.length {
         true -> CALLBACK_OK,
         false -> {
             let join_status: u32 = validate_one_join(caller_identity, applications, machines, ops, occurrences[occurrence_index]);
@@ -316,7 +327,8 @@ machine validate_joins_iter(
                 false -> validate_joins_iter(caller_identity, applications, machines, ops, occurrences, occurrence_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_callback_thunk_joins(

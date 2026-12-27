@@ -11,15 +11,17 @@ public trait WideIntegerStorageAndAbiTests {
 public data WideIntegerStorageAndAbiTestFn = machine() crashes? Trap;
 
 public machine run_wide_integer_storage_and_abi_test<const Test: WideIntegerStorageAndAbiTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -29,7 +31,8 @@ machine assert_true(
 
 public machine test_wide_geometry_memory_chunks_and_slots()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(!|w|::is_wide_integer(true, 64u64));
     assert_true(|w|::is_wide_integer(true, 65u64));
     assert_true(|w|::is_wide_integer(true, 128u64));
@@ -89,7 +92,8 @@ public machine test_wide_geometry_memory_chunks_and_slots()
 
 public machine test_wide_entry_call_return_and_edge_abi()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let reg0: |w|::WideLocationSpec = |w|::WideLocationSpec {
         kind: |w|::LOC_KIND_REGISTER,
         stack_byte_offset: 0u64,
@@ -202,7 +206,7 @@ public machine test_wide_entry_call_return_and_edge_abi()
 machine inst_kind_tag(
     kind: |wl|::WideInstKind
 ) -> u64 {
-    match kind {
+    transition kind {
         |wl|::WideInstKind::FrameAddrLocal -> 1u64,
         |wl|::WideInstKind::FrameAddrIncoming -> 2u64,
         |wl|::WideInstKind::FrameAddrOutgoing -> 3u64,
@@ -249,8 +253,9 @@ machine count_tag_loop(
     requires end <= insts.length
     requires start <= end
     requires accumulator <= insts.length
-    terminates by end - start {
-    match start >= end {
+    terminates by end - start
+{
+    let outcome: u64 = match start >= end {
         true -> accumulator,
         false -> {
             let inst: |wl|::WideInst = insts[start];
@@ -260,7 +265,8 @@ machine count_tag_loop(
             };
             count_tag_loop(insts, start + 1u64, end, target_tag, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine count_tag(
@@ -269,7 +275,7 @@ machine count_tag(
     end: u64,
     target_tag: u64
 ) -> u64 {
-    match start <= end && end <= insts.length {
+    transition start <= end && end <= insts.length {
         true -> count_tag_loop(insts, start, end, target_tag, 0u64),
         false -> 999999u64
     }
@@ -277,7 +283,8 @@ machine count_tag(
 
 public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable insts: [|wl|::WideInst; 256];
     mutable slots: [|wl|::WideFrameSlot; 64];
     mutable registers: [|wl|::WideRegRecord; 256];
@@ -556,7 +563,8 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
 
 public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_convert()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable insts: [|wl|::WideInst; 1024];
     mutable slots: [|wl|::WideFrameSlot; 64];
     mutable registers: [|wl|::WideRegRecord; 1024];
@@ -782,7 +790,8 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
 
 public machine test_wired_wide_integer_storage_and_abi_entrypoints()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|w|::is_wide_integer(true, 128u64));
     assert_true(!|w|::is_wide_integer(true, 64u64));
     let slot: |wl|::WideFrameSlot = |wl|::empty_wide_frame_slot();
@@ -794,8 +803,9 @@ machine init_72_reg_locations(
     index: u64
 )
     requires locs.length == 72u64 && index <= 72u64
-    terminates by 72u64 - index {
-    transition index < 72u64 {
+    terminates by 72u64 - index
+{
+    match index < 72u64 {
         false -> {},
         true -> {
             locs[index] = |w|::WideLocationSpec {
@@ -809,12 +819,13 @@ machine init_72_reg_locations(
             };
             init_72_reg_locations(locs, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_wide_call_res_regs_into()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locs72: [|w|::WideLocationSpec; 72];
     init_72_reg_locations(@mutable locs72[..], 0u64);
     let call_args: [u64; 1] = [11u64];

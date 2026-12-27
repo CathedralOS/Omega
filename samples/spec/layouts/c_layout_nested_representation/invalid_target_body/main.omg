@@ -108,12 +108,12 @@ machine verify(
     words[6] = 11u64;
     let mapped: @|c_layout|::CLayout<Record> = @words as @|c_layout|::CLayout<Record>;
     let marker: u64 = RecordDelivery::marker();
-    transition marker == expected_marker && value.first == 17u8 && value.child.first == 23u8 && value.child.second == 42u64 && value.child.last == 9u16
+    match marker == expected_marker && value.first == 17u8 && value.child.first == 23u8 && value.child.second == 42u64 && value.child.last == 9u16
             && value.last == 11u16 && mapped.first == 17u8 && mapped.child.first == 23u8 && mapped.child.second == 42u64 && mapped.child.last == 9u16
             && mapped.last == 11u16 && size_of::<|c_layout|::CLayout<Record>>() == 56u64 && align_of::<|c_layout|::CLayout<Record>>() == 8u64 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

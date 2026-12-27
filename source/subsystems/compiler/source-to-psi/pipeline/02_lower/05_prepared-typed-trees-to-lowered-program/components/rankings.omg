@@ -15,7 +15,7 @@ public machine same_shape(
     left: RankType,
     right: RankType
 ) -> bool8 {
-    match left.kind == RECORD && right.kind == RECORD {
+    transition left.kind == RECORD && right.kind == RECORD {
         true -> left.carrier_id == right.carrier_id && left.qualification == right.qualification,
         false -> exact_type(left, right)
     }
@@ -71,7 +71,7 @@ public machine sig_param(
     sig: @RankSignature,
     slot: u64
 ) -> RankType {
-    match slot < sig.param_count && sig.params_start <= params.length && slot < params.length - sig.params_start {
+    transition slot < sig.param_count && sig.params_start <= params.length && slot < params.length - sig.params_start {
         true -> params[sig.params_start + slot].value_type,
         false -> RankType { .. }
     }
@@ -82,7 +82,7 @@ public machine sig_is_borrowed_param(
     sig: @RankSignature,
     slot: u64
 ) -> bool8 {
-    match slot < sig.param_count && sig.params_start <= params.length && slot < params.length - sig.params_start {
+    transition slot < sig.param_count && sig.params_start <= params.length && slot < params.length - sig.params_start {
         true -> params[sig.params_start + slot].is_borrowed,
         false -> false
     }
@@ -93,7 +93,7 @@ public machine sig_is_borrowed_slice(
     sig: @RankSignature,
     slot: u64
 ) -> bool8 {
-    match slot < sig.param_count && sig.params_start <= params.length && slot < params.length - sig.params_start {
+    transition slot < sig.param_count && sig.params_start <= params.length && slot < params.length - sig.params_start {
         true -> params[sig.params_start + slot].is_borrowed_slice,
         false -> false
     }
@@ -108,10 +108,11 @@ public machine same_rank_input(
 ) -> bool8 {
     let left: RankType = sig_param(params, from, slot);
     let right: RankType = sig_param(params, to, position);
-    match left.kind != 0u64 && same_shape(left, right) {
+    let outcome: bool8 = match left.kind != 0u64 && same_shape(left, right) {
         true -> true,
         false -> (left.kind == RECORD) && (right.kind == RECORD) && sig_is_borrowed_slice(params, from, slot) && sig_is_borrowed_slice(params, to, position)
-    }
+    };
+    outcome
 }
 
 // Flat arena expression node (1-indexed node IDs; 0 means invalid/absent).
@@ -134,7 +135,7 @@ public machine arena_push(
     expr: RankExpr
 ) -> u64 {
     let index: u64 = $count;
-    match index < nodes.length && index < 18446744073709551615u64 {
+    let outcome: u64 = match index < nodes.length && index < 18446744073709551615u64 {
         false -> 0u64,
         true -> {
             nodes[index] = expr;
@@ -142,7 +143,8 @@ public machine arena_push(
             $count = next_count;
             next_count
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_get(
@@ -150,7 +152,7 @@ public machine arena_get(
     count: u64,
     id: u64
 ) -> RankExpr {
-    match (id > 0u64) && (id <= count) && (id <= nodes.length) {
+    transition (id > 0u64) && (id <= count) && (id <= nodes.length) {
         true -> nodes[id - 1u64],
         false -> RankExpr { kind: 0u64, a: 0u64, b: 0u64, result: RankType { .. } }
     }
@@ -173,7 +175,8 @@ machine shift_forwarded_right(
     stop: u64
 )
     requires stop <= cursor && cursor < entries.length
-    terminates by cursor - stop {
+    terminates by cursor - stop
+{
     match cursor > stop {
         false -> {},
         true -> {
@@ -181,7 +184,7 @@ machine shift_forwarded_right(
             entries[cursor] = entries[prev];
             shift_forwarded_right(entries, prev, stop)
         }
-    }
+    };
 }
 
 machine insert_forwarded_loop(
@@ -193,9 +196,10 @@ machine insert_forwarded_loop(
 ) -> bool8
     requires $count <= entries.length
     requires position <= $count
-    terminates by $count - position {
+    terminates by $count - position
+{
     let cur_count: u64 = $count;
-    match position == cur_count {
+    let outcome: bool8 = match position == cur_count {
         true ->
             match cur_count < entries.length {
                 false -> false,
@@ -228,7 +232,8 @@ machine insert_forwarded_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine forwarded_bsearch(
@@ -238,8 +243,9 @@ machine forwarded_bsearch(
     span: u64
 ) -> u64
     requires low <= entries.length && span <= entries.length - low
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> 0u64,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -264,7 +270,8 @@ machine forwarded_bsearch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine forwarded_lookup(
@@ -272,7 +279,7 @@ public machine forwarded_lookup(
     count: u64,
     slot: u64
 ) -> u64 {
-    match count > 0u64 && count <= entries.length {
+    transition count > 0u64 && count <= entries.length {
         true -> forwarded_bsearch(entries, slot, 0u64, count),
         false -> 0u64
     }
@@ -293,8 +300,9 @@ machine forwarded_inputs_loop(
     requires arg_count <= args.length
     requires position <= arg_count
     requires $out_count <= out_entries.length
-    terminates by arg_count - position {
-    match position == arg_count {
+    terminates by arg_count - position
+{
+    let outcome: bool8 = match position == arg_count {
         true -> true,
         false -> {
             let arg_id: u64 = args[position];
@@ -343,7 +351,8 @@ machine forwarded_inputs_loop(
                 true -> forwarded_inputs_loop(params, source, target, args, arg_count, arena_nodes, arena_count, out_entries, out_count, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine forwarded_inputs(
@@ -356,7 +365,8 @@ public machine forwarded_inputs(
     arena_count: @mutable u64,
     out_entries: @mutable [ForwardedEntry]
 ) -> ForwardedInputsResult {
-    match arg_count > args.length || $arena_count > arena_nodes.length || !valid_signature(params, source) || !valid_signature(params, target) {
+    let outcome: ForwardedInputsResult = match arg_count > args.length || $arena_count > arena_nodes.length || !valid_signature(params, source)
+            || !valid_signature(params, target) {
         true -> ForwardedInputsResult { ok: false, count: 0u64 },
         false ->
             match arg_count == 0u64 {
@@ -378,7 +388,8 @@ public machine forwarded_inputs(
                     ForwardedInputsResult { ok: ok, count: out_count }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine formal_place_loop(
@@ -389,8 +400,9 @@ machine formal_place_loop(
     caller: @RankSignature,
     remaining_depth: u64
 ) -> bool8
-    terminates by remaining_depth {
-    match remaining_depth == 0u64 {
+    terminates by remaining_depth
+{
+    let outcome: bool8 = match remaining_depth == 0u64 {
         true -> false,
         false -> {
             let node: RankExpr = arena_get(arena_nodes, arena_count, expr_id);
@@ -400,7 +412,8 @@ machine formal_place_loop(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine formal_place(
@@ -421,7 +434,7 @@ machine integer_push_binary(
     left: u64,
     right: u64
 ) -> bool8 {
-    match (stack.length > 1u64) && (pop_idx < stack.length - 1u64) {
+    let outcome: bool8 = match (stack.length > 1u64) && (pop_idx < stack.length - 1u64) {
         false -> false,
         true -> {
             stack[pop_idx] = left;
@@ -430,7 +443,8 @@ machine integer_push_binary(
             $top = second_idx + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine integer_input_step(
@@ -444,7 +458,7 @@ machine integer_input_step(
     node: RankExpr,
     max_place_depth: u64
 ) -> bool8 {
-    match node.kind {
+    let outcome: bool8 = match node.kind {
         1u64 -> {
             let param: RankType = sig_param(params, caller, node.a);
             match (exact_type(param, node.result)) && (!sig_is_borrowed_param(params, caller, node.a)) {
@@ -480,7 +494,8 @@ machine integer_input_step(
                 false -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine integer_input_loop(
@@ -493,8 +508,9 @@ machine integer_input_loop(
     remaining_steps: u64,
     max_place_depth: u64
 ) -> bool8
-    terminates by remaining_steps {
-    match $top == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match $top == 0u64 {
         true -> true,
         false ->
             match (remaining_steps > 0u64) && ($top <= stack.length) {
@@ -512,7 +528,8 @@ machine integer_input_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine integer_input(
@@ -524,14 +541,15 @@ public machine integer_input(
     stack: @mutable [u64],
     max_steps: u64
 ) -> bool8 {
-    match stack.length == 0u64 {
+    let outcome: bool8 = match stack.length == 0u64 {
         true -> false,
         false -> {
             mutable top: u64 = 1u64;
             stack[0u64] = expr_id;
             integer_input_loop(arena_nodes, arena_count, params, caller, stack, @mutable top, max_steps, max_steps)
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_actual(
@@ -542,14 +560,15 @@ machine lookup_actual(
     direct_count: u64,
     slot: u64
 ) -> u64 {
-    match use_table {
+    let outcome: u64 = match use_table {
         true -> forwarded_lookup(table_entries, table_count, slot),
         false ->
             match (slot < direct_count) && (slot < direct_args.length) {
                 true -> direct_args[slot],
                 false -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine unwind_place_fields(
@@ -561,8 +580,9 @@ machine unwind_place_fields(
     depth: @mutable u64,
     remaining_steps: u64
 ) -> u64
-    terminates by remaining_steps {
-    match remaining_steps == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: u64 = match remaining_steps == 0u64 {
         true -> 0u64,
         false -> {
             let node: RankExpr = arena_get(arena_nodes, arena_count, cur_id);
@@ -582,7 +602,8 @@ machine unwind_place_fields(
                 _ -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rebuild_place_fields(
@@ -593,8 +614,9 @@ machine rebuild_place_fields(
     field_types: @[RankType],
     remaining: u64
 ) -> u64
-    terminates by remaining {
-    match (remaining > 0u64) && (remaining <= field_ids.length) && (remaining <= field_types.length) {
+    terminates by remaining
+{
+    let outcome: u64 = match (remaining > 0u64) && (remaining <= field_ids.length) && (remaining <= field_types.length) {
         false -> cur_id,
         true -> {
             let index: u64 = remaining - 1u64;
@@ -604,15 +626,17 @@ machine rebuild_place_fields(
                 false -> rebuild_place_fields(arena_nodes, arena_count, next_id, field_ids, field_types, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine min_rank_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result <= left && result <= right {
-    match left <= right {
+    ensures result <= left && result <= right
+{
+    transition left <= right {
         true -> left,
         false -> right
     }
@@ -640,7 +664,7 @@ public machine substitute_place(
     };
     mutable depth: u64 = 0u64;
     let base_id: u64 = unwind_place_fields(@arena_nodes[..], $arena_count, place_id, field_ids, field_types, @mutable depth, max_unwind_steps);
-    match base_id == 0u64 {
+    let outcome: u64 = match base_id == 0u64 {
         true -> 0u64,
         false -> {
             let root_node: RankExpr = arena_get(@arena_nodes[..], $arena_count, base_id);
@@ -664,7 +688,8 @@ public machine substitute_place(
                 true -> rebuild_place_fields(arena_nodes, arena_count, actual_id, @field_ids[..], @field_types[..], depth)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine substitute_push_binary(
@@ -675,7 +700,7 @@ machine substitute_push_binary(
     left: u64,
     right: u64
 ) -> bool8 {
-    match (work_node.length > 1u64) && ($work_top < work_node.length - 1u64) && (work_phase.length > 1u64) && ($work_top < work_phase.length - 1u64)
+    let outcome: bool8 = match (work_node.length > 1u64) && ($work_top < work_node.length - 1u64) && (work_phase.length > 1u64) && ($work_top < work_phase.length - 1u64)
             && (index < work_phase.length) {
         false -> false,
         true -> {
@@ -689,7 +714,8 @@ machine substitute_push_binary(
             $work_top = p2 + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine substitute_push_unary(
@@ -699,7 +725,7 @@ machine substitute_push_unary(
     index: u64,
     inner: u64
 ) -> bool8 {
-    match ($work_top < work_node.length) && ($work_top < work_phase.length) && (index < work_phase.length) {
+    let outcome: bool8 = match ($work_top < work_node.length) && ($work_top < work_phase.length) && (index < work_phase.length) {
         false -> false,
         true -> {
             let wt: u64 = $work_top;
@@ -709,7 +735,8 @@ machine substitute_push_unary(
             $work_top = wt + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine substitute_place_wrap(
@@ -746,7 +773,7 @@ machine substitute_place_wrap(
         field_ids,
         field_types
     );
-    match (base_out != 0u64) && ($val_top < val_stack.length) {
+    let outcome: bool8 = match (base_out != 0u64) && ($val_top < val_stack.length) {
         false -> false,
         true -> {
             let out_id: u64 = arena_push(arena_nodes, arena_count, RankExpr { kind: node.kind, a: base_out, b: node.b, result: node.result });
@@ -761,7 +788,8 @@ machine substitute_place_wrap(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine substitute_phase_down(
@@ -787,7 +815,7 @@ machine substitute_phase_down(
     index: u64,
     node: RankExpr
 ) -> bool8 {
-    match node.kind {
+    let outcome: bool8 = match node.kind {
         1u64 -> {
             let actual_id: u64 = lookup_actual(use_table, table_entries, table_count, direct_args, direct_count, node.a);
             let actual: RankExpr = arena_get(@arena_nodes[..], $arena_count, actual_id);
@@ -869,7 +897,8 @@ machine substitute_phase_down(
                 node
             ),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine substitute_phase_up(
@@ -881,7 +910,7 @@ machine substitute_phase_up(
     index: u64,
     node: RankExpr
 ) -> bool8 {
-    match (node.kind == 3u64) || (node.kind == 4u64) || (node.kind == 5u64) {
+    let outcome: bool8 = match (node.kind == 3u64) || (node.kind == 4u64) || (node.kind == 5u64) {
         true ->
             match ($val_top >= 2u64) && ($val_top <= val_stack.length) {
                 false -> false,
@@ -925,7 +954,8 @@ machine substitute_phase_up(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine substitute_loop(
@@ -950,8 +980,9 @@ machine substitute_loop(
     max_int_steps: u64,
     remaining_steps: u64
 ) -> u64
-    terminates by remaining_steps {
-    match $work_top == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: u64 = match $work_top == 0u64 {
         true ->
             match ($val_top == 1u64) && (val_stack.length > 0u64) {
                 true -> val_stack[0u64],
@@ -1018,7 +1049,8 @@ machine substitute_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine substitute(
@@ -1041,7 +1073,7 @@ public machine substitute(
     int_stack: @mutable [u64],
     max_steps: u64
 ) -> u64 {
-    match work_node.length == 0u64 || work_phase.length == 0u64 || val_stack.length == 0u64 {
+    let outcome: u64 = match work_node.length == 0u64 || work_phase.length == 0u64 || val_stack.length == 0u64 {
         true -> 0u64,
         false -> {
             mutable work_top: u64 = 1u64;
@@ -1071,7 +1103,8 @@ public machine substitute(
                 max_steps
             )
         }
-    }
+    };
+    outcome
 }
 
 public data RankCallSite [copy] {
@@ -1100,8 +1133,9 @@ machine seed_pending_loop(
     requires machine_count <= in_cycle.length
     requires machine_count <= signatures.length
     requires index <= machine_count
-    terminates by machine_count - index {
-    transition {
+    terminates by machine_count - index
+{
+    let outcome: bool8 = match {
         index == machine_count -> true,
         !valid_signature(params, @signatures[index]) -> false,
         _ -> {
@@ -1120,7 +1154,8 @@ machine seed_pending_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_carry(
@@ -1147,7 +1182,8 @@ machine try_carry(
     carried_count: @mutable u64
 ) -> bool8
     requires machine_count <= component_ids.length
-    requires machine_count <= signatures.length {
+    requires machine_count <= signatures.length
+{
     // Invert a forward edge to name the callee's formals. In reverse the
     // argument expressions already name the caller's formals.
     let owner_id: u64 = match forward {
@@ -1158,7 +1194,7 @@ machine try_carry(
         true -> site.callee,
         false -> site.caller
     };
-    transition {
+    let outcome: bool8 = match {
         owner_id != ranked || !site.terminal || site.has_required_contract -> true,
         owner_id >= machine_count || target_id >= machine_count -> false,
         component_ids[owner_id] != component_ids[target_id] -> true,
@@ -1227,7 +1263,7 @@ machine try_carry(
                                 false -> 0u64
                             };
                             // Commit both roots, their expressions and the work item together.
-                            transition {
+                            match {
                                 measure == 0u64 || (owner.has_fixed_bound && bound == 0u64) -> true,
                                 $pending_len >= pending.length || $carried_count >= machine_count -> false,
                                 _ -> {
@@ -1252,7 +1288,8 @@ machine try_carry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine carry_sites(
@@ -1284,8 +1321,9 @@ machine carry_sites(
     requires machine_count <= signatures.length
     requires site_count <= sites.length
     requires site_idx <= site_count
-    terminates by site_count - site_idx {
-    match site_idx == site_count {
+    terminates by site_count - site_idx
+{
+    let outcome: bool8 = match site_idx == site_count {
         true -> true,
         false ->
             match try_carry(
@@ -1339,7 +1377,8 @@ machine carry_sites(
                         carried_count
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine carry_outer_loop(
@@ -1370,14 +1409,15 @@ machine carry_outer_loop(
     requires machine_count <= component_ids.length
     requires machine_count <= signatures.length
     requires site_count <= sites.length
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     // Drain forward bindings before reconstructing a measure in reverse.
     let invert: bool8 = forward < $pending_len;
     let index: u64 = match invert {
         true -> forward,
         false -> reverse
     };
-    transition {
+    let outcome: bool8 = match {
         index >= $pending_len -> true,
         index >= pending.length || remaining_steps == 0u64 -> false,
         _ -> {
@@ -1445,7 +1485,8 @@ machine carry_outer_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine carry_rankings(
@@ -1470,8 +1511,8 @@ public machine carry_rankings(
     max_sub_steps: u64,
     max_outer_steps: u64
 ) -> CarryRankingsResult {
-    match machine_count > component_ids.length || machine_count > in_cycle.length || machine_count > signatures.length || site_count > sites.length
-            || $arena_count > arena_nodes.length {
+    let outcome: CarryRankingsResult = match machine_count > component_ids.length || machine_count > in_cycle.length || machine_count > signatures.length
+            || site_count > sites.length || $arena_count > arena_nodes.length {
         true -> CarryRankingsResult { ok: false, carried_count: 0u64 },
         false -> {
             mutable pending_len: u64 = 0u64;
@@ -1512,5 +1553,6 @@ public machine carry_rankings(
                     }
             }
         }
-    }
+    };
+    outcome
 }

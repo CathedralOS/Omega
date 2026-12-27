@@ -222,13 +222,14 @@ public machine write_u8(
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset >= buffer.length {
+    let outcome: WireCursor = match offset >= buffer.length {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false -> {
             buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u32_le(
@@ -236,13 +237,14 @@ public machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |observation|::store_u32_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 4u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u64_le(
@@ -250,20 +252,21 @@ public machine write_u64_le(
     offset: u64,
     value: u64
 ) -> WireCursor {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |observation|::store_u64_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_u8(
     buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset >= buffer.length {
+    transition offset >= buffer.length {
         true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
         false -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
@@ -273,28 +276,30 @@ public machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: ReadU32 = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         true -> ReadU32 {
                 code: OK,
                 offset: offset + 4u64,
                 value: |observation|::load_u32_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine read_u64_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU64 {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: ReadU64 = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
         true -> ReadU64 {
                 code: OK,
                 offset: offset + 8u64,
                 value: |observation|::load_u64_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine strict_carry_policy(
@@ -322,7 +327,7 @@ public machine encode_carry_policy(
     offset: u64,
     policy: CarryPolicy
 ) -> WireCursor {
-    match carry_policy_tags_valid(policy) {
+    let outcome: WireCursor = match carry_policy_tags_valid(policy) {
         false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         true ->
             match buffer.length < 4u64 {
@@ -339,7 +344,8 @@ public machine encode_carry_policy(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_carry_policy(
@@ -347,7 +353,7 @@ public machine decode_carry_policy(
     offset: u64
 ) -> DecodeCarryPolicy {
     let fallback: CarryPolicy = strict_carry_policy();
-    match buffer.length < 4u64 {
+    let outcome: DecodeCarryPolicy = match buffer.length < 4u64 {
         true -> DecodeCarryPolicy { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
         false ->
             match offset > buffer.length - 4u64 {
@@ -365,13 +371,14 @@ public machine decode_carry_policy(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_sealed_intrinsic_for_encode(
     intrinsic: SealedIntrinsic
 ) -> u32 {
-    match intrinsic.family == TAG_SEALED_HOSTED {
+    let outcome: u32 = match intrinsic.family == TAG_SEALED_HOSTED {
         true ->
             match intrinsic.operation == TAG_HOSTED_RETIRED_CONSOLE_READ_BYTE {
                 true -> ERR_RETIRED_HOSTED_READ_INTRINSIC,
@@ -398,7 +405,8 @@ public machine validate_sealed_intrinsic_for_encode(
                         false -> ERR_INVALID_TAG
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_sealed_intrinsic(
@@ -407,7 +415,7 @@ public machine encode_sealed_intrinsic(
     intrinsic: SealedIntrinsic
 ) -> WireCursor {
     let check: u32 = validate_sealed_intrinsic_for_encode(intrinsic);
-    match check == OK {
+    let outcome: WireCursor = match check == OK {
         false -> WireCursor { code: check, offset: offset },
         true ->
             match buffer.length < 2u64 {
@@ -422,7 +430,8 @@ public machine encode_sealed_intrinsic(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_sealed_intrinsic(
@@ -433,7 +442,7 @@ public machine decode_sealed_intrinsic(
         family: TAG_SEALED_HOSTED,
         operation: TAG_HOSTED_CONSOLE_WRITE_BYTE
     };
-    match buffer.length < 2u64 {
+    let outcome: DecodeSealedIntrinsic = match buffer.length < 2u64 {
         true -> DecodeSealedIntrinsic { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
         false ->
             match offset > buffer.length - 2u64 {
@@ -448,7 +457,8 @@ public machine decode_sealed_intrinsic(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_progress_route(
@@ -457,7 +467,7 @@ public machine encode_progress_route(
     route: ProgressRoute
 ) -> WireCursor {
     let ok_kind: bool8 = route.kind == TAG_PROGRESS_KIND_CHECKED_REQUIREMENT || route.kind == TAG_PROGRESS_KIND_BOUNDARY_REQUIREMENT;
-    match ok_kind {
+    let outcome: WireCursor = match ok_kind {
         false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         true -> {
             let first_value: WireCursor = write_u8(buffer, offset, route.kind);
@@ -466,7 +476,8 @@ public machine encode_progress_route(
                 false -> first_value
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_progress_route(
@@ -478,7 +489,7 @@ public machine decode_progress_route(
         requirement_identity: 0u32
     };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeProgressRoute = match first_value.code == OK {
         false -> DecodeProgressRoute { code: first_value.code, offset: offset, value: fallback },
         true -> {
             let ok_kind: bool8 = first_value.value == TAG_PROGRESS_KIND_CHECKED_REQUIREMENT || first_value.value == TAG_PROGRESS_KIND_BOUNDARY_REQUIREMENT;
@@ -501,7 +512,8 @@ public machine decode_progress_route(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_membership_subject(
@@ -509,7 +521,7 @@ public machine encode_membership_subject(
     offset: u64,
     subject: MembershipSubject
 ) -> WireCursor {
-    match subject.tag == TAG_MEMBERSHIP_SUBJECT_NORMAL_RESULT {
+    let outcome: WireCursor = match subject.tag == TAG_MEMBERSHIP_SUBJECT_NORMAL_RESULT {
         true -> write_u8(buffer, offset, TAG_MEMBERSHIP_SUBJECT_NORMAL_RESULT),
         false ->
             match subject.tag == TAG_MEMBERSHIP_SUBJECT_INPUT || subject.tag == TAG_MEMBERSHIP_SUBJECT_NORMAL_INPUT {
@@ -522,7 +534,8 @@ public machine encode_membership_subject(
                 },
                 false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_membership_subject(
@@ -531,7 +544,7 @@ public machine decode_membership_subject(
 ) -> DecodeMembershipSubject {
     let fallback: MembershipSubject = MembershipSubject { tag: TAG_MEMBERSHIP_SUBJECT_NORMAL_RESULT, index: 0u32 };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeMembershipSubject = match first_value.code == OK {
         false -> DecodeMembershipSubject { code: first_value.code, offset: offset, value: fallback },
         true ->
             match first_value.value == TAG_MEMBERSHIP_SUBJECT_NORMAL_RESULT {
@@ -558,7 +571,8 @@ public machine decode_membership_subject(
                         false -> DecodeMembershipSubject { code: ERR_INVALID_TAG, offset: offset, value: fallback }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_membership_step(
@@ -566,7 +580,7 @@ public machine encode_membership_step(
     offset: u64,
     step: MembershipStep
 ) -> WireCursor {
-    match step.tag == TAG_MEMBERSHIP_STEP_FIELD || step.tag == TAG_MEMBERSHIP_STEP_CASE {
+    let outcome: WireCursor = match step.tag == TAG_MEMBERSHIP_STEP_FIELD || step.tag == TAG_MEMBERSHIP_STEP_CASE {
         true -> write_u8(buffer, offset, step.tag),
         false ->
             match step.tag == TAG_MEMBERSHIP_STEP_FIXED_INDEX {
@@ -579,7 +593,8 @@ public machine encode_membership_step(
                 },
                 false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_membership_step(
@@ -588,7 +603,7 @@ public machine decode_membership_step(
 ) -> DecodeMembershipStep {
     let fallback: MembershipStep = MembershipStep { tag: TAG_MEMBERSHIP_STEP_FIELD, fixed_index: 0u64 };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeMembershipStep = match first_value.code == OK {
         false -> DecodeMembershipStep { code: first_value.code, offset: offset, value: fallback },
         true ->
             match first_value.value == TAG_MEMBERSHIP_STEP_FIELD || first_value.value == TAG_MEMBERSHIP_STEP_CASE {
@@ -617,7 +632,8 @@ public machine decode_membership_step(
                         false -> DecodeMembershipStep { code: ERR_INVALID_TAG, offset: offset, value: fallback }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_export_member(
@@ -625,7 +641,7 @@ public machine encode_export_member(
     offset: u64,
     member: ProviderExportMember
 ) -> WireCursor {
-    match member.boundary_id == 0u64 || member.machine_id == 0u64 {
+    let outcome: WireCursor = match member.boundary_id == 0u64 || member.machine_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
             let first_value: WireCursor = write_u64_le(buffer, offset, member.boundary_id);
@@ -634,7 +650,8 @@ public machine encode_export_member(
                 false -> first_value
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_export_member(
@@ -643,7 +660,7 @@ public machine decode_export_member(
 ) -> DecodeExportMember {
     let fallback: ProviderExportMember = ProviderExportMember { boundary_id: 0u64, machine_id: 0u64 };
     let first_value: ReadU64 = read_u64_le(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeExportMember = match first_value.code == OK {
         false -> DecodeExportMember { code: first_value.code, offset: offset, value: fallback },
         true ->
             match first_value.value == 0u64 {
@@ -668,7 +685,8 @@ public machine decode_export_member(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_provider_export_header(
@@ -677,7 +695,7 @@ public machine encode_provider_export_header(
     header: ProviderExportHeader
 ) -> WireCursor {
     let first_value: WireCursor = write_u32_le(buffer, offset, header.schema_declaration);
-    match first_value.code == OK {
+    let outcome: WireCursor = match first_value.code == OK {
         false -> first_value,
         true -> {
             let second_value: WireCursor = write_u32_le(buffer, first_value.offset, header.schema_application);
@@ -698,7 +716,8 @@ public machine encode_provider_export_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_provider_export_header(
@@ -713,7 +732,7 @@ public machine decode_provider_export_header(
         member_count: 0u32
     };
     let first_value: ReadU32 = read_u32_le(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeProviderExportHeader = match first_value.code == OK {
         false -> DecodeProviderExportHeader { code: first_value.code, offset: offset, value: fallback },
         true -> {
             let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
@@ -751,7 +770,8 @@ public machine decode_provider_export_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_provider_selection_core(
@@ -760,7 +780,7 @@ public machine encode_provider_selection_core(
     core: ProviderSelectionCore
 ) -> WireCursor {
     let mode_ok: bool8 = core.composition_mode == TAG_COMPOSITION_FUSED || core.composition_mode == TAG_COMPOSITION_INDEPENDENT;
-    match mode_ok {
+    let outcome: WireCursor = match mode_ok {
         false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         true -> {
             let first_value: WireCursor = write_u8(buffer, offset, core.composition_mode);
@@ -803,7 +823,8 @@ public machine encode_provider_selection_core(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_provider_selection_core(
@@ -820,7 +841,7 @@ public machine decode_provider_selection_core(
         provider_application: 0u32
     };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeProviderSelectionCore = match first_value.code == OK {
         false -> DecodeProviderSelectionCore { code: first_value.code, offset: offset, value: fallback },
         true -> {
             let mode_ok: bool8 = first_value.value == TAG_COMPOSITION_FUSED || first_value.value == TAG_COMPOSITION_INDEPENDENT;
@@ -909,7 +930,8 @@ public machine decode_provider_selection_core(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine copy_bytes_loop(
@@ -919,8 +941,9 @@ public machine copy_bytes_loop(
     index: u64
 ) -> WireCursor
     requires index <= source_value.length
-    terminates by source_value.length - index {
-    transition {
+    terminates by source_value.length - index
+{
+    let outcome: WireCursor = match {
         index == source_value.length -> WireCursor { code: OK, offset: dst_offset },
         dst_offset > destination_value.length || source_value.length - index > destination_value.length - dst_offset ->
             WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: dst_offset },
@@ -929,7 +952,8 @@ public machine copy_bytes_loop(
             copy_words_loop(@mutable destination_value[dst_offset..dst_offset + byte_length], @source_value[index..source_value.length], 0u64);
             WireCursor { code: OK, offset: dst_offset + byte_length }
         }
-    }
+    };
+    outcome
 
     machine copy_words_loop(
         destination: @mutable [u8],
@@ -937,8 +961,9 @@ public machine copy_bytes_loop(
         offset: u64
     )
         requires destination.length == source.length && offset <= source.length
-        terminates by source.length - offset {
-        transition source.length - offset >= 8u64 {
+        terminates by source.length - offset
+    {
+        match source.length - offset >= 8u64 {
             true -> {
                 |observation|::store_u64_le(destination, offset, |observation|::load_u64_le(source, offset));
                 copy_words_loop(destination, source, offset + 8u64)
@@ -958,7 +983,7 @@ public machine copy_bytes_loop(
                             false -> {}
                         }
                 }
-        }
+        };
     }
 }
 
@@ -967,7 +992,7 @@ public machine write_wire_bytes(
     offset: u64,
     text: @[u8]
 ) -> WireCursor {
-    match text.length > MAX_SERVICE_IDENTITY_BYTES {
+    let outcome: WireCursor = match text.length > MAX_SERVICE_IDENTITY_BYTES {
         true -> WireCursor { code: ERR_STRING_TOO_LONG, offset: offset },
         false -> {
             let len_u32: u32 = text.length as u32;
@@ -977,7 +1002,8 @@ public machine write_wire_bytes(
                 false -> first_value
             }
         }
-    }
+    };
+    outcome
 }
 
 // Index the payload in the source bytes so the module catalog can walk an
@@ -994,7 +1020,7 @@ public machine read_identity_list(
     let count: ReadU32 = read_u32_le(input, cursor.offset);
     let start: u64 = count.offset;
     let size: u64 = (count.value as u64) * 4;
-    transition {
+    let outcome: IdentityList = match {
         cursor.code != OK -> IdentityList { .. },
         count.code != OK || start > input.length || size > input.length - start || start > 18446744073709551615u64 - size -> {
             cursor.code = ERR_UNEXPECTED_END;
@@ -1004,7 +1030,8 @@ public machine read_identity_list(
             cursor.offset = start + size;
             IdentityList { start: count.offset, count: count.value }
         }
-    }
+    };
+    outcome
 }
 
 public machine load_identity_values(
@@ -1014,8 +1041,9 @@ public machine load_identity_values(
     index: u64
 ) -> u32
     requires index <= ids.length
-    terminates by ids.length - index {
-    transition index == ids.length {
+    terminates by ids.length - index
+{
+    let outcome: u32 = match index == ids.length {
         true -> OK,
         false -> {
             let item: ReadU32 = read_u32_le(input, offset);
@@ -1027,7 +1055,8 @@ public machine load_identity_values(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_identity_list(
@@ -1035,9 +1064,10 @@ public machine write_identity_list(
     offset: u64,
     ids: @[u32]
 ) -> WireCursor
-    requires ids.length <= 4294967295 {
+    requires ids.length <= 4294967295
+{
     let count: WireCursor = write_u32_le(output, offset, ids.length as u32);
-    match count.code == OK {
+    transition count.code == OK {
         true -> write_items(output, count.offset, ids, 0),
         false -> count
     }
@@ -1049,8 +1079,9 @@ public machine write_identity_list(
         index: u64
     ) -> WireCursor
         requires index <= ids.length
-        terminates by ids.length - index {
-        match index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: WireCursor = match index < ids.length {
             false -> WireCursor { code: OK, offset: offset },
             true -> {
                 let next: WireCursor = write_u32_le(output, offset, ids[index]);
@@ -1059,7 +1090,8 @@ public machine write_identity_list(
                     false -> next
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1076,7 +1108,7 @@ public machine read_text(
     let length: ReadU32 = read_u32_le(input, offset);
     let start: u64 = length.offset;
     let size: u64 = length.value as u64;
-    transition {
+    let outcome: DecodedText = match {
         length.code != OK -> DecodedText { code: length.code, offset: offset, .. },
         size > MAX_SERVICE_IDENTITY_BYTES -> DecodedText { code: ERR_STRING_TOO_LONG, offset: offset, .. },
         start > input.length || size > input.length - start || start > 18446744073709551615u64 - size ->
@@ -1087,7 +1119,8 @@ public machine read_text(
                 offset: start + size,
                 value: ByteSpan { start: start, len: size }
             }
-    }
+    };
+    outcome
 }
 
 // wire_fields.rs::BoundaryPackage shared by service surfaces, receivers
@@ -1109,7 +1142,8 @@ public machine package_has_identity(
         index: u64
     ) -> bool8
         requires index <= 32
-        terminates by 32 - index {
+        terminates by 32 - index
+    {
         transition {
             index == 32 -> false,
             digest[index] != 0 -> true,
@@ -1124,7 +1158,7 @@ public machine decode_boundary_package(
 ) -> DecodedPackage {
     let flag: ReadU8 = read_u8(input, offset);
     let start: u64 = flag.offset;
-    transition {
+    let outcome: DecodedPackage = match {
         flag.code != OK -> DecodedPackage { code: flag.code, offset: offset, .. },
         flag.value == 0 -> DecodedPackage { code: OK, offset: start, .. },
         flag.value != 1 -> DecodedPackage { code: ERR_INVALID_BOOLEAN, offset: offset, .. },
@@ -1138,7 +1172,8 @@ public machine decode_boundary_package(
                 false -> DecodedPackage { code: ERR_ZERO_IDENTITY, offset: offset, .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_boundary_package(
@@ -1147,7 +1182,7 @@ public machine encode_boundary_package(
     present: bool8,
     digest: @[u8; 32]
 ) -> WireCursor {
-    transition {
+    let outcome: WireCursor = match {
         !present -> write_u8(output, offset, 0),
         !package_has_identity(digest) -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         offset > output.length || 33 > output.length - offset -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
@@ -1155,7 +1190,8 @@ public machine encode_boundary_package(
             let flag: WireCursor = write_u8(output, offset, 1);
             copy_bytes_loop(output, flag.offset, @digest[..], 0)
         }
-    }
+    };
+    outcome
 }
 
 public machine spans_equal_loop(
@@ -1164,8 +1200,9 @@ public machine spans_equal_loop(
     b_pos: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0u64 -> true,
         remaining >= 8u64 && a_pos <= buffer.length && 8u64 <= buffer.length - a_pos && b_pos <= buffer.length && 8u64 <= buffer.length - b_pos ->
             match |observation|::load_u64_le(buffer, a_pos) == |observation|::load_u64_le(buffer, b_pos) {
@@ -1175,7 +1212,8 @@ public machine spans_equal_loop(
         a_pos >= buffer.length || b_pos >= buffer.length -> false,
         buffer[a_pos] != buffer[b_pos] -> false,
         _ -> spans_equal_loop(buffer, a_pos + 1u64, b_pos + 1u64, remaining - 1u64)
-    }
+    };
+    outcome
 }
 
 public machine span_seen_before_loop(
@@ -1188,8 +1226,9 @@ public machine span_seen_before_loop(
 ) -> bool8
     requires filled <= seen.length
     requires index <= filled
-    terminates by filled - index {
-    match index == filled {
+    terminates by filled - index
+{
+    let outcome: bool8 = match index == filled {
         true -> false,
         false -> {
             let prev: ByteSpan = seen[index];
@@ -1202,7 +1241,8 @@ public machine span_seen_before_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_identity_entries_loop(
@@ -1213,8 +1253,9 @@ public machine decode_identity_entries_loop(
     remaining: u64
 ) -> DecodeIdentityTableSummary
     requires filled <= seen.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: DecodeIdentityTableSummary = match remaining == 0u64 {
         true ->
             match filled > 4294967295u64 {
                 true -> DecodeIdentityTableSummary { code: ERR_COLLECTION_TOO_LONG, offset: offset, count: 0u32 },
@@ -1225,7 +1266,7 @@ public machine decode_identity_entries_loop(
                 true -> DecodeIdentityTableSummary { code: ERR_COLLECTION_TOO_LONG, offset: offset, count: 0u32 },
                 false -> {
                     let entry: DecodedText = read_text(buffer, offset);
-                    transition {
+                    match {
                         entry.code != OK -> DecodeIdentityTableSummary { code: entry.code, offset: offset, count: 0 },
                         span_seen_before_loop(buffer, @seen[..], filled, entry.value.start, entry.value.len, 0) ->
                             DecodeIdentityTableSummary {
@@ -1240,7 +1281,8 @@ public machine decode_identity_entries_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Streaming decoder for `Identities` (matches Rust `Identities::read`):
@@ -1253,7 +1295,7 @@ public machine decode_identity_table_stream(
     seen: @mutable [ByteSpan]
 ) -> DecodeIdentityTableSummary {
     let r_count: ReadU32 = read_u32_le(buffer, offset);
-    match r_count.code == OK {
+    let outcome: DecodeIdentityTableSummary = match r_count.code == OK {
         false -> DecodeIdentityTableSummary { code: r_count.code, offset: offset, count: 0u32 },
         true -> {
             let count: u64 = r_count.value as u64;
@@ -1276,5 +1318,6 @@ public machine decode_identity_table_stream(
                     }
             }
         }
-    }
+    };
+    outcome
 }

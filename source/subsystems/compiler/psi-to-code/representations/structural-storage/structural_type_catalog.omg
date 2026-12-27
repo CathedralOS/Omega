@@ -75,23 +75,26 @@ machine witnesses_strictly_ascending_step(
     index: u64
 ) -> bool8
     requires 1u64 <= index && index <= count && count <= array.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match array[index - 1u64] < array[index] {
                 true -> witnesses_strictly_ascending_step(array, count, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine witnesses_strictly_ascending(
     array: @[u64],
     count: u64
 ) -> bool8
-    requires count <= array.length {
-    match count <= 1u64 {
+    requires count <= array.length
+{
+    transition count <= 1u64 {
         true -> true,
         false -> witnesses_strictly_ascending_step(array, count, 1u64)
     }
@@ -103,9 +106,10 @@ machine sift_down_u64(
     heap_len: u64
 )
     requires heap_len <= array.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -119,7 +123,7 @@ machine sift_down_u64(
                 },
                 false -> left
             };
-            transition largest > root && heap_len - largest < heap_len - root && array[largest] > array[root] {
+            match largest > root && heap_len - largest < heap_len - root && array[largest] > array[root] {
                 true -> {
                     let temporary: u64 = array[root];
                     array[root] = array[largest];
@@ -130,7 +134,7 @@ machine sift_down_u64(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_u64_heap(
@@ -139,15 +143,16 @@ machine build_u64_heap(
     remaining: u64
 )
     requires count <= array.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let parent: u64 = remaining - 1u64;
             sift_down_u64(array, parent, count);
             build_u64_heap(array, count, parent)
         },
         false -> {}
-    }
+    };
 }
 
 machine drain_u64_heap(
@@ -155,8 +160,9 @@ machine drain_u64_heap(
     end: u64
 )
     requires end <= array.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: u64 = array[0u64];
@@ -166,7 +172,7 @@ machine drain_u64_heap(
             drain_u64_heap(array, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine dedup_sorted_u64_loop(
@@ -177,8 +183,9 @@ machine dedup_sorted_u64_loop(
 ) -> u64
     requires count <= array.length && read <= count && write <= read
     ensures result <= count
-    terminates by count - read {
-    transition read < count {
+    terminates by count - read
+{
+    let outcome: u64 = match read < count {
         true -> {
             let value: u64 = array[read];
             match write > 0u64 && array[write - 1u64] == value {
@@ -190,7 +197,8 @@ machine dedup_sorted_u64_loop(
             }
         },
         false -> write
-    }
+    };
+    outcome
 }
 
 // Sorts and deduplicates an unbounded `u64` package witness slice in place.
@@ -200,8 +208,9 @@ public machine sort_and_dedup_package_witnesses_slice(
     count: u64
 ) -> u64
     requires count <= witnesses.length
-    ensures result <= count {
-    match count <= 1u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false ->
             match witnesses_strictly_ascending(@witnesses[..], count) {
@@ -212,7 +221,8 @@ public machine sort_and_dedup_package_witnesses_slice(
                     dedup_sorted_u64_loop(witnesses, count, 0u64, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine lower_bound(
@@ -221,7 +231,8 @@ machine lower_bound(
     target: u64
 ) -> u64
     requires count <= array.length
-    ensures result <= count {
+    ensures result <= count
+{
     search(array, 0u64, count, count, target)
 
     machine search(
@@ -233,12 +244,13 @@ machine lower_bound(
     ) -> u64
         requires lo <= count && span <= count - lo && count <= array.length
         ensures result <= count
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                transition half <= span_m1 && half < count - lo {
+                match half <= span_m1 && half < count - lo {
                     true -> {
                         let mid: u64 = lo + half;
                         match array[mid] < target {
@@ -250,7 +262,8 @@ machine lower_bound(
                 }
             },
             false -> lo
-        }
+        };
+        outcome
     }
 }
 
@@ -260,13 +273,14 @@ public machine is_package_witness_slice(
     id: u64
 ) -> bool8 {
     let count: u64 = witnesses.length;
-    match witnesses_strictly_ascending(witnesses, count) {
+    let outcome: bool8 = match witnesses_strictly_ascending(witnesses, count) {
         false -> false,
         true -> {
             let position: u64 = lower_bound(witnesses, count, id);
             position < count && witnesses[position] == id
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice unique lookup for owned sequence bounds.
@@ -284,8 +298,9 @@ public machine owned_sequence_bound_slice(
         found_bound: u64
     ) -> OwnedSequenceBoundResult
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: OwnedSequenceBoundResult = match index < rows.length {
             true ->
                 match rows[index].structural_type == id {
                     true ->
@@ -296,7 +311,8 @@ public machine owned_sequence_bound_slice(
                     false -> scan(rows, id, index + 1u64, seen, found_bound)
                 },
             false -> OwnedSequenceBoundResult { found: seen, bound: found_bound }
-        }
+        };
+        outcome
     }
 }
 
@@ -315,8 +331,9 @@ public machine unique_structural_type(
         found_idx: u64
     ) -> UniqueIndexResult
         requires entry_index <= decls.length
-        terminates by decls.length - entry_index {
-        transition entry_index < decls.length {
+        terminates by decls.length - entry_index
+    {
+        let outcome: UniqueIndexResult = match entry_index < decls.length {
             true ->
                 match decls[entry_index].id == id {
                     true ->
@@ -327,7 +344,8 @@ public machine unique_structural_type(
                     false -> scan(decls, id, entry_index + 1u64, seen, found_idx)
                 },
             false -> UniqueIndexResult { found: seen, index: found_idx }
-        }
+        };
+        outcome
     }
 }
 
@@ -343,15 +361,17 @@ machine digest32_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> scan(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -360,7 +380,8 @@ machine unique_access_input_slice(
     machine_id: u64,
     runtime_position: u32
 ) -> UniqueIndexResult
-    ensures !result.found || result.index < inputs.length {
+    ensures !result.found || result.index < inputs.length
+{
     scan(inputs, machine_id, runtime_position, 0u64, false, 0u64)
 
     machine scan(
@@ -373,8 +394,9 @@ machine unique_access_input_slice(
     ) -> UniqueIndexResult
         requires entry_index <= rows.length && (!seen || found_idx < rows.length)
         ensures !result.found || result.index < rows.length
-        terminates by rows.length - entry_index {
-        transition entry_index < rows.length {
+        terminates by rows.length - entry_index
+    {
+        let outcome: UniqueIndexResult = match entry_index < rows.length {
             true ->
                 match rows[entry_index].machine_id == machine_id && rows[entry_index].runtime_position == runtime_position {
                     true ->
@@ -385,7 +407,8 @@ machine unique_access_input_slice(
                     false -> scan(rows, machine_id, runtime_position, entry_index + 1u64, seen, found_idx)
                 },
             false -> UniqueIndexResult { found: seen, index: found_idx }
-        }
+        };
+        outcome
     }
 }
 
@@ -393,7 +416,8 @@ machine unique_access_plan_slice(
     plans: @[TerminalAccessViewPlan],
     carrier_id: u64
 ) -> UniqueIndexResult
-    ensures !result.found || result.index < plans.length {
+    ensures !result.found || result.index < plans.length
+{
     scan(plans, carrier_id, 0u64, false, 0u64)
 
     machine scan(
@@ -405,8 +429,9 @@ machine unique_access_plan_slice(
     ) -> UniqueIndexResult
         requires entry_index <= rows.length && (!seen || found_idx < rows.length)
         ensures !result.found || result.index < rows.length
-        terminates by rows.length - entry_index {
-        transition entry_index < rows.length {
+        terminates by rows.length - entry_index
+    {
+        let outcome: UniqueIndexResult = match entry_index < rows.length {
             true ->
                 match rows[entry_index].carrier == carrier_id {
                     true ->
@@ -417,7 +442,8 @@ machine unique_access_plan_slice(
                     false -> scan(rows, carrier_id, entry_index + 1u64, seen, found_idx)
                 },
             false -> UniqueIndexResult { found: seen, index: found_idx }
-        }
+        };
+        outcome
     }
 }
 
@@ -431,7 +457,8 @@ public machine access_parameter_demand_slices(
     parameter: StructuralParameterDeclaration
 ) -> AccessParameterDemandResult {
     let none: AccessParameterDemandResult = AccessParameterDemandResult { found: false, input_index: 0u64, plan_index: 0u64 };
-    match parameter.access < ACCESS_SHARED_BORROW || parameter.access > ACCESS_WRITE_ONLY_BORROW || access_view_inputs.length == 0u64 || access_views.length == 0u64 {
+    let outcome: AccessParameterDemandResult = match parameter.access < ACCESS_SHARED_BORROW || parameter.access > ACCESS_WRITE_ONLY_BORROW || access_view_inputs.length == 0u64
+            || access_views.length == 0u64 {
         true -> none,
         false -> {
             let inp_res: UniqueIndexResult = unique_access_input_slice(access_view_inputs, machine_id, runtime_position);
@@ -473,7 +500,8 @@ public machine access_parameter_demand_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice declarations-only equality mirroring `PartialEq<Vec<StructuralTypeDeclaration>>`.
@@ -482,7 +510,7 @@ public machine catalog_eq_declarations_slices(
     other: @[StructuralTypeDeclaration],
     has_extra_catalog_state: bool8
 ) -> bool8 {
-    match has_extra_catalog_state || declarations.length != other.length {
+    transition has_extra_catalog_state || declarations.length != other.length {
         true -> false,
         false -> eq_decls(declarations, other, 0u64)
     }
@@ -493,14 +521,16 @@ public machine catalog_eq_declarations_slices(
         index: u64
     ) -> bool8
         requires index <= left.length && left.length == right.length
-        terminates by left.length - index {
-        transition index < left.length {
+        terminates by left.length - index
+    {
+        let outcome: bool8 = match index < left.length {
             true ->
                 match left[index].id == right[index].id && left[index].identity == right[index].identity {
                     true -> eq_decls(left, right, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }

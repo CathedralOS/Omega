@@ -18,8 +18,9 @@ Playback satisfies AudioPlayback {
     ) -> i32
         blocks?
         terminates?
-        reaches |output|::AudioOutput {
-        transition image.length > 44 && image.length <= 2147483647 && valid_wave(image) {
+        reaches |output|::AudioOutput
+    {
+        let outcome: i32 = match image.length > 44 && image.length <= 2147483647 && valid_wave(image) {
             true -> {
                 let format: |pcm|::Format = |pcm|::Format {
                     rate: |bytes|::load_u32_le(image, 24),
@@ -27,13 +28,14 @@ Playback satisfies AudioPlayback {
                     latency_us: 100000
                 };
                 let alignment: u64 = image[32] as u64;
-                transition alignment > 0 && alignment <= 4 {
+                match alignment > 0 && alignment <= 4 {
                     true -> blocks? play_valid(image, format, alignment),
                     false -> -1
                 }
             },
             false -> -1
-        }
+        };
+        outcome
     }
 }
 
@@ -45,8 +47,9 @@ machine play_valid(
     requires image.length > 44 && image.length <= 2147483647 && alignment > 0 && alignment <= 4
     blocks?
     terminates?
-    reaches |output|::AudioOutput {
-    transition blocks? |pcm|::NativeOutput::open(|pcm|::Device::Default, format, image[34] == 8) {
+    reaches |output|::AudioOutput
+{
+    let outcome: i32 = match blocks? |pcm|::NativeOutput::open(|pcm|::Device::Default, format, image[34] == 8) {
         |pcm|::Opened::Error { status } -> status,
         |pcm|::Opened::Ok { handle, completion } -> {
             let status: i32 = blocks? write_frames(handle, completion, format.channels, image, 44, alignment);
@@ -56,7 +59,8 @@ machine play_valid(
                 false -> status
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_frames(
@@ -70,23 +74,56 @@ machine write_frames(
     requires offset <= image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
     blocks?
     terminates?
-    reaches |output|::AudioOutput {
+    reaches |output|::AudioOutput
+{
     transition offset < image.length {
-        true -> {
-            let frames: u64 = (image.length - offset) / alignment;
-            let written: i64 = blocks? |pcm|::NativeOutput::write(handle, completion, alignment as u32, address_of(@image[offset]) as u64, frames);
-            transition written > 0 && written <= 2147483647 {
-                true -> {
-                    let count: u64 = (written as u64) * alignment;
-                    transition count > 0 && count <= image.length - offset {
-                        true -> blocks? write_frames(handle, completion, channels, image, offset + count, alignment),
-                        false -> -1
-                    }
-                },
+        true -> blocks? write_frames_advance(handle, completion, channels, image, offset, alignment),
+        false -> blocks? |pcm|::NativeOutput::drain(handle, completion, channels)
+    }
+
+    machine write_frames_advance(
+        handle: u64,
+        completion: u64,
+        channels: u32,
+        image: @[u8],
+        offset: u64,
+        alignment: u64
+    ) -> i32
+        requires offset <= image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
+        blocks?
+        terminates?
+        reaches |output|::AudioOutput
+        requires offset < image.length
+    {
+        let frames: u64 = (image.length - offset) / alignment;
+        let written: i64 = blocks? |pcm|::NativeOutput::write(handle, completion, alignment as u32, address_of(@image[offset]) as u64, frames);
+        transition written > 0 && written <= 2147483647 {
+            true -> blocks? write_frames_step_2(handle, completion, channels, image, offset, alignment, written),
+            false -> -1
+        }
+
+        machine write_frames_step_2(
+            handle: u64,
+            completion: u64,
+            channels: u32,
+            image: @[u8],
+            offset: u64,
+            alignment: u64,
+            written: i64
+        ) -> i32
+            requires offset <= image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
+            blocks?
+            terminates?
+            reaches |output|::AudioOutput
+            requires offset < image.length
+            requires written > 0 && written <= 2147483647
+        {
+            let count: u64 = (written as u64) * alignment;
+            transition count > 0 && count <= image.length - offset {
+                true -> blocks? write_frames(handle, completion, channels, image, offset + count, alignment),
                 false -> -1
             }
-        },
-        false -> blocks? |pcm|::NativeOutput::drain(handle, completion, channels)
+        }
     }
 }
 
@@ -102,7 +139,8 @@ public machine valid_wave(
     machine header(
         image: @[u8]
     ) -> bool8
-        requires image.length > 44 && image.length <= 2147483647 {
+        requires image.length > 44 && image.length <= 2147483647
+    {
         let riff: u32 = |bytes|::load_u32_le(image, 0);
         let wave: u32 = |bytes|::load_u32_le(image, 8);
         let format: u32 = |bytes|::load_u32_le(image, 12);
@@ -112,7 +150,7 @@ public machine valid_wave(
         let bits: u64 = image[34] as u64;
         let channels: u64 = image[22] as u64;
         let payload: u64 = image.length - 44;
-        transition alignment > 0 {
+        let outcome: bool8 = match alignment > 0 {
             true ->
                 riff == 1179011410 && wave == 1163280727 && format == 544501094 && data == 1635017060 && (|bytes|::load_u32_le(image, 4) as u64) == image.length - 8
                     && |bytes|::load_u32_le(image, 16) == 16 && image[20] == 1 && image[21] == 0 && image[23] == 0 && (channels == 1 || channels == 2)
@@ -121,6 +159,7 @@ public machine valid_wave(
                     28
                 ) as u64) == rate * alignment && (|bytes|::load_u32_le(image, 40) as u64) == payload && payload % alignment == 0 && payload % 2 == 0,
             false -> false
-        }
+        };
+        outcome
     }
 }

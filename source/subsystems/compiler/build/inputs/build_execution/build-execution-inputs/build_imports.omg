@@ -128,8 +128,9 @@ public data DynamicEntryImportsAllocation {
 
 public machine allocate_imports(
 ) -> DynamicEntryImportsAllocation
-    reaches |vm|::OsPageMemory {
-    transition |dynamic_buffer|::allocate::<Occurrence>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: DynamicEntryImportsAllocation = match |dynamic_buffer|::allocate::<Occurrence>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicEntryImportsAllocation::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as edges } ->
             match |dynamic_buffer|::allocate::<u8>(0u64) {
@@ -147,7 +148,8 @@ public machine allocate_imports(
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as local_paths } -> allocate_owners(move edges, move paths, move local_paths)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_owners(
@@ -155,8 +157,9 @@ machine allocate_owners(
     paths: |dynamic_buffer|::DynamicBuffer<u8>,
     local_paths: |dynamic_buffer|::DynamicBuffer<|custody|::TextSpan>
 ) -> DynamicEntryImportsAllocation
-    reaches |vm|::OsPageMemory {
-    transition |dynamic_buffer|::allocate::<u64>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: DynamicEntryImportsAllocation = match |dynamic_buffer|::allocate::<u64>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|custody|::TextSpan>(move local_paths);
             |dynamic_buffer|::release::<u8>(move paths);
@@ -184,7 +187,8 @@ machine allocate_owners(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // A corrupt cursor must not become valid merely because reservation grew
@@ -202,10 +206,11 @@ machine reserve_local(
     imports: @mutable DynamicEntryImports,
     name_bytes: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let used: u64 = imports.header.used;
     let count: u64 = imports.header.local_count;
-    transition valid_import_prefix(@($imports)) && count < INVALID_SLOT && used <= INVALID_SLOT - 4u64 && name_bytes <= INVALID_SLOT - 4u64 - used {
+    let outcome: bool8 = match valid_import_prefix(@($imports)) && count < INVALID_SLOT && used <= INVALID_SLOT - 4u64 && name_bytes <= INVALID_SLOT - 4u64 - used {
         false -> false,
         true -> {
             let next: u64 = count + 1u64;
@@ -214,7 +219,8 @@ machine reserve_local(
                 next
             ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable imports.owners, next)
         }
-    }
+    };
+    outcome
 }
 
 public machine reserve_request(
@@ -222,7 +228,8 @@ public machine reserve_request(
     name_bytes: u64,
     package: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = imports.header.count;
     let packages: u64 = imports.header.package_count;
     count < INVALID_SLOT && packages < INVALID_SLOT && reserve_local(imports, name_bytes) && |dynamic_buffer|::ensure_len_zeroed_in_place::<Occurrence>(
@@ -236,8 +243,9 @@ public machine enqueue_dynamic(
     owner: u64,
     imports: @mutable DynamicEntryImports
 ) -> u64
-    reaches |vm|::OsPageMemory {
-    transition reserve_local(imports, name.length) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u64 = match reserve_local(imports, name.length) {
         false -> INVALID_SLOT,
         true ->
             enqueue_member_slices(
@@ -248,7 +256,8 @@ public machine enqueue_dynamic(
                 |dynamic_buffer|::as_mut_slice::<|custody|::TextSpan>(@mutable imports.local_paths),
                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable imports.owners)
             )
-    }
+    };
+    outcome
 }
 
 public machine select_dynamic(
@@ -264,7 +273,8 @@ public machine select_dynamic(
     edges: @[|graph|::PackageDependencyEdge],
     aliases: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Joined identifiers and the package root are disjoint parts of this source.
     reserve_request(imports, source.length, context in Scope::Build) && select_import_slices(
         source,
@@ -289,7 +299,8 @@ public machine select_dynamic(
 public machine release_dynamic_entry_imports(
     imports: DynamicEntryImports
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { header as _, edges, paths, local_paths, owners, packages } = move imports;
     |dynamic_buffer|::release::<Occurrence>(move edges);
     |dynamic_buffer|::release::<u8>(move paths);
@@ -307,7 +318,8 @@ public data DynamicSelectionBuffers [linear] {
 public machine release_dynamic_selection_buffers(
     buffers: DynamicSelectionBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { active, edges, expanded } = move buffers;
     |dynamic_buffer|::release::<bool8>(move active);
     |dynamic_buffer|::release::<Occurrence>(move edges);
@@ -390,14 +402,15 @@ public machine copy_entry_imports_into(
         limit: u64
     )
         requires index <= limit && limit <= target.length && limit <= origin.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 target [index] = origin[index];
                 copy_edges(target, origin, index + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_local_spans(
@@ -407,14 +420,15 @@ public machine copy_entry_imports_into(
         limit: u64
     )
         requires index <= limit && limit <= target.length && limit <= origin.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 target [index] = origin[index];
                 copy_local_spans(target, origin, index + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_owners(
@@ -424,14 +438,15 @@ public machine copy_entry_imports_into(
         limit: u64
     )
         requires index <= limit && limit <= target.length && limit <= origin.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 target [index] = origin[index];
                 copy_owners(target, origin, index + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_packages(
@@ -441,14 +456,15 @@ public machine copy_entry_imports_into(
         limit: u64
     )
         requires index <= limit && limit <= target.length && limit <= origin.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 target [index] = origin[index];
                 copy_packages(target, origin, index + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -541,7 +557,7 @@ public machine select_import_slices(
     let location: |ids|::Location = |ids|::locate(source.length, source_id, generation, root);
     let start: u64 = location.start;
     let end: u64 = location.end;
-    transition {
+    let outcome: bool8 = match {
         !location.missing && !location.valid -> false,
         context in Scope::Product && (header.entry_length == 0 || source_id > header.local_count || source_id > owners.length) -> false,
         header.capture_only && scope != |files|::SCOPE_BUILD -> false,
@@ -550,14 +566,14 @@ public machine select_import_slices(
         _ -> {
             mutable text: |ids|::IdentifierTextArena;
             let name: @[u8] = |ids|::join(source, @mutable text, members);
-            transition name.length > 0 {
+            match name.length > 0 {
                 false -> false,
                 true -> {
                     let owner: u64 = match context in Scope::Product && source_id > 0 && source_id <= owners.length {
                         true -> owners[source_id - 1],
                         false -> 0
                     };
-                    transition {
+                    match {
                         owner > packages.length -> false,
                         location.missing -> local_path_slices(name, source_id, ordinal, owner, header, edges_buf, paths, local_paths, owners),
                         start >= end || end > source.length -> false,
@@ -584,7 +600,7 @@ public machine select_import_slices(
                         _ -> {
                             let slot: u64 = lookup(name, |installed|::UNIT_COUNT);
                             let route: |files|::FileSelectionOutcome = |files|::select_toolchain_import(scope, name, slot < FILE_COUNT);
-                            transition route.kind == |files|::SELECTION_SELECTED && slot < FILE_COUNT {
+                            match route.kind == |files|::SELECTION_SELECTED && slot < FILE_COUNT {
                                 false -> false,
                                 true -> {
                                     edges_buf[at] = Occurrence {
@@ -601,7 +617,8 @@ public machine select_import_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine valid_members(
         length: u64,
@@ -611,12 +628,14 @@ public machine select_import_slices(
         index: u64
     ) -> bool8
         requires index <= members.length
-        terminates by members.length - index {
-        transition {
+        terminates by members.length - index
+    {
+        let outcome: bool8 = match {
             index == members.length -> true,
             !|ids|::locate(length, source_id, generation, members[index]).valid -> false,
             _ -> valid_members(length, source_id, generation, members, index + 1)
-        }
+        };
+        outcome
     }
 
     machine lookup(
@@ -624,12 +643,13 @@ public machine select_import_slices(
         slot: u64
     ) -> u64
         requires slot <= FILE_COUNT
-        terminates by FILE_COUNT - slot {
-        transition slot == FILE_COUNT {
+        terminates by FILE_COUNT - slot
+    {
+        let outcome: u64 = match slot == FILE_COUNT {
             true -> slot,
             false -> {
                 let path: @[u8] = unit_path(slot);
-                transition path.length == name.length +| 4 && path.length >= 4 && |source_bytes|::equal(@path[..path.length - 4], name) && |bytes|::bytes_equal(
+                match path.length == name.length +| 4 && path.length >= 4 && |source_bytes|::equal(@path[..path.length - 4], name) && |bytes|::bytes_equal(
                         @path[path.length - 4..],
                         ".omg"
                     ) {
@@ -637,7 +657,8 @@ public machine select_import_slices(
                     false -> lookup(name, slot + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -693,7 +714,7 @@ machine write_path(
 ) -> u64 {
     let end: u64 = used +| name.length;
     let limit: u64 = end +| 4;
-    transition {
+    let outcome: u64 = match {
         used >= end || end > paths.length || end >= limit || used >= limit || limit > paths.length || end - used != name.length || limit - end != 4 -> 0,
         _ -> {
             |source_bytes|::copy(@mutable paths[used..end], name);
@@ -703,7 +724,8 @@ machine write_path(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine dependency(
@@ -714,7 +736,7 @@ public machine dependency(
     owner: u64,
     name: @[u8]
 ) -> u64 {
-    transition owner > packages.length {
+    let outcome: u64 = match owner > packages.length {
         true -> packages.length,
         false -> {
             let requester: |graph|::PackageKeyDigest = match owner == 0 {
@@ -722,12 +744,13 @@ public machine dependency(
                 false -> packages[owner - 1]
             };
             let at: u64 = |graph|::product_edge(edges, aliases, @requester, name);
-            transition {
+            match {
                 at >= edges.length || |graph|::digest_eq(@edges[at].target, @entry) -> packages.length,
                 _ -> |graph|::binary_search_package(packages, @edges[at].target)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pending_package_slices(
@@ -743,12 +766,12 @@ machine pending_package_slices(
     let at: u64 = header.package_count;
     let used: u64 = header.used;
     let start: u64 = used +| root.length;
-    transition {
+    let outcome: bool8 = match {
         generation == 0 || header.entry_length != 0 || at >= packages_buf.length -> false,
         start <= used || start > paths.length || start - used != root.length -> false,
         _ -> {
             let limit: u64 = write_path(paths, start, name);
-            transition limit > start {
+            match limit > start {
                 false -> false,
                 true -> {
                     |source_bytes|::copy(@mutable paths[used..start], root);
@@ -765,7 +788,8 @@ machine pending_package_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Reservation [copy] {
@@ -786,11 +810,11 @@ machine local_path_slices(
     owners: @mutable [u64]
 ) -> bool8 {
     let at: u64 = header.count;
-    transition at < edges_buf.length && (owner == 0 || !|bytes|::bytes_equal(name, "build")) {
+    let outcome: bool8 = match at < edges_buf.length && (owner == 0 || !|bytes|::bytes_equal(name, "build")) {
         false -> false,
         true -> {
             let reserved: Reservation = reserve_slices(name, owner, header, paths, local_paths, owners);
-            transition {
+            match {
                 reserved in Reservation::Invalid -> false,
                 header.capture_only -> true,
                 _ -> {
@@ -808,7 +832,8 @@ machine local_path_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice variant of `enqueue_local`. Returns the reserved local slot
@@ -821,11 +846,12 @@ public machine enqueue_member_slices(
     local_paths: @mutable [|custody|::TextSpan],
     owners: @mutable [u64]
 ) -> u64 {
-    match reserve_slices(name, owner, header, paths, local_paths, owners) {
+    let outcome: u64 = match reserve_slices(name, owner, header, paths, local_paths, owners) {
         Reservation::Local { slot } -> slot,
         Reservation::Entry -> INVALID_SLOT,
         Reservation::Invalid -> INVALID_SLOT
-    }
+    };
+    outcome
 }
 
 public machine enqueue_local_slices(
@@ -835,10 +861,11 @@ public machine enqueue_local_slices(
     local_paths: @mutable [|custody|::TextSpan],
     owners: @mutable [u64]
 ) -> u64 {
-    match reserve_slices(name, 0u64, header, paths, local_paths, owners) {
+    let outcome: u64 = match reserve_slices(name, 0u64, header, paths, local_paths, owners) {
         Reservation::Local { slot } -> slot,
         _ -> INVALID_SLOT
-    }
+    };
+    outcome
 }
 
 // Both import components and decoded successor paths use the same exact
@@ -875,7 +902,7 @@ public machine enqueue_member(
         @mutable imports.owners[..]
     );
     write_header_to_imports(imports, header);
-    match result {
+    transition result {
         Reservation::Local { slot } -> slot,
         _ -> IMPORT_CAPACITY
     }
@@ -910,14 +937,14 @@ machine reserve_slices(
         true,
         owner
     );
-    transition {
+    let outcome: Reservation = match {
         name.length == 0 || count > local_paths.length || entry > used || used > paths.length || slot > count -> Reservation::Invalid,
         owner == 0 && entry > 0 && entry <= paths.length && matches_path(@paths[..entry], name, true) -> Reservation::Entry,
         slot < count -> Reservation::Local { slot: slot },
         count >= local_paths.length || count >= owners.length -> Reservation::Invalid,
         _ -> {
             let limit: u64 = write_path(paths, used, name);
-            transition limit > used {
+            match limit > used {
                 false -> Reservation::Invalid,
                 true -> {
                     owners[count] = owner;
@@ -928,7 +955,8 @@ machine reserve_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matches_path(
@@ -936,11 +964,12 @@ machine matches_path(
     name: @[u8],
     stem: bool8
 ) -> bool8 {
-    transition stem {
+    let outcome: bool8 = match stem {
         false -> |source_bytes|::equal(path, name),
         true ->
             path.length > 4 && path.length - 4 == name.length && |source_bytes|::equal(@path[..path.length - 4], name) && |files|::is_normal_relative_omg(path)
-    }
+    };
+    outcome
 }
 
 // Unbounded slice variant of `local_slot`. A miss returns `header.local_count`.
@@ -961,7 +990,7 @@ public machine local_slot(
     relative: @[u8]
 ) -> u64 {
     let found: u64 = local_slot_slices(imports_to_header(imports), @imports.paths[..], @imports.local_paths[..], @imports.owners[..], relative);
-    match found == INVALID_SLOT {
+    transition found == INVALID_SLOT {
         true -> IMPORT_CAPACITY,
         false -> found
     }
@@ -993,20 +1022,22 @@ machine lookup_local_slices(
         index: u64
     ) -> u64
         requires index <= paths.length
-        terminates by paths.length - index {
-        transition index == paths.length {
+        terminates by paths.length - index
+    {
+        let outcome: u64 = match index == paths.length {
             true -> index,
             false -> {
                 let start: u64 = paths[index].start;
                 let byte_length: u64 = paths[index].len;
                 let end: u64 = start +| byte_length;
-                transition {
+                match {
                     start > end || end > pool.length || end - start != byte_length -> INVALID_SLOT,
                     index < owners.length && owners[index] == owner && matches_path(@pool[start..end], name, stem_only) -> index,
                     _ -> find(pool, paths, owners, owner, name, stem_only, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1046,14 +1077,15 @@ machine clear_bool_slice(
     count: u64
 )
     requires count <= destination.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = false;
             clear_bool_slice(destination, index + 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 public machine select_slices(
@@ -1084,7 +1116,7 @@ public machine closure_slices(
     selection_header.product = product;
     selection_header.additional = 0u64;
     selection_header.count = 0u64;
-    transition selection_active.length < CATALOG_FILE_COUNT || expanded.length < CATALOG_FILE_COUNT {
+    let outcome: bool8 = match selection_active.length < CATALOG_FILE_COUNT || expanded.length < CATALOG_FILE_COUNT {
         true -> false,
         false -> {
             clear_bool_slice(selection_active, 0u64, CATALOG_FILE_COUNT);
@@ -1099,7 +1131,8 @@ public machine closure_slices(
                 0
             ))
         }
-    }
+    };
+    outcome
 
     machine add_entry(
         entry_header: EntryImportsHeader,
@@ -1110,8 +1143,9 @@ public machine closure_slices(
         index: u64
     ) -> bool8
         requires index <= entry_header.count && entry_header.count <= entry_edges.length
-        terminates by entry_header.count - index {
-        transition index == entry_header.count {
+        terminates by entry_header.count - index
+    {
+        let outcome: bool8 = match index == entry_header.count {
             true -> true,
             false -> {
                 let edge: Occurrence = entry_edges[index];
@@ -1121,12 +1155,13 @@ public machine closure_slices(
                     Target::Local { slot } -> slot < entry_header.local_count
                 };
                 let admitted: bool8 = valid && add(selection_header, selection_active, selection_edges, edge);
-                transition admitted {
+                match admitted {
                     false -> false,
                     true -> add_entry(entry_header, entry_edges, selection_header, selection_active, selection_edges, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Consume the pending targets in discovery order. Each use remains
@@ -1139,8 +1174,9 @@ public machine closure_slices(
         index: u64
     ) -> bool8
         requires index <= selection_edges.length
-        terminates by selection_edges.length - index {
-        transition {
+        terminates by selection_edges.length - index
+    {
+        let outcome: bool8 = match {
             index == selection_header.count -> true,
             index >= selection_edges.length -> false,
             _ -> {
@@ -1149,7 +1185,7 @@ public machine closure_slices(
                     Target::Installed { slot } -> slot,
                     _ -> FILE_COUNT
                 };
-                transition {
+                match {
                     slot == FILE_COUNT -> expand(selection_header, selection_active, selection_edges, expanded, index + 1),
                     slot >= expanded.length -> false,
                     (!selection_header.product && slot < PRELUDE_COUNT) || expanded[slot] ->
@@ -1160,14 +1196,15 @@ public machine closure_slices(
                             true -> add_core(selection_header, selection_active, selection_edges, slot, 0),
                             false -> add_imports(selection_header, selection_active, selection_edges, slot, 0)
                         };
-                        transition added {
+                        match added {
                             false -> false,
                             true -> expand(selection_header, selection_active, selection_edges, expanded, index + 1)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_imports(
@@ -1178,12 +1215,13 @@ public machine closure_slices(
         index: u64
     ) -> bool8
         requires index <= |optional_files|::IMPORT_COUNT
-        terminates by |optional_files|::IMPORT_COUNT - index {
-        transition index == |optional_files|::IMPORT_COUNT {
+        terminates by |optional_files|::IMPORT_COUNT - index
+    {
+        let outcome: bool8 = match index == |optional_files|::IMPORT_COUNT {
             true -> true,
             false -> {
                 let edge: |core|::InstalledImport = |optional_files|::library_import(index);
-                transition edge.importer_slot != slot || (edge.target_slot >= |installed|::UNIT_COUNT && add_installed(
+                match edge.importer_slot != slot || (edge.target_slot >= |installed|::UNIT_COUNT && add_installed(
                         selection_header,
                         selection_active,
                         selection_edges,
@@ -1193,7 +1231,8 @@ public machine closure_slices(
                     true -> add_imports(selection_header, selection_active, selection_edges, slot, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_core(
@@ -1204,13 +1243,14 @@ public machine closure_slices(
         index: u64
     ) -> bool8
         requires index <= |core|::IMPORT_COUNT
-        terminates by |core|::IMPORT_COUNT - index {
-        transition index == |core|::IMPORT_COUNT {
+        terminates by |core|::IMPORT_COUNT - index
+    {
+        let outcome: bool8 = match index == |core|::IMPORT_COUNT {
             true -> true,
             false -> {
                 let edge: |core|::InstalledImport = |core|::installed_import(index);
                 let needed: bool8 = importer == FILE_COUNT || importer == edge.importer_slot;
-                transition !needed || (edge.importer_slot < PRELUDE_COUNT && edge.target_slot < PRELUDE_COUNT && add_installed(
+                match !needed || (edge.importer_slot < PRELUDE_COUNT && edge.target_slot < PRELUDE_COUNT && add_installed(
                         selection_header,
                         selection_active,
                         selection_edges,
@@ -1220,7 +1260,8 @@ public machine closure_slices(
                     true -> add_core(selection_header, selection_active, selection_edges, importer, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_installed(
@@ -1248,14 +1289,14 @@ public machine closure_slices(
         edge: Occurrence
     ) -> bool8 {
         let at: u64 = selection_header.count;
-        transition at < selection_edges.length {
+        let outcome: bool8 = match at < selection_edges.length {
             false -> false,
             true -> {
                 selection_edges[at] = edge;
                 selection_header.count = at + 1;
-                transition edge.target {
+                match edge.target {
                     Target::Installed { slot } -> {
-                        transition {
+                        match {
                             slot >= selection_active.length -> false,
                             (!selection_header.product && slot < PRELUDE_COUNT) || selection_active[slot] -> true,
                             selection_header.product && !product_core(slot) -> false,
@@ -1270,7 +1311,8 @@ public machine closure_slices(
                     Target::Entry -> true
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

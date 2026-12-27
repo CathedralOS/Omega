@@ -8,7 +8,7 @@ public const CASE_COUNT: u64 = 6;
 public machine case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "exact_then_adjacent_transition",
         1 -> "invalid_ids_precede_exhausted_counter",
         2 -> "terminal_resume_cannot_return_boolean_at_exhaustion",
@@ -26,7 +26,7 @@ public machine build_case(
     expected_buf: @mutable [u8],
     expected_state: @mutable |wire_mod|::ByteBufferState
 ) -> u64 {
-    match index {
+    let outcome: u64 = match index {
         0 -> {
             build_different_budget(request_buf, request_state, 2u32);
             |cw|::push_compared(expected_buf, expected_state, 1u64, 67108864u64);
@@ -61,7 +61,8 @@ public machine build_case(
             |cw|::ENTRY_ROOT
         },
         _ -> |cw|::ENTRY_ROOT
-    }
+    };
+    outcome
 }
 
 machine build_different_budget(
@@ -171,7 +172,13 @@ machine build_two_deep_chains(
             terminates by count - start {
             transition start < count {
                 false -> {},
-                true -> {
+                true -> outer_advance(request_buf, request_state, start, count, base)
+            }
+
+            machine outer_advance(request_buf: @mutable [u8], request_state: @mutable |wire_mod|::ByteBufferState, start: u32, count: u32, base: u32)
+            requires start >= 1u32 && start <= count && count <= 1000000u32 && base <= 1000000u32
+            terminates by count - start
+                requires start < count {
                     let remaining: u32 = count - start;
                     let chunk: u32 = match remaining > 256u32 {
                         true -> 256u32,
@@ -180,7 +187,6 @@ machine build_two_deep_chains(
                     inner(request_buf, request_state, start, start + chunk, base);
                     outer(request_buf, request_state, start + chunk, count, base)
                 }
-            }
         }
 
         machine inner(
@@ -194,11 +200,16 @@ machine build_two_deep_chains(
             terminates by end - index {
             transition index < end {
                 false -> {},
-                true -> {
+                true -> inner_advance(request_buf, request_state, index, end, base)
+            }
+
+            machine inner_advance(request_buf: @mutable [u8], request_state: @mutable |wire_mod|::ByteBufferState, index: u32, end: u32, base: u32)
+            requires index <= end && end <= 1000000u32 && base <= 1000000u32
+            terminates by end - index
+                requires index < end {
                     |wire_mod|::push_record4(request_buf, request_state, 1u32, 2u32, 1u32, base + index);
                     inner(request_buf, request_state, index + 1u32, end, base)
                 }
-            }
         }
     }
 }
@@ -247,11 +258,16 @@ machine build_shared_dags(
         terminates by count - index {
         transition index < count {
             false -> {},
-            true -> {
+            true -> push_binary_dag_advance(request_buf, request_state, index, count, base)
+        }
+
+        machine push_binary_dag_advance(request_buf: @mutable [u8], request_state: @mutable |wire_mod|::ByteBufferState, index: u32, count: u32, base: u32)
+        requires index >= 1u32 && index <= count && base <= 1000000u32 && count <= 1000000u32
+        terminates by count - index
+            requires index < count {
                 |wire_mod|::push_record5(request_buf, request_state, 1u32, 3u32, 2u32, base + index, base + index);
                 push_binary_dag(request_buf, request_state, index + 1u32, count, base)
             }
-        }
     }
 }
 
@@ -259,7 +275,7 @@ machine span_from(
     current: u64,
     start: u64
 ) -> u64 {
-    match current >= start {
+    transition current >= start {
         true -> current - start,
         false -> 0
     }

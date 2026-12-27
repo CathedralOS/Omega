@@ -181,14 +181,15 @@ public data DisplacedPtrResult [copy] {
 machine alloc_vreg(
     st: @mutable ViewEmitState
 ) -> ViewVregResult {
-    transition st.next_vreg == 4294967295u32 {
+    let outcome: ViewVregResult = match st.next_vreg == 4294967295u32 {
         true -> ViewVregResult { status: VLW_ERR_CAPACITY, vreg: 0u32 },
         false -> {
             let id: u32 = st.next_vreg;
             st.next_vreg = id + 1u32;
             ViewVregResult { status: VLW_OK, vreg: id }
         }
-    }
+    };
+    outcome
 }
 
 machine push_inst(
@@ -197,14 +198,15 @@ machine push_inst(
     inst: ViewEmittedInst
 ) -> u8 {
     let index: u64 = st.inst_len;
-    transition index >= insts.length {
+    let outcome: u8 = match index >= insts.length {
         true -> VLW_ERR_CAPACITY,
         false -> {
             insts[index] = inst;
             st.inst_len = index + 1u64;
             VLW_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_fp(
@@ -213,14 +215,15 @@ machine push_fp(
     fp: ViewEmittedFootprint
 ) -> u8 {
     let index: u64 = st.fp_len;
-    transition index >= fps.length {
+    let outcome: u8 = match index >= fps.length {
         true -> VLW_ERR_CAPACITY,
         false -> {
             fps[index] = fp;
             st.fp_len = index + 1u64;
             VLW_OK
         }
-    }
+    };
+    outcome
 }
 
 machine find_pointer_loop(
@@ -230,17 +233,19 @@ machine find_pointer_loop(
     place: u64
 ) -> ViewVregResult
     requires byte_length <= ptrs.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: ViewVregResult = match index >= byte_length {
         true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
         false -> {
             let place_id: ViewPlacePointer = ptrs[index];
-            transition place_id.place == place {
+            match place_id.place == place {
                 true -> ViewVregResult { status: VLW_OK, vreg: place_id.vreg },
                 false -> find_pointer_loop(ptrs, byte_length, index + 1u64, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_place_pointer(
@@ -262,17 +267,19 @@ machine find_offset_cache_loop(
     byte_offset: u32
 ) -> ViewVregResult
     requires byte_length <= cache.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: ViewVregResult = match index >= byte_length {
         true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
         false -> {
             let entry: OffsetAddressCacheEntry = cache[index];
-            transition entry.base_vreg == base_vreg && entry.byte_offset == byte_offset {
+            match entry.base_vreg == base_vreg && entry.byte_offset == byte_offset {
                 true -> ViewVregResult { status: VLW_OK, vreg: entry.address_vreg },
                 false -> find_offset_cache_loop(cache, byte_length, index + 1u64, base_vreg, byte_offset)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_materialize_i64(
@@ -282,7 +289,7 @@ machine emit_materialize_i64(
 ) -> ViewVregResult {
     let vr: ViewVregResult = alloc_vreg(st);
     let keys: ViewConstraintKeys = st.keys;
-    transition vr.status != VLW_OK {
+    let outcome: ViewVregResult = match vr.status != VLW_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(
@@ -302,12 +309,13 @@ machine emit_materialize_i64(
                     op4: 0u32
                 }
             );
-            transition position != VLW_OK {
+            match position != VLW_OK {
                 true -> ViewVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_address_offset(
@@ -318,7 +326,7 @@ machine emit_address_offset(
 ) -> ViewVregResult {
     let vr: ViewVregResult = alloc_vreg(st);
     let keys: ViewConstraintKeys = st.keys;
-    transition vr.status != VLW_OK {
+    let outcome: ViewVregResult = match vr.status != VLW_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(
@@ -338,12 +346,13 @@ machine emit_address_offset(
                     op4: 0u32
                 }
             );
-            transition position != VLW_OK {
+            match position != VLW_OK {
                 true -> ViewVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_byte_view_address(
@@ -354,7 +363,7 @@ machine emit_byte_view_address(
 ) -> ViewVregResult {
     let vr: ViewVregResult = alloc_vreg(st);
     let keys: ViewConstraintKeys = st.keys;
-    transition vr.status != VLW_OK {
+    let outcome: ViewVregResult = match vr.status != VLW_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(
@@ -374,12 +383,13 @@ machine emit_byte_view_address(
                     op4: 0u32
                 }
             );
-            transition position != VLW_OK {
+            match position != VLW_OK {
                 true -> ViewVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_store(
@@ -417,11 +427,11 @@ machine emit_load64(
     byte_offset: u32
 ) -> ViewVregResult {
     let keys: ViewConstraintKeys = st.keys;
-    transition !keys.has_load64 {
+    let outcome: ViewVregResult = match !keys.has_load64 {
         true -> ViewVregResult { status: VLW_ERR_CUSTODY, vreg: 0u32 },
         false -> {
             let vr: ViewVregResult = alloc_vreg(st);
-            transition vr.status != VLW_OK {
+            match vr.status != VLW_OK {
                 true -> vr,
                 false -> {
                     let position: u8 = push_inst(
@@ -441,21 +451,22 @@ machine emit_load64(
                             op4: 0u32
                         }
                     );
-                    transition position != VLW_OK {
+                    match position != VLW_OK {
                         true -> ViewVregResult { status: position, vreg: 0u32 },
                         false -> vr
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Power-of-two shift helper for stride scaling.
 machine pow2_shift_u64(
     value: u64
 ) -> u8 {
-    match value {
+    transition value {
         1u64 -> 0u8,
         2u64 -> 1u8,
         4u64 -> 2u8,
@@ -481,18 +492,18 @@ public machine emit_add_scaled_stride(
     index_vreg: u32,
     stride: u64
 ) -> ViewVregResult {
-    transition stride == 0u64 {
+    let outcome: ViewVregResult = match stride == 0u64 {
         true -> ViewVregResult { status: VLW_OK, vreg: base_vreg },
         false -> {
-            transition stride == 1u64 {
+            match stride == 1u64 {
                 true -> emit_byte_view_address(st, insts, base_vreg, index_vreg),
                 false -> {
                     let sh: u8 = pow2_shift_u64(stride);
-                    transition sh < 64u8 {
+                    match sh < 64u8 {
                         true -> {
                             let keys: ViewConstraintKeys = st.keys;
                             let scaled: ViewVregResult = alloc_vreg(st);
-                            transition scaled.status != VLW_OK {
+                            match scaled.status != VLW_OK {
                                 true -> scaled,
                                 false -> {
                                     let sp: u8 = push_inst(
@@ -512,7 +523,7 @@ public machine emit_add_scaled_stride(
                                             op4: 0u32
                                         }
                                     );
-                                    transition sp != VLW_OK {
+                                    match sp != VLW_OK {
                                         true -> ViewVregResult { status: sp, vreg: 0u32 },
                                         false -> emit_byte_view_address(st, insts, base_vreg, scaled.vreg)
                                     }
@@ -521,12 +532,12 @@ public machine emit_add_scaled_stride(
                         },
                         false -> {
                             let sc: ViewVregResult = emit_materialize_i64(st, insts, stride);
-                            transition sc.status != VLW_OK {
+                            match sc.status != VLW_OK {
                                 true -> sc,
                                 false -> {
                                     let keys: ViewConstraintKeys = st.keys;
                                     let scaled: ViewVregResult = alloc_vreg(st);
-                                    transition scaled.status != VLW_OK {
+                                    match scaled.status != VLW_OK {
                                         true -> scaled,
                                         false -> {
                                             let mp: u8 = push_inst(
@@ -546,7 +557,7 @@ public machine emit_add_scaled_stride(
                                                     op4: 0u32
                                                 }
                                             );
-                                            transition mp != VLW_OK {
+                                            match mp != VLW_OK {
                                                 true -> ViewVregResult { status: mp, vreg: 0u32 },
                                                 false -> emit_byte_view_address(st, insts, base_vreg, scaled.vreg)
                                             }
@@ -559,7 +570,8 @@ public machine emit_add_scaled_stride(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scale_indices_range_loop(
@@ -571,18 +583,20 @@ machine scale_indices_range_loop(
     root_vreg: u32
 ) -> ViewVregResult
     requires start <= end && end <= indices.length
-    terminates by end - start {
-    transition start >= end {
+    terminates by end - start
+{
+    let outcome: ViewVregResult = match start >= end {
         true -> ViewVregResult { status: VLW_OK, vreg: root_vreg },
         false -> {
             let row: RuntimeIndexRow = indices[start];
             let next: ViewVregResult = emit_add_scaled_stride(st, insts, root_vreg, row.index_vreg, row.stride);
-            transition next.status != VLW_OK {
+            match next.status != VLW_OK {
                 true -> next,
                 false -> scale_indices_range_loop(st, insts, indices, start + 1u64, end, next.vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `runtime_address.rs::cross_references` + `scale` over pointer-slot crossings and leaf indices.
@@ -598,17 +612,18 @@ machine cross_references_loop(
     root_vreg: u32
 ) -> ViewVregResult
     requires slot_idx <= slots.length && first_idx <= indices.length
-    terminates by slots.length - slot_idx {
-    transition slot_idx >= slots.length {
+    terminates by slots.length - slot_idx
+{
+    let outcome: ViewVregResult = match slot_idx >= slots.length {
         true -> scale_indices_range_loop(st, insts, indices, first_idx, indices.length, root_vreg),
         false -> {
             let sr: PointerSlotCrossRow = slots[slot_idx];
-            transition sr.index_count > indices.length - first_idx {
+            match sr.index_count > indices.length - first_idx {
                 true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
                 false -> {
                     let seg_end: u64 = first_idx + sr.index_count;
                     let scaled: ViewVregResult = scale_indices_range_loop(st, insts, indices, first_idx, seg_end, root_vreg);
-                    transition scaled.status != VLW_OK {
+                    match scaled.status != VLW_OK {
                         true -> scaled,
                         false -> {
                             let fp_st: u8 = push_fp(
@@ -626,11 +641,11 @@ machine cross_references_loop(
                                     accepted_fact: 0u64
                                 }
                             );
-                            transition fp_st != VLW_OK {
+                            match fp_st != VLW_OK {
                                 true -> ViewVregResult { status: fp_st, vreg: 0u32 },
                                 false -> {
                                     let deref: ViewVregResult = emit_load64(st, insts, scaled.vreg, sr.slot_offset);
-                                    transition deref.status != VLW_OK {
+                                    match deref.status != VLW_OK {
                                         true -> deref,
                                         false -> cross_references_loop(st, insts, fps, place, indices, slots, slot_idx + 1u64, seg_end, deref.vreg)
                                     }
@@ -641,7 +656,8 @@ machine cross_references_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -666,7 +682,7 @@ public machine emit_byte_literal_establish(
     let keys: ViewConstraintKeys = st.keys;
     let plen: u64 = st.ptr_len;
     let slen: u64 = st.slot_len;
-    transition plen > ptrs.length || slen > slots.length {
+    let outcome: u8 = match plen > ptrs.length || slen > slots.length {
         true -> VLW_ERR_CAPACITY,
         false -> {
             let existing: ViewVregResult = find_pointer_loop(ptrs, plen, 0u64, spec.place);
@@ -677,10 +693,10 @@ public machine emit_byte_literal_establish(
                 existing.status == VLW_OK,
                 spec.byte_len
             );
-            transition !plan.valid || !keys.has_byte_literal_image_address {
+            match !plan.valid || !keys.has_byte_literal_image_address {
                 true -> VLW_ERR_INVALID,
                 false -> {
-                    transition slen >= slots.length || plen >= ptrs.length {
+                    match slen >= slots.length || plen >= ptrs.length {
                         true -> VLW_ERR_CAPACITY,
                         false -> {
                             slots[slen] = ViewLocalSlot {
@@ -691,7 +707,7 @@ public machine emit_byte_literal_establish(
                             };
                             st.slot_len = slen + 1u64;
                             let backing: ViewVregResult = alloc_vreg(st);
-                            transition backing.status != VLW_OK {
+                            match backing.status != VLW_OK {
                                 true -> backing.status,
                                 false -> {
                                     let img_st: u8 = push_inst(
@@ -712,7 +728,7 @@ public machine emit_byte_literal_establish(
                                         }
                                     );
                                     let slot_ptr: ViewVregResult = alloc_vreg(st);
-                                    transition img_st != VLW_OK || slot_ptr.status != VLW_OK {
+                                    match img_st != VLW_OK || slot_ptr.status != VLW_OK {
                                         true -> VLW_ERR_CAPACITY,
                                         false -> {
                                             let fa_st: u8 = push_inst(
@@ -734,11 +750,11 @@ public machine emit_byte_literal_establish(
                                             );
                                             let st0: u8 = emit_store(st, insts, slot_ptr.vreg, backing.vreg, 0u32, 8u8);
                                             let len_r: ViewVregResult = emit_materialize_i64(st, insts, plan.length_value);
-                                            transition fa_st != VLW_OK || st0 != VLW_OK || len_r.status != VLW_OK {
+                                            match fa_st != VLW_OK || st0 != VLW_OK || len_r.status != VLW_OK {
                                                 true -> VLW_ERR_CAPACITY,
                                                 false -> {
                                                     let st1: u8 = emit_store(st, insts, slot_ptr.vreg, len_r.vreg, 8u32, 8u8);
-                                                    transition st1 != VLW_OK {
+                                                    match st1 != VLW_OK {
                                                         true -> st1,
                                                         false -> {
                                                             ptrs[plen] = ViewPlacePointer { place: spec.place, vreg: slot_ptr.vreg };
@@ -757,7 +773,8 @@ public machine emit_byte_literal_establish(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -796,11 +813,11 @@ public machine emit_byte_field_read(
         spec.is_descriptor,
         spec.payload_offset as u64
     );
-    transition !plan.valid || !keys.has_load8_indexed {
+    let outcome: ViewVregResult = match !plan.valid || !keys.has_load8_indexed {
         true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
         false -> {
             let root: ViewVregResult = cross_references_loop(st, insts, fps, spec.place, indices, pointer_slots, 0u64, 0u64, spec.root_vreg);
-            transition root.status != VLW_OK {
+            match root.status != VLW_OK {
                 true -> root,
                 false -> {
                     let payload: ViewVregResult = match plan.payload_op == |sv|::PAYLOAD_OP_ADDRESS_OFFSET {
@@ -827,7 +844,7 @@ public machine emit_byte_field_read(
                             }
                         }
                     };
-                    transition payload.status != VLW_OK {
+                    match payload.status != VLW_OK {
                         true -> payload,
                         false -> {
                             let out: ViewVregResult = alloc_vreg(st);
@@ -846,7 +863,7 @@ public machine emit_byte_field_read(
                                     accepted_fact: spec.accepted_fact
                                 }
                             );
-                            transition out.status != VLW_OK || fp_b != VLW_OK {
+                            match out.status != VLW_OK || fp_b != VLW_OK {
                                 true -> ViewVregResult { status: VLW_ERR_CAPACITY, vreg: 0u32 },
                                 false -> {
                                     let li_st: u8 = push_inst(
@@ -866,7 +883,7 @@ public machine emit_byte_field_read(
                                             op4: 0u32
                                         }
                                     );
-                                    transition li_st != VLW_OK {
+                                    match li_st != VLW_OK {
                                         true -> ViewVregResult { status: li_st, vreg: 0u32 },
                                         false -> out
                                     }
@@ -877,7 +894,8 @@ public machine emit_byte_field_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -915,7 +933,7 @@ public machine emit_byte_view_field_store(
         spec.indices_match,
         spec.descriptor_offset as u64
     );
-    transition !plan.valid || plen > ptrs.length || spec.descriptor_offset > 4294967287u32 {
+    let outcome: u8 = match !plan.valid || plen > ptrs.length || spec.descriptor_offset > 4294967287u32 {
         true -> VLW_ERR_INVALID,
         false -> {
             let desc_r: ViewVregResult = find_pointer_loop(ptrs, plen, 0u64, spec.src_place);
@@ -927,11 +945,11 @@ public machine emit_byte_view_field_store(
                     },
                 false -> find_pointer_loop(ptrs, plen, 0u64, spec.dst_place)
             };
-            transition desc_r.status != VLW_OK || root0.status != VLW_OK {
+            match desc_r.status != VLW_OK || root0.status != VLW_OK {
                 true -> VLW_ERR_INVALID,
                 false -> {
                     let root: ViewVregResult = scale_indices_range_loop(st, insts, indices, 0u64, indices.length, root0.vreg);
-                    transition root.status != VLW_OK {
+                    match root.status != VLW_OK {
                         true -> root.status,
                         false -> {
                             let fp_r0: u8 = push_fp(
@@ -966,7 +984,7 @@ public machine emit_byte_view_field_store(
                                 }
                             );
                             let extent: ViewVregResult = emit_load64(st, insts, desc_r.vreg, 8u32);
-                            transition fp_r0 != VLW_OK || backing.status != VLW_OK || fp_r1 != VLW_OK || extent.status != VLW_OK {
+                            match fp_r0 != VLW_OK || backing.status != VLW_OK || fp_r1 != VLW_OK || extent.status != VLW_OK {
                                 true -> VLW_ERR_CAPACITY,
                                 false -> {
                                     let ext_off: u32 = spec.descriptor_offset + 8u32;
@@ -1003,7 +1021,7 @@ public machine emit_byte_view_field_store(
                                         }
                                     );
                                     let st1: u8 = emit_store(st, insts, root.vreg, extent.vreg, ext_off, 8u8);
-                                    transition fp_w0 != VLW_OK || st0 != VLW_OK || fp_w1 != VLW_OK || st1 != VLW_OK {
+                                    match fp_w0 != VLW_OK || st0 != VLW_OK || fp_w1 != VLW_OK || st1 != VLW_OK {
                                         true -> VLW_ERR_CAPACITY,
                                         false -> VLW_OK
                                     }
@@ -1014,7 +1032,8 @@ public machine emit_byte_view_field_store(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1125,14 +1144,14 @@ machine emit_scaled_element_index(
             }
         }
     };
-    transition scaled.status != VLW_OK {
+    let outcome: ViewVregResult = match scaled.status != VLW_OK {
         true -> scaled,
         false -> {
-            transition !has_view_offset {
+            match !has_view_offset {
                 true -> scaled,
                 false -> {
                     let sum: ViewVregResult = alloc_vreg(st);
-                    transition sum.status != VLW_OK {
+                    match sum.status != VLW_OK {
                         true -> sum,
                         false -> {
                             let ap: u8 = push_inst(
@@ -1152,7 +1171,7 @@ machine emit_scaled_element_index(
                                     op4: 0u32
                                 }
                             );
-                            transition ap != VLW_OK {
+                            match ap != VLW_OK {
                                 true -> ViewVregResult { status: ap, vreg: 0u32 },
                                 false -> sum
                             }
@@ -1161,7 +1180,8 @@ machine emit_scaled_element_index(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_element_view_write(
@@ -1181,7 +1201,7 @@ public machine emit_element_view_write(
         spec.leaf_offset as u64,
         spec.leaf_bytes as u64
     );
-    transition !plan.valid || plan.store_bytes > 8u64 {
+    let outcome: u8 = match !plan.valid || plan.store_bytes > 8u64 {
         true -> VLW_ERR_INVALID,
         false -> {
             let pointer: u32 = match plan.pointer_mode == |sv|::VIEW_PTR_ACTIVE {
@@ -1209,7 +1229,7 @@ public machine emit_element_view_write(
                     }
                 }
             };
-            transition addr.status != VLW_OK {
+            match addr.status != VLW_OK {
                 true -> addr.status,
                 false -> {
                     let fp_st: u8 = push_fp(
@@ -1228,14 +1248,15 @@ public machine emit_element_view_write(
                         }
                     );
                     let st_st: u8 = emit_store(st, insts, addr.vreg, spec.value_vreg, spec.leaf_offset, plan.store_bytes as u8);
-                    transition fp_st != VLW_OK || st_st != VLW_OK {
+                    match fp_st != VLW_OK || st_st != VLW_OK {
                         true -> VLW_ERR_CAPACITY,
                         false -> VLW_OK
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1291,8 +1312,8 @@ public machine emit_byte_sequence_store(
         true -> spec.metadata_offset,
         false -> 0u32
     };
-    transition spec.has_scalar_result || !access_ok || !loan_ok || spec.src_place == spec.dst_place || !spec.src_is_readable_bytes || !spec.length_is_u64
-            || !keys.has_copy_bytes || meta_off > 4294967287u32 || plen > ptrs.length {
+    let outcome: u8 = match spec.has_scalar_result || !access_ok || !loan_ok || spec.src_place == spec.dst_place || !spec.src_is_readable_bytes
+            || !spec.length_is_u64 || !keys.has_copy_bytes || meta_off > 4294967287u32 || plen > ptrs.length {
         true -> VLW_ERR_INVALID,
         false -> {
             let byte_offset: u32 = meta_off + 8u32;
@@ -1308,13 +1329,13 @@ public machine emit_byte_sequence_store(
                         false -> find_pointer_loop(ptrs, plen, 0u64, spec.dst_place)
                     }
             };
-            transition src_ptr.status != VLW_OK || root.status != VLW_OK {
+            match src_ptr.status != VLW_OK || root.status != VLW_OK {
                 true -> VLW_ERR_INVALID,
                 false -> {
                     let dst_ptr: ViewVregResult = emit_address_offset(st, insts, root.vreg, byte_offset);
                     let current: ViewVregResult = alloc_vreg(st);
                     let byt: ViewVregResult = alloc_vreg(st);
-                    transition dst_ptr.status != VLW_OK || current.status != VLW_OK || byt.status != VLW_OK {
+                    match dst_ptr.status != VLW_OK || current.status != VLW_OK || byt.status != VLW_OK {
                         true -> VLW_ERR_CAPACITY,
                         false -> {
                             let fp_r: u8 = push_fp(
@@ -1380,7 +1401,7 @@ public machine emit_byte_sequence_store(
                                 }
                             );
                             let st_m: u8 = emit_store(st, insts, root.vreg, spec.count_vreg, meta_off, 8u8);
-                            transition fp_r != VLW_OK || fp_w != VLW_OK || cp_st != VLW_OK || fp_m != VLW_OK || st_m != VLW_OK {
+                            match fp_r != VLW_OK || fp_w != VLW_OK || cp_st != VLW_OK || fp_m != VLW_OK || st_m != VLW_OK {
                                 true -> VLW_ERR_CAPACITY,
                                 false -> VLW_OK
                             }
@@ -1389,7 +1410,8 @@ public machine emit_byte_sequence_store(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ByteFieldByteStoreSpec [copy] {
@@ -1423,20 +1445,20 @@ public machine emit_byte_sequence_field_byte_store(
     let excl_ok: bool8 = spec.param_access == spec.dst_access && (spec.dst_access == |sv|::ACCESS_MUTABLE_BORROW || spec.dst_access == |sv|::ACCESS_WRITE_ONLY_BORROW);
     let valid: bool8 = !spec.has_scalar_result && excl_ok && spec.dst_multiplicity != MULT_LINEAR && !spec.has_qualifications && !spec.has_projected_qualifications
         && spec.metadata_offset <= 4294967287u32 && spec.index_is_u64 && spec.length_is_u64 && spec.value_is_u8;
-    transition !valid || plen > ptrs.length {
+    let outcome: u8 = match !valid || plen > ptrs.length {
         true -> VLW_ERR_INVALID,
         false -> {
             let root: ViewVregResult = find_pointer_loop(ptrs, plen, 0u64, spec.dst_place);
-            transition root.status != VLW_OK {
+            match root.status != VLW_OK {
                 true -> VLW_ERR_INVALID,
                 false -> {
                     let payload_offset: u32 = spec.metadata_offset + 8u32;
                     let payload: ViewVregResult = emit_address_offset(st, insts, root.vreg, payload_offset);
-                    transition payload.status != VLW_OK {
+                    match payload.status != VLW_OK {
                         true -> payload.status,
                         false -> {
                             let addr: ViewVregResult = emit_byte_view_address(st, insts, payload.vreg, spec.index_vreg);
-                            transition addr.status != VLW_OK {
+                            match addr.status != VLW_OK {
                                 true -> addr.status,
                                 false -> {
                                     let fp_st: u8 = push_fp(
@@ -1455,7 +1477,7 @@ public machine emit_byte_sequence_field_byte_store(
                                         }
                                     );
                                     let st_st: u8 = emit_store(st, insts, addr.vreg, spec.value_vreg, 0u32, 1u8);
-                                    transition fp_st != VLW_OK || st_st != VLW_OK {
+                                    match fp_st != VLW_OK || st_st != VLW_OK {
                                         true -> VLW_ERR_CAPACITY,
                                         false -> VLW_OK
                                     }
@@ -1466,7 +1488,8 @@ public machine emit_byte_sequence_field_byte_store(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1485,7 +1508,7 @@ public machine admits_memory_displacement(
     byte_offset: u32,
     byte_size: u32
 ) -> bool8 {
-    match arch == ARCH_X86_64 {
+    let outcome: bool8 = match arch == ARCH_X86_64 {
         true -> byte_offset <= 2147483647u32,
         false ->
             match arch == ARCH_AARCH64 {
@@ -1496,7 +1519,8 @@ public machine admits_memory_displacement(
                     },
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural.rs::displaced_memory_pointer` with offset-address cache reuse.
@@ -1509,7 +1533,7 @@ machine resolve_displaced_pointer(
     byte_size: u32,
     can_reuse_cache: bool8
 ) -> DisplacedPtrResult {
-    transition admits_memory_displacement(st.arch, byte_offset, byte_size) {
+    let outcome: DisplacedPtrResult = match admits_memory_displacement(st.arch, byte_offset, byte_size) {
         true -> DisplacedPtrResult {
                 status: VLW_OK,
                 pointer_vreg: pointer_vreg,
@@ -1517,7 +1541,7 @@ machine resolve_displaced_pointer(
             },
         false -> {
             let clen: u64 = st.offset_cache_len;
-            transition clen > cache.length {
+            match clen > cache.length {
                 true -> DisplacedPtrResult {
                         status: VLW_ERR_CAPACITY,
                         pointer_vreg: 0u32,
@@ -1528,14 +1552,14 @@ machine resolve_displaced_pointer(
                         true -> find_offset_cache_loop(cache, clen, 0u64, pointer_vreg, byte_offset),
                         false -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 }
                     };
-                    transition hit.status == VLW_OK {
+                    match hit.status == VLW_OK {
                         true -> DisplacedPtrResult { status: VLW_OK, pointer_vreg: hit.vreg, displacement: 0u32 },
                         false -> {
                             let addr: ViewVregResult = emit_address_offset(st, insts, pointer_vreg, byte_offset);
-                            transition addr.status != VLW_OK {
+                            match addr.status != VLW_OK {
                                 true -> DisplacedPtrResult { status: addr.status, pointer_vreg: 0u32, displacement: 0u32 },
                                 false -> {
-                                    transition clen < cache.length {
+                                    match clen < cache.length {
                                         true -> {
                                             cache[clen] = OffsetAddressCacheEntry {
                                                 base_vreg: pointer_vreg,
@@ -1554,14 +1578,15 @@ machine resolve_displaced_pointer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine next_copy_chunk_width(
     remaining: u32,
     max_width: u32
 ) -> u32 {
-    match max_width >= 64u32 && remaining >= 64u32 {
+    let outcome: u32 = match max_width >= 64u32 && remaining >= 64u32 {
         true -> 64u32,
         false ->
             match max_width >= 32u32 && remaining >= 32u32 {
@@ -1588,7 +1613,8 @@ public machine next_copy_chunk_width(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine emit_bulk_byte_copy(
@@ -1613,7 +1639,7 @@ public machine emit_bulk_byte_copy(
         true -> keys.streaming_copy,
         false -> keys.copy_bytes
     };
-    transition !has_form {
+    let outcome: u8 = match !has_form {
         true -> VLW_ERR_CUSTODY,
         false -> {
             let src_r: ViewVregResult = match from.byte_offset == 0u32 {
@@ -1627,7 +1653,7 @@ public machine emit_bulk_byte_copy(
             let cnt_r: ViewVregResult = emit_materialize_i64(st, insts, byte_size as u64);
             let s0: ViewVregResult = alloc_vreg(st);
             let s1: ViewVregResult = alloc_vreg(st);
-            transition src_r.status != VLW_OK || dst_r.status != VLW_OK || cnt_r.status != VLW_OK || s0.status != VLW_OK || s1.status != VLW_OK {
+            match src_r.status != VLW_OK || dst_r.status != VLW_OK || cnt_r.status != VLW_OK || s0.status != VLW_OK || s1.status != VLW_OK {
                 true -> VLW_ERR_CAPACITY,
                 false -> {
                     let fp_r: u8 = push_fp(
@@ -1677,14 +1703,15 @@ public machine emit_bulk_byte_copy(
                             op4: s1.vreg
                         }
                     );
-                    transition fp_r != VLW_OK || fp_w != VLW_OK || cp_st != VLW_OK {
+                    match fp_r != VLW_OK || fp_w != VLW_OK || cp_st != VLW_OK {
                         true -> VLW_ERR_CAPACITY,
                         false -> VLW_OK
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_one_copy_chunk(
@@ -1702,13 +1729,13 @@ machine emit_one_copy_chunk(
     can_reuse_cache: bool8
 ) -> u8 {
     let keys: ViewConstraintKeys = st.keys;
-    transition from.byte_offset > 4294967295u32 - cursor || to.byte_offset > 4294967295u32 - cursor {
+    let outcome: u8 = match from.byte_offset > 4294967295u32 - cursor || to.byte_offset > 4294967295u32 - cursor {
         true -> VLW_ERR_CUSTODY,
         false -> {
             let src_off: u32 = from.byte_offset + cursor;
             let dst_off: u32 = to.byte_offset + cursor;
             let src_p: DisplacedPtrResult = resolve_displaced_pointer(st, insts, cache, from.pointer_vreg, src_off, width, can_reuse_cache);
-            transition src_p.status != VLW_OK {
+            match src_p.status != VLW_OK {
                 true -> src_p.status,
                 false -> {
                     let value: ViewVregResult = alloc_vreg(st);
@@ -1727,7 +1754,7 @@ machine emit_one_copy_chunk(
                             accepted_fact: 0u64
                         }
                     );
-                    transition value.status != VLW_OK || fp_r != VLW_OK {
+                    match value.status != VLW_OK || fp_r != VLW_OK {
                         true -> VLW_ERR_CAPACITY,
                         false -> {
                             let is_wide: bool8 = has_vec_wide && ((use_zmm && width == 64u32) || (!use_zmm && width == 32u32));
@@ -1743,7 +1770,7 @@ machine emit_one_copy_chunk(
                                         _ -> false
                                     }
                             };
-                            transition !load_ok {
+                            match !load_ok {
                                 true -> VLW_ERR_CUSTODY,
                                 false -> {
                                     let load_kind: u8 = match is_wide {
@@ -1823,7 +1850,7 @@ machine emit_one_copy_chunk(
                                             accepted_fact: 0u64
                                         }
                                     );
-                                    transition ld_st != VLW_OK || dst_p.status != VLW_OK || fp_w != VLW_OK {
+                                    match ld_st != VLW_OK || dst_p.status != VLW_OK || fp_w != VLW_OK {
                                         true -> VLW_ERR_CAPACITY,
                                         false -> {
                                             let store_kind: u8 = match is_wide {
@@ -1876,7 +1903,8 @@ machine emit_one_copy_chunk(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine byte_copy_chunks_loop(
@@ -1895,21 +1923,22 @@ machine byte_copy_chunks_loop(
     can_reuse_cache: bool8
 ) -> u8
     requires cursor <= byte_size && max_width >= 1u32
-    terminates by byte_size - cursor {
-    transition cursor >= byte_size {
+    terminates by byte_size - cursor
+{
+    let outcome: u8 = match cursor >= byte_size {
         true -> VLW_OK,
         false -> {
             let remaining: u32 = byte_size - cursor;
             let width: u32 = next_copy_chunk_width(remaining, max_width);
-            transition width == 0u32 || width > remaining || cursor > byte_size - width {
+            match width == 0u32 || width > remaining || cursor > byte_size - width {
                 true -> VLW_ERR_CUSTODY,
                 false -> {
                     let next_cursor: u32 = cursor + width;
                     let cs: u8 = emit_one_copy_chunk(st, insts, fps, cache, from, to, cursor, width, use_zmm, has_vec_wide, has_vec_128, can_reuse_cache);
-                    transition cs != VLW_OK || next_cursor > byte_size {
+                    match cs != VLW_OK || next_cursor > byte_size {
                         true -> cs,
                         false -> {
-                            transition byte_size - next_cursor >= byte_size - cursor {
+                            match byte_size - next_cursor >= byte_size - cursor {
                                 true -> VLW_ERR_CUSTODY,
                                 false ->
                                     byte_copy_chunks_loop(
@@ -1933,7 +1962,8 @@ machine byte_copy_chunks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_byte_copy(
@@ -1946,7 +1976,7 @@ public machine emit_byte_copy(
     byte_size: u32,
     can_reuse_cache: bool8
 ) -> u8 {
-    transition byte_size > INLINE_MAX_BYTES {
+    let outcome: u8 = match byte_size > INLINE_MAX_BYTES {
         true -> emit_bulk_byte_copy(st, insts, fps, from, to, byte_size, false),
         false -> {
             let keys: ViewConstraintKeys = st.keys;
@@ -1972,5 +2002,6 @@ public machine emit_byte_copy(
             };
             byte_copy_chunks_loop(st, insts, fps, cache, from, to, byte_size, 0u32, max_width, use_zmm, has_vec_wide, has_vec_128, can_reuse_cache)
         }
-    }
+    };
+    outcome
 }

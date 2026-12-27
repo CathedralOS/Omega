@@ -32,7 +32,7 @@ public data Trace {
 machine stage_name(
     stage: Stage
 ) -> @[u8] {
-    match stage {
+    transition stage {
         Stage::Initial -> "",
         Stage::BuildPlan -> "build_plan",
         Stage::Publication -> "publication",
@@ -49,18 +49,21 @@ machine stage_name(
 machine elapsed_ns(
     start: |time|::Instant
 ) -> u64
-    reaches |time_host|::TimeHost {
+    reaches |time_host|::TimeHost
+{
     let elapsed: |time|::Duration = |time|::elapsed_since(start);
-    match |time|::duration_checked_as_nanoseconds(@elapsed) {
+    let outcome: u64 = match |time|::duration_checked_as_nanoseconds(@elapsed) {
         |time|::TotalResult::Ok { total } -> total,
         |time|::TotalResult::Overflow -> 18446744073709551615u64
-    }
+    };
+    outcome
 }
 
 machine write_count(
     value: u64
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable digits: [u8; 20];
     let end: u64 = |src|::append_u64_decimal(@mutable digits[..], 0, value);
     |err|::ErrorConsole::write(@digits[..end]);
@@ -69,7 +72,8 @@ machine write_count(
 machine end_stage(
     trace: @Trace
 )
-    reaches |process|::StandardError + |time_host|::TimeHost {
+    reaches |process|::StandardError + |time_host|::TimeHost
+{
     let elapsed: u64 = elapsed_ns(trace.stage_started);
     |err|::ErrorConsole::write("analysis end ");
     |err|::ErrorConsole::write(stage_name(trace.current));
@@ -83,7 +87,8 @@ public machine begin(
     trace: @mutable Trace,
     stage: Stage
 )
-    reaches |process|::StandardError + |time_host|::TimeHost {
+    reaches |process|::StandardError + |time_host|::TimeHost
+{
     match trace.enabled {
         false -> {},
         true -> {
@@ -109,11 +114,13 @@ public data Sample [copy] {
 public machine sample(
     enabled: bool8
 ) -> Sample
-    reaches |time_host|::TimeHost {
-    match enabled {
+    reaches |time_host|::TimeHost
+{
+    let outcome: Sample = match enabled {
         false -> Sample::Disabled,
         true -> Sample::Started { instant: |time|::instant_now() }
-    }
+    };
+    outcome
 }
 
 public machine record(
@@ -121,7 +128,8 @@ public machine record(
     start: Sample,
     peak_bytes: u64
 )
-    reaches |time_host|::TimeHost {
+    reaches |time_host|::TimeHost
+{
     match start {
         Sample::Disabled -> {},
         Sample::Started { instant } -> {
@@ -143,7 +151,8 @@ public machine record_machine(
     start: Sample,
     before_rules: u64
 )
-    reaches |time_host|::TimeHost {
+    reaches |time_host|::TimeHost
+{
     match start {
         Sample::Disabled -> {},
         Sample::Started { instant } -> {
@@ -159,7 +168,8 @@ machine row(
     part: |counters|::StageTiming,
     scratch: bool8
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write("analysis part ");
     |err|::ErrorConsole::write(name);
     |err|::ErrorConsole::write(" elapsed_ns=");
@@ -180,7 +190,8 @@ public machine finish(
     trace: @Trace,
     request: |args|::AnalyzeRequest
 )
-    reaches |process|::StandardError + |time_host|::TimeHost {
+    reaches |process|::StandardError + |time_host|::TimeHost
+{
     match trace.enabled {
         false -> {},
         true -> {

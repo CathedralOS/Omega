@@ -41,14 +41,19 @@ machine fill_pattern(
     requires index <= destination.length
     terminates by destination.length - index {
     transition index < destination.length {
-        true -> {
+        true -> fill_pattern_advance(destination, index),
+        false -> {}
+    }
+
+    machine fill_pattern_advance(destination: @mutable [f32], index: u64)
+    requires index <= destination.length
+    terminates by destination.length - index
+        requires index < destination.length {
             let code_u: u64 = (index *% 37u64 +% (index / 32u64) *% 13u64) % 149u64;
             let code_f: f32 = |flt|::F32::from_u64(code_u) - 74.0f32;
             destination[index] = code_f / 512.0f32;
             fill_pattern(destination, index + 1u64)
-        },
-        false -> {}
-    }
+        }
 }
 
 machine sum_out(
@@ -73,12 +78,18 @@ machine run_iters(
     crashes? Trap
     terminates by iters - index {
     transition index < iters {
-        true -> {
-            |cpu|::dispatch_gemv_f32(|cpu|::CpuBackend::SimdAvx2, @mutable arena[0u64].out[..], @arena[0u64].weights[..], @arena[0u64].x[..], ROWS, COLS);
-            run_iters(iters, index + 1u64, arena)
-        },
+        true -> run_iters_advance(iters, index, arena),
         false -> {}
     }
+
+    machine run_iters_advance(iters: u64, index: u64, arena: @mutable [GemvArena])
+    requires index <= iters && arena.length >= 1u64
+    crashes? Trap
+    terminates by iters - index
+        requires index < iters {
+            |cpu|::dispatch_gemv_f32(|cpu|::CpuBackend::SimdAvx2, @mutable arena[0u64].out[..], @arena[0u64].weights[..], @arena[0u64].x[..], ROWS, COLS);
+            run_iters(iters, index + 1u64, arena)
+        }
 }
 
 machine run_bench(
@@ -135,7 +146,7 @@ public machine main()
         false -> 5u64
     };
 
-    transition |pages|::allocate_zeroed::<GemvArena>(1u64) {
+    match |pages|::allocate_zeroed::<GemvArena>(1u64) {
         |pages|::ZeroedAllocation::Ready { storage } -> {
             mutable arena_buffer: |pages|::PageBuffer<GemvArena> = move storage;
             let slice: @mutable [GemvArena] = |pages|::as_mut_slice::<GemvArena>(@mutable arena_buffer);
@@ -150,5 +161,5 @@ public machine main()
             |proc_exit|::ProcessExit::exit_process(exit_code);
         },
         |pages|::ZeroedAllocation::Failed -> |proc_exit|::ProcessExit::exit_process(3i32)
-    }
+    };
 }

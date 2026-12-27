@@ -16,7 +16,7 @@ machine perform(
     };
     let outcome: |layout|::AtomicCompareExchangeOutcome<u32> = cell.value
         .compare_exchange(expected, proposed, NoOrdering, NoOrdering);
-    match outcome {
+    transition outcome {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> expected,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> observed
     }

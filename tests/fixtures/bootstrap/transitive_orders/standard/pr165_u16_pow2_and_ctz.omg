@@ -7,7 +7,7 @@ public machine is_power_of_two_u16(alignment: u16) -> bool8
 public machine lowest_view(bits: u64) -> u16
     ensures result <= 64u16
 {
-    match bits == 0u64 {
+    let outcome: u16 = match bits == 0u64 {
         true -> 64u16,
         false -> {
             let z32: bool8 = (bits & 0xffffffffu64) == 0u64;
@@ -17,12 +17,14 @@ public machine lowest_view(bits: u64) -> u16
             let b2: u16 = match z16 { true -> b1 + 16u16, false -> b1 };
             b2
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
-    match is_power_of_two_u16(8u16) && !is_power_of_two_u16(0u16) && lowest_view(0u64) == 64u16 && lowest_view(1u64 << 32u64) == 32u16 {
+    let outcome: u8 = match is_power_of_two_u16(8u16) && !is_power_of_two_u16(0u16) && lowest_view(0u64) == 64u16 && lowest_view(1u64 << 32u64) == 32u16 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

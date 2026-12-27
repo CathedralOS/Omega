@@ -67,14 +67,14 @@ public machine encode_semantic_module_with_all_extensions(
     let count: u64 = scratch.identity_count;
     let text: u64 = scratch.identity_text_len;
     let failed: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { .. };
-    transition {
+    let outcome: |codec_bytes|::WriteResult = match {
         count > scratch.identity_slots.length || text > scratch.identity_text.length || input.machine_count > |canon|::CANONICAL_MAX_MACHINES -> failed,
         proofs.length < 68 || scalar_catalogs.length < 44 || folded_and_apps.length < 21 || middle.length < 32 || tail.length < 32 -> failed,
         _ -> {
             // Both spans share the expanded module's byte budget.
             mutable arena: [u8; |canon|::CANONICAL_MAX_SEMANTIC_BYTES];
             mutable entry: |fields|::WireWriter;
-            transition !|prefix|::write_entry(@mutable arena[..], @mutable entry, input.entry) {
+            match !|prefix|::write_entry(@mutable arena[..], @mutable entry, input.entry) {
                 true -> failed,
                 false -> {
                     let lists: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable arena[..], entry.offset, scalar_catalogs);
@@ -104,7 +104,7 @@ public machine encode_semantic_module_with_all_extensions(
                         true -> |machine_bodies|::write_machine_bodies(input, scratch, @mutable arena[..], number.next_pos, 0),
                         false -> failed
                     };
-                    transition !bodies.ok || bodies.next_pos > arena.length || declared.next_pos > bodies.next_pos {
+                    match !bodies.ok || bodies.next_pos > arena.length || declared.next_pos > bodies.next_pos {
                         true -> failed,
                         false ->
                             pack(
@@ -119,7 +119,8 @@ public machine encode_semantic_module_with_all_extensions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pack(
@@ -132,7 +133,7 @@ machine pack(
 ) -> |codec_bytes|::WriteResult {
     // Machine and block rows shrink when split. The compact operation
     // header fits within twice the digest row's width, including varints.
-    transition nested.length <= 524288 {
+    let outcome: |codec_bytes|::WriteResult = match nested.length <= 524288 {
         true -> {
             mutable machines: [u8; 1048576];
             mutable blocks: [u8; 1048576];
@@ -140,7 +141,8 @@ machine pack(
             pack_rows(text, slots, declarations, proofs, nested, output, @mutable machines[..], @mutable blocks[..], @mutable operations[..])
         },
         false -> pack_large_module(text, slots, declarations, proofs, nested, output)
-    }
+    };
+    outcome
 }
 
 // Keep the full column buffers out of the small module's frame.
@@ -172,7 +174,7 @@ machine pack_rows(
     mutable names: [u8; |canon|::CANONICAL_MAX_ID_TEXT + |canon|::CANONICAL_MAX_IDENTITIES * 4 + 8];
     mutable page: |prefix|::PageScratch;
     let identities: |codec_bytes|::WriteResult = |prefix|::write_identity_table(@mutable names[..], text, slots);
-    transition !identities.ok || identities.next_pos > names.length {
+    let outcome: |codec_bytes|::WriteResult = match !identities.ok || identities.next_pos > names.length {
         true -> |codec_bytes|::WriteResult { .. },
         false -> {
             let written: u64 = |compact|::write(
@@ -190,7 +192,8 @@ machine pack_rows(
             );
             |codec_bytes|::WriteResult { ok: written > 0, next_pos: written }
         }
-    }
+    };
+    outcome
 }
 
 machine write_declarations(
@@ -210,7 +213,7 @@ machine write_declarations(
 {
     // Checked declarations count + rows.
     let total: u64 = input.machine_count +| scratch.checked_boundary_count;
-    transition total <= 4294967295 && scratch.checked_boundary_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
+    let outcome: |codec_bytes|::WriteResult = match total <= 4294967295 && scratch.checked_boundary_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let w3: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, offset, total as u32);
@@ -236,7 +239,7 @@ machine write_declarations(
                 true -> |callable_sections|::write_associations(input, @scratch.checked_boundaries[..], semantic_out, w7.next_pos, total, 0u64),
                 _ -> w7
             };
-            transition w8.ok {
+            match w8.ok {
                 false -> w8,
                 true ->
                     write_scope_rest(
@@ -254,7 +257,8 @@ machine write_declarations(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_scope_rest(
@@ -447,7 +451,7 @@ machine write_scope_declarations(
             ),
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     };
-    transition {
+    let outcome: |codec_bytes|::WriteResult = match {
         !calling.ok || input.name_len > input.name_pool.length -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             let rows: |codec_bytes|::WriteResult = |interfaces|::write(
@@ -470,5 +474,6 @@ machine write_scope_declarations(
                 }
             }
         }
-    }
+    };
+    outcome
 }

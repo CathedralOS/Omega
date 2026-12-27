@@ -22,10 +22,10 @@ machine main()
     crashes? Trap {
     let left: Cell = Cell { before: 11, value: 5, after: 17 };
     let right: Cell = Cell { before: 23, value: 9, after: 29 };
-    transition observe(@left, @right) && left.value == 5 && right.value == 9 && left.before == 11 && left.after == 17 && right.before == 23 && right.after == 29 {
+    match observe(@left, @right) && left.value == 5 && right.value == 9 && left.before == 11 && left.after == 17 && right.before == 23 && right.after == 29 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

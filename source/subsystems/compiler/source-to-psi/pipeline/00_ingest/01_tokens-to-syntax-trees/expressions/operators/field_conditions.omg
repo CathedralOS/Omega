@@ -26,23 +26,25 @@ machine collect(
     remaining: u32,
     result: @mutable |rel|::PageHandle
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         slot < table.match_fields.length && remaining > 0 -> {
             let field: |values|::TableMatchField = |values|::expr_match_fields_get(table, slot);
             let ok: bool8 = match field.action {
                 |values|::MatchFieldAction::Equal { value } -> append(table, saved, field, value, result),
-    |values|::MatchFieldAction::Waive -> true,
-    |values|::MatchFieldAction::Bind -> true
-};
-            transition ok {
+                |values|::MatchFieldAction::Waive -> true,
+                |values|::MatchFieldAction::Bind -> true
+            };
+            match ok {
                 true -> collect(table, saved, slot + 1, remaining - 1, result),
                 false -> false
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine append(
@@ -81,7 +83,7 @@ machine binary(
     operator: |values|::BinaryOperator,
     right: |rel|::PageHandle
 ) -> |rel|::PageHandle {
-    transition left.arena_index != 0 && right.arena_index != 0 && left.generation == right.generation {
+    let outcome: |rel|::PageHandle = match left.arena_index != 0 && right.arena_index != 0 && left.generation == right.generation {
         false -> |rel|::PageHandle { .. },
         true -> {
             let expression: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
@@ -93,5 +95,6 @@ machine binary(
             };
             |values|::insert(table, left.generation, span, |values|::ExpressionNode::Binary { expression: expression })
         }
-    }
+    };
+    outcome
 }

@@ -34,13 +34,14 @@ public machine solve(
         false -> false,
         true -> solve_checked(blocks, targets, @mutable states[..count], predecessors)
     };
-    match ok {
+    let outcome: bool8 = match ok {
         true -> true,
         false -> {
             reset(states, 0, ALL);
             false
         }
-    }
+    };
+    outcome
 }
 
 machine solve_checked(
@@ -50,10 +51,11 @@ machine solve_checked(
     predecessors: @mutable [u64]
 ) -> bool8
     requires
-    blocks.length == states.length {
+    blocks.length == states.length
+{
     let count: u64 = blocks.length;
     reset(@mutable states[..count], 0, 0);
-    transition {
+    let outcome: bool8 = match {
         !count_edges(blocks, targets, states, 0) -> false,
         !offsets(states, predecessors.length, 0, 0) -> false,
         !scatter(blocks, targets, states, predecessors, 0) -> false,
@@ -73,7 +75,8 @@ machine solve_checked(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reset(
@@ -82,8 +85,9 @@ machine reset(
     mask: u64
 )
     requires index <= states.length
-    terminates by states.length - index {
-    transition index < states.length {
+    terminates by states.length - index
+{
+    match index < states.length {
         false -> {},
         true -> {
             states[index] = State {
@@ -95,7 +99,7 @@ machine reset(
             };
             reset(states, index + 1, mask)
         }
-    }
+    };
 }
 
 machine count_edges(
@@ -107,20 +111,22 @@ machine count_edges(
     requires source <=
     blocks.length
     terminates by
-    blocks.length - source {
-    transition source < blocks.length {
+    blocks.length - source
+{
+    let outcome: bool8 = match source < blocks.length {
         false -> true,
         true -> {
             let block: Block = blocks[source];
             let start: u64 = block.succ_start;
             let count: u64 = block.succ_count;
-            transition {
+            match {
                 start > targets.length || count > targets.length - start -> false,
                 !count_targets(@targets[start..start + count], states, 0) -> false,
                 _ -> count_edges(blocks, targets, states, source + 1)
             }
         }
-    }
+    };
+    outcome
 
     machine count_targets(
         targets: @[u64],
@@ -128,12 +134,13 @@ machine count_edges(
         index: u64
     ) -> bool8
         requires index <= targets.length
-        terminates by targets.length - index {
-        transition index < targets.length {
+        terminates by targets.length - index
+    {
+        let outcome: bool8 = match index < targets.length {
             false -> true,
             true -> {
                 let destination: u64 = targets[index];
-                transition {
+                match {
                     destination >= states.length -> false,
                     states[destination].pred_end == ALL -> false,
                     _ -> {
@@ -142,7 +149,8 @@ machine count_edges(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -153,12 +161,13 @@ machine offsets(
     start: u64
 ) -> bool8
     requires index <= states.length && start <= capacity
-    terminates by states.length - index {
-    transition index < states.length {
+    terminates by states.length - index
+{
+    let outcome: bool8 = match index < states.length {
         false -> true,
         true -> {
             let count: u64 = states[index].pred_end;
-            transition count <= capacity - start {
+            match count <= capacity - start {
                 false -> false,
                 true -> {
                     states[index].pred_start = start;
@@ -167,7 +176,8 @@ machine offsets(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scatter(
@@ -180,20 +190,22 @@ machine scatter(
     requires source <=
     blocks.length
     terminates by
-    blocks.length - source {
-    transition source < blocks.length {
+    blocks.length - source
+{
+    let outcome: bool8 = match source < blocks.length {
         false -> true,
         true -> {
             let block: Block = blocks[source];
             let start: u64 = block.succ_start;
             let count: u64 = block.succ_count;
-            transition {
+            match {
                 start > targets.length || count > targets.length - start -> false,
                 !write_sources(@targets[start..start + count], states, predecessors, source, 0) -> false,
                 _ -> scatter(blocks, targets, states, predecessors, source + 1)
             }
         }
-    }
+    };
+    outcome
 
     machine write_sources(
         targets: @[u64],
@@ -203,16 +215,17 @@ machine scatter(
         index: u64
     ) -> bool8
         requires index <= targets.length
-        terminates by targets.length - index {
-        transition index < targets.length {
+        terminates by targets.length - index
+    {
+        let outcome: bool8 = match index < targets.length {
             false -> true,
             true -> {
                 let destination: u64 = targets[index];
-                transition destination < states.length {
+                match destination < states.length {
                     false -> false,
                     true -> {
                         let slot: u64 = states[destination].pred_end;
-                        transition slot < predecessors.length {
+                        match slot < predecessors.length {
                             false -> false,
                             true -> {
                                 predecessors[slot] = source;
@@ -223,7 +236,8 @@ machine scatter(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -236,17 +250,19 @@ machine successor_uses(
 ) -> u64
     requires index <= targets.length &&
     blocks.length == states.length
-    terminates by targets.length - index {
-    transition index < targets.length {
+    terminates by targets.length - index
+{
+    let outcome: u64 = match index < targets.length {
         false -> mask,
         true -> {
             let destination: u64 = targets[index];
-            transition destination < blocks.length && destination < states.length {
+            match destination < blocks.length && destination < states.length {
                 false -> ALL,
                 true -> successor_uses(blocks, states, targets, index + 1, mask | (states[destination].live_in & (~blocks[destination].parameters)))
             }
         }
-    }
+    };
+    outcome
 }
 
 machine enqueue(
@@ -256,12 +272,13 @@ machine enqueue(
     size: u64
 ) -> u64
     requires index <= sources.length
-    terminates by sources.length - index {
-    transition index < sources.length {
+    terminates by sources.length - index
+{
+    let outcome: u64 = match index < sources.length {
         false -> size,
         true -> {
             let source: u64 = sources[index];
-            transition {
+            match {
                 source >= states.length -> ALL,
                 states[source].scheduled -> enqueue(states, sources, index + 1, size),
                 size >= states.length -> ALL,
@@ -272,7 +289,8 @@ machine enqueue(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain(
@@ -285,14 +303,15 @@ machine drain(
 ) -> bool8
     requires
     blocks.length == states.length
-    terminates by budget {
-    transition {
+    terminates by budget
+{
+    let outcome: bool8 = match {
         size == 0 -> true,
         size > states.length || budget == 0 -> false,
         _ -> {
             let top: u64 = size - 1;
             let source: u64 = states[top].work_item;
-            transition {
+            match {
                 source >= states.length || source >= blocks.length -> false,
                 _ -> {
                     let block: Block = blocks[source];
@@ -300,7 +319,7 @@ machine drain(
                     let count: u64 = block.succ_count;
                     let first: u64 = states[source].pred_start;
                     let end: u64 = states[source].pred_end;
-                    transition {
+                    match {
                         start > targets.length || count > targets.length - start -> false,
                         first > end || end > predecessors.length -> false,
                         _ -> {
@@ -321,5 +340,6 @@ machine drain(
                 }
             }
         }
-    }
+    };
+    outcome
 }

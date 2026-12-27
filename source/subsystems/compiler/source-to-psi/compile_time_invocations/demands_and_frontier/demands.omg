@@ -27,7 +27,8 @@ public const EMPTY_SOURCE_SPAN: SourceSpan = SourceSpan { source_id: 0u64, start
 public machine symbol_key_is_valid(
     symbol: SymbolKey
 ) -> bool8
-    reaches none {
+    reaches none
+{
     symbol.arena_index != 0u32
 }
 
@@ -35,7 +36,8 @@ public machine symbol_key_equals(
     left: SymbolKey,
     right: SymbolKey
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -43,8 +45,9 @@ public machine symbol_key_less(
     left: SymbolKey,
     right: SymbolKey
 ) -> bool8
-    reaches none {
-    match left.arena_index != right.arena_index {
+    reaches none
+{
+    transition left.arena_index != right.arena_index {
         true -> left.arena_index < right.arena_index,
         false -> left.generation < right.generation
     }
@@ -60,8 +63,9 @@ public machine bounded_add_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none {
-    match left <= 18446744073709551615u64 - right {
+    reaches none
+{
+    transition left <= 18446744073709551615u64 - right {
         true -> left + right,
         false -> 18446744073709551615u64
     }
@@ -74,7 +78,8 @@ machine find_symbol_insert_position(
 ) -> u64
     reaches none
     requires symbol_count <= symbols.length
-    ensures result <= symbol_count {
+    ensures result <= symbol_count
+{
     search_range(symbols, 0u64, symbol_count, symbol_count, target_symbol)
 
     machine search_range(
@@ -89,12 +94,13 @@ machine find_symbol_insert_position(
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
         ensures result <= upper_bound
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> low_index,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < upper_bound - low_index {
+                match half_span < remaining_span && half_span < upper_bound - low_index {
                     false -> low_index,
                     true -> {
                         let midpoint: u64 = low_index + half_span;
@@ -102,7 +108,7 @@ machine find_symbol_insert_position(
                             true -> {
                                 let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                     true -> search_range(symbols, next_low, upper_bound, next_span, target_symbol),
                                     false -> low_index
                                 }
@@ -112,7 +118,8 @@ machine find_symbol_insert_position(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -122,9 +129,10 @@ public machine sorted_symbol_contains(
     target_symbol: SymbolKey
 ) -> bool8
     reaches none
-    requires symbol_count <= symbols.length {
+    requires symbol_count <= symbols.length
+{
     let candidate_position: u64 = find_symbol_insert_position(symbols, symbol_count, target_symbol);
-    match candidate_position < symbol_count {
+    transition candidate_position < symbol_count {
         false -> false,
         true -> symbol_key_equals(symbols[candidate_position], target_symbol)
     }
@@ -138,14 +146,15 @@ machine shift_symbols_right(
     reaches none
     requires insert_position <= write_index
     requires write_index < symbols.length
-    terminates by write_index - insert_position {
-    transition write_index > insert_position {
+    terminates by write_index - insert_position
+{
+    match write_index > insert_position {
         false -> {},
         true -> {
             symbols[write_index] = symbols[write_index - 1u64];
             shift_symbols_right(symbols, insert_position, write_index - 1u64)
         }
-    }
+    };
 }
 
 public machine sorted_symbol_insert_unique(
@@ -155,9 +164,10 @@ public machine sorted_symbol_insert_unique(
 ) -> InsertSymbolOutcome
     reaches none
     requires current_count <= symbols.length
-    ensures result.next_count <= symbols.length {
+    ensures result.next_count <= symbols.length
+{
     let insert_position: u64 = find_symbol_insert_position(symbols, current_count, symbol);
-    match insert_position < current_count && symbol_key_equals(symbols[insert_position], symbol) {
+    let outcome: InsertSymbolOutcome = match insert_position < current_count && symbol_key_equals(symbols[insert_position], symbol) {
         true -> InsertSymbolOutcome {
                 inserted: false,
                 overflowed: false,
@@ -176,7 +186,8 @@ public machine sorted_symbol_insert_unique(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine linear_symbol_contains(
@@ -185,7 +196,8 @@ public machine linear_symbol_contains(
     target_symbol: SymbolKey
 ) -> bool8
     reaches none
-    requires symbol_count <= symbols.length {
+    requires symbol_count <= symbols.length
+{
     scan(symbols, symbol_count, 0u64, target_symbol)
 
     machine scan(
@@ -197,15 +209,17 @@ public machine linear_symbol_contains(
         reaches none
         requires symbol_count <= symbols.length
         requires entry_index <= symbol_count
-        terminates by symbol_count - entry_index {
-        transition entry_index < symbol_count {
+        terminates by symbol_count - entry_index
+    {
+        let outcome: bool8 = match entry_index < symbol_count {
             false -> false,
             true ->
                 match symbol_key_equals(symbols[entry_index], target_symbol) {
                     true -> true,
                     false -> scan(symbols, symbol_count, entry_index + 1u64, target_symbol)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -214,14 +228,15 @@ public machine sort_symbols_in_place(
     symbol_count: u64
 )
     reaches none
-    requires symbol_count <= symbols.length {
+    requires symbol_count <= symbols.length
+{
     match symbol_count > 1u64 && !is_sorted(symbols, symbol_count, 1u64) {
         true -> {
             heapify(symbols, symbol_count / 2u64, symbol_count);
             extract(symbols, symbol_count);
         },
         false -> {}
-    }
+    };
 
     machine is_sorted(
         buffer: @[SymbolKey],
@@ -230,15 +245,17 @@ public machine sort_symbols_in_place(
     ) -> bool8
         reaches none
         requires count <= buffer.length && index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> true,
             false ->
                 match index > 0u64 && symbol_key_less(buffer[index], buffer[index - 1u64]) {
                     true -> false,
                     false -> is_sorted(buffer, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine sift_down(
@@ -248,9 +265,10 @@ public machine sort_symbols_in_place(
     )
         reaches none
         requires heap_size <= symbols.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -265,7 +283,7 @@ public machine sort_symbols_in_place(
                         }
                     }
                 };
-                transition heap_size - largest_child < heap_size - root_index && symbol_key_less(symbols[root_index], symbols[largest_child]) {
+                match heap_size - largest_child < heap_size - root_index && symbol_key_less(symbols[root_index], symbols[largest_child]) {
                     false -> {},
                     true -> {
                         let saved_symbol: SymbolKey = symbols[root_index];
@@ -275,7 +293,7 @@ public machine sort_symbols_in_place(
                     }
                 }
             }
-        }
+        };
     }
 
     machine heapify(
@@ -285,15 +303,16 @@ public machine sort_symbols_in_place(
     )
         reaches none
         requires symbol_count <= symbols.length && remaining_roots <= symbol_count
-        terminates by remaining_roots {
-        transition remaining_roots > 0u64 {
+        terminates by remaining_roots
+    {
+        match remaining_roots > 0u64 {
             true -> {
                 let parent_index: u64 = remaining_roots - 1u64;
                 sift_down(symbols, parent_index, symbol_count);
                 heapify(symbols, parent_index, symbol_count)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract(
@@ -302,8 +321,9 @@ public machine sort_symbols_in_place(
     )
         reaches none
         requires heap_size <= symbols.length
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
                 let top_symbol: SymbolKey = symbols[0u64];
@@ -313,7 +333,7 @@ public machine sort_symbols_in_place(
                 extract(symbols, last_index)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -323,14 +343,16 @@ public machine sort_and_deduplicate_symbols(
 ) -> u64
     reaches none
     requires symbol_count <= symbols.length
-    ensures result <= symbol_count {
-    match symbol_count <= 1u64 {
+    ensures result <= symbol_count
+{
+    let outcome: u64 = match symbol_count <= 1u64 {
         true -> symbol_count,
         false -> {
             sort_symbols_in_place(symbols, symbol_count);
             compact_sorted(symbols, symbol_count, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine compact_sorted(
         symbols: @mutable [SymbolKey],
@@ -344,8 +366,9 @@ public machine sort_and_deduplicate_symbols(
         requires write_count <= read_index
         requires read_index <= symbol_count
         ensures result <= symbol_count
-        terminates by symbol_count - read_index {
-        transition read_index < symbol_count {
+        terminates by symbol_count - read_index
+    {
+        let outcome: u64 = match read_index < symbol_count {
             false -> write_count,
             true -> {
                 let current_symbol: SymbolKey = symbols[read_index];
@@ -358,7 +381,8 @@ public machine sort_and_deduplicate_symbols(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -381,8 +405,9 @@ public data MachineVocabularyRow [copy] {
 machine vocabulary_is_reflection_callable(
     vocabulary: CoreVocabularyKind
 ) -> bool8
-    reaches none {
-    match vocabulary {
+    reaches none
+{
+    transition vocabulary {
         CoreVocabularyKind::ReflectionCallable -> true,
         _ -> false
     }
@@ -394,7 +419,8 @@ public machine collect_reflect_callable_targets(
     output_targets: @mutable [SymbolKey]
 ) -> u64
     reaches none
-    ensures result <= output_targets.length {
+    ensures result <= output_targets.length
+{
     walk_machines(machines, state_symbols, output_targets, 0u64, 0u64)
 
     machine append_states(
@@ -409,8 +435,9 @@ public machine collect_reflect_callable_targets(
         requires state_offset <= state_count
         requires written_count <= output_targets.length
         ensures result <= output_targets.length
-        terminates by state_count - state_offset {
-        transition state_offset < state_count {
+        terminates by state_count - state_offset
+    {
+        let outcome: u64 = match state_offset < state_count {
             false -> written_count,
             true ->
                 match state_start <= state_symbols.length && state_offset < state_symbols.length - state_start && written_count < output_targets.length {
@@ -421,7 +448,8 @@ public machine collect_reflect_callable_targets(
                         append_states(state_symbols, state_start, state_count, state_offset + 1u64, output_targets, written_count + 1u64)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_machines(
@@ -435,8 +463,9 @@ public machine collect_reflect_callable_targets(
         requires machine_index <= machines.length
         requires written_count <= output_targets.length
         ensures result <= output_targets.length
-        terminates by machines.length - machine_index {
-        transition machine_index < machines.length {
+        terminates by machines.length - machine_index
+    {
+        let outcome: u64 = match machine_index < machines.length {
             false -> written_count,
             true -> {
                 let row: MachineVocabularyRow = machines[machine_index];
@@ -460,7 +489,8 @@ public machine collect_reflect_callable_targets(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -511,7 +541,8 @@ public data LayoutStorageCandidateCounts [copy] {
 machine definition_is_layout_storage_data(
     definition: DataDefinitionIndexRow
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let is_layout_intrinsic: bool8 = match definition.sealed_intrinsic {
         SealedIntrinsicKind::LayoutStorageData -> true,
         _ -> false
@@ -531,9 +562,10 @@ public machine build_layout_storage_candidates(
 ) -> LayoutStorageCandidateCounts
     reaches none
     ensures result.layout_data_count <= layout_data_symbols.length
-    ensures result.instance_count <= instance_symbols.length {
+    ensures result.instance_count <= instance_symbols.length
+{
     let pass_one_outcome: LayoutStorageCandidateCounts = collect_layout_data(definitions, layout_data_symbols, 0u64, 0u64, false);
-    match pass_one_outcome.layout_data_count == 0u64 {
+    transition pass_one_outcome.layout_data_count == 0u64 {
         true -> LayoutStorageCandidateCounts {
                 layout_data_count: 0u64,
                 instance_count: 0u64,
@@ -564,8 +596,9 @@ public machine build_layout_storage_candidates(
         requires written_count <= layout_data_symbols.length
         ensures result.layout_data_count <= layout_data_symbols.length
         ensures result.instance_count == 0u64
-        terminates by definitions.length - definition_index {
-        transition definition_index < definitions.length {
+        terminates by definitions.length - definition_index
+    {
+        let outcome: LayoutStorageCandidateCounts = match definition_index < definitions.length {
             false -> LayoutStorageCandidateCounts {
                     layout_data_count: written_count,
                     instance_count: 0u64,
@@ -585,7 +618,8 @@ public machine build_layout_storage_candidates(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_instances(
@@ -604,8 +638,9 @@ public machine build_layout_storage_candidates(
         requires written_count <= instance_symbols.length
         ensures result.layout_data_count == layout_data_count
         ensures result.instance_count <= instance_symbols.length
-        terminates by definitions.length - definition_index {
-        transition definition_index < definitions.length {
+        terminates by definitions.length - definition_index
+    {
+        let outcome: LayoutStorageCandidateCounts = match definition_index < definitions.length {
             false -> LayoutStorageCandidateCounts {
                     layout_data_count: layout_data_count,
                     instance_count: written_count,
@@ -664,14 +699,16 @@ public machine build_layout_storage_candidates(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine layout_candidates_is_empty(
     counts: LayoutStorageCandidateCounts
 ) -> bool8
-    reaches none {
+    reaches none
+{
     counts.layout_data_count == 0u64
 }
 
@@ -679,7 +716,8 @@ public machine unconstrained_type_reference_index(
     type_references: @[TypeReferenceIndexRow],
     reference_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     peel_constraints(type_references, reference_index, type_references.length)
 
     machine peel_constraints(
@@ -688,8 +726,9 @@ public machine unconstrained_type_reference_index(
         remaining_steps: u64
     ) -> u64
         reaches none
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 && current_reference < type_references.length {
+        terminates by remaining_steps
+    {
+        let outcome: u64 = match remaining_steps > 0u64 && current_reference < type_references.length {
             false -> current_reference,
             true -> {
                 let row: TypeReferenceIndexRow = type_references[current_reference];
@@ -698,7 +737,8 @@ public machine unconstrained_type_reference_index(
                     _ -> current_reference
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -712,8 +752,9 @@ public machine layout_candidate_may_match(
 ) -> bool8
     reaches none
     requires layout_data_count <= layout_data_symbols.length
-    requires instance_count <= instance_symbols.length {
-    match layout_data_count == 0u64 || reference_index >= type_references.length {
+    requires instance_count <= instance_symbols.length
+{
+    let outcome: bool8 = match layout_data_count == 0u64 || reference_index >= type_references.length {
         true -> false,
         false -> {
             let resolved_index: u64 = unconstrained_type_reference_index(type_references, reference_index);
@@ -730,7 +771,8 @@ public machine layout_candidate_may_match(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Demand closure & supply expansion (from demands.rs) ---
@@ -875,8 +917,9 @@ public data DeclarationSelectionOutcome [copy] {
 public machine demand_refusal_is_none(
     refusal: DemandRefusal
 ) -> bool8
-    reaches none {
-    match refusal {
+    reaches none
+{
+    transition refusal {
         DemandRefusal::None -> true,
         _ -> false
     }
@@ -886,8 +929,9 @@ machine dependency_scope_equals(
     left: DependencyScopeKind,
     right: DependencyScopeKind
 ) -> bool8
-    reaches none {
-    match left {
+    reaches none
+{
+    let outcome: bool8 = match left {
         DependencyScopeKind::Build ->
             match right {
                 DependencyScopeKind::Build -> true,
@@ -898,14 +942,16 @@ machine dependency_scope_equals(
                 DependencyScopeKind::Build -> false,
                 DependencyScopeKind::Product -> true
             }
-    }
+    };
+    outcome
 }
 
 machine source_origin_is_toolchain(
     origin: SourceOriginKind
 ) -> bool8
-    reaches none {
-    match origin {
+    reaches none
+{
+    transition origin {
         SourceOriginKind::User -> false,
         SourceOriginKind::Toolchain -> true,
         SourceOriginKind::ToolchainContract -> true
@@ -915,8 +961,9 @@ machine source_origin_is_toolchain(
 machine source_origin_is_user(
     origin: SourceOriginKind
 ) -> bool8
-    reaches none {
-    match origin {
+    reaches none
+{
+    transition origin {
         SourceOriginKind::User -> true,
         _ -> false
     }
@@ -926,7 +973,8 @@ machine u64_slice_contains(
     values: @[u64],
     target_value: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(values, 0u64, target_value)
 
     machine scan(
@@ -936,15 +984,17 @@ machine u64_slice_contains(
     ) -> bool8
         reaches none
         requires entry_index <= values.length
-        terminates by values.length - entry_index {
-        transition entry_index < values.length {
+        terminates by values.length - entry_index
+    {
+        let outcome: bool8 = match entry_index < values.length {
             false -> false,
             true ->
                 match values[entry_index] == target_value {
                     true -> true,
                     false -> scan(values, entry_index + 1u64, target_value)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -957,8 +1007,9 @@ public machine source_subject_contains(
     has_build_entry: bool8,
     build_entry_source_id: u64
 ) -> SubjectMembershipOutcome
-    reaches none {
-    match metadata.is_valid && symbol_key_is_valid(metadata.symbol) {
+    reaches none
+{
+    let outcome: SubjectMembershipOutcome = match metadata.is_valid && symbol_key_is_valid(metadata.symbol) {
         false -> SubjectMembershipOutcome {
                 refusal: DemandRefusal::InvalidSubjectDeclaration,
                 included: false
@@ -984,7 +1035,8 @@ public machine source_subject_contains(
                     SubjectMembershipOutcome { refusal: DemandRefusal::None, included: included }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `FixedLayoutTargetScope::selected_supplies` + `provider_settlement::selected_supplies`.
@@ -998,7 +1050,8 @@ public machine expand_selected_supplies(
 ) -> SupplyExpandOutcome
     reaches none
     requires current_count <= output_supplies.length
-    ensures result.next_count <= output_supplies.length {
+    ensures result.next_count <= output_supplies.length
+{
     walk_selections(selections, selection_start, selection_count, 0u64, operator_coordinates, output_supplies, current_count)
 
     machine append_coordinates(
@@ -1014,8 +1067,9 @@ public machine expand_selected_supplies(
         requires coordinate_offset <= coordinate_count
         requires written_count <= output_supplies.length
         ensures result.next_count <= output_supplies.length
-        terminates by coordinate_count - coordinate_offset {
-        transition coordinate_offset < coordinate_count {
+        terminates by coordinate_count - coordinate_offset
+    {
+        let outcome: SupplyExpandOutcome = match coordinate_offset < coordinate_count {
             false -> SupplyExpandOutcome { refusal: DemandRefusal::None, next_count: written_count },
             true ->
                 match coordinate_start <= operator_coordinates.length && coordinate_offset < operator_coordinates.length - coordinate_start {
@@ -1048,7 +1102,8 @@ public machine expand_selected_supplies(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_selections(
@@ -1064,8 +1119,9 @@ public machine expand_selected_supplies(
         requires selection_offset <= selection_count
         requires written_count <= output_supplies.length
         ensures result.next_count <= output_supplies.length
-        terminates by selection_count - selection_offset {
-        transition selection_offset < selection_count {
+        terminates by selection_count - selection_offset
+    {
+        let outcome: SupplyExpandOutcome = match selection_offset < selection_count {
             false -> SupplyExpandOutcome { refusal: DemandRefusal::None, next_count: written_count },
             true ->
                 match selection_start <= selections.length && selection_offset < selections.length - selection_start {
@@ -1126,7 +1182,8 @@ public machine expand_selected_supplies(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1134,7 +1191,8 @@ public machine lookup_refusal_declaration(
     refusal_owners: @[RefusalOwnerRow],
     symbol: SymbolKey
 ) -> SymbolKey
-    reaches none {
+    reaches none
+{
     scan(refusal_owners, 0u64, symbol)
 
     machine scan(
@@ -1144,8 +1202,9 @@ public machine lookup_refusal_declaration(
     ) -> SymbolKey
         reaches none
         requires entry_index <= refusal_owners.length
-        terminates by refusal_owners.length - entry_index {
-        transition entry_index < refusal_owners.length {
+        terminates by refusal_owners.length - entry_index
+    {
+        let outcome: SymbolKey = match entry_index < refusal_owners.length {
             false -> symbol,
             true -> {
                 let row: RefusalOwnerRow = refusal_owners[entry_index];
@@ -1154,7 +1213,8 @@ public machine lookup_refusal_declaration(
                     false -> scan(refusal_owners, entry_index + 1u64, symbol)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1167,7 +1227,8 @@ machine find_conformance_header(
     conformance_headers: @[ConformanceHeaderRow],
     provider_symbol: SymbolKey
 ) -> OptionalIndex
-    reaches none {
+    reaches none
+{
     scan(conformance_headers, 0u64, provider_symbol)
 
     machine scan(
@@ -1177,15 +1238,17 @@ machine find_conformance_header(
     ) -> OptionalIndex
         reaches none
         requires entry_index <= conformance_headers.length
-        terminates by conformance_headers.length - entry_index {
-        transition entry_index < conformance_headers.length {
+        terminates by conformance_headers.length - entry_index
+    {
+        let outcome: OptionalIndex = match entry_index < conformance_headers.length {
             false -> OptionalIndex { found: false, entry_index: 0u64 },
             true ->
                 match symbol_key_equals(conformance_headers[entry_index].conformance_symbol, provider_symbol) {
                     true -> OptionalIndex { found: true, entry_index: entry_index },
                     false -> scan(conformance_headers, entry_index + 1u64, provider_symbol)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1193,7 +1256,8 @@ machine find_trait_requirements(
     trait_requirements: @[TraitRequirementRow],
     slot_symbol: SymbolKey
 ) -> OptionalIndex
-    reaches none {
+    reaches none
+{
     scan(trait_requirements, 0u64, slot_symbol)
 
     machine scan(
@@ -1203,15 +1267,17 @@ machine find_trait_requirements(
     ) -> OptionalIndex
         reaches none
         requires entry_index <= trait_requirements.length
-        terminates by trait_requirements.length - entry_index {
-        transition entry_index < trait_requirements.length {
+        terminates by trait_requirements.length - entry_index
+    {
+        let outcome: OptionalIndex = match entry_index < trait_requirements.length {
             false -> OptionalIndex { found: false, entry_index: 0u64 },
             true ->
                 match symbol_key_equals(trait_requirements[entry_index].trait_symbol, slot_symbol) {
                     true -> OptionalIndex { found: true, entry_index: entry_index },
                     false -> scan(trait_requirements, entry_index + 1u64, slot_symbol)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1220,7 +1286,8 @@ machine find_supply_realization(
     provider_symbol: SymbolKey,
     requirement_symbol: SymbolKey
 ) -> OptionalIndex
-    reaches none {
+    reaches none
+{
     scan(supply_realizations, 0u64, provider_symbol, requirement_symbol)
 
     machine scan(
@@ -1231,8 +1298,9 @@ machine find_supply_realization(
     ) -> OptionalIndex
         reaches none
         requires entry_index <= supply_realizations.length
-        terminates by supply_realizations.length - entry_index {
-        transition entry_index < supply_realizations.length {
+        terminates by supply_realizations.length - entry_index
+    {
+        let outcome: OptionalIndex = match entry_index < supply_realizations.length {
             false -> OptionalIndex { found: false, entry_index: 0u64 },
             true -> {
                 let row: SupplyRealizationRow = supply_realizations[entry_index];
@@ -1241,7 +1309,8 @@ machine find_supply_realization(
                     false -> scan(supply_realizations, entry_index + 1u64, provider_symbol, requirement_symbol)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1249,7 +1318,8 @@ machine find_dependency_slot(
     dependency_slots: @[DependencySlotRow],
     owner_symbol: SymbolKey
 ) -> OptionalIndex
-    reaches none {
+    reaches none
+{
     scan(dependency_slots, 0u64, owner_symbol)
 
     machine scan(
@@ -1259,15 +1329,17 @@ machine find_dependency_slot(
     ) -> OptionalIndex
         reaches none
         requires entry_index <= dependency_slots.length
-        terminates by dependency_slots.length - entry_index {
-        transition entry_index < dependency_slots.length {
+        terminates by dependency_slots.length - entry_index
+    {
+        let outcome: OptionalIndex = match entry_index < dependency_slots.length {
             false -> OptionalIndex { found: false, entry_index: 0u64 },
             true ->
                 match symbol_key_equals(dependency_slots[entry_index].owner_symbol, owner_symbol) {
                     true -> OptionalIndex { found: true, entry_index: entry_index },
                     false -> scan(dependency_slots, entry_index + 1u64, owner_symbol)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1278,7 +1350,8 @@ machine supplied_methods_contains(
     machine_symbol: SymbolKey
 ) -> bool8
     reaches none
-    requires method_count <= supplied_methods.length {
+    requires method_count <= supplied_methods.length
+{
     scan(supplied_methods, method_count, 0u64, requirement_symbol, machine_symbol)
 
     machine scan(
@@ -1291,8 +1364,9 @@ machine supplied_methods_contains(
         reaches none
         requires method_count <= supplied_methods.length
         requires entry_index <= method_count
-        terminates by method_count - entry_index {
-        transition entry_index < method_count {
+        terminates by method_count - entry_index
+    {
+        let outcome: bool8 = match entry_index < method_count {
             false -> false,
             true -> {
                 let pair: SuppliedMethodPair = supplied_methods[entry_index];
@@ -1301,7 +1375,8 @@ machine supplied_methods_contains(
                     false -> scan(supplied_methods, method_count, entry_index + 1u64, requirement_symbol, machine_symbol)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1330,8 +1405,9 @@ machine push_symbol_to_buffer(
 ) -> WorklistPushOutcome
     reaches none
     requires current_count <= buffer.length
-    ensures result.worklist_count <= buffer.length {
-    match current_count < buffer.length {
+    ensures result.worklist_count <= buffer.length
+{
+    let outcome: WorklistPushOutcome = match current_count < buffer.length {
         false -> WorklistPushOutcome {
                 refusal: DemandRefusal::CapacityExceeded,
                 worklist_count: current_count
@@ -1343,7 +1419,8 @@ machine push_symbol_to_buffer(
                 worklist_count: current_count + 1u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_bool_slice(
@@ -1351,7 +1428,8 @@ machine clear_bool_slice(
     flag_count: u64
 )
     reaches none
-    requires flag_count <= flags.length {
+    requires flag_count <= flags.length
+{
     walk(flags, flag_count, 0u64)
 
     machine walk(
@@ -1362,14 +1440,15 @@ machine clear_bool_slice(
         reaches none
         requires flag_count <= flags.length
         requires flag_index <= flag_count
-        terminates by flag_count - flag_index {
-        transition flag_index < flag_count {
+        terminates by flag_count - flag_index
+    {
+        match flag_index < flag_count {
             false -> {},
             true -> {
                 flags[flag_index] = false;
                 walk(flags, flag_count, flag_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1401,11 +1480,12 @@ public machine resolve_supplied_roots(
     requires supply_count <= supplies.length
     requires dependency_slots.length <= visited_slot_scratch.length
     requires machine_specializations.length <= visited_specialization_scratch.length
-    ensures result.selected_count <= selected_output.length {
+    ensures result.selected_count <= selected_output.length
+{
     clear_bool_slice(visited_slot_scratch, dependency_slots.length);
     clear_bool_slice(visited_specialization_scratch, machine_specializations.length);
     let copied_roots: WorklistPushOutcome = copy_initial_roots(initial_roots, initial_root_count, 0u64, worklist_scratch, 0u64);
-    match demand_refusal_is_none(copied_roots.refusal) {
+    let outcome: DeclarationSelectionOutcome = match demand_refusal_is_none(copied_roots.refusal) {
         false -> DeclarationSelectionOutcome { refusal: copied_roots.refusal, selected_count: 0u64 },
         true -> {
             let seeded: SupplySeedProgress = seed_supplies(
@@ -1457,7 +1537,8 @@ public machine resolve_supplied_roots(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_initial_roots(
         initial_roots: @[SymbolKey],
@@ -1471,8 +1552,9 @@ public machine resolve_supplied_roots(
         requires root_index <= initial_root_count
         requires worklist_count <= worklist_scratch.length
         ensures result.worklist_count <= worklist_scratch.length
-        terminates by initial_root_count - root_index {
-        transition root_index < initial_root_count {
+        terminates by initial_root_count - root_index
+    {
+        let outcome: WorklistPushOutcome = match root_index < initial_root_count {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: worklist_count },
             true -> {
                 let pushed: WorklistPushOutcome = push_symbol_to_buffer(worklist_scratch, worklist_count, initial_roots[root_index]);
@@ -1481,7 +1563,8 @@ public machine resolve_supplied_roots(
                     true -> copy_initial_roots(initial_roots, initial_root_count, root_index + 1u64, worklist_scratch, pushed.worklist_count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_header_dependencies(
@@ -1496,8 +1579,9 @@ public machine resolve_supplied_roots(
         requires dependency_offset <= dependency_count
         requires worklist_count <= worklist_scratch.length
         ensures result.worklist_count <= worklist_scratch.length
-        terminates by dependency_count - dependency_offset {
-        transition dependency_offset < dependency_count {
+        terminates by dependency_count - dependency_offset
+    {
+        let outcome: WorklistPushOutcome = match dependency_offset < dependency_count {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: worklist_count },
             true ->
                 match dependency_start <= conformance_header_dependencies.length && dependency_offset < conformance_header_dependencies.length - dependency_start {
@@ -1526,7 +1610,8 @@ public machine resolve_supplied_roots(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine process_single_requirement(
@@ -1544,9 +1629,10 @@ public machine resolve_supplied_roots(
         requires supplied_method_count <= supplied_method_scratch.length
         ensures result.worklist_count <= worklist_scratch.length
         ensures result.header_count == header_count
-        ensures result.supplied_method_count <= supplied_method_scratch.length {
+        ensures result.supplied_method_count <= supplied_method_scratch.length
+    {
         let pushed_requirement: WorklistPushOutcome = push_symbol_to_buffer(worklist_scratch, worklist_count, requirement_symbol);
-        match demand_refusal_is_none(pushed_requirement.refusal) {
+        let outcome: SupplySeedProgress = match demand_refusal_is_none(pushed_requirement.refusal) {
             false ->
                 SupplySeedProgress {
                     refusal: pushed_requirement.refusal,
@@ -1626,7 +1712,8 @@ public machine resolve_supplied_roots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_trait_requirements(
@@ -1649,8 +1736,9 @@ public machine resolve_supplied_roots(
         ensures result.worklist_count <= worklist_scratch.length
         ensures result.header_count == header_count
         ensures result.supplied_method_count <= supplied_method_scratch.length
-        terminates by requirement_count - requirement_offset {
-        transition requirement_offset < requirement_count {
+        terminates by requirement_count - requirement_offset
+    {
+        let outcome: SupplySeedProgress = match requirement_offset < requirement_count {
             false ->
                 SupplySeedProgress {
                     refusal: DemandRefusal::None,
@@ -1698,7 +1786,8 @@ public machine resolve_supplied_roots(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine seed_supplies(
@@ -1726,8 +1815,9 @@ public machine resolve_supplied_roots(
         ensures result.worklist_count <= worklist_scratch.length
         ensures result.header_count <= header_scratch.length
         ensures result.supplied_method_count <= supplied_method_scratch.length
-        terminates by supply_count - supply_index {
-        transition supply_index < supply_count {
+        terminates by supply_count - supply_index
+    {
+        let outcome: SupplySeedProgress = match supply_index < supply_count {
             false ->
                 SupplySeedProgress {
                     refusal: DemandRefusal::None,
@@ -1892,7 +1982,8 @@ public machine resolve_supplied_roots(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Two-pointer split of sorted `edges` against sorted `only_described`.
@@ -1918,8 +2009,9 @@ public machine resolve_supplied_roots(
         requires selected_count <= selected_output.length
         ensures result.worklist_count <= worklist_scratch.length
         ensures result.selected_count <= selected_output.length
-        terminates by remaining_steps {
-        transition edge_offset < edge_count && remaining_steps > 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: EdgeSplitProgress = match edge_offset < edge_count && remaining_steps > 0u64 {
             false ->
                 EdgeSplitProgress {
                     refusal: match edge_offset < edge_count {
@@ -2067,7 +2159,8 @@ public machine resolve_supplied_roots(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine enqueue_specialization_instances(
@@ -2086,8 +2179,9 @@ public machine resolve_supplied_roots(
         requires supplied_method_count <= supplied_method_scratch.length
         requires worklist_count <= worklist_scratch.length
         ensures result.worklist_count <= worklist_scratch.length
-        terminates by machine_specializations.length - specialization_index {
-        transition specialization_index < machine_specializations.length {
+        terminates by machine_specializations.length - specialization_index
+    {
+        let outcome: WorklistPushOutcome = match specialization_index < machine_specializations.length {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: worklist_count },
             true -> {
                 let receipt: MachineSpecializationReceipt = machine_specializations[specialization_index];
@@ -2127,7 +2221,8 @@ public machine resolve_supplied_roots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_closure_worklist(
@@ -2153,8 +2248,9 @@ public machine resolve_supplied_roots(
         requires worklist_count <= worklist_scratch.length
         requires selected_count <= selected_output.length
         ensures result.selected_count <= selected_output.length
-        terminates by remaining_steps {
-        transition worklist_count > 0u64 && remaining_steps > 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: DeclarationSelectionOutcome = match worklist_count > 0u64 && remaining_steps > 0u64 {
             false ->
                 DeclarationSelectionOutcome {
                     refusal: match worklist_count > 0u64 {
@@ -2324,7 +2420,8 @@ public machine resolve_supplied_roots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine include_headers_post_closure(
@@ -2339,8 +2436,9 @@ public machine resolve_supplied_roots(
         requires header_index <= header_count
         requires selected_count <= selected_output.length
         ensures result.selected_count <= selected_output.length
-        terminates by header_count - header_index {
-        transition header_index < header_count {
+        terminates by header_count - header_index
+    {
+        let outcome: DeclarationSelectionOutcome = match header_index < header_count {
             false -> DeclarationSelectionOutcome { refusal: DemandRefusal::None, selected_count: selected_count },
             true -> {
                 let inserted: InsertSymbolOutcome = sorted_symbol_insert_unique(selected_output, selected_count, header_scratch[header_index]);
@@ -2352,7 +2450,8 @@ public machine resolve_supplied_roots(
                     false -> include_headers_post_closure(header_scratch, header_count, header_index + 1u64, selected_output, inserted.next_count)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2398,9 +2497,10 @@ public machine registered_test_closure(
 ) -> DeclarationSelectionOutcome
     requires slots.length <= visited.length
     requires specializations.length <= visited_specializations.length
-    ensures result.selected_count <= output.length {
+    ensures result.selected_count <= output.length
+{
     let seeds: WorklistPushOutcome = gather(declarations, 0, roots, 0);
-    transition {
+    let outcome: DeclarationSelectionOutcome = match {
         !demand_refusal_is_none(seeds.refusal) || seeds.worklist_count == 0 -> DeclarationSelectionOutcome { refusal: seeds.refusal, selected_count: 0 },
         _ -> {
             let supplies: [SupplyRecord; 0] = [];
@@ -2433,7 +2533,8 @@ public machine registered_test_closure(
                 output
             )
         }
-    }
+    };
+    outcome
 
     machine gather(
         rows: @[SubjectDeclarationMetadata],
@@ -2444,12 +2545,13 @@ public machine registered_test_closure(
         requires index <= rows.length
         requires count <= symbols.length
         ensures result.worklist_count <= symbols.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: WorklistPushOutcome = match index < rows.length {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: count },
             true -> {
                 let row: SubjectDeclarationMetadata = rows[index];
-                transition {
+                match {
                     !registered_root(row.role) -> gather(rows, index + 1, symbols, count),
                     !row.is_valid || !symbol_key_is_valid(row.symbol) ->
                         WorklistPushOutcome {
@@ -2466,7 +2568,8 @@ public machine registered_test_closure(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2510,7 +2613,8 @@ public machine demanded_declarations(
     reaches none
     requires dependency_slots.length <= visited_slot_scratch.length
     requires machine_specializations.length <= visited_specialization_scratch.length
-    ensures result.selected_count <= selected_output.length {
+    ensures result.selected_count <= selected_output.length
+{
     let tests: DeclarationSelectionOutcome = match has_subjects && (purpose in DependencyScopeKind::Product) {
         true ->
             registered_test_closure(
@@ -2532,7 +2636,7 @@ public machine demanded_declarations(
         false -> WorklistPushOutcome { refusal: tests.refusal, worklist_count: 0 },
         true -> append_symbol_slice(request_entries, 0u64, root_scratch, 0u64)
     };
-    match demand_refusal_is_none(after_entries.refusal) {
+    let outcome: DeclarationSelectionOutcome = match demand_refusal_is_none(after_entries.refusal) {
         false -> DeclarationSelectionOutcome { refusal: after_entries.refusal, selected_count: 0u64 },
         true -> {
             let after_selected: WorklistPushOutcome = append_symbol_slice(request_selected, 0u64, root_scratch, after_entries.worklist_count);
@@ -2612,7 +2716,8 @@ public machine demanded_declarations(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine append_symbol_slice(
         source_symbols: @[SymbolKey],
@@ -2624,8 +2729,9 @@ public machine demanded_declarations(
         requires source_index <= source_symbols.length
         requires destination_count <= destination_symbols.length
         ensures result.worklist_count <= destination_symbols.length
-        terminates by source_symbols.length - source_index {
-        transition source_index < source_symbols.length {
+        terminates by source_symbols.length - source_index
+    {
+        let outcome: WorklistPushOutcome = match source_index < source_symbols.length {
             false -> WorklistPushOutcome {
                     refusal: DemandRefusal::None,
                     worklist_count: destination_count
@@ -2637,7 +2743,8 @@ public machine demanded_declarations(
                     true -> append_symbol_slice(source_symbols, source_index + 1u64, destination_symbols, pushed.worklist_count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_symbol_range(
@@ -2652,8 +2759,9 @@ public machine demanded_declarations(
         requires range_offset <= range_count
         requires destination_count <= destination_symbols.length
         ensures result.worklist_count <= destination_symbols.length
-        terminates by range_count - range_offset {
-        transition range_offset < range_count {
+        terminates by range_count - range_offset
+    {
+        let outcome: WorklistPushOutcome = match range_offset < range_count {
             false -> WorklistPushOutcome {
                     refusal: DemandRefusal::None,
                     worklist_count: destination_count
@@ -2674,7 +2782,8 @@ public machine demanded_declarations(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_bindings(
@@ -2687,8 +2796,9 @@ public machine demanded_declarations(
         requires binding_index <= bindings.length
         requires root_count <= root_scratch.length
         ensures result.worklist_count <= root_scratch.length
-        terminates by bindings.length - binding_index {
-        transition binding_index < bindings.length {
+        terminates by bindings.length - binding_index
+    {
+        let outcome: WorklistPushOutcome = match binding_index < bindings.length {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: root_count },
             true -> {
                 let binding: BoundCallableShapeRecord = bindings[binding_index];
@@ -2714,7 +2824,8 @@ public machine demanded_declarations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_subjects(
@@ -2733,8 +2844,9 @@ public machine demanded_declarations(
         requires declaration_index <= program_declarations.length
         requires root_count <= root_scratch.length
         ensures result.worklist_count <= root_scratch.length
-        terminates by program_declarations.length - declaration_index {
-        transition declaration_index < program_declarations.length {
+        terminates by program_declarations.length - declaration_index
+    {
+        let outcome: WorklistPushOutcome = match declaration_index < program_declarations.length {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: root_count },
             true -> {
                 let metadata: SubjectDeclarationMetadata = program_declarations[declaration_index];
@@ -2768,7 +2880,8 @@ public machine demanded_declarations(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_request_supplies(
@@ -2781,8 +2894,9 @@ public machine demanded_declarations(
         requires supply_index <= request_supplies.length
         requires written_count <= supply_scratch.length
         ensures result.next_count <= supply_scratch.length
-        terminates by request_supplies.length - supply_index {
-        transition supply_index < request_supplies.length {
+        terminates by request_supplies.length - supply_index
+    {
+        let outcome: SupplyExpandOutcome = match supply_index < request_supplies.length {
             false -> SupplyExpandOutcome { refusal: DemandRefusal::None, next_count: written_count },
             true ->
                 match written_count < supply_scratch.length {
@@ -2795,7 +2909,8 @@ public machine demanded_declarations(
                         copy_request_supplies(request_supplies, supply_index + 1u64, supply_scratch, written_count + 1u64)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine gather_scopes(
@@ -2815,8 +2930,9 @@ public machine demanded_declarations(
         requires supply_count <= supply_scratch.length
         ensures result.root_count <= root_scratch.length
         ensures result.supply_count <= supply_scratch.length
-        terminates by scopes.length - scope_index {
-        transition scope_index < scopes.length {
+        terminates by scopes.length - scope_index
+    {
+        let outcome: ScopeGatherOutcome = match scope_index < scopes.length {
             false -> ScopeGatherOutcome {
                     refusal: DemandRefusal::None,
                     root_count: root_count,
@@ -2870,7 +2986,8 @@ public machine demanded_declarations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2902,9 +3019,10 @@ public machine scope_demanded_declarations(
     reaches none
     requires dependency_slots.length <= visited_slot_scratch.length
     requires machine_specializations.length <= visited_specialization_scratch.length
-    ensures result.selected_count <= selected_output.length {
+    ensures result.selected_count <= selected_output.length
+{
     let copied_entries: WorklistPushOutcome = copy_scope_entries(scope_entry_declarations, scope.entry_start, scope.entry_count, 0u64, root_scratch, 0u64);
-    match demand_refusal_is_none(copied_entries.refusal) {
+    let outcome: DeclarationSelectionOutcome = match demand_refusal_is_none(copied_entries.refusal) {
         false -> DeclarationSelectionOutcome { refusal: copied_entries.refusal, selected_count: 0u64 },
         true -> {
             let expanded_supplies: SupplyExpandOutcome = expand_selected_supplies(
@@ -2942,7 +3060,8 @@ public machine scope_demanded_declarations(
                     )
             }
         }
-    }
+    };
+    outcome
 
     machine copy_scope_entries(
         scope_entry_declarations: @[SymbolKey],
@@ -2956,8 +3075,9 @@ public machine scope_demanded_declarations(
         requires entry_offset <= entry_count
         requires written_count <= root_scratch.length
         ensures result.worklist_count <= root_scratch.length
-        terminates by entry_count - entry_offset {
-        transition entry_offset < entry_count {
+        terminates by entry_count - entry_offset
+    {
+        let outcome: WorklistPushOutcome = match entry_offset < entry_count {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: written_count },
             true ->
                 match entry_start <= scope_entry_declarations.length && entry_offset < scope_entry_declarations.length - entry_start {
@@ -2975,6 +3095,7 @@ public machine scope_demanded_declarations(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

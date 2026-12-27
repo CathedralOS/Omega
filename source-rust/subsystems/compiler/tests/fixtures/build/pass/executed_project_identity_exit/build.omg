@@ -3,10 +3,10 @@ use {omega}/build/dependency.omg;
 use naming/naming.omg;
 
 machine build(builder: @mutable BuildPlan) {
-    transition |naming|::enabled() {
+    match |naming|::enabled() {
         true -> declare_project(builder),
         false -> unselected(builder)
-    }
+    };
 }
 
 machine declare_project(builder: @mutable BuildPlan) {

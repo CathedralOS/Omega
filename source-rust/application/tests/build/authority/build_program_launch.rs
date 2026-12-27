@@ -233,7 +233,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
     let a6: [@[u8]; 2] = ["tag-exit", "7"];
     let r6: |program|::RunResult = blocks? |program|::launch_program("/tools/packer", @a6[..]);
 
-    transition is_exit(r1, 47u32)
+    match is_exit(r1, 47u32)
         && is_exit(r2, 47u32)
         && is_start_failed(r3)
         && is_abnormal(r4)
@@ -242,13 +242,14 @@ machine build(builder: @mutable BuildPlan) blocks? {
     {
         true -> seal(builder),
         false -> failed(builder)
-    }
+    };
 
     machine is_exit(r: |program|::RunResult, expected: u32) -> bool8 {
-        transition r {
+        let outcome: bool8 = match r {
             |program|::RunResult::Exited { status } -> { status == expected },
             _ -> false
-        }
+        };
+        outcome
     }
     machine is_start_failed(r: |program|::RunResult) -> bool8 {
         transition r { |program|::RunResult::StartFailed -> true, _ -> false }

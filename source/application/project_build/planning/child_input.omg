@@ -76,12 +76,12 @@ machine live(
     let count: u64 = host.registrations.count;
     let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
     let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
-    transition {
+    let outcome: bool8 = match {
         host.registrations.awaiting.found || count != host.registrations.product_count || slot >= count -> false,
         count > host_issued.length || count > host_deps.length || slot >= host_issued.length -> false,
         _ -> {
             let marker: |handles|::MintedMarker = host_issued[slot].marker;
-            transition marker.status == |handles|::HANDLE_OK {
+            match marker.status == |handles|::HANDLE_OK {
                 false -> false,
                 true ->
                     match |registrations|::lookup(@host.registrations, host_issued, marker.opaque_identity, marker.structural_type) {
@@ -91,7 +91,8 @@ machine live(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invalidate(
@@ -126,10 +127,11 @@ machine capture_path(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let marker: |handles|::MintedMarker = cursor.marker;
     let external: bool8 = requester in Requester::ExternalLocal;
-    transition {
+    let outcome: Result = match {
         requester in Requester::Bundled -> Result::NeedsCatalogRelative,
         !external && !(requester in Requester::Workspace) -> Result::InvalidRequest,
         external && base_dir.length != 0 -> Result::InvalidRequest,
@@ -165,7 +167,7 @@ machine capture_path(
                         slabs
                     )
             };
-            transition captured {
+            match captured {
                 |local|::Result::Captured { slot, alias, member_start, member_end } ->
                     match {
                         slot != cursor.slot || alias.offset != cursor.alias.offset || alias.length != cursor.alias.length -> Result::InvalidRequest,
@@ -190,7 +192,8 @@ machine capture_path(
                 _ -> Result::PathRefused { reason: captured }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine capture_scoped_path(
@@ -211,11 +214,12 @@ machine capture_scoped_path(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let depth: u64 = scopes.depth;
     let frames_slice: @[|scope|::Frame] = |db|::as_slice::<|scope|::Frame>(@scope_buffers.frames);
     let scope_text: @[u8] = |db|::as_slice::<u8>(@scope_buffers.text);
-    match {
+    let outcome: Result = match {
         depth == 0 -> blocks? capture_path(host, host_bufs, requester, root, base_dir, inventory, cursor, parsed, inputs, slabs),
         depth > frames_slice.length -> Result::InvalidRequest,
         _ -> {
@@ -239,7 +243,8 @@ machine capture_scoped_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Workspace uses the held root and the authoring manifest's relative base_dir.
@@ -273,7 +278,8 @@ public machine capture(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     invalidate(inputs, library);
     cursor.key = |checked|::Key::Unavailable;
     let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
@@ -394,7 +400,7 @@ public machine capture(
 machine directory_start(
     cursor: @Cursor
 ) -> u64 {
-    match cursor.requester in Requester::ExternalLocal {
+    transition cursor.requester in Requester::ExternalLocal {
         true -> 0,
         false -> cursor.member_start
     }
@@ -406,7 +412,7 @@ public machine package_identity(
     cursor: @Cursor,
     name: @[u8]
 ) -> |provenance|::PackageKeyIdentity {
-    transition cursor.selected {
+    let outcome: |provenance|::PackageKeyIdentity = match cursor.selected {
         |requests|::Source::Bundled ->
             match cursor.member {
                 |children|::Member::Installed { package_key,.. } -> |provenance|::PackageKeyIdentity { digest: package_key },
@@ -415,7 +421,7 @@ public machine package_identity(
         |requests|::Source::Path -> {
             let start: u64 = directory_start(cursor);
             let end: u64 = cursor.member_end;
-            transition {
+            match {
                 name.length == 0 || start >= end || end > cursor.path.length -> |provenance|::PackageKeyIdentity { .. },
                 |paths|::root_prefix_length(@cursor.path[start..end]) == 0 -> |provenance|::PackageKeyIdentity { .. },
                 _ -> |provenance|::PackageKeyIdentity {
@@ -424,7 +430,8 @@ public machine package_identity(
             }
         },
         _ -> |provenance|::PackageKeyIdentity { .. }
-    }
+    };
+    outcome
 }
 
 // The traversal fixes target, lineage and Product purpose. The issuer
@@ -441,12 +448,13 @@ machine check_capture(
     inputs_pool: @[u8],
     product: @mutable [u8]
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let start: u64 = directory_start(cursor);
     let end: u64 = cursor.member_end;
     let slot: u64 = cursor.slot;
     let used: u64 = inputs.captured.used;
-    transition {
+    let outcome: Result = match {
         slot >= host_deps.length || start >= end || end > cursor.path.length || used > inputs_pool.length -> Result::InvalidRequest,
         |scope|::contains (scopes, scope_buffers, @cursor.path[start..end]) -> Result::Cycle,
         _ ->
@@ -470,7 +478,8 @@ machine check_capture(
                 |checked|::Lookup::Changed -> Result::Changed,
                 |checked|::Lookup::Invalid -> Result::InvalidRequest
             }
-    }
+    };
+    outcome
 }
 
 machine check_declaration(
@@ -481,7 +490,7 @@ machine check_declaration(
     product: @mutable [u8],
     key: |checked|::Key
 ) -> Result {
-    transition |checked|::lookup(@scopes.completed, @scope_buffers.completed, key, product) {
+    let outcome: Result = match |checked|::lookup(@scopes.completed, @scope_buffers.completed, key, product) {
         |checked|::Lookup::Missing -> {
             cursor.key = key;
             acquired
@@ -489,7 +498,8 @@ machine check_declaration(
         |checked|::Lookup::Found { result } -> Result::Reused { result: result },
         |checked|::Lookup::Changed -> Result::Changed,
         |checked|::Lookup::Invalid -> Result::InvalidRequest
-    }
+    };
+    outcome
 }
 
 // Read the canonical directory through the selected cursor. Keep the
@@ -506,12 +516,13 @@ public machine descend(
     packages: @mutable |closure|::Closure,
     packages_bufs: @mutable |closure|::ClosureBuffers
 ) -> |scope|::Step
-    reaches |vm|::OsPageMemory {
-    transition cursor.selected {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |scope|::Step = match cursor.selected {
         |requests|::Source::Path -> {
             let start: u64 = directory_start(cursor);
             let end: u64 = cursor.member_end;
-            transition {
+            match {
                 start >= end || end > cursor.path.length -> |scope|::Step::Invalid,
                 _ -> |scope|::enter(issuer, issuer_bufs, @cursor.path[start..end], result, product, siblings, scopes, scope_buffers, packages, packages_bufs)
             }
@@ -548,12 +559,13 @@ public machine descend(
                 _ -> |scope|::Step::Invalid
             },
         _ -> |scope|::Step::Invalid
-    }
+    };
+    outcome
 
     machine hex_nibble(
         value: u8
     ) -> u8 {
-        match value < 10u8 {
+        transition value < 10u8 {
             true -> 48u8 +| value,
             false -> 87u8 +| value
         }
@@ -565,8 +577,9 @@ public machine descend(
         index: u64
     )
         requires index <= 32
-        terminates by 32 - index {
-        transition {
+        terminates by 32 - index
+    {
+        match {
             index == 32 -> {},
             index *| 2 +| 1 >= output.length -> {},
             _ -> {
@@ -575,7 +588,7 @@ public machine descend(
                 output[index *| 2 +| 1] = hex_nibble(byte & 15u8);
                 encode_hex(digest, output, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -589,7 +602,7 @@ machine unchanged(
     let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
     let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let host_text: @[u8] = |requests|::text_slice(host_bufs);
-    transition {
+    let outcome: bool8 = match {
         cursor.owner != host.registrations.owner.activation_id || cursor.count != host.registrations.count -> false,
         !live(host, host_bufs, slot) || slot >= host_issued.length || slot >= host_deps.length -> false,
         _ -> {
@@ -609,7 +622,8 @@ machine unchanged(
                 @host_text[first..end]
             )
         }
-    }
+    };
+    outcome
 }
 
 // Consume exactly one selection even on failure. The checked invocation and
@@ -624,7 +638,8 @@ public machine retain(
     spellings: @[u8],
     rows: @mutable |children|::Workspace
 ) -> |children|::Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = cursor.slot;
     let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let result: |children|::Result = match cursor.selected {

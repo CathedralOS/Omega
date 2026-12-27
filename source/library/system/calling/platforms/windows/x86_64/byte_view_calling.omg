@@ -11,7 +11,7 @@ public WindowsX64ByteViewCalling satisfies |abi|::CallingPolicy {
         signature: |abi|::BoundarySignature
     ) -> |abi|::BoundaryPlanResult {
         mutable plan: |abi|::BoundaryEntryPlan = |x64|::windows_x64_call_entry();
-        transition |views|::byte_view_parameters(@signature, true, @mutable plan) {
+        let outcome: |abi|::BoundaryPlanResult = match |views|::byte_view_parameters(@signature, true, @mutable plan) {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
             false ->
                 |abi|::BoundaryPlanResult::Rejected {
@@ -19,6 +19,7 @@ public WindowsX64ByteViewCalling satisfies |abi|::CallingPolicy {
                         reason: "expected up to four native words of byte views, sized references or integers" as + |abi|::Utf8
                     }
                 }
-        }
+        };
+        outcome
     }
 }

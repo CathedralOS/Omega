@@ -8,7 +8,8 @@ public trait InhabitationTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -18,7 +19,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -28,7 +30,8 @@ machine check_reverse_link_chain(
     extra_cases: u32
 )
     crashes? Trap
-    requires capacity <= 5u64 {
+    requires capacity <= 5u64
+{
     // Three owners depend on type 4. Its field in turn requires the empty
     // type 5. Type 6 has only a self-edge, which supplies no evidence.
     mutable contracts: [|inh|::TypeContractRow; 6];
@@ -115,12 +118,13 @@ machine check_reverse_link_chain(
             ) == |inh|::STATUS_UNKNOWN);
             require_true(|inh|::query_case_status(graph, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 5u64, 0u64) == |inh|::STATUS_UNKNOWN);
         }
-    }
+    };
 }
 
 public machine test_excluded_cases_skip_links_and_validate_children()
     satisfies InhabitationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable contracts: [|inh|::TypeContractRow; 3];
     contracts[0].type_id = 1u64;
     contracts[0].shape_kind = |inh|::SHAPE_SUM;
@@ -191,7 +195,8 @@ public machine test_excluded_cases_skip_links_and_validate_children()
 
 public machine test_exclusion_seeds_span_cases_and_preserve_the_next_owner()
     satisfies InhabitationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable contracts: [|inh|::TypeContractRow; 3];
     contracts[0].type_id = 1u64;
     contracts[0].shape_kind = |inh|::SHAPE_SUM;
@@ -239,7 +244,8 @@ public machine test_exclusion_seeds_span_cases_and_preserve_the_next_owner()
 
 public machine test_repeated_fields_exclude_a_case_once()
     satisfies InhabitationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Both sums wait for type 3. Type 1 has two fields in its first case
     // and must retain its second case even after both fields report empty.
     mutable contracts: [|inh|::TypeContractRow; 4];
@@ -305,7 +311,8 @@ public machine test_repeated_fields_exclude_a_case_once()
 
 public machine test_reverse_links_propagate_to_every_owner()
     satisfies InhabitationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_reverse_link_chain(2u64, 0u32);
     // One case already belongs to type 2. Type 5 would overflow the case table.
     check_reverse_link_chain(5u64, 4294967295u32);
@@ -314,7 +321,8 @@ public machine test_reverse_links_propagate_to_every_owner()
 
 public machine test_sparse_id_search_preserves_row_positions()
     satisfies InhabitationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let last: u64 = 18446744073709551615u64;
     let sparse_ids: [u64; 3] = [10u64, 11u64, last];
     require_true(|inh|::find_type_index(@sparse_ids[..], 3u64, 0u64, 10u64) == 0u64);
@@ -330,14 +338,15 @@ machine seed_all(
     index: u64
 )
     requires index <= flags.length
-    terminates by flags.length - index {
-    transition index < flags.length {
+    terminates by flags.length - index
+{
+    match index < flags.length {
         true -> {
             flags[index] = true;
             seed_all(flags, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_records(
@@ -346,8 +355,9 @@ machine fill_records(
     index: u64
 )
     requires rows.length == 82u64 && fields.length == 379u64 && index <= 78u64
-    terminates by 78u64 - index {
-    transition index < 78u64 {
+    terminates by 78u64 - index
+{
+    match index < 78u64 {
         true -> {
             rows[index].type_id = index + 1u64;
             rows[index].field_start = index as u32;
@@ -356,7 +366,7 @@ machine fill_records(
             fill_records(rows, fields, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_cases(
@@ -364,8 +374,9 @@ machine fill_cases(
     index: u64
 )
     requires fields.length == 300u64 && index <= 300u64
-    terminates by 300u64 - index {
-    transition index < 300u64 {
+    terminates by 300u64 - index
+{
+    match index < 300u64 {
         true -> {
             fields[index] = |inh|::OwnedFieldEdge {
                 is_case: true,
@@ -375,12 +386,13 @@ machine fill_cases(
             fill_cases(fields, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_exclusions_propagate_across_a_large_graph()
     satisfies InhabitationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // A chain of records depends on sum 79. Its first 299 alternatives
     // depend on record 80, which is empty through type 81. The last
     // alternative owns type 82, which remains live.
@@ -486,7 +498,8 @@ data Family [copy] {
 machine evaluate(
     pair: @mutable Family
 ) -> |inh|::InhabitationMeta
-    ensures result.type_count <= 2u64 && result.case_count <= 2u64 {
+    ensures result.type_count <= 2u64 && result.case_count <= 2u64
+{
     mutable heads: [u32; 2];
     mutable cases: [bool8; 2];
     mutable links: [u32; 2];
@@ -512,7 +525,8 @@ machine evaluate(
 
 public machine test_seeded_cycle_and_ownership_barriers()
     satisfies InhabitationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pair: Family;
     pair.rows[0].type_id = 10u64;
     pair.rows[0].field_end = 1u32;
@@ -533,7 +547,8 @@ public machine test_seeded_cycle_and_ownership_barriers()
 
 public machine test_invalid_rows_leave_previous_facts_intact()
     satisfies InhabitationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pair: Family;
     pair.rows[0].type_id = 10u64;
     pair.rows[0].shape_kind = |inh|::SHAPE_SUM;

@@ -63,7 +63,7 @@ machine append_homes(
     terminates by remaining
 {
     let slot: u64 = input.struct_arg_count;
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         slot >= input.struct_args.length || slot >= input.struct_op_results.length || slot >= input.ops.length || slot >= input.struct_ops.length -> false,
         _ -> {
@@ -96,7 +96,8 @@ machine append_homes(
             input.op_count = place;
             append_homes(input, first, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 machine publish_returns(
@@ -109,7 +110,7 @@ machine publish_returns(
     let first: u64 = input.struct_arg_count;
     let block: u64 = input.block_ext_count;
     let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_arg: first, .. };
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         !append_homes(input, first, 128) -> false,
         !|cleanup|::reset(flow, 1, block) -> false,
@@ -121,13 +122,14 @@ machine publish_returns(
         !discard(input.cleanup_actions[block], first +| 1) -> false,
         _ -> {
             let ext: |codec|::PublishedBlockExt = input.block_exts[block];
-            transition ext.block_slot as u64 == block && ext.has_cleanup_override && ext.first_cleanup as u64 == block && ext.cleanup_count == 1
-                    && ext.first_cleanup_false == 0 && ext.cleanup_count_false == 0 {
+            match ext.block_slot as u64 == block && ext.has_cleanup_override && ext.first_cleanup as u64 == block && ext.cleanup_count == 1 && ext.first_cleanup_false == 0
+                    && ext.cleanup_count_false == 0 {
                 true -> publish_returns(flow, input, remaining - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine large_module()
@@ -149,12 +151,13 @@ machine make_flow(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    match |cleanup|::create(1) {
+    let outcome: |cleanup|::ParameterFlow = match |cleanup|::create(1) {
         |cleanup|::ParameterFlowCreateOutcome::Failed -> {
             crash Trap;
         },
         |cleanup|::ParameterFlowCreateOutcome::Ok { flow } -> move flow
-    }
+    };
+    outcome
 }
 
 // An earlier block's transfer must not consume the parameter again on
@@ -263,7 +266,7 @@ public machine test_discard_result_skips_affine_record_consumed_by_structural_ar
 machine seed_roots(
     flow: @mutable |cleanup|::ParameterFlow
 ) -> bool8 {
-    transition !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, 3) {
+    let outcome: bool8 = match !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, 3) {
         true -> false,
         false -> {
             let entries: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable flow.entries);
@@ -273,7 +276,8 @@ machine seed_roots(
             flow.entry_used = 3;
             true
         }
-    }
+    };
+    outcome
 }
 
 // The last argument transfers to the destination. An earlier owned
@@ -478,14 +482,15 @@ machine wide_fields(
 ) -> bool8
     terminates by left
 {
-    transition {
+    let outcome: bool8 = match {
         left == 0 -> true,
         left > input.structural_fields.length -> false,
         _ -> {
             input.structural_fields[left - 1] = child(left, 1);
             wide_fields(input, left - 1)
         }
-    }
+    };
+    outcome
 }
 
 machine retire(

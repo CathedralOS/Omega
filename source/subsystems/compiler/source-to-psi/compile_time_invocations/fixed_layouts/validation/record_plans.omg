@@ -38,7 +38,7 @@ public machine validate_and_retain(
     let error: u8 = |validation|::validate_returned_plan_header_slice(header.entry_count, entries.length, 64u64, size_is_dynamic, header.size, header.align);
     let facts: |reflection|::LayoutTargetFacts = target_facts(target);
     mutable fields: [|validation|::RecordSchemaField; 64];
-    transition {
+    let outcome: Outcome = match {
         error != |validation|::VAL_ERR_NONE -> Outcome { status: INVALID, error: error, .. },
         schema.length > fields.length -> Outcome { status: FULL, error: |validation|::VAL_ERR_CAPACITY, .. },
         schema.length != positions.length || schema.length != declarations.length -> Outcome { status: INVALID, .. },
@@ -77,7 +77,8 @@ public machine validate_and_retain(
                 second_key: checked.second_key
             }
         }
-    }
+    };
+    outcome
 }
 
 // Numbered members can move in the checked schema. Read their types in
@@ -91,15 +92,16 @@ machine describe(
     index: u64
 ) -> bool8
     requires index <= schema.length
-    terminates by schema.length - index {
-    transition {
+    terminates by schema.length - index
+{
+    let outcome: bool8 = match {
         index == schema.length -> true,
         index >= fields.length || index >= positions.length || (positions[index] as u64) >= declarations.length -> false,
         _ -> {
             let field: |checked_schema|::CheckedSchemaField = schema[index];
             let row: |reflection|::ReflectedTypeRow = declarations[positions[index] as u64];
             let bits: u64 = |reflection|::representation_bits(row, target);
-            transition {
+            match {
                 !matches_field(row, field, target, bits) -> false,
                 _ -> {
                     fields[index] = |validation|::record_schema_field(field.key, field.size, field.align, bits != 0, bits);
@@ -107,7 +109,8 @@ machine describe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine matches_field(
@@ -116,21 +119,22 @@ public machine matches_field(
     target: |reflection|::LayoutTargetFacts,
     bits: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         // Composite geometry is already part of the checked schema. Neither
         // an array nor a nested record is itself a numeric carrier.
         row.kind == |reflection|::TYPE_KIND_FIXED_ARRAY -> field.kind == |checked_schema|::FIELD_KIND_REPEATED,
         row.kind == |reflection|::TYPE_KIND_DATA_DEF -> field.kind == |checked_schema|::FIELD_KIND_NESTED,
         _ -> {
             let result: |reflection|::FieldGeometryOutcome = |reflection|::leaf_type_geometry(row, target);
-            transition {
+            match {
                 result.error != |reflection|::REFL_OK || result.geometry.byte_size != field.size || result.geometry.byte_alignment != field.align -> false,
                 row.kind == |reflection|::TYPE_KIND_PLAN_LAID -> field.kind == |checked_schema|::FIELD_KIND_NESTED,
                 row.kind == |reflection|::TYPE_KIND_PRIMITIVE_ADDR && bits == 0 -> false,
                 _ -> field.kind == |checked_schema|::FIELD_KIND_SCALAR
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain(
@@ -149,7 +153,7 @@ machine retain(
     let start: u64 = plans.placement_count;
     let count: u64 = checked.placement_count;
     let removed: u64 = plans.retired_count;
-    transition {
+    let outcome: u8 = match {
         checked.error != |validation|::VAL_ERR_NONE || checked.is_overlay || count != header.entry_count || count > scratch.length -> INVALID,
         application.record_type == 0 || application.schema_type == 0 || application.record_type == application.schema_type -> INVALID,
         application.record_name == 0 || application.policy_name == 0 || application.plan_name == 0 || target.name == 0 -> INVALID,
@@ -171,7 +175,7 @@ machine retain(
                 0,
                 0
             );
-            transition {
+            match {
                 !fields || !complete_order(positions, @plans.declaration_order[first..first + schema.length], 0) -> INVALID,
                 !copy_retired(retired, @mutable plans.retired[removed..removed + retired.length], 0) -> INVALID,
                 _ -> {
@@ -195,7 +199,8 @@ machine retain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compatible(
@@ -205,18 +210,20 @@ machine compatible(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition index == entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index == entries.length {
         true -> true,
         false -> {
             let old: |layouts|::Application = entries[index].application;
-            transition old.record_type == application.record_type && (entries[index].target.name == target || old.schema_type != application.schema_type
+            match old.record_type == application.record_type && (entries[index].target.name == target || old.schema_type != application.schema_type
                     || old.record_name != application.record_name || old.policy_name != application.policy_name || old.plan_name != application.plan_name) {
                 true -> false,
                 false -> compatible(entries, application, target, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine copy_retired(
@@ -225,15 +232,17 @@ public machine copy_retired(
     index: u64
 ) -> bool8
     requires index <= source.length
-    terminates by source.length - index {
-    transition {
+    terminates by source.length - index
+{
+    let outcome: bool8 = match {
         index == source.length -> true,
         index >= output.length || (index != 0 && source[index - 1] >= source[index]) -> false,
         _ -> {
             output[index] = source[index];
             copy_retired(source, output, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine retain_fields(
@@ -248,20 +257,21 @@ machine retain_fields(
     cursor: u64
 ) -> bool8
     requires index <= schema.length
-    terminates by schema.length - index {
-    transition {
+    terminates by schema.length - index
+{
+    let outcome: bool8 = match {
         index == schema.length -> cursor == entries.length,
         index >= positions.length || index >= fields.length || cursor >= entries.length || cursor > 18446744073709551615u64 - base -> false,
         _ -> {
             let field: |checked_schema|::CheckedSchemaField = schema[index];
             let position: u64 = positions[index] as u64;
-            transition {
+            match {
                 position >= order.length -> false,
                 field.key == 0 || field.kind > |checked_schema|::FIELD_KIND_REPEATED || field.layout_source > |checked_schema|::LAYOUT_SOURCE_EXPLICIT -> false,
                 !field.has_identity && position != index -> false,
                 _ -> {
                     let end: u64 = copy_field(entries, placements, index, field.key, cursor);
-                    transition end > cursor && end <= entries.length {
+                    match end > cursor && end <= entries.length {
                         false -> false,
                         true -> {
                             order[position] = index;
@@ -283,7 +293,8 @@ machine retain_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check the inverse permutation after the whole range has been written.
@@ -294,7 +305,8 @@ public machine complete_order(
     index: u64
 ) -> bool8
     requires index <= order.length
-    terminates by order.length - index {
+    terminates by order.length - index
+{
     transition {
         index == order.length -> true,
         order[index] >= positions.length || (positions[order[index]] as u64) != index -> false,
@@ -310,13 +322,14 @@ machine copy_field(
     index: u64
 ) -> u64
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition {
+    terminates by entries.length - index
+{
+    let outcome: u64 = match {
         index == entries.length || entries[index].field_index != field -> index,
         index >= placements.length || entries[index].entry.key != key -> 0,
         _ -> {
             let entry: |validation|::ReturnedRecordEntry = entries[index].entry;
-            transition {
+            match {
                 entry.kind == |validation|::ENTRY_AT -> {
                     placements[index] = |layouts|::Placement::Direct { byte_offset: entry.offset_or_container };
                     index + 1
@@ -334,7 +347,8 @@ machine copy_field(
                 _ -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fields are visible to the policy in member identity order. Keep the
@@ -384,7 +398,7 @@ public machine append_scalar(
 ) -> bool8 {
     let live: u64 = members.count;
     let geometry: |reflection|::FieldGeometryOutcome = |reflection|::leaf_type_geometry(row, target_facts(target));
-    transition {
+    let outcome: bool8 = match {
         geometry.error != |reflection|::REFL_OK || live >= members.rows.length || live >= output.declarations.length -> false,
         _ -> {
             output.declarations[live] = row;
@@ -400,7 +414,8 @@ public machine append_scalar(
             members.count = live + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine finish_schema(
@@ -412,7 +427,7 @@ public machine finish_schema(
 ) -> bool8 {
     begin_schema(output);
     let removed: |reflection|::RetirementsOutcome = |reflection|::normalize_retirements(retired, @mutable output.retired[..]);
-    transition {
+    let outcome: bool8 = match {
         subject == 0 || members.length > output.fields.length || removed.error != |reflection|::REFL_OK || removed.count > output.retired.length -> false,
         |reflection|::canonical_order_members(members, members.length, @output.retired[..], removed.count) != |reflection|::REFL_OK -> false,
         _ -> {
@@ -423,7 +438,8 @@ public machine finish_schema(
             output.subject = subject;
             true
         }
-    }
+    };
+    outcome
 
     machine encode(
         members: @[|reflection|::ReflectedMember],
@@ -432,8 +448,9 @@ public machine finish_schema(
         index: u64
     )
         requires index <= output.fields.length
-        terminates by output.fields.length - index {
-        transition index == output.fields.length {
+        terminates by output.fields.length - index
+    {
+        match index == output.fields.length {
             true -> {},
             false -> {
                 match index >= retired {
@@ -462,6 +479,6 @@ public machine finish_schema(
                 };
                 encode(members, output, retired, index + 1)
             }
-        }
+        };
     }
 }

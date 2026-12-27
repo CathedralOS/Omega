@@ -6,7 +6,7 @@ machine play(format: |pcm|::Format, device: |pcm|::Device) -> bool8
     blocks?
     reaches |sound|::AudioOutput {
     mutable frames: [i16; 128];
-    transition blocks? |pcm|::open_output(device, format) {
+    let outcome: bool8 = match blocks? |pcm|::open_output(device, format) {
         |pcm|::OutputResult::Ok { stream } -> {
             mutable sink: |pcm|::Output = move stream;
             let odd: i64 = blocks? |pcm|::write(@mutable sink, @frames[0..3]);
@@ -17,14 +17,15 @@ machine play(format: |pcm|::Format, device: |pcm|::Device) -> bool8
             odd < 0 && first == 64 && second == 64 && drained == 0 && closed == 0
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine record(format: |pcm|::Format) -> bool8
     blocks?
     reaches |sound|::AudioInput {
     mutable frames: [i16; 128];
-    transition blocks? |pcm|::open_input(|pcm|::Device::Null, format) {
+    let outcome: bool8 = match blocks? |pcm|::open_input(|pcm|::Device::Null, format) {
         |pcm|::InputResult::Ok { stream } -> {
             mutable input: |pcm|::Input = move stream;
             let odd: i64 = blocks? |pcm|::read(@mutable input, @mutable frames[0..3]);
@@ -33,7 +34,8 @@ machine record(format: |pcm|::Format) -> bool8
             odd < 0 && received == 64 && closed == 0
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine main()

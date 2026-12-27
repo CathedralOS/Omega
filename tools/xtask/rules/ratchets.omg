@@ -128,14 +128,15 @@ public machine find_ratchet_flag_index(
         requires ratchet_index <= RATCHET_COUNT
         reaches none
         terminates by RATCHET_COUNT - ratchet_index {
-        transition ratchet_index < RATCHET_COUNT {
+        let outcome: u64 = match ratchet_index < RATCHET_COUNT {
             false -> RATCHET_COUNT,
             true ->
                 match |byte_helpers|::slice_equal(flag, ratchet_flag(ratchet_index)) {
                     true -> ratchet_index,
                     false -> step(flag, ratchet_index + 1)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -216,7 +217,7 @@ public machine read_baseline(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < text.length {
+        let outcome: |dyn|::StringMap = match offset < text.length {
             false -> move map,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
@@ -232,7 +233,8 @@ public machine read_baseline(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_line(
@@ -244,7 +246,7 @@ public machine read_baseline(
         terminates?
         reaches |vm_api|::OsPageMemory {
         let ws_position: u64 = find_first_ws(trimmed, 0);
-        transition ws_position < trimmed.length {
+        let outcome: |dyn|::StringMap = match ws_position < trimmed.length {
             false -> move map,
             true -> {
                 let count_slice: @[u8] = @trimmed[0..ws_position];
@@ -258,7 +260,8 @@ public machine read_baseline(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_first_ws(
@@ -269,14 +272,15 @@ public machine read_baseline(
         ensures result >= scan_position && result <= text.length
         reaches none
         terminates by text.length - scan_position {
-        transition scan_position < text.length {
+        let outcome: u64 = match scan_position < text.length {
             false -> scan_position,
             true ->
                 match |byte_helpers|::is_ascii_whitespace(text[scan_position]) {
                     true -> scan_position,
                     false -> find_first_ws(text, scan_position + 1)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -301,7 +305,7 @@ machine slice_eq_ascii_lower(
         requires rem_count <= source_bytes.length && source_bytes.length == lower_lit.length && entry_slot_index == source_bytes.length - rem_count
         reaches none
         terminates by rem_count {
-        transition rem_count > 0 {
+        let outcome: bool8 = match rem_count > 0 {
             false -> true,
             true -> {
                 let current_byte: u8 = source_bytes[entry_slot_index];
@@ -314,7 +318,8 @@ machine slice_eq_ascii_lower(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -334,7 +339,7 @@ public machine count_status_phrases(
     ) -> u64
         reaches none
         terminates? {
-        transition offset < text.length {
+        let outcome: u64 = match offset < text.length {
             false -> accumulator,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
@@ -350,7 +355,8 @@ public machine count_status_phrases(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_status_heading(
@@ -360,7 +366,7 @@ public machine count_status_phrases(
         terminates? {
         let end_index: u64 = trim_end_spaces(line, line.length);
         let hashes: u64 = count_leading_hashes(line, 0, end_index);
-        transition hashes >= 1 && hashes <= 6 && hashes < end_index && (line[hashes] == 32 || line[hashes] == 9) {
+        let outcome: bool8 = match hashes >= 1 && hashes <= 6 && hashes < end_index && (line[hashes] == 32 || line[hashes] == 9) {
             false -> false,
             true -> {
                 let start_index: u64 = skip_spaces_tabs(line, hashes, end_index);
@@ -370,7 +376,8 @@ public machine count_status_phrases(
                     false -> check_prefixed_status(rest, "implementation") || check_prefixed_status(rest, "acceptance")
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_prefixed_status(
@@ -379,7 +386,7 @@ public machine count_status_phrases(
     ) -> bool8
         reaches none
         terminates? {
-        transition rest.length > prefix.length && slice_eq_ascii_lower(@rest[0..prefix.length], prefix) {
+        let outcome: bool8 = match rest.length > prefix.length && slice_eq_ascii_lower(@rest[0..prefix.length], prefix) {
             false -> false,
             true -> {
                 let b_after: u8 = rest[prefix.length];
@@ -391,7 +398,8 @@ public machine count_status_phrases(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine trim_end_spaces(
@@ -446,14 +454,15 @@ public machine count_status_phrases(
         reaches none
         terminates? {
         let start: u64 = skip_non_ident(text, scan_position);
-        transition start < text.length {
+        let outcome: WordSpan = match start < text.length {
             false -> WordSpan { start: text.length, end: text.length, valid: false },
             true -> {
                 let end: u64 = skip_ident(text, start);
                 let safe_end: u64 = |byte_helpers|::max_u64(start, end);
                 WordSpan { start: start, end: safe_end, valid: true }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_non_ident(
@@ -476,14 +485,15 @@ public machine count_status_phrases(
             ensures result >= offset && result <= text.length
             reaches none
             terminates by text.length - offset {
-            transition offset < text.length {
+            let outcome: u64 = match offset < text.length {
                 false -> text.length,
                 true ->
                     match !|subset|::is_ident_byte(text[offset]) {
                         true -> step(text, offset + 1),
                         false -> offset
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -495,14 +505,15 @@ public machine count_status_phrases(
         ensures result >= scan_position && result <= text.length
         reaches none
         terminates by text.length - scan_position {
-        transition scan_position < text.length {
+        let outcome: u64 = match scan_position < text.length {
             false -> text.length,
             true ->
                 match |subset|::is_ident_byte(text[scan_position]) {
                     true -> skip_ident(text, scan_position + 1),
                     false -> scan_position
                 }
-        }
+        };
+        outcome
     }
 
     machine all_whitespace_between(
@@ -525,14 +536,15 @@ public machine count_status_phrases(
             requires scan_position <= end && end <= text.length
             reaches none
             terminates by end - scan_position {
-            transition scan_position < end {
+            let outcome: bool8 = match scan_position < end {
                 false -> true,
                 true ->
                     match |byte_helpers|::is_ascii_whitespace(text[scan_position]) {
                         true -> step(text, scan_position + 1, end),
                         false -> false
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -550,14 +562,15 @@ public machine count_status_phrases(
             requires rem_count <= slice.length && entry_slot_index == slice.length - rem_count
             reaches none
             terminates by rem_count {
-            transition rem_count > 0 {
+            let outcome: bool8 = match rem_count > 0 {
                 false -> true,
                 true ->
                     match |byte_helpers|::is_ascii_digit(slice[entry_slot_index]) {
                         true -> step(slice, entry_slot_index + 1, rem_count - 1),
                         false -> false
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -569,7 +582,7 @@ public machine count_status_phrases(
         reaches none
         terminates? {
         let word_one: WordSpan = next_ident_word(text, scan_position);
-        transition word_one.valid {
+        let outcome: u64 = match word_one.valid {
             false -> accumulator,
             true -> {
                 let word_two: WordSpan = next_ident_word(text, word_one.end);
@@ -599,7 +612,8 @@ public machine count_status_phrases(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine match_two_or_three(
@@ -659,14 +673,15 @@ public machine count_status_phrases(
             word_two,
             "implemented"
         );
-        transition is_exits_n || is_still_open || is_not_claim || is_does_not_claim {
+        let outcome: u64 = match is_exits_n || is_still_open || is_not_claim || is_does_not_claim {
             true -> 3,
             false ->
                 match is_not_yet || is_now_verb || is_today || is_remain || is_migration || is_implemented {
                     true -> 2,
                     false -> 0
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -680,7 +695,7 @@ public machine product_text(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(text.length +| 1) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_allocate(text.length +| 1) {
         |byte_helpers|::BufferCreateOutcome::Failed -> move output_buffer_storage,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as stripped_storage } -> {
             let line_stripped: |byte_helpers|::DynamicBytes = strip_line_comments(text, move stripped_storage);
@@ -688,7 +703,8 @@ public machine product_text(
             |byte_helpers|::buffer_release(move line_stripped);
             move final_storage
         }
-    }
+    };
+    outcome
 
     machine strip_line_comments(
         text: @[u8],
@@ -720,13 +736,14 @@ public machine product_text(
                 |byte_helpers|::FindOutcome::NotFound -> line
             };
             let buffer_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, keep);
-            transition nl_position < text.length {
+            let outcome: |byte_helpers|::DynamicBytes = match nl_position < text.length {
                 false -> move buffer_step_one,
                 true -> {
                     let buffer_step_two: |byte_helpers|::DynamicBytes = |dyn|::append_byte_keep(move buffer_step_one, 10);
                     step(text, nl_position + 1, move buffer_step_two)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -751,7 +768,7 @@ public machine product_text(
             crashes? Abort
             terminates?
             reaches |vm_api|::OsPageMemory {
-            transition |hygiene|::find_test_module(stripped, cursor) {
+            let outcome: |byte_helpers|::DynamicBytes = match |hygiene|::find_test_module(stripped, cursor) {
                 |byte_helpers|::FindOutcome::NotFound -> {
                     let safe_cursor: u64 = |byte_helpers|::min_u64(cursor, stripped.length);
                     |dyn|::append_bytes_keep(move output_buffer_storage, @stripped[safe_cursor..stripped.length])
@@ -775,7 +792,8 @@ public machine product_text(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine skip_braced(
@@ -785,7 +803,7 @@ public machine product_text(
         ) -> u64
             reaches none
             terminates? {
-            transition depth > 0 && scan_position < text.length {
+            let outcome: u64 = match depth > 0 && scan_position < text.length {
                 false -> scan_position,
                 true -> {
                     let next_depth: u64 = match text[scan_position] == 123 {
@@ -798,7 +816,8 @@ public machine product_text(
                     };
                     skip_braced(text, scan_position + 1, next_depth)
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -808,10 +827,11 @@ machine has_subslice(
     needle: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_helpers|::find_subslice_from(haystack, needle, 0) {
+    let outcome: bool8 = match |byte_helpers|::find_subslice_from(haystack, needle, 0) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
         |byte_helpers|::FindOutcome::NotFound -> false
-    }
+    };
+    outcome
 }
 
 // --- Fail-open wildcard/default pattern counting ---
@@ -821,14 +841,15 @@ machine starts_with_keyword_slice(
     keyword: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_helpers|::starts_with(text, keyword) {
+    let outcome: bool8 = match |byte_helpers|::starts_with(text, keyword) {
         false -> false,
         true ->
             match text.length == keyword.length {
                 true -> true,
                 false -> !|subset|::is_ident_byte(text[keyword.length])
             }
-    }
+    };
+    outcome
 }
 
 machine trim_start_ws_index(
@@ -839,14 +860,15 @@ machine trim_start_ws_index(
     ensures result >= offset && result <= text.length
     terminates by text.length - offset
     reaches none {
-    transition offset < text.length {
+    let outcome: u64 = match offset < text.length {
         false -> text.length,
         true ->
             match |byte_helpers|::is_ascii_whitespace(text[offset]) {
                 true -> trim_start_ws_index(text, offset + 1),
                 false -> offset
             }
-    }
+    };
+    outcome
 }
 
 machine trim_end_ws_limit(
@@ -857,14 +879,15 @@ machine trim_end_ws_limit(
     ensures result <= limit_offset
     terminates by limit_offset
     reaches none {
-    transition limit_offset > 0 {
+    let outcome: u64 = match limit_offset > 0 {
         false -> 0,
         true ->
             match |byte_helpers|::is_ascii_whitespace(text[limit_offset - 1]) {
                 true -> trim_end_ws_limit(text, limit_offset - 1),
                 false -> limit_offset
             }
-    }
+    };
+    outcome
 }
 
 public machine count_fail_open_patterns_rust_clean(
@@ -882,7 +905,7 @@ public machine count_fail_open_patterns_rust_clean(
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
         |byte_helpers|::FindOutcome::NotFound -> false
     };
-    transition has_arrow || has_unwrap {
+    let outcome: u64 = match has_arrow || has_unwrap {
         false -> 0,
         true ->
             match |byte_helpers|::buffer_allocate(clean.length +| 1) {
@@ -896,7 +919,8 @@ public machine count_fail_open_patterns_rust_clean(
                     arrow_hits +| unwrap_hits
                 }
             }
-    }
+    };
+    outcome
 
     machine prev_token_is_fail_open_arm(
         before_arrow: @[u8]
@@ -905,14 +929,15 @@ public machine count_fail_open_patterns_rust_clean(
         reaches none {
         let trimmed_end: u64 = trim_end_ws_limit(before_arrow, before_arrow.length);
         let trimmed: @[u8] = @before_arrow[0..trimmed_end];
-        transition |byte_helpers|::ends_with(trimmed, "None") {
+        let outcome: bool8 = match |byte_helpers|::ends_with(trimmed, "None") {
             true -> trimmed.length == 4 || !|subset|::is_ident_byte(trimmed[trimmed.length - 5]),
             false ->
                 match trimmed.length > 0 && trimmed[trimmed.length - 1] == 95 {
                     true -> trimmed.length == 1 || !|subset|::is_ident_byte(trimmed[trimmed.length - 2]),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine rhs_is_fail_open_rust(
@@ -940,7 +965,7 @@ public machine count_fail_open_patterns_rust_clean(
     ) -> u64
         terminates?
         reaches none {
-        transition |byte_helpers|::find_subslice_from(masked_slice, "=>", scan_offset) {
+        let outcome: u64 = match |byte_helpers|::find_subslice_from(masked_slice, "=>", scan_offset) {
             |byte_helpers|::FindOutcome::NotFound -> accumulated,
             |byte_helpers|::FindOutcome::Found { index as arrow_offset } -> {
                 let after_start: u64 = |byte_helpers|::min_u64(arrow_offset +| 2, masked_slice.length);
@@ -951,7 +976,8 @@ public machine count_fail_open_patterns_rust_clean(
                 };
                 scan_arrows(masked_slice, after_start, next_accumulated)
             }
-        }
+        };
+        outcome
     }
 
     machine scan_unwrap_or(
@@ -961,7 +987,7 @@ public machine count_fail_open_patterns_rust_clean(
     ) -> u64
         terminates?
         reaches none {
-        transition |byte_helpers|::find_subslice_from(masked_slice, "unwrap_or", scan_offset) {
+        let outcome: u64 = match |byte_helpers|::find_subslice_from(masked_slice, "unwrap_or", scan_offset) {
             |byte_helpers|::FindOutcome::NotFound -> accumulated,
             |byte_helpers|::FindOutcome::Found { index as name_offset } -> {
                 let before_dot_end: u64 = trim_end_ws_limit(masked_slice, name_offset);
@@ -995,7 +1021,8 @@ public machine count_fail_open_patterns_rust_clean(
                 };
                 scan_unwrap_or(masked_slice, after_name, next_accumulated)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1006,7 +1033,7 @@ public machine count_fail_open_patterns_rust(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(text.length +| 1) {
+    let outcome: u64 = match |byte_helpers|::buffer_allocate(text.length +| 1) {
         |byte_helpers|::BufferCreateOutcome::Failed -> 0,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as scratch_storage } -> {
             let clean_storage: |byte_helpers|::DynamicBytes = product_text(text, move scratch_storage);
@@ -1014,7 +1041,8 @@ public machine count_fail_open_patterns_rust(
             |byte_helpers|::buffer_release(move clean_storage);
             count
         }
-    }
+    };
+    outcome
 }
 
 public machine count_fail_open_patterns_omega(
@@ -1045,7 +1073,7 @@ machine count_omega_wildcard_result(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::find_subslice_from(text, "->", 0) {
+    let outcome: u64 = match |byte_helpers|::find_subslice_from(text, "->", 0) {
         |byte_helpers|::FindOutcome::NotFound -> 0,
         |byte_helpers|::FindOutcome::Found { index as _ } ->
             match |byte_helpers|::buffer_allocate(text.length +| 1) {
@@ -1061,7 +1089,8 @@ machine count_omega_wildcard_result(
                     count
                 }
             }
-    }
+    };
+    outcome
 
     machine scan_omega_arrows(
         clean_slice: @[u8],
@@ -1071,7 +1100,7 @@ machine count_omega_wildcard_result(
     ) -> u64
         terminates?
         reaches none {
-        transition |byte_helpers|::find_subslice_from(clean_slice, "->", scan_offset) {
+        let outcome: u64 = match |byte_helpers|::find_subslice_from(clean_slice, "->", scan_offset) {
             |byte_helpers|::FindOutcome::NotFound -> accumulated,
             |byte_helpers|::FindOutcome::Found { index as arrow_offset } -> {
                 let before_end: u64 = trim_end_ws_limit(clean_slice, arrow_offset);
@@ -1085,7 +1114,8 @@ machine count_omega_wildcard_result(
                 };
                 scan_omega_arrows(clean_slice, keyword, after_arrow_offset, next_accumulated)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1096,7 +1126,7 @@ public machine count_fail_open_is_none_or_rust_clean(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::find_subslice_from(clean, "is_none_or", 0) {
+    let outcome: u64 = match |byte_helpers|::find_subslice_from(clean, "is_none_or", 0) {
         |byte_helpers|::FindOutcome::NotFound -> 0,
         |byte_helpers|::FindOutcome::Found { index as _ } ->
             match |byte_helpers|::buffer_allocate(clean.length +| 1) {
@@ -1108,7 +1138,8 @@ public machine count_fail_open_is_none_or_rust_clean(
                     hits
                 }
             }
-    }
+    };
+    outcome
 
     machine scan_is_none_or(
         masked_slice: @[u8],
@@ -1117,7 +1148,7 @@ public machine count_fail_open_is_none_or_rust_clean(
     ) -> u64
         terminates?
         reaches none {
-        transition |byte_helpers|::find_subslice_from(masked_slice, "is_none_or", scan_offset) {
+        let outcome: u64 = match |byte_helpers|::find_subslice_from(masked_slice, "is_none_or", scan_offset) {
             |byte_helpers|::FindOutcome::NotFound -> accumulated,
             |byte_helpers|::FindOutcome::Found { index as name_offset } -> {
                 let before_dot_end: u64 = trim_end_ws_limit(masked_slice, name_offset);
@@ -1132,7 +1163,8 @@ public machine count_fail_open_is_none_or_rust_clean(
                 };
                 scan_is_none_or(masked_slice, after_name, next_accumulated)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1143,7 +1175,7 @@ public machine count_fail_open_is_none_or_rust(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(text.length +| 1) {
+    let outcome: u64 = match |byte_helpers|::buffer_allocate(text.length +| 1) {
         |byte_helpers|::BufferCreateOutcome::Failed -> 0,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as scratch_storage } -> {
             let clean_storage: |byte_helpers|::DynamicBytes = product_text(text, move scratch_storage);
@@ -1151,7 +1183,8 @@ public machine count_fail_open_is_none_or_rust(
             |byte_helpers|::buffer_release(move clean_storage);
             count
         }
-    }
+    };
+    outcome
 }
 
 public machine count_fail_open_silent_drops_omega(
@@ -1161,7 +1194,7 @@ public machine count_fail_open_silent_drops_omega(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::find_subslice_from(text, "->", 0) {
+    let outcome: u64 = match |byte_helpers|::find_subslice_from(text, "->", 0) {
         |byte_helpers|::FindOutcome::NotFound -> 0,
         |byte_helpers|::FindOutcome::Found { index as _ } ->
             match |byte_helpers|::buffer_allocate(text.length +| 1) {
@@ -1177,7 +1210,8 @@ public machine count_fail_open_silent_drops_omega(
                     count
                 }
             }
-    }
+    };
+    outcome
 
     machine is_token_byte(
         byte: u8
@@ -1194,14 +1228,15 @@ public machine count_fail_open_silent_drops_omega(
         ensures result <= slice.length
         terminates by slice.length - offset
         reaches none {
-        transition offset < slice.length {
+        let outcome: u64 = match offset < slice.length {
             false -> slice.length,
             true ->
                 match is_token_byte(slice[offset]) {
                     true -> token_end_index(slice, offset + 1),
                     false -> offset
                 }
-        }
+        };
+        outcome
     }
 
     machine find_last_double_colon(
@@ -1213,7 +1248,7 @@ public machine count_fail_open_silent_drops_omega(
         ensures result <= token.length
         terminates by token.length - offset
         reaches none {
-        transition token.length >= 2 && offset <= token.length - 2 {
+        let outcome: u64 = match token.length >= 2 && offset <= token.length - 2 {
             false -> last_after,
             true -> {
                 let next_offset: u64 = offset + 1;
@@ -1223,7 +1258,8 @@ public machine count_fail_open_silent_drops_omega(
                     false -> find_last_double_colon(token, next_offset, last_after)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine rhs_is_silent_drop_or_ok(
@@ -1233,7 +1269,7 @@ public machine count_fail_open_silent_drops_omega(
         reaches none {
         let trimmed_start: u64 = trim_start_ws_index(after_arrow, 0);
         let trimmed: @[u8] = @after_arrow[trimmed_start..after_arrow.length];
-        transition trimmed.length > 0 && trimmed[0] == 123 {
+        let outcome: bool8 = match trimmed.length > 0 && trimmed[0] == 123 {
             true -> {
                 let inner_start: u64 = trim_start_ws_index(trimmed, 1);
                 inner_start < trimmed.length && trimmed[inner_start] == 125
@@ -1246,7 +1282,8 @@ public machine count_fail_open_silent_drops_omega(
                 |byte_helpers|::slice_equal(leaf, "OK") || |byte_helpers|::slice_equal(leaf, "PROVED") || |byte_helpers|::slice_equal(leaf, "PROVEN")
                     || |byte_helpers|::slice_equal(leaf, "proven") || |byte_helpers|::slice_equal(leaf, "Admitted") || |byte_helpers|::ends_with(leaf, "_OK")
             }
-        }
+        };
+        outcome
     }
 
     machine scan_silent_drops(
@@ -1256,7 +1293,7 @@ public machine count_fail_open_silent_drops_omega(
     ) -> u64
         terminates?
         reaches none {
-        transition |byte_helpers|::find_subslice_from(clean_slice, "->", scan_offset) {
+        let outcome: u64 = match |byte_helpers|::find_subslice_from(clean_slice, "->", scan_offset) {
             |byte_helpers|::FindOutcome::NotFound -> accumulated,
             |byte_helpers|::FindOutcome::Found { index as arrow_offset } -> {
                 let before_end: u64 = trim_end_ws_limit(clean_slice, arrow_offset);
@@ -1269,7 +1306,8 @@ public machine count_fail_open_silent_drops_omega(
                 };
                 scan_silent_drops(clean_slice, after_arrow_offset, next_accumulated)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1296,7 +1334,7 @@ machine mask_omega_buffer(
         ensures result <= source.length
         terminates by source.length - offset
         reaches none {
-        transition offset < source.length {
+        let outcome: u64 = match offset < source.length {
             false -> source.length,
             true -> {
                 let current_byte: u8 = source[offset];
@@ -1349,7 +1387,8 @@ machine mask_omega_buffer(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1449,14 +1488,15 @@ machine alloc_error_message(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(part1.length +| part2.length +| 32) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_allocate(part1.length +| part2.length +| 32) {
         |byte_helpers|::BufferCreateOutcome::Failed -> crash_mem_error(),
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
             let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_zero, part1);
             let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, part2);
             move message_step_one
         }
-    }
+    };
+    outcome
 
     machine crash_mem_error(
     ) -> |byte_helpers|::DynamicBytes
@@ -1484,7 +1524,7 @@ machine push_checking_violation(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(rel.length +| token.length +| 160) {
+    let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(rel.length +| token.length +| 160) {
         |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
             let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_zero, rel);
@@ -1498,7 +1538,8 @@ machine push_checking_violation(
             |byte_helpers|::buffer_release(move message_step_three);
             move next_v
         }
-    }
+    };
+    outcome
 }
 
 public machine checking_interior_state_violations(
@@ -1510,7 +1551,7 @@ public machine checking_interior_state_violations(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_new() {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Failed -> move violations,
         |dyn|::StringListOutcome::Ok { list as files } -> {
             let gathered: GatherChecking = blocks? gather_dirs(repo_root, 0, move files, move violations);
@@ -1518,7 +1559,8 @@ public machine checking_interior_state_violations(
             |dyn|::string_list_release(move gathered.files);
             move scanned
         }
-    }
+    };
+    outcome
 
     machine gather_dirs(
         repo_root: @[u8],
@@ -1531,7 +1573,7 @@ public machine checking_interior_state_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition dir_index < 3 {
+        let outcome: GatherChecking = match dir_index < 3 {
             false -> GatherChecking { files: move files, violations: move violations },
             true -> {
                 let rel_dir: @[u8] = checking_state_root(dir_index);
@@ -1563,7 +1605,8 @@ public machine checking_interior_state_violations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_files(
@@ -1577,7 +1620,7 @@ public machine checking_interior_state_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition entry_slot_index < files.count {
+        let outcome: |dyn|::StringList = match entry_slot_index < files.count {
             false -> move violations,
             true -> {
                 let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
@@ -1591,7 +1634,8 @@ public machine checking_interior_state_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_one_file(
@@ -1604,7 +1648,7 @@ public machine checking_interior_state_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as source_file_storage } ->
                 match blocks? |dyn|::read_entire_file_exact(path, move source_file_storage) {
@@ -1631,7 +1675,8 @@ public machine checking_interior_state_violations(
                         move violations_step_two
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1644,7 +1689,7 @@ machine collect_contract_files(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_new() {
+    let outcome: |dyn|::CollectFilesOutcome = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Failed ->
             match |dyn|::string_list_new() {
                 |dyn|::StringListOutcome::Failed -> {
@@ -1694,7 +1739,8 @@ machine collect_contract_files(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine crash_contract(
     ) -> |dyn|::CollectFilesOutcome
@@ -1712,7 +1758,7 @@ machine verify_dir_readable(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(repo_root.length +| rel_dir.length +| 4) {
+    let outcome: bool8 = match |byte_helpers|::buffer_allocate(repo_root.length +| rel_dir.length +| 4) {
         |byte_helpers|::BufferCreateOutcome::Failed -> false,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } ->
             match |dyn|::path_join_posix(move buffer_step_zero, repo_root, rel_dir) {
@@ -1726,7 +1772,8 @@ machine verify_dir_readable(
                     ok
                 }
             }
-    }
+    };
+    outcome
 
     machine can_open_dir(
         dir_path: @[u8]
@@ -1735,7 +1782,7 @@ machine verify_dir_readable(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_obs|::no_nul(dir_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(dir_path) {
             false -> false,
             true ->
                 match blocks? |dyn|::open_dir_checked(dir_path) {
@@ -1745,7 +1792,8 @@ machine verify_dir_readable(
                         true
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1761,7 +1809,7 @@ machine collect_one_ext_dir(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(repo_root.length +| rel_dir.length +| 4) {
+    let outcome: |dyn|::CollectFilesOutcome = match |byte_helpers|::buffer_allocate(repo_root.length +| rel_dir.length +| 4) {
         |byte_helpers|::BufferCreateOutcome::Failed -> |dyn|::CollectFilesOutcome::Failed { files: move files, errors: move error_list },
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } ->
             match |dyn|::path_join_posix(move buffer_step_zero, repo_root, rel_dir) {
@@ -1783,7 +1831,8 @@ machine collect_one_ext_dir(
                     move call_outcome
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine map_set(
@@ -1794,14 +1843,15 @@ machine map_set(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_insert_or_set(move map, key, value) {
+    let outcome: |dyn|::StringMap = match |dyn|::string_map_insert_or_set(move map, key, value) {
         |dyn|::MapInsertOutcome::Inserted { map as updated_map_entry, entry_index as _ } -> move updated_map_entry,
         |dyn|::MapInsertOutcome::Updated { map as updated_map_entry, entry_index as _, previous as _ } -> move updated_map_entry,
         |dyn|::MapInsertOutcome::Failed { map as unchanged_map } -> {
             |dyn|::string_map_release(move unchanged_map);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine scan_contract_loop(
@@ -1816,7 +1866,7 @@ machine scan_contract_loop(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition entry_slot_index < files.count {
+    let outcome: ContractScanOutcome = match entry_slot_index < files.count {
         false -> ContractScanOutcome::Ok { map: move status_phrases, read_storage: move read_storage },
         true -> {
             let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
@@ -1850,7 +1900,8 @@ machine scan_contract_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_all_ratchet_counts(
@@ -1861,7 +1912,7 @@ public machine compute_all_ratchet_counts(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_new() {
+    let outcome: AllRatchetOutcome = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Failed -> AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
         |dyn|::StringListOutcome::Ok { list as rs_files } ->
             match |dyn|::string_list_new() {
@@ -1899,7 +1950,8 @@ public machine compute_all_ratchet_counts(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine after_rust_walk(
         repo_root: @[u8],
@@ -1910,7 +1962,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition walk_outcome {
+        let outcome: AllRatchetOutcome = match walk_outcome {
             |dyn|::CollectFilesOutcome::Failed { files as f_files, errors as f_errs } -> {
                 |dyn|::string_list_release(move f_files);
                 |dyn|::string_list_release(move f_errs);
@@ -1933,7 +1985,8 @@ public machine compute_all_ratchet_counts(
                         move call_outcome
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_scans(
@@ -1945,7 +1998,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition allocate_ratchet_maps() {
+        let outcome: AllRatchetOutcome = match allocate_ratchet_maps() {
             RatchetMapsOutcome::Failed -> AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
             RatchetMapsOutcome::Ok { maps as initial_maps } ->
                 match |dyn|::string_list_new() {
@@ -1958,7 +2011,8 @@ public machine compute_all_ratchet_counts(
                         blocks? collect_omega_compiler_files(repo_root, rs_files, move initial_maps, move interior_v1)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_omega_compiler_files(
@@ -1972,7 +2026,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let outcome: AllRatchetOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> {
                 release_all_ratchet_maps(move maps);
                 |dyn|::string_list_release(move interior_v);
@@ -2022,7 +2076,8 @@ public machine compute_all_ratchet_counts(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_interior_roots(
@@ -2035,7 +2090,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition entry_slot_index < 3 {
+        let outcome: |dyn|::StringList = match entry_slot_index < 3 {
             false -> move violations,
             true -> {
                 let dir: @[u8] = checking_state_root(entry_slot_index);
@@ -2050,7 +2105,8 @@ public machine compute_all_ratchet_counts(
                 };
                 blocks? check_interior_roots(repo_root, entry_slot_index + 1, move next_v)
             }
-        }
+        };
+        outcome
     }
 
     machine allocate_ratchet_maps(
@@ -2058,7 +2114,7 @@ public machine compute_all_ratchet_counts(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_new() {
+        let outcome: RatchetMapsOutcome = match |dyn|::string_map_new() {
             |dyn|::StringMapOutcome::Failed -> {
                 RatchetMapsOutcome::Failed
             },
@@ -2106,7 +2162,8 @@ public machine compute_all_ratchet_counts(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_contracts_and_rust(
@@ -2121,7 +2178,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let outcome: AllRatchetOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> {
                 release_all_ratchet_maps(move maps);
                 |dyn|::string_list_release(move interior_v);
@@ -2242,7 +2299,8 @@ public machine compute_all_ratchet_counts(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_omega_and_extended_loop(
@@ -2259,7 +2317,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
-        transition entry_slot_index < files.count {
+        let outcome: OmegaAllScanOutcome = match entry_slot_index < files.count {
             false ->
                 blocks? add_extended_wildcard_counts(repo_root, move fail_open_patterns, move fail_open_silent_drops, move wildcard_defaults, move read_storage),
             true -> {
@@ -2329,7 +2387,8 @@ public machine compute_all_ratchet_counts(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_extended_wildcard_counts(
@@ -2344,7 +2403,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
-        match blocks? scan_extended_dir_into(repo_root, interpreter_omega_root(), ".omg", move wildcard_defaults, move read_storage) {
+        let outcome: OmegaAllScanOutcome = match blocks? scan_extended_dir_into(repo_root, interpreter_omega_root(), ".omg", move wildcard_defaults, move read_storage) {
             ContractScanOutcome::Failed { map as failed_defaults, read_storage as failed_read, error_message } ->
                 OmegaAllScanOutcome::Failed {
                     fail_open_patterns: move fail_open_patterns,
@@ -2371,7 +2430,8 @@ public machine compute_all_ratchet_counts(
                             read_storage: move final_read
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_extended_dir_into(
@@ -2386,7 +2446,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let selected_outcome: ContractScanOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed ->
                 ContractScanOutcome::Failed {
                     map: move defaults_map,
@@ -2441,7 +2501,8 @@ public machine compute_all_ratchet_counts(
                                 }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine loop_extended_files(
@@ -2456,7 +2517,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition entry_slot_index < files.count {
+        let outcome: ContractScanOutcome = match entry_slot_index < files.count {
             false -> ContractScanOutcome::Ok { map: move defaults_map, read_storage: move read_storage },
             true -> {
                 let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
@@ -2503,7 +2564,8 @@ public machine compute_all_ratchet_counts(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_rust_loop(
@@ -2520,7 +2582,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
-        transition entry_slot_index < files.count {
+        let outcome: AllRatchetOutcome = match entry_slot_index < files.count {
             false -> {
                 |byte_helpers|::buffer_release(move clean_storage);
                 let sorted_v: |dyn|::StringList = |dyn|::string_list_sort_lex(move interior_v);
@@ -2648,7 +2710,8 @@ public machine compute_all_ratchet_counts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_omega_performance_fallbacks(
@@ -2670,7 +2733,7 @@ public machine compute_all_ratchet_counts(
             performance_fallbacks
         } = move maps;
         let scan_outcome: ContractScanOutcome = blocks? scan_omega_perf_dir(repo_root, move performance_fallbacks, move read_storage);
-        match scan_outcome {
+        let outcome: AllRatchetOutcome = match scan_outcome {
             ContractScanOutcome::Failed { map as failed_perf, read_storage as failed_read, error_message } -> {
                 |dyn|::string_map_release(move failed_perf);
                 |byte_helpers|::buffer_release(move failed_read);
@@ -2694,7 +2757,8 @@ public machine compute_all_ratchet_counts(
                     interior_violations: move sorted_v
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_omega_perf_dir(
@@ -2707,7 +2771,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let outcome: ContractScanOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed ->
                 ContractScanOutcome::Failed {
                     map: move perf_map,
@@ -2716,7 +2780,8 @@ public machine compute_all_ratchet_counts(
                 },
             |dyn|::StringListOutcome::Ok { list as files_initial } ->
                 blocks? scan_omega_perf_errs(repo_root, move files_initial, move perf_map, move read_storage)
-        }
+        };
+        outcome
     }
 
     machine scan_omega_perf_errs(
@@ -2730,7 +2795,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let outcome: ContractScanOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> {
                 |dyn|::string_list_release(move files_initial);
                 ContractScanOutcome::Failed {
@@ -2741,7 +2806,8 @@ public machine compute_all_ratchet_counts(
             },
             |dyn|::StringListOutcome::Ok { list as errs_initial } ->
                 blocks? scan_omega_perf_collect(repo_root, move files_initial, move errs_initial, move perf_map, move read_storage)
-        }
+        };
+        outcome
     }
 
     machine scan_omega_perf_collect(
@@ -2756,7 +2822,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
-        transition blocks? collect_one_ext_dir(repo_root, omega_source_root(), ".omg", move files_initial, move errs_initial) {
+        let selected_outcome: ContractScanOutcome = match blocks? collect_one_ext_dir(repo_root, omega_source_root(), ".omg", move files_initial, move errs_initial) {
             |dyn|::CollectFilesOutcome::Failed { files as failed_files, errors as failed_errs } -> {
                 |dyn|::string_list_release(move failed_files);
                 |dyn|::string_list_release(move failed_errs);
@@ -2785,7 +2851,8 @@ public machine compute_all_ratchet_counts(
                         move outcome
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine loop_omega_perf_files(
@@ -2800,7 +2867,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition entry_slot_index < files.count {
+        let outcome: ContractScanOutcome = match entry_slot_index < files.count {
             false -> ContractScanOutcome::Ok { map: move perf_map, read_storage: move read_storage },
             true -> {
                 let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
@@ -2811,7 +2878,8 @@ public machine compute_all_ratchet_counts(
                     true -> blocks? score_omega_perf_file(repo_root, files, entry_slot_index, path, rel, move perf_map, move read_storage)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine score_omega_perf_file(
@@ -2829,7 +2897,7 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition blocks? |dyn|::read_entire_file_exact(path, move read_storage) {
+        let outcome: ContractScanOutcome = match blocks? |dyn|::read_entire_file_exact(path, move read_storage) {
             |dyn|::FileReadOutcome::Failed { buffer as failed_read } ->
                 ContractScanOutcome::Failed {
                     map: move perf_map,
@@ -2855,7 +2923,8 @@ public machine compute_all_ratchet_counts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2868,14 +2937,15 @@ public machine compute_ratchet_counts(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition index {
+    let outcome: SingleRatchetOutcome = match index {
         0 -> blocks? count_status_phrases_single(repo_root),
         1 -> blocks? count_fail_open_single(repo_root, false),
         2 -> blocks? count_fail_open_single(repo_root, true),
         3 -> blocks? count_wildcard_defaults_single(repo_root),
         4 -> blocks? count_performance_fallbacks_single(repo_root),
         _ -> SingleRatchetOutcome::Failed { error_message: alloc_error_message("unknown count rule", "") }
-    }
+    };
+    outcome
 
     machine count_performance_fallbacks_single(
         repo_root: @[u8]
@@ -2885,10 +2955,11 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let outcome: SingleRatchetOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
             |dyn|::StringListOutcome::Ok { list as files0 } -> blocks? perf_single_errs(repo_root, move files0)
-        }
+        };
+        outcome
     }
 
     machine perf_single_errs(
@@ -2900,13 +2971,14 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let outcome: SingleRatchetOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> {
                 |dyn|::string_list_release(move files0);
                 SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
             },
             |dyn|::StringListOutcome::Ok { list as errs0 } -> blocks? perf_single_collect(repo_root, move files0, move errs0)
-        }
+        };
+        outcome
     }
 
     machine perf_single_collect(
@@ -2919,7 +2991,7 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition blocks? collect_fail_open_rust_dirs(repo_root, false, 0, 2, move files0, move errs0) {
+        let selected_outcome: SingleRatchetOutcome = match blocks? collect_fail_open_rust_dirs(repo_root, false, 0, 2, move files0, move errs0) {
             |dyn|::CollectFilesOutcome::Failed { files as failed_files, errors as failed_errs } -> {
                 |dyn|::string_list_release(move failed_files);
                 |dyn|::string_list_release(move failed_errs);
@@ -2942,7 +3014,8 @@ public machine compute_ratchet_counts(
                         move outcome
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine perf_single_alloc(
@@ -2954,10 +3027,11 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_new() {
+        let outcome: SingleRatchetOutcome = match |dyn|::string_map_new() {
             |dyn|::StringMapOutcome::Failed -> SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
             |dyn|::StringMapOutcome::Ok { map as out_map } -> blocks? perf_single_bufs(repo_root, rust_files, move out_map)
-        }
+        };
+        outcome
     }
 
     machine perf_single_bufs(
@@ -2970,14 +3044,15 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(65536) {
+        let outcome: SingleRatchetOutcome = match |byte_helpers|::buffer_allocate(65536) {
             |byte_helpers|::BufferCreateOutcome::Failed -> {
                 |dyn|::string_map_release(move out_map);
                 SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
             },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as read_storage } ->
                 blocks? perf_single_clean(repo_root, rust_files, move out_map, move read_storage)
-        }
+        };
+        outcome
     }
 
     machine perf_single_clean(
@@ -2991,7 +3066,7 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(65536) {
+        let outcome: SingleRatchetOutcome = match |byte_helpers|::buffer_allocate(65536) {
             |byte_helpers|::BufferCreateOutcome::Failed -> {
                 |byte_helpers|::buffer_release(move read_storage);
                 |dyn|::string_map_release(move out_map);
@@ -2999,7 +3074,8 @@ public machine compute_ratchet_counts(
             },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as clean_storage } ->
                 blocks? perf_single_run(repo_root, rust_files, move out_map, move read_storage, move clean_storage)
-        }
+        };
+        outcome
     }
 
     machine perf_single_run(
@@ -3015,7 +3091,7 @@ public machine compute_ratchet_counts(
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         let rust_outcome: ContractScanOutcome = blocks? score_perf_rust_loop(repo_root, rust_files, 0, move out_map, move read_storage, move clean_storage);
-        match rust_outcome {
+        let outcome: SingleRatchetOutcome = match rust_outcome {
             ContractScanOutcome::Failed { map as failed_map, read_storage as failed_read, error_message } -> {
                 |dyn|::string_map_release(move failed_map);
                 |byte_helpers|::buffer_release(move failed_read);
@@ -3032,7 +3108,8 @@ public machine compute_ratchet_counts(
                 );
                 finish_scan(move final_outcome)
             }
-        }
+        };
+        outcome
     }
 
     machine score_perf_rust_loop(
@@ -3048,7 +3125,7 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition scan_position < files.count {
+        let outcome: ContractScanOutcome = match scan_position < files.count {
             false -> {
                 |byte_helpers|::buffer_release(move clean_storage);
                 ContractScanOutcome::Ok { map: move counts, read_storage: move read_storage }
@@ -3062,7 +3139,8 @@ public machine compute_ratchet_counts(
                     true -> blocks? score_perf_rust_file(repo_root, files, scan_position, path, rel, move counts, move read_storage, move clean_storage)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine score_perf_rust_file(
@@ -3081,7 +3159,7 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition blocks? |dyn|::read_entire_file_exact(path, move read_storage) {
+        let outcome: ContractScanOutcome = match blocks? |dyn|::read_entire_file_exact(path, move read_storage) {
             |dyn|::FileReadOutcome::Failed { buffer as failed_read } -> {
                 |byte_helpers|::buffer_release(move clean_storage);
                 ContractScanOutcome::Failed {
@@ -3121,7 +3199,8 @@ public machine compute_ratchet_counts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_wildcard_defaults_single(
@@ -3132,7 +3211,7 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_new() {
+        let outcome: SingleRatchetOutcome = match |dyn|::string_map_new() {
             |dyn|::StringMapOutcome::Failed -> SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
             |dyn|::StringMapOutcome::Ok { map as defaults_map } ->
                 match |byte_helpers|::buffer_allocate(65536) {
@@ -3190,7 +3269,8 @@ public machine compute_ratchet_counts(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_scan(
@@ -3199,7 +3279,7 @@ public machine compute_ratchet_counts(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition outcome {
+        let selected_outcome: SingleRatchetOutcome = match outcome {
             ContractScanOutcome::Failed { map as partial_measures, read_storage, error_message } -> {
                 |dyn|::string_map_release(move partial_measures);
                 |byte_helpers|::buffer_release(move read_storage);
@@ -3209,7 +3289,8 @@ public machine compute_ratchet_counts(
                 |byte_helpers|::buffer_release(move read_storage);
                 SingleRatchetOutcome::Ok { counts: move measures }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine scan_dir_measure(
@@ -3225,7 +3306,7 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let selected_outcome: ContractScanOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed ->
                 ContractScanOutcome::Failed {
                     map: move measures,
@@ -3281,7 +3362,8 @@ public machine compute_ratchet_counts(
                                 }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine loop_dir_measure(
@@ -3297,7 +3379,7 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition entry_slot_index < files.count {
+        let outcome: ContractScanOutcome = match entry_slot_index < files.count {
             false -> ContractScanOutcome::Ok { map: move measures, read_storage: move read_storage },
             true -> {
                 let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
@@ -3349,7 +3431,8 @@ public machine compute_ratchet_counts(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_fail_open_single(
@@ -3365,7 +3448,7 @@ public machine compute_ratchet_counts(
             true -> 4,
             false -> 2
         };
-        transition |dyn|::string_list_new() {
+        let selected_outcome: SingleRatchetOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
             |dyn|::StringListOutcome::Ok { list as files0 } ->
                 match |dyn|::string_list_new() {
@@ -3444,7 +3527,8 @@ public machine compute_ratchet_counts(
                                 }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine collect_fail_open_rust_dirs(
@@ -3460,7 +3544,7 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition root_index < root_count {
+        let outcome: |dyn|::CollectFilesOutcome = match root_index < root_count {
             false -> |dyn|::CollectFilesOutcome::Ok { files: move files, errors: move errors },
             true -> {
                 let target_root: @[u8] = match silent_drops_mode {
@@ -3474,7 +3558,8 @@ public machine compute_ratchet_counts(
                         blocks? collect_fail_open_rust_dirs(repo_root, silent_drops_mode, root_index + 1, root_count, move next_files, move next_errors)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine score_fail_open_loop(
@@ -3490,7 +3575,7 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition scan_position < files.count {
+        let outcome: SingleRatchetOutcome = match scan_position < files.count {
             false -> {
                 |byte_helpers|::buffer_release(move read_storage);
                 SingleRatchetOutcome::Ok { counts: move counts }
@@ -3551,7 +3636,8 @@ public machine compute_ratchet_counts(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_status_phrases_single(
@@ -3562,7 +3648,7 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let outcome: SingleRatchetOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
             |dyn|::StringListOutcome::Ok { list as files0 } ->
                 match blocks? collect_contract_files(repo_root, move files0) {
@@ -3589,7 +3675,8 @@ public machine compute_ratchet_counts(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine score_contract_files(
@@ -3601,7 +3688,7 @@ public machine compute_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_new() {
+        let outcome: SingleRatchetOutcome = match |dyn|::string_map_new() {
             |dyn|::StringMapOutcome::Failed -> SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
             |dyn|::StringMapOutcome::Ok { map as out_map } ->
                 match |byte_helpers|::buffer_allocate(65536) {
@@ -3612,7 +3699,8 @@ public machine compute_ratchet_counts(
                     |byte_helpers|::BufferCreateOutcome::Ok { buffer as read_storage } ->
                         finish_scan(blocks? scan_contract_loop(repo_root, files, 0, move out_map, move read_storage))
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -3631,7 +3719,7 @@ public machine format_ratchet_file(
     let mut_out1: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move mut_out0, "# Written by `./target/release/xtask check-rules --");
     let mut_out2: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move mut_out1, ratchet_flag(index));
     let mut_out: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move mut_out2, "`.\n");
-    transition |dyn|::string_map_sorted_indices(counts) {
+    let outcome: |byte_helpers|::DynamicBytes = match |dyn|::string_map_sorted_indices(counts) {
         |dyn|::SortedIndicesOutcome::Failed { indices as failed_item } -> {
             |dyn|::u64_list_release(move failed_item);
             move mut_out
@@ -3641,7 +3729,8 @@ public machine format_ratchet_file(
             |dyn|::u64_list_release(move sorted);
             move final_out
         }
-    }
+    };
+    outcome
 
     machine append_header(
         index: u64,
@@ -3690,7 +3779,7 @@ public machine format_ratchet_file(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition scan_position < sorted.count {
+        let outcome: |byte_helpers|::DynamicBytes = match scan_position < sorted.count {
             false -> move buffer,
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
@@ -3702,7 +3791,8 @@ public machine format_ratchet_file(
                 let buffer_step_four: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_three, "\n");
                 write_rows(counts, sorted, scan_position + 1, move buffer_step_four)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3718,7 +3808,7 @@ public machine ratchet_baseline_increase_violations(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_sorted_indices(head) {
+    let outcome: |dyn|::StringList = match |dyn|::string_map_sorted_indices(head) {
         |dyn|::SortedIndicesOutcome::Failed { indices as failed_item } -> {
             |dyn|::u64_list_release(move failed_item);
             move violations
@@ -3739,7 +3829,8 @@ public machine ratchet_baseline_increase_violations(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine sum_values(
         map: @|dyn|::StringMap,
@@ -3748,10 +3839,11 @@ public machine ratchet_baseline_increase_violations(
     ) -> u64
         reaches none
         terminates? {
-        transition scan_position < map.count {
+        let outcome: u64 = match scan_position < map.count {
             false -> accumulator,
             true -> sum_values(map, scan_position + 1, accumulator +| |dyn|::string_map_value(map, scan_position))
-        }
+        };
+        outcome
     }
 
     machine check_head_entries(
@@ -3768,7 +3860,7 @@ public machine ratchet_baseline_increase_violations(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition scan_position < sorted.count {
+        let outcome: |dyn|::StringList = match scan_position < sorted.count {
             false -> move violations,
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
@@ -3794,7 +3886,8 @@ public machine ratchet_baseline_increase_violations(
                 };
                 check_head_entries(index, base, head, renames_new_keys, renames_old_list, sorted, scan_position + 1, move next_v)
             }
-        }
+        };
+        outcome
     }
 
     machine emit_increase_msg(
@@ -3808,7 +3901,7 @@ public machine ratchet_baseline_increase_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as buf0 } -> {
                 let b1: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buf0, ratchet_baseline_path(index));
@@ -3824,7 +3917,8 @@ public machine ratchet_baseline_increase_violations(
                 |byte_helpers|::buffer_release(move b6);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3838,7 +3932,7 @@ public machine ratchet_violations(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_new() {
+    let outcome: |dyn|::StringList = match |dyn|::string_map_new() {
         |dyn|::StringMapOutcome::Failed -> move violations,
         |dyn|::StringMapOutcome::Ok { map as union_keys } -> {
             let union_with_counts: |dyn|::StringMap = add_all_keys(counts, 0, move union_keys);
@@ -3857,7 +3951,8 @@ public machine ratchet_violations(
             |dyn|::string_map_release(move all_union_keys);
             move call_outcome
         }
-    }
+    };
+    outcome
 
     machine add_all_keys(
         source_map: @|dyn|::StringMap,
@@ -3868,14 +3963,15 @@ public machine ratchet_violations(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition scan_position < source_map.count {
+        let outcome: |dyn|::StringMap = match scan_position < source_map.count {
             false -> move destination_map,
             true -> {
                 let key: @[u8] = |dyn|::string_map_key(source_map, scan_position);
                 let next_destination: |dyn|::StringMap = |dyn|::string_map_set_keep(move destination_map, key, 1);
                 add_all_keys(source_map, scan_position + 1, move next_destination)
             }
-        }
+        };
+        outcome
     }
 
     machine check_exact_loop(
@@ -3891,7 +3987,7 @@ public machine ratchet_violations(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition scan_position < sorted.count {
+        let outcome: |dyn|::StringList = match scan_position < sorted.count {
             false -> move violations,
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
@@ -3914,7 +4010,8 @@ public machine ratchet_violations(
                 };
                 check_exact_loop(index, counts, baseline, union_keys, sorted, scan_position + 1, move next_v)
             }
-        }
+        };
+        outcome
     }
 
     machine emit_growth(
@@ -3927,7 +4024,7 @@ public machine ratchet_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_zero, path);
@@ -3943,7 +4040,8 @@ public machine ratchet_violations(
                 |byte_helpers|::buffer_release(move message_step_eight);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 
     machine emit_shrink(
@@ -3956,7 +4054,7 @@ public machine ratchet_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_zero, path);
@@ -3975,6 +4073,7 @@ public machine ratchet_violations(
                 |byte_helpers|::buffer_release(move message_step_eight);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }

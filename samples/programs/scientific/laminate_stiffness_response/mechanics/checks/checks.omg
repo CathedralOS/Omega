@@ -663,7 +663,8 @@ public machine matches(
     ) -> bool8
         requires index <= 80
         terminates by index -> |nat|::Nat::IncreasingTo(80) {
-        transition |model|::absolute(computed[index] - expected[index]) <= 0.00000001 {
+        let selected_branch: bool8 = |model|::absolute(computed[index] - expected[index]) <= 0.00000001;
+        transition selected_branch {
             true -> advance(computed, expected, index),
             false -> invalid()
         }

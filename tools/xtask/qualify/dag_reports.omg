@@ -241,7 +241,7 @@ public machine text_list_contains(
         requires position <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> false,
             false -> {
                 let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
@@ -253,7 +253,8 @@ public machine text_list_contains(
                     false -> scan_list(list, needle, position + 1u64, total)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -264,10 +265,11 @@ public machine build_roster_from_lines(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::text_list_open() {
+    let outcome: RosterOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> RosterOutcome::Failed,
         |page_arena|::TextListOpenOutcome::Ready { list } -> collect_lines(lines_bytes, 0u64, move list, 0u64, false, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine collect_lines(
         bytes: @[u8],
@@ -283,7 +285,7 @@ public machine build_roster_from_lines(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition offset >= bytes.length {
+        let outcome: RosterOutcome = match offset >= bytes.length {
             true ->
                 match count > 0u64 {
                     true -> RosterOutcome::Ready { list: move list },
@@ -320,7 +322,8 @@ public machine build_roster_from_lines(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bytes_lex_less_than(
@@ -338,14 +341,15 @@ public machine build_roster_from_lines(
             requires position <= left.length, position <= right.length
             terminates by left.length - position
             reaches none {
-            transition position >= left.length || position >= right.length {
+            let outcome: bool8 = match position >= left.length || position >= right.length {
                 true -> left.length < right.length,
                 false ->
                     match left[position] == right[position] {
                         false -> left[position] < right[position],
                         true -> compare_at(left, right, position + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -361,7 +365,7 @@ public machine verify_passing_tests(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::text_list_open() {
+    let outcome: RosterOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> RosterOutcome::Failed,
         |page_arena|::TextListOpenOutcome::Ready { list as names } ->
             match |page_arena|::text_list_open() {
@@ -372,7 +376,8 @@ public machine verify_passing_tests(
                 |page_arena|::TextListOpenOutcome::Ready { list as outcomes } ->
                     scan_cargo_lines(output, 0u64, required_roster, require_filtered, expected_filtered, require_exact_count, move names, move outcomes)
             }
-    }
+    };
+    outcome
 
     machine scan_cargo_lines(
         output: @[u8],
@@ -389,7 +394,7 @@ public machine verify_passing_tests(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition offset >= output.length {
+        let outcome: RosterOutcome = match offset >= output.length {
             true -> finish_cargo_validation(output, required_roster, require_filtered, expected_filtered, require_exact_count, move names, move outcomes),
             false -> {
                 let newline_pos: u64 = |byte_text|::find_byte(output, 10u8, offset);
@@ -468,7 +473,8 @@ public machine verify_passing_tests(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_cargo_validation(
@@ -492,7 +498,7 @@ public machine verify_passing_tests(
             required_count
         );
         |page_arena|::text_list_close(move outcomes);
-        match !roster_ok {
+        let outcome: RosterOutcome = match !roster_ok {
             true -> {
                 |page_arena|::text_list_close(move names);
                 RosterOutcome::Failed
@@ -507,7 +513,8 @@ public machine verify_passing_tests(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_required_present(
@@ -519,7 +526,7 @@ public machine verify_passing_tests(
         requires position <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> true,
             false -> {
                 let backing: @[u8] = |pages|::as_slice::<u8>(@required.payload.run);
@@ -531,7 +538,8 @@ public machine verify_passing_tests(
                     true -> all_required_present(required, outcomes, position + 1u64, total)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_test_result_line(
@@ -543,7 +551,7 @@ public machine verify_passing_tests(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition find_unique_line(output, "test result: ") {
+        let outcome: bool8 = match find_unique_line(output, "test result: ") {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start, end } -> {
@@ -575,7 +583,8 @@ public machine verify_passing_tests(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine push_summary_prefix(
             arena: |page_arena|::PageArena,
@@ -584,7 +593,7 @@ public machine verify_passing_tests(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::arena_push_slice(move arena, "ok. ") {
+            let outcome: |page_arena|::ArenaGrowOutcome = match |page_arena|::arena_push_slice(move arena, "ok. ") {
                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as with_prefix_count } ->
                     match |page_arena|::arena_push_u64_decimal(move with_prefix_count, passed_count) {
@@ -592,7 +601,8 @@ public machine verify_passing_tests(
                         |page_arena|::ArenaGrowOutcome::Ready { arena as with_middle_label } ->
                             |page_arena|::arena_push_slice(move with_middle_label, " passed; 0 failed; 0 ignored; 0 measured; ")
                     }
-            }
+            };
+            outcome
         }
 
         machine parse_filtered_tail(
@@ -603,14 +613,15 @@ public machine verify_passing_tests(
             reaches none {
             let semi_pos: u64 = |byte_text|::find_byte(tail, 59u8, 0u64);
             let segment: @[u8] = @tail[0..semi_pos];
-            transition segment.length >= 13u64 && |byte_text|::ends_with(segment, " filtered out") {
+            let outcome: bool8 = match segment.length >= 13u64 && |byte_text|::ends_with(segment, " filtered out") {
                 false -> false,
                 true ->
                     match parse_decimal_strict(@segment[0..(segment.length - 13u64)]) {
                         CounterParseOutcome::Invalid -> false,
                         CounterParseOutcome::Found { value } -> !require_filtered || value == expected_filtered
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -633,7 +644,7 @@ public machine verify_psi_regressions(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition rule_index >= PSI_RULE_COUNT {
+        let outcome: bool8 = match rule_index >= PSI_RULE_COUNT {
             true -> true,
             false -> {
                 let test_suffix: @[u8] = psi_rule_test_at(rule_index);
@@ -667,7 +678,8 @@ public machine verify_psi_regressions(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -687,7 +699,7 @@ public machine check_dag_reports(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition find_unique_line(log, "DAG proof_coverage ") {
+        let outcome: bool8 = match find_unique_line(log, "DAG proof_coverage ") {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start as coverage_start, end as coverage_end } -> {
@@ -716,7 +728,8 @@ public machine check_dag_reports(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_proof_coverage_exact(
@@ -727,7 +740,7 @@ public machine check_dag_reports(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(160u64) {
+        let outcome: bool8 = match |page_arena|::open_arena(160u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let step_one: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, "observed=8 checked=8 unchecked=0 retained=");
@@ -745,7 +758,8 @@ public machine check_dag_reports(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_disposition(
@@ -755,7 +769,7 @@ public machine check_dag_reports(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition find_unique_line(log, "DAG exact_disposition ") {
+        let outcome: bool8 = match find_unique_line(log, "DAG exact_disposition ") {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start, end } -> {
@@ -784,7 +798,8 @@ public machine check_dag_reports(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_checked_exact_facts(
@@ -795,7 +810,7 @@ public machine check_dag_reports(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition find_unique_line(log, "DAG checked_exact_facts ") {
+        let outcome: bool8 = match find_unique_line(log, "DAG checked_exact_facts ") {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start, end } -> {
@@ -834,7 +849,8 @@ public machine check_dag_reports(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_correspondence(
@@ -843,7 +859,7 @@ public machine check_dag_reports(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition find_unique_line(log, "DAG correspondence ") {
+        let outcome: bool8 = match find_unique_line(log, "DAG correspondence ") {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start, end } -> {
@@ -898,7 +914,8 @@ public machine check_dag_reports(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_inventory(
@@ -977,7 +994,7 @@ public machine check_dag_reports(
                 requires offset <= log.length
                 terminates by log.length - offset
                 reaches none {
-                transition offset >= log.length {
+                let outcome: bool8 = match offset >= log.length {
                     true -> saw_arm && saw_x86,
                     false -> {
                         let newline_pos: u64 = |byte_text|::find_byte(log, 10u8, offset);
@@ -1005,7 +1022,8 @@ public machine check_dag_reports(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
         }
     }
@@ -1049,7 +1067,7 @@ public machine check_dag_reports(
             crashes? Trap
             crashes? Abort {
             let reserve: u64 = |page_arena|::checked_add_u64(12u64, |page_arena|::checked_add_u64(isa_name.length, middle_tag.length));
-            transition |page_arena|::open_arena(reserve) {
+            let outcome: bool8 = match |page_arena|::open_arena(reserve) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                     let built: |page_arena|::ArenaGrowOutcome = push_three_slices(move arena, "DAG matrix ", isa_name, middle_tag);
@@ -1074,7 +1092,8 @@ public machine check_dag_reports(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine extract_isa_pair(
@@ -1092,7 +1111,7 @@ public machine check_dag_reports(
                 head.length,
                 |page_arena|::checked_add_u64(isa_name.length, |page_arena|::checked_add_u64(tail.length, 1u64))
             );
-            transition |page_arena|::open_arena(reserve) {
+            let outcome: VisitPair = match |page_arena|::open_arena(reserve) {
                 |page_arena|::ArenaOpenOutcome::Failed -> VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 },
                 |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                     match push_three_slices(move arena, head, isa_name, tail) {
@@ -1115,7 +1134,8 @@ public machine check_dag_reports(
                             pair
                         }
                     }
-            }
+            };
+            outcome
 
             machine scan_two_rows(
                 log: @[u8],
@@ -1131,7 +1151,7 @@ public machine check_dag_reports(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition offset >= log.length {
+                let outcome: VisitPair = match offset >= log.length {
                     true ->
                         match matched_rows == 2u64 {
                             true -> chosen,
@@ -1169,7 +1189,8 @@ public machine check_dag_reports(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -1179,7 +1200,7 @@ public machine check_dag_reports(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition find_counter_in_row(row, "captured=") {
+            let outcome: VisitPair = match find_counter_in_row(row, "captured=") {
                 CounterParseOutcome::Invalid -> VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 },
                 CounterParseOutcome::Found { value as captured_count } ->
                     match find_counter_in_row(row, "minimum_bytes=") {
@@ -1194,7 +1215,8 @@ public machine check_dag_reports(
                                 false -> VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine build_expected_visits_row(
@@ -1205,7 +1227,7 @@ public machine check_dag_reports(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::open_arena(224u64) {
+            let outcome: bool8 = match |page_arena|::open_arena(224u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                     let step_one: |page_arena|::ArenaGrowOutcome = push_u64_and_slice(
@@ -1230,7 +1252,8 @@ public machine check_dag_reports(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine parse_retained_cost(
@@ -1245,7 +1268,7 @@ public machine check_dag_reports(
             let rewrites_out: CounterParseOutcome = find_counter_in_row(row, "rewrites=");
             let unique_out: CounterParseOutcome = find_counter_in_row(row, "unique_with_choices=");
             let input_out: CounterParseOutcome = find_counter_in_row(row, "input_bytes=");
-            transition regions_out {
+            let outcome: VisitPair = match regions_out {
                 CounterParseOutcome::Invalid -> VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 },
                 CounterParseOutcome::Found { value as regions_count } ->
                     match retained_out {
@@ -1261,7 +1284,8 @@ public machine check_dag_reports(
                                 false -> VisitPair { valid: false, count_value: 0u64, bytes_value: 0u64 }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine counter_equals(
@@ -1347,7 +1371,7 @@ public machine check_dag_reports(
         expected_tail: @[u8]
     ) -> bool8
         reaches none {
-        transition find_unique_line(log, prefix) {
+        let outcome: bool8 = match find_unique_line(log, prefix) {
             LineMatchOutcome::Missing -> false,
             LineMatchOutcome::Duplicate -> false,
             LineMatchOutcome::Found { start, end } -> {
@@ -1355,7 +1379,8 @@ public machine check_dag_reports(
                 let safe_start: u64 = |page_arena|::minimum_u64(start, safe_end);
                 |byte_text|::bytes_equal(@log[safe_start..safe_end], expected_tail)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1376,14 +1401,15 @@ machine push_u64_and_slice(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition outcome {
+    let selected_outcome: |page_arena|::ArenaGrowOutcome = match outcome {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
         |page_arena|::ArenaGrowOutcome::Ready { arena as ready } ->
             match |page_arena|::arena_push_u64_decimal(move ready, number_value) {
                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as numbered } -> |page_arena|::arena_push_slice(move numbered, suffix)
             }
-    }
+    };
+    selected_outcome
 }
 
 machine push_three_slices(
@@ -1395,14 +1421,15 @@ machine push_three_slices(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::arena_push_slice(move arena, first) {
+    let outcome: |page_arena|::ArenaGrowOutcome = match |page_arena|::arena_push_slice(move arena, first) {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
         |page_arena|::ArenaGrowOutcome::Ready { arena as with_first } ->
             match |page_arena|::arena_push_slice(move with_first, second) {
                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as with_second } -> |page_arena|::arena_push_slice(move with_second, third)
             }
-    }
+    };
+    outcome
 }
 
 machine find_unique_line(
@@ -1421,7 +1448,7 @@ machine find_unique_line(
         requires offset <= log.length
         terminates by log.length - offset
         reaches none {
-        transition offset >= log.length {
+        let outcome: LineMatchOutcome = match offset >= log.length {
             true -> found_so_far,
             false -> {
                 let newline_pos: u64 = |byte_text|::find_byte(log, 10u8, offset);
@@ -1445,7 +1472,8 @@ machine find_unique_line(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1473,7 +1501,7 @@ machine find_counter_in_row(
         terminates by row.length - offset
         reaches none {
         let skipped: u64 = skip_whitespace_at(row, offset);
-        transition skipped >= row.length {
+        let outcome: CounterParseOutcome = match skipped >= row.length {
             true -> found_so_far,
             false -> {
                 let token_end: u64 = scan_non_whitespace(row, skipped);
@@ -1497,7 +1525,8 @@ machine find_counter_in_row(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_whitespace_at(
@@ -1508,14 +1537,15 @@ machine find_counter_in_row(
         ensures position <= result, result <= bytes.length
         terminates by bytes.length - position
         reaches none {
-        transition position >= bytes.length {
+        let outcome: u64 = match position >= bytes.length {
             true -> bytes.length,
             false ->
                 match is_whitespace_byte(bytes[position]) {
                     true -> skip_whitespace_at(bytes, position + 1u64),
                     false -> position
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_non_whitespace(
@@ -1526,14 +1556,15 @@ machine find_counter_in_row(
         ensures position <= result, result <= bytes.length
         terminates by bytes.length - position
         reaches none {
-        transition position >= bytes.length {
+        let outcome: u64 = match position >= bytes.length {
             true -> bytes.length,
             false ->
                 match is_whitespace_byte(bytes[position]) {
                     true -> position,
                     false -> scan_non_whitespace(bytes, position + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1554,7 +1585,7 @@ machine parse_decimal_strict(
         requires position <= digits.length
         terminates by digits.length - position
         reaches none {
-        transition position >= digits.length {
+        let outcome: CounterParseOutcome = match position >= digits.length {
             true -> CounterParseOutcome::Found { value: accumulator },
             false -> {
                 let byte_value: u8 = digits[position];
@@ -1570,6 +1601,7 @@ machine parse_decimal_strict(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -50,19 +50,21 @@ public machine structural_type_position(
     rows: @[StructuralRow],
     type_id: u64
 ) -> u64
-    ensures result <= rows.length {
-    transition {
+    ensures result <= rows.length
+{
+    let outcome: u64 = match {
         type_id == 0 || rows.length == 0 -> rows.length,
         rows[0].header.type_id == type_id -> 0,
         type_id > 1 && type_id <= rows.length && rows[type_id - 1].header.type_id == type_id && rows[type_id - 2].header.type_id < type_id -> type_id - 1,
         _ -> {
             let position: u64 = lower_bound(rows, type_id, 0, rows.length);
-            transition position < rows.length && rows[position].header.type_id == type_id {
+            match position < rows.length && rows[position].header.type_id == type_id {
                 true -> position,
                 false -> scan(rows, type_id, 0)
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         rows: @[StructuralRow],
@@ -71,18 +73,20 @@ public machine structural_type_position(
         end: u64
     ) -> u64
         requires start <= end, end <= rows.length
-        terminates by end - start {
-        transition start == end {
+        terminates by end - start
+    {
+        let outcome: u64 = match start == end {
             true -> start,
             false -> {
                 let middle: u64 = start + (end - start) / 2;
-                transition {
+                match {
                     middle >= end -> end,
                     rows[middle].header.type_id < type_id -> lower_bound(rows, type_id, middle + 1, end),
                     _ -> lower_bound(rows, type_id, start, middle)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -92,7 +96,8 @@ public machine structural_type_position(
     ) -> u64
         requires cursor <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - cursor {
+        terminates by rows.length - cursor
+    {
         transition {
             cursor == rows.length -> rows.length,
             rows[cursor].header.type_id == type_id -> cursor,
@@ -131,11 +136,12 @@ machine in_record_fields(
     name: @[u8]
 ) -> NamedField {
     let first: u64 = record_fields_start(semantic, row);
-    transition {
+    let outcome: NamedField = match {
         !|types|::is_record_storage_tag(row.header.shape.shape_tag) -> NamedField::MissingRecord,
         first == 0 || row.payload_end > semantic.length -> NamedField::Invalid,
         _ -> named_field_list(semantic, identities, @semantic[..row.payload_end], name, first, row.field_count)
-    }
+    };
+    outcome
 }
 
 // The first declaration follows a four-byte count, so offset zero can
@@ -155,19 +161,20 @@ public machine record_fields_start(
         _ -> 16
     };
     let offset: u64 = start +| skip;
-    transition {
+    let outcome: u64 = match {
         !|types|::is_record_storage_tag(shape) -> 0,
         row.payload_end > semantic.length || offset > row.payload_end -> 0,
         _ -> {
             let bytes: @[u8] = @semantic[..row.payload_end];
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
             let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
-            transition count.status == |codec|::CODEC_OK && (count.value as u64) == row.field_count {
+            match count.status == |codec|::CODEC_OK && (count.value as u64) == row.field_count {
                 true -> reader.offset,
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // A catalog row counts every field, including those inside cases. Readers
@@ -185,7 +192,7 @@ public machine declaration_fields(
     row: StructuralRow
 ) -> DeclarationFields {
     let shape: u8 = row.header.shape.shape_tag;
-    transition {
+    let outcome: DeclarationFields = match {
         |types|::is_record_storage_tag(shape) -> {
             let start: u64 = record_fields_start(semantic, row);
             match start == 0 {
@@ -197,7 +204,7 @@ public machine declaration_fields(
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.cases_start };
             let cases: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @semantic[..row.payload_end], 1);
-            transition {
+            match {
                 cases.status != |codec|::CODEC_OK || cases.value != row.case_count -> DeclarationFields { .. },
                 shape == |types|::TAG_SUM || shape == |types|::TAG_SUM_WITH_REQUIRES ->
                     DeclarationFields { cases_start: reader.offset, case_count: cases.value, .. },
@@ -222,7 +229,8 @@ public machine declaration_fields(
                 _ -> DeclarationFields { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine named_field_list(
@@ -233,20 +241,21 @@ machine named_field_list(
     offset: u64,
     remaining: u64
 ) -> NamedField
-    terminates by remaining {
+    terminates by remaining
+{
     mutable field: |fields|::FieldDeclaration;
-    transition {
+    let outcome: NamedField = match {
         remaining == 0 -> NamedField::Absent,
         |fields|::decode_field(bytes, offset, @mutable field) != |codec|::CODEC_OK -> NamedField::Invalid,
         _ -> {
             let index: u64 = field.header.identity as u64;
             let next: u64 = field.end;
-            transition index > 0 && index < identities.length {
+            match index > 0 && index < identities.length {
                 false -> NamedField::Invalid,
                 true -> {
                     let span: |prefix|::IdentitySlot = identities[index];
                     let text: |views|::FieldSpan = |views|::FieldSpan { offset: span.start, length: span.end -| span.start };
-                    transition {
+                    match {
                         span.start >= span.end || span.end > semantic.length -> NamedField::Invalid,
                         |views|::view_bytes_equal(semantic, text, name) -> NamedField::Found { value: field },
                         _ -> named_field_list(semantic, identities, bytes, name, next, remaining - 1)
@@ -254,7 +263,8 @@ machine named_field_list(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Case IDs belong to one structural type. Payload field IDs are even
@@ -274,27 +284,28 @@ public machine find_case(
     case_id: u64
 ) -> CaseLookup {
     let position: u64 = structural_type_position(records, owner);
-    transition {
+    let outcome: CaseLookup = match {
         position >= records.length -> CaseLookup::MissingType,
         records[position].case_count == 0 -> CaseLookup::Absent,
         _ -> {
             let row: StructuralRow = records[position];
             let start: u64 = row.cases_start;
             let end: u64 = row.payload_end;
-            transition {
+            match {
                 start < row.header.shape.offset || start >= end || end > semantic.length -> CaseLookup::Invalid,
                 _ -> {
                     let payload: @[u8] = @semantic[..end];
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
                     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, payload, 1);
-                    transition count.status == |codec|::CODEC_OK && count.value == row.case_count {
+                    match count.status == |codec|::CODEC_OK && count.value == row.case_count {
                         true -> select_case(@mutable reader, payload, case_id, count.value),
                         false -> CaseLookup::Invalid
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_case(
@@ -303,19 +314,21 @@ machine select_case(
     selected: u64,
     remaining: u64
 ) -> CaseLookup
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: CaseLookup = match remaining == 0 {
         true -> CaseLookup::Absent,
         false -> {
             let item: CaseDeclaration = read_case(reader, bytes);
-            transition {
+            match {
                 item.selection in CaseLookup::Invalid || (remaining == 1 && reader.offset != bytes.length) -> CaseLookup::Invalid,
                 item.case_id > selected -> CaseLookup::Absent,
                 item.case_id == selected -> item.selection,
                 _ -> select_case(reader, bytes, selected, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Walk an admitted case list from declaration_fields. Keep the published
@@ -332,7 +345,7 @@ public machine read_case(
     let header: CaseHeader = read_case_header(reader, bytes);
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
     let start: u64 = reader.offset;
-    transition {
+    let outcome: CaseDeclaration = match {
         header.status != |codec|::CODEC_OK || header.case_id == 0 || header.identity == 0 || count.status != |codec|::CODEC_OK || !skip_payload(reader, bytes, count.value) ->
             CaseDeclaration { case_id: 0, selection: CaseLookup::Invalid },
         _ ->
@@ -345,23 +358,26 @@ public machine read_case(
                     fields_end: reader.offset
                 }
             }
-    }
+    };
+    outcome
 
     machine skip_payload(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         mutable field: |fields|::FieldDeclaration;
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             |fields|::decode_field(bytes, reader.offset, @mutable field) != |codec|::CODEC_OK -> false,
             _ -> {
                 reader.offset = field.end;
                 skip_payload(reader, bytes, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -371,14 +387,15 @@ public machine find_case_field(
     selected: CaseLookup,
     name: @[u8]
 ) -> NamedField {
-    transition selected {
+    let outcome: NamedField = match selected {
         CaseLookup::Found { field_count, fields_start, fields_end,.. } ->
             match fields_start <= fields_end && fields_end <= semantic.length {
                 true -> named_field_list(semantic, identities, @semantic[..fields_end], name, fields_start, field_count),
                 false -> NamedField::Invalid
             },
         _ -> NamedField::Invalid
-    }
+    };
+    outcome
 }
 
 // Only a successful result publishes rows. Supply one scratch slot per
@@ -393,7 +410,7 @@ public machine decode_structural_catalog(
 ) -> CatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1);
-    transition {
+    let outcome: CatalogResult = match {
         count.status != |codec|::CODEC_OK -> CatalogResult { status: count.status, type_count: 0, next: offset },
         count.value > out.length || count.value > type_ids.length ->
             CatalogResult {
@@ -413,7 +430,8 @@ public machine decode_structural_catalog(
                 false -> CatalogResult { status: status, type_count: 0, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The catalog declares exactly one distinct nonzero ID per row. Their
@@ -436,8 +454,9 @@ machine remember_type(
         index: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || index >= slots.length -> false,
             slots[index] == type_id -> true,
             slots[index] == 0 -> {
@@ -451,7 +470,8 @@ machine remember_type(
                 };
                 probe(slots, type_id, next, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -460,14 +480,15 @@ machine clear_type_ids(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index {
+    terminates by slots.length - index
+{
     match index < slots.length {
         true -> {
             slots[index] = 0;
             clear_type_ids(slots, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 // IDs are nonzero on the wire. Zero starts each independent sequence,
@@ -484,20 +505,22 @@ machine rows(
     previous_type: u64
 ) -> u8
     requires index <= count && count <= out.length
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: u8 = match index == count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = read_row(reader, bytes, @mutable out[index], scratch, names, type_ids);
             let type_id: u64 = out[index].header.type_id;
-            transition {
+            match {
                 status != |codec|::CODEC_OK -> status,
                 type_id <= previous_type -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 !remember_type(type_ids, type_id) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> rows(reader, bytes, out, scratch, names, type_ids, index + 1, count, type_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_row(
@@ -510,7 +533,7 @@ machine read_row(
 ) -> u8 {
     row.start = reader.offset;
     let header: u32 = |types|::decode_declaration_header(bytes, reader.offset, @mutable row.header);
-    transition {
+    let outcome: u8 = match {
         header == |types|::ERR_UNEXPECTED_END -> |codec|::CODEC_ERR_UNEXPECTED_END,
         header == |types|::ERR_INVALID_BOOLEAN -> |codec|::CODEC_ERR_INVALID_BOOLEAN,
         header == |types|::ERR_ZERO_IDENTITY -> |codec|::CODEC_ERR_ZERO_IDENTITY,
@@ -532,7 +555,7 @@ machine read_row(
             row.storage_start = 0;
             let status: u8 = payload(reader, bytes, row, names, type_ids);
             row.payload_end = reader.offset;
-            transition {
+            match {
                 status != |codec|::CODEC_OK -> status,
                 row.header.shape.declares_requires -> {
                     let tail: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(reader, bytes);
@@ -546,26 +569,28 @@ machine read_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_custody(
     header: @|types|::DeclarationHeader
 ) -> bool8 {
     let tag: u8 = header.shape.shape_tag;
-    transition {
+    let outcome: bool8 = match {
         header.owns_linear_claim && header.multiplicity != |tags|::MULTIPLICITY_LINEAR -> false,
         // A record wrapper has already been reduced to its storage tag.
         header.has_erased_lifetimes ->
             |types|::is_record_storage_tag(tag) || tag == |types|::TAG_MIXED || tag == |types|::TAG_SUM || tag == |types|::TAG_SUM_WITH_REQUIRES
                 || tag == |types|::TAG_TARGET_SUM || tag == |types|::TAG_TARGET_SUM_WITH_REQUIRES,
         _ -> {
-            transition tag == |types|::TAG_BORROWING_OPAQUE {
+            match tag == |types|::TAG_BORROWING_OPAQUE {
                 true -> (header.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && !header.no_code_affine_cleanup),
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine payload(
@@ -576,7 +601,7 @@ machine payload(
     type_ids: @mutable [u64]
 ) -> u8 {
     let tag: u8 = row.header.shape.shape_tag;
-    transition {
+    let outcome: u8 = match {
         tag == |types|::TAG_RECORD_AUTHORED || tag == |types|::TAG_RECORD_ACCESS_VIEW || tag == |types|::TAG_RECORD_ACCESSOR ->
             authored_record(reader, bytes, row, names, type_ids),
         tag == |types|::TAG_RECORD_PACKED || tag == |types|::TAG_FINITE_FAMILY -> field_list(reader, bytes, row, names, type_ids),
@@ -598,7 +623,7 @@ machine payload(
         tag == |types|::TAG_ATOMIC_CELL -> read_atomic_resident(reader, bytes).status,
         tag == |types|::TAG_BYTE_SEQUENCE -> {
             let carrier: |fields|::DecodeCarrier = |fields|::decode_byte_sequence_carrier(bytes, reader.offset);
-            transition {
+            match {
                 carrier.code == |fields|::ERR_UNEXPECTED_END -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 carrier.code != |fields|::OK -> |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> {
@@ -626,10 +651,10 @@ machine payload(
         tag == |types|::TAG_OPAQUE -> |codec|::CODEC_OK,
         tag == |types|::TAG_BORROWING_OPAQUE -> {
             let lifetimes: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-            transition {
+            match {
                 lifetimes.status != |codec|::CODEC_OK -> lifetimes.status,
                 _ -> {
-                    transition lifetimes.value == 0 {
+                    match lifetimes.value == 0 {
                         true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         false -> |codec|::CODEC_OK
                     }
@@ -637,7 +662,8 @@ machine payload(
             }
         },
         _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 machine valid_field_type(
@@ -647,7 +673,7 @@ machine valid_field_type(
     type_ids: @mutable [u64]
 ) -> bool8 {
     let erased: bool8 = field.header.relevance == |fields|::TAG_RELEVANCE_ERASED;
-    transition {
+    let outcome: bool8 = match {
         shape_tag == |types|::TAG_FINITE_FAMILY -> {
             match field.field_type {
                 |fields|::FieldType::Scalar { value } -> !erased && value.tag == |places|::SCALAR_CALLABLE,
@@ -667,7 +693,8 @@ machine valid_field_type(
                 _ -> !erased
             }
         }
-    }
+    };
+    outcome
 }
 
 // A cell carries a complete structural field type, including the domain
@@ -679,7 +706,7 @@ public machine read_atomic_resident(
 ) -> |places|::ReadScalarTypeResult {
     mutable field: |fields|::FieldType;
     let status: u8 = |fields|::decode_field_type(reader, bytes, @mutable field);
-    transition status != |codec|::CODEC_OK {
+    let outcome: |places|::ReadScalarTypeResult = match status != |codec|::CODEC_OK {
         true -> |places|::ReadScalarTypeResult { status: status, .. },
         false -> {
             let value: |places|::ScalarTypeWire = atomic_resident(field);
@@ -688,7 +715,8 @@ public machine read_atomic_resident(
                 false -> |places|::ReadScalarTypeResult { status: |codec|::CODEC_OK, value: value }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Match StructuralFieldType::atomic_cell_type. Only an unqualified u128
@@ -696,9 +724,9 @@ public machine read_atomic_resident(
 machine atomic_resident(
     field: |fields|::FieldType
 ) -> |places|::ScalarTypeWire {
-    match field {
+    let outcome: |places|::ScalarTypeWire = match field {
         |fields|::FieldType::Atomic { value } -> {
-            transition {
+            match {
                 value.tag == |places|::SCALAR_BOOLEAN -> value,
                 value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 128 -> value,
                 _ -> hardware_integer(value)
@@ -706,14 +734,15 @@ machine atomic_resident(
         },
         |fields|::FieldType::AtomicBoundedInteger { bounds } -> hardware_integer(bounds.integer_type),
         _ -> |places|::ScalarTypeWire { .. }
-    }
+    };
+    outcome
 
     machine hardware_integer(
         scalar: |places|::ScalarTypeWire
     ) -> |places|::ScalarTypeWire {
         let bits: u16 = scalar.width_bits;
         let fixed: bool8 = scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED;
-        match scalar.tag == |places|::SCALAR_INTEGER && fixed && (bits == 8 || bits == 16 || bits == 32 || bits == 64) {
+        transition scalar.tag == |places|::SCALAR_INTEGER && fixed && (bits == 8 || bits == 16 || bits == 32 || bits == 64) {
             true -> scalar,
             false -> |places|::ScalarTypeWire { .. }
         }
@@ -733,7 +762,7 @@ machine reference(
         true -> |wire|::read_bool(reader, bytes),
         false -> |wire|::ReadBoolResult { status: referent.status, value: true }
     };
-    transition {
+    let outcome: u8 = match {
         present.status != |codec|::CODEC_OK -> present.status,
         !present.value -> {
             row.target_type = referent.value;
@@ -741,7 +770,7 @@ machine reference(
         },
         _ -> {
             let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
+            match {
                 tag.status != |codec|::CODEC_OK -> tag.status,
                 tag.value < |fields|::TAG_ACCESS_OWNED || tag.value > |fields|::TAG_ACCESS_WRITE_ONLY_BORROW -> |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> {
@@ -751,7 +780,8 @@ machine reference(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fixed_array(
@@ -760,19 +790,20 @@ machine fixed_array(
     row: @mutable StructuralRow
 ) -> u8 {
     let element: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match element.status == |codec|::CODEC_OK {
+    let outcome: u8 = match element.status == |codec|::CODEC_OK {
         false -> element.status,
         true -> {
             row.target_type = element.value;
             let extent: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
+            match {
                 extent.status != |codec|::CODEC_OK -> extent.status,
                 extent.value == |types|::EXTENT_LITERAL -> |wire|::read_u64(reader, bytes).status,
                 extent.value == |types|::EXTENT_APPLICATION -> |wire|::read_id(reader, bytes).status,
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
         }
-    }
+    };
+    outcome
 }
 
 // Rust writes both geometry words, all field declarations, then one storage
@@ -786,14 +817,14 @@ machine authored_record(
 ) -> u8 {
     let size: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
     let alignment: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         size.status != |codec|::CODEC_OK -> size.status,
         alignment.status != |codec|::CODEC_OK -> alignment.status,
         row.header.shape.shape_tag == |types|::TAG_RECORD_AUTHORED && !|foundation|::valid_authored_alignment(alignment.value) ->
             |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             let status: u8 = field_list(reader, bytes, row, names, type_ids);
-            transition status == |codec|::CODEC_OK {
+            match status == |codec|::CODEC_OK {
                 false -> status,
                 true -> {
                     row.byte_size = size.value;
@@ -803,7 +834,8 @@ machine authored_record(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Authored records have no cases. Until each mapping is consumed, its
@@ -820,7 +852,7 @@ const STRUCTURAL_FIELD: u64 = 18;
 machine field_footprint(
     field: @|fields|::FieldDeclaration
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         field.header.relevance == |fields|::TAG_RELEVANCE_ERASED -> ERASED_FIELD,
         _ ->
             match field.field_type {
@@ -832,13 +864,14 @@ machine field_footprint(
                 |fields|::FieldType::Structural { type_id } -> STRUCTURAL_FIELD,
                 _ -> UNKNOWN_WIDTH
             }
-    }
+    };
+    outcome
 }
 
 machine scalar_footprint(
     scalar: |places|::ScalarTypeWire
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         scalar.tag == |places|::SCALAR_BOOLEAN -> (8u64 << 16u64) | 1u64,
         scalar.tag == |places|::SCALAR_BOOLEAN_BITS -> {
             let bits: u64 = scalar.width_bits as u64;
@@ -861,13 +894,14 @@ machine scalar_footprint(
             ((bits as u64) << 16u64) | ((scalar.sub_tag as u64) << 8u64) | width
         },
         _ -> UNKNOWN_WIDTH
-    }
+    };
+    outcome
 }
 
 machine float_footprint(
     format: u8
 ) -> u64 {
-    match format == |places|::FLOAT_BINARY32 {
+    transition format == |places|::FLOAT_BINARY32 {
         true -> (32u64 << 16u64) | 4u64,
         false -> (64u64 << 16u64) | 8u64
     }
@@ -882,7 +916,7 @@ machine valid_fragments(
     source_width: u64,
     size: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         source_width == 0 || source_width > 4096 || storage.fragment_count > source_width -> false,
         storage.fragment_count * 40 > storage.offset || storage.offset > bytes.length -> false,
         _ -> {
@@ -891,7 +925,8 @@ machine valid_fragments(
             mutable seen: [u64; 64];
             scan(@mutable reader, bytes, @mutable seen[..], source_width, size, storage.fragment_count, source_width)
         }
-    }
+    };
+    outcome
 
     machine scan(
         reader: @mutable |wire|::WireReader,
@@ -902,8 +937,9 @@ machine valid_fragments(
         remaining: u64,
         uncovered: u64
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
             true -> uncovered == 0,
             false -> {
                 let offset: u64 = |wire|::read_u64(reader, bytes).value;
@@ -911,7 +947,7 @@ machine valid_fragments(
                 let destination: u64 = |wire|::read_u64(reader, bytes).value;
                 let source: u64 = |wire|::read_u64(reader, bytes).value;
                 let width: u64 = |wire|::read_u64(reader, bytes).value;
-                transition {
+                match {
                     container == 0 || container % 8 != 0 || width == 0 || width > uncovered -> false,
                     offset > size || container / 8 > size - offset -> false,
                     destination > container || width > container - destination -> false,
@@ -920,7 +956,8 @@ machine valid_fragments(
                     _ -> scan(reader, bytes, seen, source_width, size, remaining - 1, uncovered - width)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine mark(
@@ -928,19 +965,20 @@ machine valid_fragments(
         start: u64,
         width: u64
     ) -> bool8
-        terminates by width {
+        terminates by width
+    {
         let word: u64 = start / 64;
         let shift: u64 = start % 64;
         let count: u64 = match width < 64 - shift {
             true -> width,
             false -> 64 - shift
         };
-        transition {
+        let outcome: bool8 = match {
             width == 0 -> true,
             start >= 4096 || word >= seen.length || count == 0 || count > width || count > 64 -> false,
             _ -> {
                 let mask: u64 = (18446744073709551615u64 >>(64 - count)) <<% shift;
-                transition (seen[word] & mask) != 0 {
+                match (seen[word] & mask) != 0 {
                     true -> false,
                     false -> {
                         seen[word] = seen[word] | mask;
@@ -948,7 +986,8 @@ machine valid_fragments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -987,7 +1026,7 @@ machine valid_extent(
 ) -> bool8 {
     let footprint: u64 = descriptor & BYTE_FOOTPRINT_MASK;
     let width: u64 = footprint & WIDTH_MASK;
-    transition {
+    let outcome: bool8 = match {
         storage.tag == |types|::FIELD_STORAGE_NONE -> true,
         storage.tag == |types|::FIELD_STORAGE_FRAGMENTED -> footprint == STRUCTURAL_FIELD || valid_fragments(bytes, storage, descriptor >> 16u64, size),
         storage.tag == |types|::FIELD_STORAGE_REPEATED -> (footprint == STRUCTURAL_FIELD),
@@ -999,7 +1038,8 @@ machine valid_extent(
         },
         footprint == STRUCTURAL_FIELD || width == UNKNOWN_WIDTH -> true,
         _ -> (width <= size - storage.byte_offset)
-    }
+    };
+    outcome
 }
 
 machine storage_list(
@@ -1009,13 +1049,14 @@ machine storage_list(
     names: @mutable [|prefix|::IdentitySlot],
     remaining: u64
 ) -> u8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: u8 = match {
         remaining == 0 -> |codec|::CODEC_OK,
         remaining > names.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             let storage: |types|::FieldStorageDecoded = |types|::decode_authored_field_storage(bytes, reader.offset);
-            transition {
+            match {
                 storage.status != |codec|::CODEC_OK -> storage.status,
                 !valid_mapping(bytes, row, @storage, names[remaining - 1].end) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
@@ -1026,7 +1067,8 @@ machine storage_list(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine valid_mapping(
         bytes: @[u8],
@@ -1035,13 +1077,14 @@ machine storage_list(
         footprint: u64
     ) -> bool8 {
         let tag: u8 = row.header.shape.shape_tag;
-        transition {
+        let outcome: bool8 = match {
             tag == |types|::TAG_RECORD_ACCESS_VIEW -> true,
             tag == |types|::TAG_RECORD_ACCESSOR -> (storage.tag == |types|::FIELD_STORAGE_NONE),
             _ -> {
                 valid_storage(bytes, storage, footprint, row.byte_size)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1053,7 +1096,7 @@ machine field_list(
     type_ids: @mutable [u64]
 ) -> u8 {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
-    transition {
+    let outcome: u8 = match {
         count.status != |codec|::CODEC_OK -> count.status,
         count.value == 0 && row.header.shape.shape_tag == |types|::TAG_FINITE_FAMILY -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         count.value > 18446744073709551615u64 - row.field_count -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -1062,7 +1105,8 @@ machine field_list(
             let list_start: u64 = reader.offset;
             read_fields(reader, bytes, row, names, type_ids, list_start, count.value, 0)
         }
-    }
+    };
+    outcome
 }
 
 machine read_fields(
@@ -1075,13 +1119,14 @@ machine read_fields(
     remaining: u64,
     previous_field: u64
 ) -> u8
-    terminates by remaining {
-    match remaining == 0 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
             mutable field: |fields|::FieldDeclaration;
             let status: u8 = |fields|::decode_field(bytes, reader.offset, @mutable field);
-            transition {
+            match {
                 status != |codec|::CODEC_OK -> status,
                 field.header.field_id <= previous_field -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 field.header.identity == 0 || (field.header.identity as u64) >= names.length || (field.header.declaration_identity as u64) >= names.length ->
@@ -1104,7 +1149,8 @@ machine read_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine case_list(
@@ -1116,7 +1162,7 @@ machine case_list(
 ) -> u8 {
     row.cases_start = reader.offset;
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
-    transition {
+    let outcome: u8 = match {
         count.status != |codec|::CODEC_OK -> count.status,
         count.value == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
@@ -1124,7 +1170,8 @@ machine case_list(
             let list_start: u64 = reader.offset;
             read_cases(reader, bytes, row, names, type_ids, list_start, count.value, 0)
         }
-    }
+    };
+    outcome
 }
 
 data CaseHeader [copy] {
@@ -1141,7 +1188,7 @@ public machine read_case_field_count(
     bytes: @[u8]
 ) -> |wire|::ReadU64Result {
     let header: CaseHeader = read_case_header(reader, bytes);
-    match header.status == |codec|::CODEC_OK {
+    transition header.status == |codec|::CODEC_OK {
         true -> |wire|::read_bounded_count(reader, bytes, 1),
         false -> |wire|::ReadU64Result { status: header.status, value: 0 }
     }
@@ -1177,12 +1224,13 @@ machine read_cases(
     remaining: u64,
     previous_case: u64
 ) -> u8
-    terminates by remaining {
-    match remaining == 0 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
             let header: CaseHeader = read_case_header(reader, bytes);
-            transition {
+            match {
                 header.status != |codec|::CODEC_OK -> header.status,
                 header.case_id <= previous_case -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 header.identity == 0 || (header.identity as u64) >= names.length || (header.declaration as u64) >= names.length ->
@@ -1198,5 +1246,6 @@ machine read_cases(
                 }
             }
         }
-    }
+    };
+    outcome
 }

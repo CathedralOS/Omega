@@ -164,14 +164,16 @@ public data PropositionBinderArgumentDescriptor [copy] {
 public machine primitive_is_integer(
     primitive_type: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     primitive_type >= PRIMITIVE_U8 && primitive_type <= PRIMITIVE_WIDE_INT
 }
 
 public machine primitive_is_float(
     primitive_type: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     primitive_type == PRIMITIVE_F32 || primitive_type == PRIMITIVE_F64
 }
 
@@ -179,7 +181,8 @@ machine carrier_matches(
     actual: u8,
     expected: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     actual == PRIMITIVE_NONE || actual == expected
 }
 
@@ -189,14 +192,16 @@ machine binary_pair_matches(
     left_expected: u8,
     right_expected: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     carrier_matches(left_actual, left_expected) && carrier_matches(right_actual, right_expected)
 }
 
 public machine is_shift_binary_kind(
     binary_kind: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     binary_kind >= INT_BIN_WRAPPING_SHIFT_LEFT && binary_kind <= INT_BIN_EXACT_SHIFT_RIGHT
 }
 
@@ -206,8 +211,9 @@ public machine validate_integer_binary_types(
     left_type: u8,
     right_type: u8
 ) -> bool8
-    reaches none {
-    match result_type == PRIMITIVE_ADDR {
+    reaches none
+{
+    let outcome: bool8 = match result_type == PRIMITIVE_ADDR {
         true ->
             match binary_kind {
                 0u8 ->
@@ -239,14 +245,16 @@ public machine validate_integer_binary_types(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine scalar_node_carrier(
     node: StructuralScalarNode
 ) -> u8
-    reaches none {
-    match node.node_kind {
+    reaches none
+{
+    transition node.node_kind {
         3u8 -> PRIMITIVE_U64,
         4u8 -> node.primitive_type,
         5u8 -> PRIMITIVE_F32,
@@ -262,15 +270,17 @@ public machine validate_structural_path_segments(
     parameter_count: u64,
     depth: u64
 ) -> u8
-    reaches none {
-    match depth < MAX_STRUCTURAL_NESTING {
+    reaches none
+{
+    let outcome: u8 = match depth < MAX_STRUCTURAL_NESTING {
         false -> STRUCT_ERR_NESTING_LIMIT,
         true ->
             match path_start <= segments.length && path_length <= segments.length - path_start {
                 false -> STRUCT_ERR_NODE_OUT_OF_BOUNDS,
                 true -> scan_segments(segments, path_start, path_length, parameter_count, depth, 0u64)
             }
-    }
+    };
+    outcome
 
     machine scan_segments(
         inner_segments: @[StructuralPathSegmentRecord],
@@ -285,8 +295,9 @@ public machine validate_structural_path_segments(
             && segment_count <= inner_segments.length - start_offset
             && step_index <= segment_count
         terminates by segment_count - step_index
-        reaches none {
-        match step_index == segment_count {
+        reaches none
+    {
+        let outcome: u8 = match step_index == segment_count {
             true -> STRUCT_VALID_OK,
             false -> {
                 let seg: StructuralPathSegmentRecord = inner_segments[start_offset + step_index];
@@ -328,7 +339,8 @@ public machine validate_structural_path_segments(
                     false -> scan_segments(inner_segments, start_offset, segment_count, inner_param_count, inner_depth, step_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -343,15 +355,17 @@ public machine validate_structural_scalar_with_scratch(
     step_budget: u64
 ) -> u8
     requires initial_depth <= MAX_STRUCTURAL_NESTING
-    reaches none {
-    match work_nodes.length == 0u64 || work_depths.length == 0u64 {
+    reaches none
+{
+    let outcome: u8 = match work_nodes.length == 0u64 || work_depths.length == 0u64 {
         true -> STRUCT_ERR_NESTING_LIMIT,
         false -> {
             work_nodes[0u64] = root_index;
             work_depths[0u64] = initial_depth;
             step_scalar(scalar_nodes, path_segments, work_nodes, work_depths, 1u64, parameter_count, step_budget)
         }
-    }
+    };
+    outcome
 
     machine step_scalar(
         nodes: @[StructuralScalarNode],
@@ -364,8 +378,9 @@ public machine validate_structural_scalar_with_scratch(
     ) -> u8
         requires stack_len <= stack_nodes.length && stack_len <= stack_depths.length
         terminates by budget
-        reaches none {
-        match stack_len == 0u64 {
+        reaches none
+    {
+        let outcome: u8 = match stack_len == 0u64 {
             true -> STRUCT_VALID_OK,
             false ->
                 match budget == 0u64 {
@@ -492,7 +507,8 @@ public machine validate_structural_scalar_with_scratch(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -511,8 +527,9 @@ public machine validate_structural_boolean_with_scratch(
     scalar_step_budget: u64
 ) -> u8
     requires initial_depth <= MAX_STRUCTURAL_NESTING
-    reaches none {
-    match bool_work_nodes.length == 0u64 || bool_work_depths.length == 0u64 {
+    reaches none
+{
+    let outcome: u8 = match bool_work_nodes.length == 0u64 || bool_work_depths.length == 0u64 {
         true -> STRUCT_ERR_NESTING_LIMIT,
         false -> {
             bool_work_nodes[0u64] = root_index;
@@ -531,7 +548,8 @@ public machine validate_structural_boolean_with_scratch(
                 scalar_step_budget
             )
         }
-    }
+    };
+    outcome
 
     machine step_boolean(
         bool_nodes: @[StructuralBooleanNode],
@@ -548,8 +566,9 @@ public machine validate_structural_boolean_with_scratch(
     ) -> u8
         requires stack_len <= stack_nodes.length && stack_len <= stack_depths.length
         terminates by budget
-        reaches none {
-        match stack_len == 0u64 {
+        reaches none
+    {
+        let outcome: u8 = match stack_len == 0u64 {
             true -> STRUCT_VALID_OK,
             false ->
                 match budget == 0u64 {
@@ -855,7 +874,8 @@ public machine validate_structural_boolean_with_scratch(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -865,7 +885,8 @@ machine digest_equals(
     left: [u8; 32],
     right: [u8; 32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     compare_loop(left, right, 0u64)
 
     machine compare_loop(
@@ -875,15 +896,17 @@ machine digest_equals(
     ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index
-        reaches none {
-        match byte_index == 32u64 {
+        reaches none
+    {
+        let outcome: bool8 = match byte_index == 32u64 {
             true -> true,
             false ->
                 match left_digest[byte_index] == right_digest[byte_index] {
                     false -> false,
                     true -> compare_loop(left_digest, right_digest, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -891,25 +914,28 @@ public machine validate_owned_nominal_pair(
     parent_identity: |enc|::NominalIdentityRecord,
     member_identity: |enc|::NominalIdentityRecord
 ) -> u8
-    reaches none {
+    reaches none
+{
     let parent_resolved: bool8 = parent_identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || parent_identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE;
     let member_resolved: bool8 = member_identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || member_identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE;
-    match parent_resolved && member_resolved && parent_identity.path_length > 0u64 && member_identity.path_length > 0u64 {
+    let outcome: u8 = match parent_resolved && member_resolved && parent_identity.path_length > 0u64 && member_identity.path_length > 0u64 {
         false -> CONTRACT_ERR_UNRESOLVED_OWNER,
         true ->
             match parent_identity.owner_kind == member_identity.owner_kind && digest_equals(parent_identity.owner_digest, member_identity.owner_digest) {
                 true -> CONTRACT_VALID_OK,
                 false -> CONTRACT_ERR_OWNER_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_callable_contract_header(
     contract: |epv|::CallableContractHeader,
     scope_has_result: bool8
 ) -> u8
-    reaches none {
-    match contract.contract_kind == |epv|::CONTRACT_KIND_REQUIRES && contract.has_binding {
+    reaches none
+{
+    let outcome: u8 = match contract.contract_kind == |epv|::CONTRACT_KIND_REQUIRES && contract.has_binding {
         true -> CONTRACT_ERR_RETIRED_REQUIRES_BINDING,
         false ->
             match contract.has_binding && contract.binding_length == 0u64 {
@@ -924,7 +950,8 @@ public machine validate_callable_contract_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_proposition_parameter_application(
@@ -932,9 +959,10 @@ public machine validate_proposition_parameter_application(
     binder_ordinal: u32,
     supplied_argument_count: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let ordinal_index: u64 = binder_ordinal as u64;
-    match ordinal_index >= scope_binders.length {
+    let outcome: u8 = match ordinal_index >= scope_binders.length {
         true -> CONTRACT_ERR_NOT_PROPOSITION_BINDER,
         false -> {
             let binder: ScopeStaticBinderRecord = scope_binders[ordinal_index];
@@ -947,7 +975,8 @@ public machine validate_proposition_parameter_application(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_proposition_application_binders(
@@ -957,8 +986,9 @@ public machine validate_proposition_application_binders(
     parameter_type_count: u64,
     value_argument_count: u64
 ) -> u8
-    reaches none {
-    match declaration_binders.length != supplied_binder_arguments.length || parameter_type_count != value_argument_count {
+    reaches none
+{
+    transition declaration_binders.length != supplied_binder_arguments.length || parameter_type_count != value_argument_count {
         true -> CONTRACT_ERR_TELESCOPE_MISMATCH,
         false -> check_binders_loop(scope_binders, declaration_binders, supplied_binder_arguments, 0u64)
     }
@@ -971,8 +1001,9 @@ public machine validate_proposition_application_binders(
     ) -> u8
         requires inner_decl.length == inner_args.length && binder_index <= inner_decl.length
         terminates by inner_decl.length - binder_index
-        reaches none {
-        match binder_index == inner_decl.length {
+        reaches none
+    {
+        let outcome: u8 = match binder_index == inner_decl.length {
             true -> CONTRACT_VALID_OK,
             false -> {
                 let expected: PropositionBinderDescriptor = inner_decl[binder_index];
@@ -1024,6 +1055,7 @@ public machine validate_proposition_application_binders(
                     false -> check_binders_loop(inner_scope, inner_decl, inner_args, binder_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

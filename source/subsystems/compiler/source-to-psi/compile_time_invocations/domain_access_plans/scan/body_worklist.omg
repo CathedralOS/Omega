@@ -10,7 +10,8 @@ machine push_work_item(
     kind: u8,
     handle: u32
 )
-    reaches none {
+    reaches none
+{
     match handle != |demanded|::INVALID_HANDLE && $work_count < worklist.length {
         true -> {
             let slot: u64 = $work_count;
@@ -18,7 +19,7 @@ machine push_work_item(
             $work_count = slot + 1u64;
         },
         false -> {}
-    }
+    };
 }
 
 machine push_work_slice_reverse_loop(
@@ -33,8 +34,9 @@ machine push_work_slice_reverse_loop(
     reaches none
     requires range_start <= handles.length && range_length <= handles.length - range_start
     requires remaining_items <= range_length
-    terminates by remaining_items {
-    transition remaining_items > 0u64 {
+    terminates by remaining_items
+{
+    match remaining_items > 0u64 {
         false -> {},
         true -> {
             let index: u64 = remaining_items - 1u64;
@@ -47,7 +49,7 @@ machine push_work_slice_reverse_loop(
             };
             push_work_slice_reverse_loop(handles, range_start, range_length, remaining_items - 1u64, kind, worklist, work_count)
         }
-    }
+    };
 }
 
 machine demand_symbol_slice_loop(
@@ -71,8 +73,9 @@ machine demand_symbol_slice_loop(
     requires range_start <= domain_symbols.length && range_length <= domain_symbols.length - range_start
     requires offset <= range_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by range_length - offset {
-    transition offset < range_length {
+    terminates by range_length - offset
+{
+    match offset < range_length {
         false -> {},
         true -> {
             |demanded|::demand_domain(
@@ -107,7 +110,7 @@ machine demand_symbol_slice_loop(
                 scratch_policy_roots
             )
         }
-    }
+    };
 }
 
 machine scan_expr_list_types_loop(
@@ -159,8 +162,9 @@ machine scan_expr_list_types_loop(
     requires local_count <= locals.length
     requires params_start <= params.length && params_length <= params.length - params_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by range_length - offset {
-    transition offset < range_length {
+    terminates by range_length - offset
+{
+    match offset < range_length {
         false -> {},
         true -> {
             |expression_types|::scan_expr_type_domains(
@@ -248,7 +252,7 @@ machine scan_expr_list_types_loop(
                 scratch_zero_types
             )
         }
-    }
+    };
 }
 
 machine scan_type_list_full_loop(
@@ -281,8 +285,9 @@ machine scan_type_list_full_loop(
     requires range_start <= type_handles.length && range_length <= type_handles.length - range_start
     requires offset <= range_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by range_length - offset {
-    transition offset < range_length {
+    terminates by range_length - offset
+{
+    match offset < range_length {
         false -> {},
         true -> {
             |demanded|::scan_type_domains(
@@ -337,7 +342,7 @@ machine scan_type_list_full_loop(
                 scratch_type_frames
             )
         }
-    }
+    };
 }
 
 machine scan_match_arms_loop(
@@ -392,8 +397,9 @@ machine scan_match_arms_loop(
     requires local_count <= locals.length
     requires params_start <= params.length && params_length <= params.length - params_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by arms_length - arm_offset {
-    transition arm_offset < arms_length {
+    terminates by arms_length - arm_offset
+{
+    match arm_offset < arms_length {
         false -> {},
         true -> {
             let arm: |demanded|::MatchArmRecord = match_arms[arms_start + arm_offset];
@@ -517,7 +523,7 @@ machine scan_match_arms_loop(
                 scratch_zero_types
             )
         }
-    }
+    };
 }
 
 machine scan_transition_patterns_loop(
@@ -571,8 +577,9 @@ machine scan_transition_patterns_loop(
     requires local_count <= locals.length
     requires params_start <= params.length && params_length <= params.length - params_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by patterns_length - pattern_offset {
-    transition pattern_offset < patterns_length {
+    terminates by patterns_length - pattern_offset
+{
+    match pattern_offset < patterns_length {
         false -> {},
         true -> {
             let pattern_entry: |demanded|::TransitionPatternRecord = transition_patterns[patterns_start + pattern_offset];
@@ -665,7 +672,7 @@ machine scan_transition_patterns_loop(
                 scratch_zero_types
             )
         }
-    }
+    };
 }
 
 // CRITICAL ARENA RULE: `TransitionTargetRecord::Named` reads strictly from `statement_arg_pool`!
@@ -681,8 +688,9 @@ machine scan_transition_targets_loop(
     reaches none
     requires targets_start <= transition_targets.length && targets_length <= transition_targets.length - targets_start
     requires target_offset <= targets_length
-    terminates by targets_length - target_offset {
-    transition target_offset < targets_length {
+    terminates by targets_length - target_offset
+{
+    match target_offset < targets_length {
         false -> {},
         true -> {
             let target_entry: |demanded|::TransitionTargetRecord = transition_targets[targets_start + target_offset];
@@ -713,5 +721,5 @@ machine scan_transition_targets_loop(
             };
             scan_transition_targets_loop(transition_targets, targets_start, targets_length, target_offset + 1u64, statement_arg_pool, worklist, work_count)
         }
-    }
+    };
 }

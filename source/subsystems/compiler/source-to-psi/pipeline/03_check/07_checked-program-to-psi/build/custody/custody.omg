@@ -61,7 +61,7 @@ public machine with_exported_data(
 public machine into_portable_publication(
     meta: ProducedProgramMeta
 ) -> PortablePublicationResult {
-    match meta.has_portable_artifact {
+    let outcome: PortablePublicationResult = match meta.has_portable_artifact {
         false ->
             PortablePublicationResult {
                 status: CUSTODY_ERR_NOT_PORTABLE,
@@ -108,7 +108,8 @@ public machine into_portable_publication(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Enforces invocation-only consent before captured anonymous Build source may
@@ -117,7 +118,7 @@ public machine check_invocation_source_consent(
     requires_anonymous_source: bool8,
     custody: TerminalProductionCustody
 ) -> u64 {
-    match requires_anonymous_source && !custody.has_invocation_consent {
+    transition requires_anonymous_source && !custody.has_invocation_consent {
         true -> CUSTODY_ERR_MISSING_INVOCATION_CONSENT,
         false -> CUSTODY_OK
     }

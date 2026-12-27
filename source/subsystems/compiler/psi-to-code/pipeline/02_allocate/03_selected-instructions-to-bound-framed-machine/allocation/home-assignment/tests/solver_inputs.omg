@@ -10,13 +10,15 @@ public machine problem_with_storage(
     copies: u64
 ) -> |solver|::SolverProblem
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    match |solver|::create_solver_problem(domains, views, interference, early, copies) {
+    crashes? Trap
+{
+    let outcome: |solver|::SolverProblem = match |solver|::create_solver_problem(domains, views, interference, early, copies) {
         |solver|::SolverProblemOutcome::Failed -> {
             crash Trap;
         },
         |solver|::SolverProblemOutcome::Ready { storage } -> move storage
-    }
+    };
+    outcome
 }
 
 public machine put<T [copy]>(
@@ -24,7 +26,8 @@ public machine put<T [copy]>(
     index: u64,
     value: T
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @mutable [T] = |dyn|::as_mut_slice::<T>(buffer);
     match index < rows.length {
         true -> {
@@ -33,7 +36,7 @@ public machine put<T [copy]>(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine update_view(
@@ -43,6 +46,7 @@ public machine update_view(
     write_mask: u64,
     saved_mask: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     put::<|solver|::ViewSpec>(@mutable problem.views, index, |solver|::ViewSpec { read_mask: read_mask, write_mask: write_mask, saved_mask: saved_mask });
 }

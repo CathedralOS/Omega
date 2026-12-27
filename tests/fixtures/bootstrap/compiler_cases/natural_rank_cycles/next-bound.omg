@@ -12,9 +12,14 @@ machine main() -> u8 {
         terminates by limit - cursor
     {
         transition cursor < limit {
-            true -> visit(limit, advance(limit, cursor)),
+            true -> walk_finish(cursor, limit),
             _ -> 42
         }
+
+        machine walk_finish(cursor: u64, limit: u64) -> u8
+        requires cursor <= limit
+        terminates by limit - cursor
+            requires cursor < limit { visit(limit, advance(limit, cursor)) }
     }
     machine visit(limit: u64, next: u64) -> u8
         requires next <= limit

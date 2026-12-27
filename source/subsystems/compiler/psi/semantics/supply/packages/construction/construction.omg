@@ -54,17 +54,19 @@ machine machine_has_opening_witness_loop(
     witness: u64
 ) -> bool8
     requires index <= openings.length
-    terminates by openings.length - index {
-    transition index < openings.length {
+    terminates by openings.length - index
+{
+    let outcome: bool8 = match index < openings.length {
         true -> {
             let row: OpeningWitnessRow = openings[index];
-            transition row.machine_id == machine_id && row.witness_type == witness {
+            match row.machine_id == machine_id && row.witness_type == witness {
                 true -> true,
                 false -> machine_has_opening_witness_loop(openings, index + 1u64, machine_id, witness)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine check_witnesses_loop(
@@ -79,18 +81,19 @@ machine check_witnesses_loop(
     requires witnesses.length == witness_resolved.length
     requires index <= witnesses.length
     requires repacked_count <= index
-    terminates by witnesses.length - index {
-    transition index < witnesses.length {
+    terminates by witnesses.length - index
+{
+    let outcome: WitnessCheckResult = match index < witnesses.length {
         true -> {
-            transition witness_resolved[index] {
+            match witness_resolved[index] {
                 false -> WitnessCheckResult { status: CONS_ERR_WITNESS_TUPLE, repacked_count: 0u64 },
                 true -> {
                     let actual: u64 = witnesses[index];
                     let is_abstract: bool8 = abstract_types.length > 0u64 && |slice_ordering|::binary_search_u64(abstract_types, actual);
-                    transition is_abstract {
+                    match is_abstract {
                         false -> check_witnesses_loop(witnesses, witness_resolved, index + 1u64, abstract_types, openings, machine_id, repacked_count),
                         true -> {
-                            transition machine_has_opening_witness_loop(openings, 0u64, machine_id, actual) {
+                            match machine_has_opening_witness_loop(openings, 0u64, machine_id, actual) {
                                 false -> WitnessCheckResult {
                                         status: CONS_ERR_ABSTRACT_OUTSIDE_OPENING,
                                         repacked_count: 0u64
@@ -104,7 +107,8 @@ machine check_witnesses_loop(
             }
         },
         false -> WitnessCheckResult { status: CONS_OK, repacked_count: repacked_count }
-    }
+    };
+    outcome
 }
 
 // 1:1 with witness tuple + abstract opening check in `construction::construction`.
@@ -116,11 +120,12 @@ public machine validate_witness_tuple(
     openings: @[OpeningWitnessRow],
     machine_id: u64
 ) -> WitnessCheckResult
-    requires witnesses.length == witness_resolved.length {
-    transition witnesses.length != schema_witness_count {
+    requires witnesses.length == witness_resolved.length
+{
+    let outcome: WitnessCheckResult = match witnesses.length != schema_witness_count {
         true -> WitnessCheckResult { status: CONS_ERR_WITNESS_TUPLE, repacked_count: 0u64 },
         false -> {
-            transition !|slice_ordering|::u64_slice_is_nondecreasing(abstract_types) {
+            match !|slice_ordering|::u64_slice_is_nondecreasing(abstract_types) {
                 true -> WitnessCheckResult {
                         status: CONS_ERR_ABSTRACT_OUTSIDE_OPENING,
                         repacked_count: 0u64
@@ -128,7 +133,8 @@ public machine validate_witness_tuple(
                 false -> check_witnesses_loop(witnesses, witness_resolved, 0u64, abstract_types, openings, machine_id, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine next_non_erased_decl_loop(
@@ -137,33 +143,35 @@ machine next_non_erased_decl_loop(
 ) -> u64
     requires index <= decls.length
     ensures result <= decls.length
-    terminates by decls.length - index {
-    transition index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: u64 = match index < decls.length {
         true -> {
-            transition decls[index].is_erased {
+            match decls[index].is_erased {
                 true -> next_non_erased_decl_loop(decls, index + 1u64),
                 false -> index
             }
         },
         false -> index
-    }
+    };
+    outcome
 }
 
 machine check_repacked_field(
     decl: DeclaredFieldRow,
     init: SuppliedInitRow
 ) -> bool8 {
-    transition init.kind == INIT_SCALAR {
+    let outcome: bool8 = match init.kind == INIT_SCALAR {
         true -> {
             init.has_opening_origin && init.contributor_has_witness && init.same_storage_version
         },
         false -> {
-            transition init.kind == INIT_STRUCTURAL && init.path_empty {
+            match init.kind == INIT_STRUCTURAL && init.path_empty {
                 false -> false,
                 true -> {
                     // Owner carries its opening through the checked move; Reference
                     // must additionally preserve its original storage version.
-                    transition decl.nominal_uses_witness {
+                    match decl.nominal_uses_witness {
                         true -> {
                             init.has_opening_origin && init.contributor_has_witness
                         },
@@ -174,7 +182,8 @@ machine check_repacked_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_construction_fields_loop(
@@ -186,33 +195,34 @@ machine check_construction_fields_loop(
 ) -> u8
     requires decl_idx <= decls.length
     requires sup_idx <= supplied.length
-    terminates by supplied.length - sup_idx {
+    terminates by supplied.length - sup_idx
+{
     let next_decl: u64 = next_non_erased_decl_loop(decls, decl_idx);
-    transition sup_idx < supplied.length {
+    let outcome: u8 = match sup_idx < supplied.length {
         false -> {
-            transition next_decl < decls.length {
+            match next_decl < decls.length {
                 true -> CONS_ERR_OMITTED_FIELD,
                 false -> CONS_OK
             }
         },
         true -> {
-            transition next_decl < decls.length {
+            match next_decl < decls.length {
                 false -> CONS_ERR_FIELD_MISMATCH,
                 true -> {
                     let decl: DeclaredFieldRow = decls[next_decl];
                     let init: SuppliedInitRow = supplied[sup_idx];
-                    transition decl.field_id != init.field_id {
+                    match decl.field_id != init.field_id {
                         true -> CONS_ERR_FIELD_MISMATCH,
                         false -> {
                             let owned_ok: bool8 = init.kind == INIT_SCALAR || (init.kind == INIT_STRUCTURAL && init.access == ACCESS_OWNED);
-                            transition owned_ok {
+                            match owned_ok {
                                 false -> CONS_ERR_NOT_OWNED_INIT,
                                 true -> {
-                                    transition init.has_producer_type && init.substitution_admits {
+                                    match init.has_producer_type && init.substitution_admits {
                                         false -> CONS_ERR_SUBSTITUTION_MISMATCH,
                                         true -> {
                                             let repacked_ok: bool8 = !has_repacked || !decl.uses_repacked_witness || check_repacked_field(decl, init);
-                                            transition repacked_ok {
+                                            match repacked_ok {
                                                 false -> CONS_ERR_REPACKED_STALE_OR_MISSING,
                                                 true -> check_construction_fields_loop(decls, next_decl + 1u64, supplied, sup_idx + 1u64, has_repacked)
                                             }
@@ -225,7 +235,8 @@ machine check_construction_fields_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with field-by-field construction validation in `construction::construction`.

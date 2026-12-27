@@ -34,7 +34,7 @@ public machine resolve_byte_view_referent_size(
     carrier_kind: ByteSequenceCarrierKind,
     capacity: u64
 ) -> OptionalU64Value {
-    match carrier_kind {
+    let outcome: OptionalU64Value = match carrier_kind {
         ByteSequenceCarrierKind::BorrowedView -> OptionalU64Value { valid: true, value: 16u64 },
         ByteSequenceCarrierKind::BoundedView -> OptionalU64Value { valid: true, value: 8u64 },
         ByteSequenceCarrierKind::BoundedOwned ->
@@ -43,7 +43,8 @@ public machine resolve_byte_view_referent_size(
                 false -> OptionalU64Value { valid: false, value: 0u64 }
             },
         _ -> OptionalU64Value { valid: false, value: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `byte_views.rs::lower_byte_observation_with_lengths` (`ByteSequenceLength`).
@@ -52,7 +53,7 @@ public machine resolve_byte_sequence_length_mode(
     result_bit_width: u64,
     carrier_kind: ByteSequenceCarrierKind
 ) -> ByteLengthMode {
-    match result_is_unsigned && result_bit_width == 64u64 {
+    let outcome: ByteLengthMode = match result_is_unsigned && result_bit_width == 64u64 {
         false -> ByteLengthMode::Rejected,
         true ->
             match carrier_kind {
@@ -62,7 +63,8 @@ public machine resolve_byte_sequence_length_mode(
                 ByteSequenceCarrierKind::BorrowedView -> ByteLengthMode::RuntimeAtOffsetEight,
                 ByteSequenceCarrierKind::Other -> ByteLengthMode::Rejected
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `byte_views.rs::lower_byte_observation_with_lengths` (`ByteSequenceRead`) fail-fast rules.
@@ -88,7 +90,7 @@ public machine resolve_byte_subslice_access(
     result_multiplicity: u8,
     source_access: u8
 ) -> SubsliceAccessResolution {
-    match result_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED {
+    let outcome: SubsliceAccessResolution = match result_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED {
         true ->
             match source_access == |oar|::ACCESS_SHARED_BORROW || source_access == |oar|::ACCESS_MUTABLE_BORROW || source_access == |oar|::ACCESS_OWNED {
                 true -> SubsliceAccessResolution { valid: true, access: |oar|::ACCESS_SHARED_BORROW },
@@ -99,7 +101,8 @@ public machine resolve_byte_subslice_access(
                 true -> SubsliceAccessResolution { valid: true, access: |oar|::ACCESS_MUTABLE_BORROW },
                 false -> SubsliceAccessResolution { valid: false, access: 0u8 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `element_views.rs::resolve_element_view` subslice access and ceiling rules.
@@ -122,7 +125,7 @@ public machine resolve_element_subslice_access(
                 false -> SubsliceAccessResolution { valid: false, access: 0u8 }
             }
     };
-    match base.valid && element_types_match && (!has_access_ceiling || access_ceiling == base.access) {
+    transition base.valid && element_types_match && (!has_access_ceiling || access_ceiling == base.access) {
         true -> base,
         false -> SubsliceAccessResolution { valid: false, access: 0u8 }
     }
@@ -170,7 +173,7 @@ public machine select_byte_view_producer(
     has_arrival_parameter: bool8,
     has_subslice_producer: bool8
 ) -> ByteViewProducerKind {
-    match has_descriptor_result {
+    let outcome: ByteViewProducerKind = match has_descriptor_result {
         true -> ByteViewProducerKind::DescriptorResult,
         false ->
             match owned_producer_count == 1u64 {
@@ -193,7 +196,8 @@ public machine select_byte_view_producer(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data ElementViewProducerKind [copy] {
@@ -213,7 +217,7 @@ public machine select_element_view_producer(
     has_structural_parameter: bool8,
     has_subslice_producer: bool8
 ) -> ElementViewProducerKind {
-    match has_descriptor_result {
+    let outcome: ElementViewProducerKind = match has_descriptor_result {
         true -> ElementViewProducerKind::DescriptorResult,
         false ->
             match has_establish_view_producer {
@@ -232,5 +236,6 @@ public machine select_element_view_producer(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

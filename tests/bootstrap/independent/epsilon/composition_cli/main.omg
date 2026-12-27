@@ -16,7 +16,7 @@ public machine main()
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |process_exit|::ProcessExit + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::arg_list_collect() {
+    match |byte_buffer|::arg_list_collect() {
         |byte_buffer|::ArgListOutcome::Failed -> {
             |byte_buffer|::write_stderr_line("composition: failed to read arguments");
             |process_exit|::ProcessExit::exit_process(1i32);
@@ -50,7 +50,7 @@ public machine main()
             |byte_buffer|::arg_list_close(move args);
             |process_exit|::ProcessExit::exit_process(exit_code);
         }
-    }
+    };
 
     machine run_command(
         is_compiler: bool8
@@ -60,7 +60,7 @@ public machine main()
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: i32 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as root_init } ->
                 match blocks? |byte_buffer|::find_repo_root(move root_init) {
@@ -81,7 +81,8 @@ public machine main()
                         code
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_compiler(
@@ -92,7 +93,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: i32 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_init } ->
                 match blocks? |comp|::compiler_source(repo_root, false, "", move out_init) {
@@ -112,7 +113,8 @@ public machine main()
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_program(
@@ -123,7 +125,7 @@ public machine main()
         reaches |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: i32 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as in_init } ->
                 match blocks? |byte_buffer|::read_stdin_exact(move in_init) {
@@ -163,6 +165,7 @@ public machine main()
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

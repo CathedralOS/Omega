@@ -478,6 +478,26 @@ check fails on unlisted or stale rows (reviews may group members like
 on new rows, then fix or record them. `--list` prints all rows; `--observe`
 reports without failing (admission does not run this check).
 
+## Checking local matches and terminal transitions
+
+Both compilers enforce [local matches and terminal transitions](../spec/language/patterns.md#local-work-and-terminal-dispatch).
+Use `omega source parse path/to/file.omg` for the structural checks on one file.
+Run `omega --check path/to/project/build.omg` to check imports and detect
+user-defined operator calls in transition operands. Both checks run before
+optimization, including on branches that can never be taken.
+
+Keep conditional work on the selected path. Bind shared inputs once and give
+each successor explicit parameters for the values it needs. In particular,
+check the number of effects and the stack bound on recursive paths.
+
+```bash
+timeout 5m cargo test --locked --release -p source-parser --test parsing_sample_files </dev/null
+timeout 5m cargo test --locked --release -p omega --test control_flow terminal_dispatch </dev/null
+```
+
+Set `OMEGA_HOSTED_CLI` to the separately built Omega compiler to run the
+paired acceptance and rejection cases through both command implementations.
+
 ## Requirements and commands
 
 Builds require Git and the pinned Rust toolchain (`rust-toolchain.toml`).

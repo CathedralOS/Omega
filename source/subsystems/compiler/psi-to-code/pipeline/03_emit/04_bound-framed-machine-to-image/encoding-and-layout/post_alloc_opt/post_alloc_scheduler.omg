@@ -50,8 +50,9 @@ data DagBuildState [copy] {
 public machine gpr_or_sp_mask(
     register: u8
 ) -> u64
-    reaches none {
-    match register < 31u8 {
+    reaches none
+{
+    transition register < 31u8 {
         true -> 1u64 << (register as u64),
         false -> 1u64 << 31u64
     }
@@ -63,8 +64,9 @@ public machine may_alias_loc(
     left: MemLoc,
     right: MemLoc
 ) -> bool8
-    reaches none {
-    match left.kind == LOC_BASE_OFFSET && right.kind == LOC_BASE_OFFSET && left.base == right.base {
+    reaches none
+{
+    let outcome: bool8 = match left.kind == LOC_BASE_OFFSET && right.kind == LOC_BASE_OFFSET && left.base == right.base {
         false -> true,
         true -> {
             let sa: i64 = left.size as i64;
@@ -78,7 +80,8 @@ public machine may_alias_loc(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine mem_may_alias_across(
@@ -86,15 +89,17 @@ public machine mem_may_alias_across(
     right: MemLoc,
     modified_lo: u64
 ) -> bool8
-    reaches none {
-    match left.kind == LOC_BASE_OFFSET && right.kind == LOC_BASE_OFFSET && left.base == right.base {
+    reaches none
+{
+    let outcome: bool8 = match left.kind == LOC_BASE_OFFSET && right.kind == LOC_BASE_OFFSET && left.base == right.base {
         false -> true,
         true ->
             match (modified_lo & gpr_or_sp_mask(left.base)) != 0u64 {
                 true -> true,
                 false -> may_alias_loc(left, right)
             }
-    }
+    };
+    outcome
 }
 
 // Schedules a straight-line pure region of decoded instructions into caller-owned
@@ -113,9 +118,10 @@ public machine schedule_region(
     order_out: @mutable [u32]
 ) -> ScheduleResult
     ensures result.count <= insns.length
-    reaches none {
+    reaches none
+{
     let count: u64 = insns.length;
-    match count > 4294967295u64 || order_out.length < count {
+    let outcome: ScheduleResult = match count > 4294967295u64 || order_out.length < count {
         true -> ScheduleResult {
                 ok: false,
                 changed: false,
@@ -204,7 +210,8 @@ public machine schedule_region(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine region_has_barrier(
         insns: @[DecodedInsn],
@@ -213,8 +220,9 @@ public machine schedule_region(
     ) -> bool8
         requires insns.length == count && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true -> {
                 let depth: DecodedInsn = insns[index];
@@ -223,7 +231,8 @@ public machine schedule_region(
                     false -> region_has_barrier(insns, index + 1u64, count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_identity_u32(
@@ -233,14 +242,16 @@ public machine schedule_region(
     ) -> u64
         requires count <= 4294967295u64 && order_out.length >= count && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> index,
             true -> {
                 order_out[index] = index as u32;
                 write_identity_u32(order_out, index + 1u64, count)
             }
-        }
+        };
+        outcome
     }
 
     machine clear_nodes(
@@ -252,8 +263,9 @@ public machine schedule_region(
     ) -> u64
         requires in_degree.length >= count && height.length >= count && earliest.length >= count && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> index,
             true -> {
                 in_degree[index] = 0u32;
@@ -261,15 +273,17 @@ public machine schedule_region(
                 earliest[index] = 0u32;
                 clear_nodes(in_degree, height, earliest, index + 1u64, count)
             }
-        }
+        };
+        outcome
     }
 
     machine max_u16(
         left: u16,
         right: u16
     ) -> u16
-        reaches none {
-        match left >= right {
+        reaches none
+    {
+        transition left >= right {
             true -> left,
             false -> right
         }
@@ -279,8 +293,9 @@ public machine schedule_region(
         left: u32,
         right: u32
     ) -> u32
-        reaches none {
-        match left >= right {
+        reaches none
+    {
+        transition left >= right {
             true -> left,
             false -> right
         }
@@ -304,8 +319,9 @@ public machine schedule_region(
             && edge_cursor <= edges.length
         ensures result.edge_count <= edges.length
         reaches none
-        terminates by count - inner_index {
-        transition inner_index < count {
+        terminates by count - inner_index
+    {
+        let outcome: DagBuildState = match inner_index < count {
             false -> DagBuildState { ok: true, edge_count: edge_cursor },
             true -> {
                 let left: DecodedInsn = insns[index];
@@ -358,7 +374,8 @@ public machine schedule_region(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_dag_outer(
@@ -379,8 +396,9 @@ public machine schedule_region(
             && edge_cursor <= edges.length
         ensures result.edge_count <= edges.length
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: DagBuildState = match index < count {
             false -> DagBuildState { ok: true, edge_count: edge_cursor },
             true -> {
                 let left: DecodedInsn = insns[index];
@@ -397,7 +415,8 @@ public machine schedule_region(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine height_succs_csr(
@@ -410,8 +429,9 @@ public machine schedule_region(
     ) -> u32
         requires end_k <= edges.length && key <= end_k && height.length >= count
         reaches none
-        terminates by end_k - key {
-        transition key < end_k {
+        terminates by end_k - key
+    {
+        let outcome: u32 = match key < end_k {
             false -> best_h,
             true -> {
                 let edge: SchedEdge = edges[key];
@@ -429,7 +449,8 @@ public machine schedule_region(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compute_heights(
@@ -442,8 +463,9 @@ public machine schedule_region(
     ) -> u64
         requires insns.length == count && count <= 4294967295u64 && succ_offsets.length >= count + 1u64 && height.length >= count && remaining <= count
         reaches none
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 {
             false -> 0u64,
             true -> {
                 let index: u64 = remaining - 1u64;
@@ -457,7 +479,8 @@ public machine schedule_region(
                 height[index] = computed_h;
                 compute_heights(insns, succ_offsets, edges, height, index, count)
             }
-        }
+        };
+        outcome
     }
 
     machine init_ready(
@@ -470,8 +493,9 @@ public machine schedule_region(
         requires count <= 4294967295u64 && in_degree.length >= count && ready.length >= count && index <= count && rlen <= index
         ensures result <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> rlen,
             true ->
                 match in_degree[index] == 0u32 {
@@ -481,15 +505,17 @@ public machine schedule_region(
                         init_ready(in_degree, ready, index + 1u64, count, rlen + 1u64)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine stall_of(
         earliest_cyc: u32,
         cur_cyc: u32
     ) -> u32
-        reaches none {
-        match earliest_cyc > cur_cyc {
+        reaches none
+    {
+        transition earliest_cyc > cur_cyc {
             true -> earliest_cyc - cur_cyc,
             false -> 0u32
         }
@@ -504,10 +530,11 @@ public machine schedule_region(
         cyc: u32
     ) -> bool8
         requires height.length >= count && earliest.length >= count && cand < count && best < count
-        reaches none {
+        reaches none
+    {
         let cs: u32 = stall_of(earliest[cand], cyc);
         let bs: u32 = stall_of(earliest[best], cyc);
-        match cs != bs {
+        let outcome: bool8 = match cs != bs {
             true -> cs < bs,
             false -> {
                 let ch: u32 = height[cand];
@@ -517,7 +544,8 @@ public machine schedule_region(
                     false -> cand < best
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine pick_best_ready(
@@ -539,8 +567,9 @@ public machine schedule_region(
             && best_pos < rlen
         ensures result < rlen
         reaches none
-        terminates by rlen - position {
-        transition position < rlen {
+        terminates by rlen - position
+    {
+        let outcome: u64 = match position < rlen {
             false -> best_pos,
             true -> {
                 let cnode: u64 = ready[position] as u64;
@@ -550,7 +579,8 @@ public machine schedule_region(
                     false -> pick_best_ready(ready, height, earliest, count, rlen, position + 1u64, best_pos, cyc)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine release_succs_csr(
@@ -573,8 +603,9 @@ public machine schedule_region(
             && rlen <= count
         ensures result <= count
         reaches none
-        terminates by end_k - key {
-        transition key < end_k {
+        terminates by end_k - key
+    {
+        let outcome: u64 = match key < end_k {
             false -> rlen,
             true -> {
                 let edge: SchedEdge = edges[key];
@@ -606,7 +637,8 @@ public machine schedule_region(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine list_schedule(
@@ -633,8 +665,9 @@ public machine schedule_region(
             && emitted <= count
         ensures result <= count
         reaches none
-        terminates by count - emitted {
-        transition emitted < count && rlen > 0u64 {
+        terminates by count - emitted
+    {
+        let outcome: u64 = match emitted < count && rlen > 0u64 {
             false -> emitted,
             true -> {
                 let best_pos: u64 = match rlen == 1u64 {
@@ -663,7 +696,8 @@ public machine schedule_region(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_non_identity_u32(
@@ -673,14 +707,16 @@ public machine schedule_region(
     ) -> bool8
         requires order_out.length >= count && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true ->
                 match (order_out[index] as u64) != index {
                     true -> true,
                     false -> is_non_identity_u32(order_out, index + 1u64, count)
                 }
-        }
+        };
+        outcome
     }
 }

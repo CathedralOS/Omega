@@ -33,14 +33,15 @@ public machine skip_line_comment(
     reaches none
     terminates by source.length - position
     ensures result >= position && result <= source.length {
-    transition position < source.length {
+    let outcome: u64 = match position < source.length {
         false -> position,
         true ->
             match source[position] == 10u8 {
                 true -> position + 1u64,
                 false -> skip_line_comment(source, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine skip_block_comment(
@@ -52,7 +53,7 @@ public machine skip_block_comment(
     reaches none
     terminates by source.length - position
     ensures result >= position && result <= source.length {
-    transition depth > 0u64 && position < source.length {
+    let outcome: u64 = match depth > 0u64 && position < source.length {
         false -> position,
         true ->
             match position + 1u64 < source.length {
@@ -67,7 +68,8 @@ public machine skip_block_comment(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine skip_ws_and_comments(
@@ -78,7 +80,7 @@ public machine skip_ws_and_comments(
     reaches none
     terminates by source.length - position
     ensures result <= source.length {
-    transition position < source.length {
+    let outcome: u64 = match position < source.length {
         false -> position,
         true -> {
             let byte: u8 = source[position];
@@ -109,7 +111,8 @@ public machine skip_ws_and_comments(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine skip_quoted_string(
@@ -120,7 +123,7 @@ public machine skip_quoted_string(
     reaches none
     terminates by source.length - position
     ensures result >= position && result <= source.length {
-    transition position < source.length {
+    let outcome: u64 = match position < source.length {
         false -> position,
         true ->
             match source[position] == 92u8 {
@@ -135,7 +138,8 @@ public machine skip_quoted_string(
                         false -> skip_quoted_string(source, position + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine try_raw_string_end(
@@ -149,7 +153,7 @@ public machine try_raw_string_end(
         true -> position + 1u64,
         false -> position
     };
-    transition prefix_after_bc < source.length && source[prefix_after_bc] == 114u8 {
+    let outcome: |byte_buffers|::FindOutcome = match prefix_after_bc < source.length && source[prefix_after_bc] == 114u8 {
         false -> |byte_buffers|::FindOutcome::NotFound,
         true -> {
             let after_r: u64 = prefix_after_bc + 1u64;
@@ -164,7 +168,8 @@ public machine try_raw_string_end(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine count_hashes_forward(
         source: @[u8],
@@ -188,14 +193,15 @@ public machine try_raw_string_end(
         requires position <= source.length
         reaches none
         terminates by remaining {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false ->
                 match position < source.length && source[position] == 35u8 {
                     true -> match_hashes_exact(source, position + 1u64, remaining - 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_raw_body(
@@ -207,7 +213,7 @@ public machine try_raw_string_end(
         reaches none
         terminates by source.length - position
         ensures result <= source.length {
-        transition position < source.length {
+        let outcome: u64 = match position < source.length {
             false -> source.length,
             true ->
                 match source[position] == 34u8 {
@@ -222,7 +228,8 @@ public machine try_raw_string_end(
                             false -> scan_raw_body(source, position + 1u64, hash_count)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -237,7 +244,7 @@ public machine try_char_literal_end(
         true -> position + 1u64,
         false -> position
     };
-    transition quote_offset < source.length && source[quote_offset] == 39u8 {
+    let outcome: |byte_buffers|::FindOutcome = match quote_offset < source.length && source[quote_offset] == 39u8 {
         false -> |byte_buffers|::FindOutcome::NotFound,
         true -> {
             let after_quote: u64 = quote_offset + 1u64;
@@ -260,7 +267,8 @@ public machine try_char_literal_end(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine find_closing_quote_escape(
         source: @[u8],
@@ -269,7 +277,7 @@ public machine try_char_literal_end(
         requires position <= source.length
         reaches none
         terminates by source.length - position {
-        transition position < source.length {
+        let outcome: |byte_buffers|::FindOutcome = match position < source.length {
             false -> |byte_buffers|::FindOutcome::NotFound,
             true ->
                 match source[position] == 39u8 {
@@ -280,7 +288,8 @@ public machine try_char_literal_end(
                             false -> find_closing_quote_escape(source, position + 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine find_utf8_char_quote(
@@ -291,7 +300,7 @@ public machine try_char_literal_end(
         requires position <= source.length
         reaches none
         terminates by bytes_left {
-        transition bytes_left > 0u64 && position < source.length {
+        let outcome: |byte_buffers|::FindOutcome = match bytes_left > 0u64 && position < source.length {
             false -> |byte_buffers|::FindOutcome::NotFound,
             true ->
                 match source[position] == 39u8 {
@@ -302,7 +311,8 @@ public machine try_char_literal_end(
                             false -> |byte_buffers|::FindOutcome::NotFound
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -313,7 +323,7 @@ machine skip_string_or_char_literal(
 ) -> |byte_buffers|::FindOutcome
     requires position <= limit && limit <= source.length
     reaches none {
-    transition position < limit {
+    let outcome: |byte_buffers|::FindOutcome = match position < limit {
         false -> |byte_buffers|::FindOutcome::NotFound,
         true ->
             match try_raw_string_end(source, position) {
@@ -346,7 +356,8 @@ machine skip_string_or_char_literal(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine read_ident_end(
@@ -357,7 +368,8 @@ public machine read_ident_end(
     reaches none
     terminates by source.length - position
     ensures result >= position && result <= source.length {
-    transition position < source.length && is_ident_continue(source[position]) {
+    let selected_branch: bool8 = position < source.length && is_ident_continue(source[position]);
+    transition selected_branch {
         true -> read_ident_end(source, position + 1u64),
         false -> position
     }
@@ -373,10 +385,11 @@ public machine skip_balanced_parens(
     reaches none
     ensures result >= position && result <= source.length {
     // Expects `position` at `open_byte`; returns position right after matching `close_byte`.
-    transition position < source.length && source[position] == open_byte {
+    let outcome: u64 = match position < source.length && source[position] == open_byte {
         false -> position,
         true -> |byte_buffers|::clamp_u64(step(source, position + 1u64, open_byte, close_byte, 1u64), position + 1u64, source.length)
-    }
+    };
+    outcome
 
     machine step(
         source: @[u8],
@@ -389,7 +402,7 @@ public machine skip_balanced_parens(
         reaches none
         terminates by source.length - position
         ensures result <= source.length {
-        transition depth > 0u64 && position < source.length {
+        let outcome: u64 = match depth > 0u64 && position < source.length {
             false -> position,
             true -> {
                 let next_offset: u64 = |byte_buffers|::clamp_u64(skip_ws_and_comments(source, position), position, source.length);
@@ -416,7 +429,8 @@ public machine skip_balanced_parens(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -451,7 +465,7 @@ public machine cfg_meta_requires_test(
         reaches none
         terminates by limit - cursor_in {
         let cursor: u64 = |byte_buffers|::clamp_u64(skip_ws_and_comments(source, cursor_in), cursor_in, limit);
-        transition cursor < limit {
+        let outcome: u64 = match cursor < limit {
             false -> depth,
             true ->
                 match skip_string_or_char_literal(source, cursor, limit) {
@@ -472,7 +486,8 @@ public machine cfg_meta_requires_test(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine last_open_at_depth(
@@ -487,7 +502,7 @@ public machine cfg_meta_requires_test(
         reaches none
         terminates by limit - cursor_in {
         let cursor: u64 = |byte_buffers|::clamp_u64(skip_ws_and_comments(source, cursor_in), cursor_in, limit);
-        transition cursor < limit {
+        let outcome: i64 = match cursor < limit {
             false -> best_open,
             true ->
                 match skip_string_or_char_literal(source, cursor, limit) {
@@ -515,7 +530,8 @@ public machine cfg_meta_requires_test(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine ident_before_paren_is(
@@ -540,7 +556,7 @@ public machine cfg_meta_requires_test(
             reaches none
             terminates by limit - cursor_in {
             let cursor: u64 = |byte_buffers|::clamp_u64(skip_ws_and_comments(source, cursor_in), cursor_in, limit);
-            transition cursor < limit {
+            let outcome: bool8 = match cursor < limit {
                 false -> last_start < last_end && |byte_buffers|::slice_equal(@source[last_start..last_end], target),
                 true ->
                     match skip_string_or_char_literal(source, cursor, limit) {
@@ -562,7 +578,8 @@ public machine cfg_meta_requires_test(
                                 false -> scan_identifier(source, cursor + 1u64, limit, target, cursor, cursor)
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -575,7 +592,7 @@ public machine cfg_meta_requires_test(
         reaches none
         terminates by limit - position {
         let skipped: u64 = |byte_buffers|::clamp_u64(skip_ws_and_comments(source, position), position, limit);
-        transition skipped < limit {
+        let outcome: u64 = match skipped < limit {
             false -> limit,
             true -> {
                 let byte_now: u8 = source[skipped];
@@ -599,7 +616,8 @@ public machine cfg_meta_requires_test(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine evaluate_cfg(
@@ -614,7 +632,7 @@ public machine cfg_meta_requires_test(
         requires start <= cursor && cursor <= end && end <= source.length
         reaches none
         terminates by fuel {
-        transition fuel == 0u64 {
+        let outcome: bool8 = match fuel == 0u64 {
             true -> false,
             false ->
                 match descending {
@@ -706,7 +724,8 @@ public machine cfg_meta_requires_test(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -722,7 +741,7 @@ public machine attribute_is_test_only_cfg(
     terminates? {
     let inner_end: u64 = bracket_close_after - 1u64;
     let body_start: u64 = bracket_open + 1u64;
-    transition body_start < inner_end {
+    let outcome: bool8 = match body_start < inner_end {
         false -> false,
         true -> {
             let first: u64 = |byte_buffers|::clamp_u64(skip_ws_and_comments(source, body_start), body_start, inner_end);
@@ -754,5 +773,6 @@ public machine attribute_is_test_only_cfg(
                     }
             }
         }
-    }
+    };
+    outcome
 }

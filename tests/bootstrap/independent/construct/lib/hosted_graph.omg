@@ -106,27 +106,49 @@ public machine hosted_graph_find_package(
         terminates by count - index {
         transition index == count {
             true -> -1i64,
-            false -> {
+            false -> search_step_advance(pkg_rows, arena, target_name, count, index)
+        }
+
+        machine search_step_advance(pkg_rows: @[u8], arena: @[u8], target_name: @[u8], count: u64, index: u64) -> i64
+        requires index <= count
+        reaches none
+        terminates by count - index
+            requires index != count {
                 let offset: u64 = index *| GRAPH_PKG_ROW_BYTES;
                 let pkg_len: u64 = pkg_rows.length;
                 let arena_len: u64 = arena.length;
                 transition pkg_len >= 20u64 && offset <= pkg_len - 20u64 && offset <= |wire_v2|::MAX_WIRE_WORD {
                     false -> -1i64,
-                    true -> {
+                    true -> search_step_2(pkg_rows, arena, target_name, count, index, arena_len, offset)
+                }
+
+                machine search_step_2(pkg_rows: @[u8], arena: @[u8], target_name: @[u8], count: u64, index: u64, arena_len: u64, offset: u64) -> i64
+        requires index <= count
+        reaches none
+        terminates by count - index
+            requires index != count
+            requires pkg_rows.length >= 20u64 && offset <= pkg_rows.length - 20u64 && arena_len == arena.length {
                         let name_start: u64 = |buffer_lib|::read_u32_le(pkg_rows, offset) as u64;
                         let name_end: u64 = |buffer_lib|::read_u32_le(pkg_rows, offset + 4u64) as u64;
                         transition name_start <= name_end && name_end <= arena_len && index <= 0x7FFFFFFFFFFFFFFFu64 {
                             false -> -1i64,
                             true ->
-                                match |buffer_lib|::bytes_equal(@arena[name_start..name_end], target_name) {
+                                search_step_3(pkg_rows, arena, target_name, count, index, arena_len, name_end, name_start)
+                        }
+
+                        machine search_step_3(pkg_rows: @[u8], arena: @[u8], target_name: @[u8], count: u64, index: u64, arena_len: u64, name_end: u64, name_start: u64) -> i64
+        requires index <= count
+        reaches none
+        terminates by count - index
+            requires index != count
+                            requires name_start <= name_end && name_end <= arena_len && arena_len == arena.length && index <= 0x7FFFFFFFFFFFFFFFu64 {
+                            let selected_branch: bool8 = |buffer_lib|::bytes_equal(@arena[name_start..name_end], target_name);
+                            transition selected_branch {
                                     true -> index as i64,
                                     false -> search_step(pkg_rows, arena, target_name, count, index + 1u64)
-                                }
-                        }
+                                } }
                     }
-                }
             }
-        }
     }
 }
 
@@ -171,18 +193,19 @@ machine copy_package_arena_span(
     let row_offset: u64 = package_index *| GRAPH_PKG_ROW_BYTES;
     let field_offset: u64 = row_offset +| span_field_offset;
     let end_field_offset: u64 = field_offset +| 4u64;
-    transition graph_arena_length <= graph_arena_capacity && arena_len <= arena_cap && graph_arena_length >= 20u64 && row_offset <= graph_arena_length - 20u64
+    let outcome: |buffer_lib|::BufferGrowOutcome = match graph_arena_length <= graph_arena_capacity && arena_len <= arena_cap && graph_arena_length >= 20u64 && row_offset <= graph_arena_length - 20u64
             && end_field_offset <= graph_arena_length - 4u64 && field_offset <= graph_arena_length - 4u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move destination },
         true -> {
             let span_start: u64 = |buffer_lib|::read_u32_le(@graph_arena_storage[0..graph_arena_length], field_offset) as u64;
             let span_end: u64 = |buffer_lib|::read_u32_le(@graph_arena_storage[0..graph_arena_length], end_field_offset) as u64;
-            transition span_start <= span_end && span_end <= arena_len {
+            match span_start <= span_end && span_end <= arena_len {
                 false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move destination },
                 true -> |buffer_lib|::buffer_push_slice(move destination, @arena_storage[span_start..span_end])
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine hosted_graph_edge_info(
@@ -209,7 +232,7 @@ public machine hosted_graph_edge_info(
     let edges_cap: u64 = edges_storage.length;
     let arena_cap: u64 = arena_storage.length;
     let row_offset: u64 = edge_index *| GRAPH_EDGE_ROW_BYTES;
-    transition edges_len <= edges_cap && arena_len <= arena_cap && edges_len >= 16u64 && row_offset <= edges_len - 16u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+    let outcome: |buffer_lib|::BufferGrowOutcome = match edges_len <= edges_cap && arena_len <= arena_cap && edges_len >= 16u64 && row_offset <= edges_len - 16u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move alias_destination },
         true -> {
             let edges_slice: @[u8] = @edges_storage[0..edges_len];
@@ -217,12 +240,13 @@ public machine hosted_graph_edge_info(
             target_out[0] = |buffer_lib|::read_u32_le(edges_slice, row_offset + 4u64);
             let alias_start: u64 = |buffer_lib|::read_u32_le(edges_slice, row_offset + 8u64) as u64;
             let alias_end: u64 = |buffer_lib|::read_u32_le(edges_slice, row_offset + 12u64) as u64;
-            transition alias_start <= alias_end && alias_end <= arena_len {
+            match alias_start <= alias_end && alias_end <= arena_len {
                 false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move alias_destination },
                 true -> |buffer_lib|::buffer_push_slice(move alias_destination, @arena_storage[alias_start..alias_end])
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine hosted_graph_from_construct_py(
@@ -232,7 +256,7 @@ public machine hosted_graph_from_construct_py(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |literal_parser|::parse_historical_construct_graph(construct_py_bytes) {
+    let outcome: HostedGraphBuildOutcome = match |literal_parser|::parse_historical_construct_graph(construct_py_bytes) {
         |literal_parser|::ParsedGraphOutcome::Failed { packages_tsv, dependencies_tsv } -> {
             |buffer_lib|::buffer_close(move packages_tsv);
             |buffer_lib|::buffer_close(move dependencies_tsv);
@@ -245,7 +269,7 @@ public machine hosted_graph_from_construct_py(
             let deps_cap: u64 = deps_storage.length;
             let pkgs_len: u64 = packages_tsv.length;
             let deps_len: u64 = dependencies_tsv.length;
-            transition pkgs_len <= pkgs_cap && deps_len <= deps_cap {
+            match pkgs_len <= pkgs_cap && deps_len <= deps_cap {
                 false -> {
                     |buffer_lib|::buffer_close(move packages_tsv);
                     |buffer_lib|::buffer_close(move dependencies_tsv);
@@ -259,7 +283,8 @@ public machine hosted_graph_from_construct_py(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine hosted_graph_from_tsv(
@@ -270,7 +295,7 @@ public machine hosted_graph_from_tsv(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(16384u64) {
+    let outcome: HostedGraphBuildOutcome = match |buffer_lib|::buffer_open(16384u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as arena_init } ->
             match |buffer_lib|::buffer_open(8192u64) {
@@ -301,14 +326,14 @@ public machine hosted_graph_from_tsv(
                                         build_edges: move build_edges_init
                                     };
                                     let pkgs_res: GraphStepOutcome = load_packages(packages_tsv, 0u64, move start_graph);
-                                    transition pkgs_res.ok {
+                                    match pkgs_res.ok {
                                         false -> {
                                             hosted_graph_close(move pkgs_res.graph);
                                             HostedGraphBuildOutcome::Failed
                                         },
                                         true -> {
                                             let deps_res: GraphStepOutcome = load_edges(dependencies_tsv, 0u64, move pkgs_res.graph);
-                                            transition deps_res.ok {
+                                            match deps_res.ok {
                                                 true -> HostedGraphBuildOutcome::Ok { graph: move deps_res.graph },
                                                 false -> {
                                                     hosted_graph_close(move deps_res.graph);
@@ -321,7 +346,8 @@ public machine hosted_graph_from_tsv(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine push_arena(
         arena: |buffer_lib|::ByteBuffer,
@@ -334,14 +360,15 @@ public machine hosted_graph_from_tsv(
         crashes? Abort {
         let start: u64 = arena.length;
         let end: u64 = start +| bytes.length;
-        transition start <= |wire_v2|::MAX_WIRE_WORD && end <= |wire_v2|::MAX_WIRE_WORD && end >= start {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match start <= |wire_v2|::MAX_WIRE_WORD && end <= |wire_v2|::MAX_WIRE_WORD && end >= start {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move arena },
             true -> {
                 start_out[0] = start as u32;
                 end_out[0] = end as u32;
                 |buffer_lib|::buffer_push_slice(move arena, bytes)
             }
-        }
+        };
+        outcome
     }
 
     machine append_five_words(
@@ -355,7 +382,7 @@ public machine hosted_graph_from_tsv(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::buffer_push_u32_le(move target, word_zero) {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_u32_le(move target, word_zero) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
                 match |buffer_lib|::buffer_push_u32_le(move step_one, word_one) {
@@ -370,7 +397,8 @@ public machine hosted_graph_from_tsv(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_four_words(
@@ -383,7 +411,7 @@ public machine hosted_graph_from_tsv(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::buffer_push_u32_le(move target, word_zero) {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_u32_le(move target, word_zero) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
                 match |buffer_lib|::buffer_push_u32_le(move step_one, word_one) {
@@ -394,7 +422,8 @@ public machine hosted_graph_from_tsv(
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } -> |buffer_lib|::buffer_push_u32_le(move step_three, word_three)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine find_delim(
@@ -409,11 +438,18 @@ public machine hosted_graph_from_tsv(
         transition start == bytes.length {
             true -> start,
             false ->
-                match bytes[start] == delim {
+                find_delim_advance(bytes, start, delim)
+        }
+
+        machine find_delim_advance(bytes: @[u8], start: u64, delim: u8) -> u64
+        requires start <= bytes.length
+        ensures result >= start && result <= bytes.length
+        reaches none
+        terminates by bytes.length - start
+            requires start != bytes.length { transition bytes[start] == delim {
                     true -> start,
                     false -> find_delim(bytes, start + 1u64, delim)
-                }
-        }
+                } }
     }
 
     machine load_packages(
@@ -426,58 +462,63 @@ public machine hosted_graph_from_tsv(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
+        let has_packages: bool8 = cursor == tsv.length && hosted_graph_package_count(@graph) >= 1u64;
         transition cursor == tsv.length {
-            true -> GraphStepOutcome {
-                    ok: hosted_graph_package_count(@graph) >= 1u64,
-                    graph: move graph
-                },
+            true -> GraphStepOutcome { ok: has_packages, graph: move graph },
+            false -> load_packages_step(tsv, cursor, move graph)
+        }
+    }
+
+    machine load_packages_step(
+        tsv: @[u8],
+        cursor: u64,
+        graph: HostedGraph
+    ) -> GraphStepOutcome
+        requires cursor < tsv.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let line_end: u64 = find_delim(tsv, cursor, 10u8);
+        let next_cursor: u64 = match line_end < tsv.length {
+            true -> line_end + 1u64,
+            false -> line_end
+        };
+        let line: @[u8] = @tsv[cursor..line_end];
+
+        let updated: GraphStepOutcome = match line.length == 0u64 {
+            true -> GraphStepOutcome { ok: true, graph: move graph },
             false -> {
-                let line_end: u64 = find_delim(tsv, cursor, 10u8);
-                let line: @[u8] = @tsv[cursor..line_end];
-                let next_cursor: u64 = match line_end < tsv.length {
-                    true -> line_end + 1u64,
-                    false -> line_end
-                };
-                transition line.length == 0u64 {
-                    true -> load_packages(tsv, next_cursor, move graph),
-                    false -> {
-                        let tab1: u64 = find_delim(line, 0u64, 9u8);
-                        transition tab1 < line.length {
+                let tab1: u64 = find_delim(line, 0u64, 9u8);
+                match tab1 < line.length {
+                    false -> GraphStepOutcome { ok: false, graph: move graph },
+                    true -> {
+                        let name: @[u8] = @line[0..tab1];
+                        let after_tab1: u64 = tab1 + 1u64;
+                        match after_tab1 <= line.length {
                             false -> GraphStepOutcome { ok: false, graph: move graph },
                             true -> {
-                                let name: @[u8] = @line[0..tab1];
-                                let after_tab1: u64 = tab1 + 1u64;
-                                transition after_tab1 <= line.length {
+                                let tab2: u64 = find_delim(line, after_tab1, 9u8);
+                                match tab2 < line.length {
                                     false -> GraphStepOutcome { ok: false, graph: move graph },
                                     true -> {
-                                        let tab2: u64 = find_delim(line, after_tab1, 9u8);
-                                        transition tab2 < line.length {
+                                        let root: @[u8] = @line[after_tab1..tab2];
+                                        let after_tab2: u64 = tab2 + 1u64;
+                                        match after_tab2 <= line.length {
                                             false -> GraphStepOutcome { ok: false, graph: move graph },
                                             true -> {
-                                                let root: @[u8] = @line[after_tab1..tab2];
-                                                let after_tab2: u64 = tab2 + 1u64;
-                                                transition after_tab2 <= line.length {
-                                                    false -> GraphStepOutcome { ok: false, graph: move graph },
-                                                    true -> {
-                                                        let role_slice: @[u8] = @line[after_tab2..line.length];
-                                                        match |buffer_lib|::parse_u64(role_slice) {
-                                                            |buffer_lib|::ParseU64Outcome::Invalid -> GraphStepOutcome { ok: false, graph: move graph },
-                                                            |buffer_lib|::ParseU64Outcome::Ok { value as role_u64 } -> {
-                                                                let existing_index: i64 = hosted_graph_find_package(@graph, name);
-                                                                transition role_u64 <= 3u64 && existing_index < 0i64 {
-                                                                    false -> GraphStepOutcome { ok: false, graph: move graph },
-                                                                    true -> {
-                                                                        let added: GraphStepOutcome = add_package_to_graph(
-                                                                            move graph,
-                                                                            name,
-                                                                            root,
-                                                                            role_u64 as u32
-                                                                        );
-                                                                        transition added.ok {
-                                                                            false -> GraphStepOutcome { ok: false, graph: move added.graph },
-                                                                            true -> load_packages(tsv, next_cursor, move added.graph)
-                                                                        }
-                                                                    }
+                                                let role_slice: @[u8] = @line[after_tab2..line.length];
+                                                match |buffer_lib|::parse_u64(role_slice) {
+                                                    |buffer_lib|::ParseU64Outcome::Invalid -> GraphStepOutcome { ok: false, graph: move graph },
+                                                    |buffer_lib|::ParseU64Outcome::Ok { value as role_u64 } -> {
+                                                        let existing_index: i64 = hosted_graph_find_package(@graph, name);
+                                                        match role_u64 <= 3u64 && existing_index < 0i64 {
+                                                            false -> GraphStepOutcome { ok: false, graph: move graph },
+                                                            true -> {
+                                                                let added: GraphStepOutcome = add_package_to_graph(move graph, name, root, role_u64 as u32);
+                                                                match added.ok {
+                                                                    false -> GraphStepOutcome { ok: false, graph: move added.graph },
+                                                                    true -> GraphStepOutcome { ok: true, graph: move added.graph }
                                                                 }
                                                             }
                                                         }
@@ -492,6 +533,10 @@ public machine hosted_graph_from_tsv(
                     }
                 }
             }
+        };
+        transition updated.ok && next_cursor <= tsv.length {
+            true -> load_packages(tsv, next_cursor, move updated.graph),
+            false -> move updated
         }
     }
 
@@ -509,7 +554,7 @@ public machine hosted_graph_from_tsv(
         mutable name_end: [u32; 1] = [0u32];
         mutable root_start: [u32; 1] = [0u32];
         mutable root_end: [u32; 1] = [0u32];
-        transition push_arena(move strings_arena, name, @mutable name_start, @mutable name_end) {
+        let outcome: GraphStepOutcome = match push_arena(move strings_arena, name, @mutable name_start, @mutable name_end) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_arena } ->
                 GraphStepOutcome {
                     ok: false,
@@ -556,7 +601,8 @@ public machine hosted_graph_from_tsv(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_edges(
@@ -571,56 +617,68 @@ public machine hosted_graph_from_tsv(
         crashes? Abort {
         transition cursor == tsv.length {
             true -> GraphStepOutcome { ok: true, graph: move graph },
+            false -> load_edges_step(tsv, cursor, move graph)
+        }
+    }
+
+    machine load_edges_step(
+        tsv: @[u8],
+        cursor: u64,
+        graph: HostedGraph
+    ) -> GraphStepOutcome
+        requires cursor < tsv.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let line_end: u64 = find_delim(tsv, cursor, 10u8);
+        let next_cursor: u64 = match line_end < tsv.length {
+            true -> line_end + 1u64,
+            false -> line_end
+        };
+        let line: @[u8] = @tsv[cursor..line_end];
+
+        let updated: GraphStepOutcome = match line.length == 0u64 {
+            true -> GraphStepOutcome { ok: true, graph: move graph },
             false -> {
-                let line_end: u64 = find_delim(tsv, cursor, 10u8);
-                let line: @[u8] = @tsv[cursor..line_end];
-                let next_cursor: u64 = match line_end < tsv.length {
-                    true -> line_end + 1u64,
-                    false -> line_end
-                };
-                transition line.length == 0u64 {
-                    true -> load_edges(tsv, next_cursor, move graph),
-                    false -> {
-                        let tab1: u64 = find_delim(line, 0u64, 9u8);
-                        transition tab1 < line.length {
+                let tab1: u64 = find_delim(line, 0u64, 9u8);
+                match tab1 < line.length {
+                    false -> GraphStepOutcome { ok: false, graph: move graph },
+                    true -> {
+                        let owner_name: @[u8] = @line[0..tab1];
+                        let after_tab1: u64 = tab1 + 1u64;
+                        match after_tab1 <= line.length {
                             false -> GraphStepOutcome { ok: false, graph: move graph },
                             true -> {
-                                let owner_name: @[u8] = @line[0..tab1];
-                                let after_tab1: u64 = tab1 + 1u64;
-                                transition after_tab1 <= line.length {
+                                let tab2: u64 = find_delim(line, after_tab1, 9u8);
+                                match tab2 < line.length {
                                     false -> GraphStepOutcome { ok: false, graph: move graph },
                                     true -> {
-                                        let tab2: u64 = find_delim(line, after_tab1, 9u8);
-                                        transition tab2 < line.length {
+                                        let scope: @[u8] = @line[after_tab1..tab2];
+                                        let after_tab2: u64 = tab2 + 1u64;
+                                        match after_tab2 <= line.length {
                                             false -> GraphStepOutcome { ok: false, graph: move graph },
                                             true -> {
-                                                let scope: @[u8] = @line[after_tab1..tab2];
-                                                let after_tab2: u64 = tab2 + 1u64;
-                                                transition after_tab2 <= line.length {
+                                                let alias: @[u8] = @line[after_tab2..line.length];
+                                                let is_product: bool8 = |buffer_lib|::bytes_equal(scope, "product");
+                                                let is_build: bool8 = |buffer_lib|::bytes_equal(scope, "build");
+                                                let owner_index: i64 = hosted_graph_find_package(@graph, owner_name);
+                                                let target_index: i64 = hosted_graph_find_package(@graph, alias);
+                                                let max_u32_i64: i64 = |wire_v2|::MAX_WIRE_WORD as i64;
+                                                match (is_product || is_build) && owner_index >= 0i64 && owner_index <= max_u32_i64 && target_index >= 0i64
+                                                        && target_index <= max_u32_i64 {
                                                     false -> GraphStepOutcome { ok: false, graph: move graph },
                                                     true -> {
-                                                        let alias: @[u8] = @line[after_tab2..line.length];
-                                                        let is_product: bool8 = |buffer_lib|::bytes_equal(scope, "product");
-                                                        let is_build: bool8 = |buffer_lib|::bytes_equal(scope, "build");
-                                                        let owner_index: i64 = hosted_graph_find_package(@graph, owner_name);
-                                                        let target_index: i64 = hosted_graph_find_package(@graph, alias);
-                                                        let max_u32_i64: i64 = |wire_v2|::MAX_WIRE_WORD as i64;
-                                                        transition (is_product || is_build) && owner_index >= 0i64 && owner_index <= max_u32_i64
-                                                                && target_index >= 0i64 && target_index <= max_u32_i64 {
-                                                            false -> GraphStepOutcome { ok: false, graph: move graph },
-                                                            true -> {
-                                                                let added: GraphStepOutcome = add_edge_to_graph(
-                                                                    move graph,
-                                                                    is_build,
-                                                                    owner_index as u32,
-                                                                    target_index as u32,
-                                                                    alias
-                                                                );
-                                                                transition added.ok {
-                                                                    false -> GraphStepOutcome { ok: false, graph: move added.graph },
-                                                                    true -> load_edges(tsv, next_cursor, move added.graph)
-                                                                }
-                                                            }
+                                                        let added: GraphStepOutcome = add_edge_to_graph(
+                                                            move graph,
+                                                            is_build,
+                                                            owner_index as u32,
+                                                            target_index as u32,
+                                                            alias
+                                                        );
+                                                        match added.ok {
+                                                            false -> GraphStepOutcome { ok: false, graph: move added.graph },
+                                                            true -> GraphStepOutcome { ok: true, graph: move added.graph }
                                                         }
                                                     }
                                                 }
@@ -633,6 +691,10 @@ public machine hosted_graph_from_tsv(
                     }
                 }
             }
+        };
+        transition updated.ok && next_cursor <= tsv.length {
+            true -> load_edges(tsv, next_cursor, move updated.graph),
+            false -> move updated
         }
     }
 
@@ -649,7 +711,7 @@ public machine hosted_graph_from_tsv(
         let HostedGraph { strings_arena, package_rows, product_edges, build_edges } = move graph;
         mutable alias_start: [u32; 1] = [0u32];
         mutable alias_end: [u32; 1] = [0u32];
-        transition push_arena(move strings_arena, alias, @mutable alias_start, @mutable alias_end) {
+        let outcome: GraphStepOutcome = match push_arena(move strings_arena, alias, @mutable alias_start, @mutable alias_end) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_arena } ->
                 GraphStepOutcome {
                     ok: false,
@@ -709,7 +771,8 @@ public machine hosted_graph_from_tsv(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -762,11 +825,18 @@ public machine hosted_graph_from_observed_product(
         transition cursor == bytes.length {
             true -> cursor,
             false ->
-                match bytes[cursor] == 10u8 {
+                find_line_break_advance(bytes, cursor)
+        }
+
+        machine find_line_break_advance(bytes: @[u8], cursor: u64) -> u64
+        requires cursor <= bytes.length
+        ensures result >= cursor && result <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor
+            requires cursor != bytes.length { transition bytes[cursor] == 10u8 {
                     true -> cursor,
                     false -> find_line_break(bytes, cursor + 1u64)
-                }
-        }
+                } }
     }
 
     machine find_tab_byte(
@@ -780,25 +850,33 @@ public machine hosted_graph_from_observed_product(
         transition cursor == bytes.length {
             true -> cursor,
             false ->
-                match bytes[cursor] == 9u8 {
+                find_tab_byte_advance(bytes, cursor)
+        }
+
+        machine find_tab_byte_advance(bytes: @[u8], cursor: u64) -> u64
+        requires cursor <= bytes.length
+        ensures result >= cursor && result <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor
+            requires cursor != bytes.length { transition bytes[cursor] == 9u8 {
                     true -> cursor,
                     false -> find_tab_byte(bytes, cursor + 1u64)
-                }
-        }
+                } }
     }
 
     machine is_ascii_ident(
         name: @[u8]
     ) -> bool8
         reaches none {
-        transition name.length == 0u64 {
+        let outcome: bool8 = match name.length == 0u64 {
             true -> false,
             false -> {
                 let lead: u8 = name[0];
                 let lead_ok: bool8 = (lead >= 65u8 && lead <= 90u8) || (lead >= 97u8 && lead <= 122u8) || lead == 95u8;
                 lead_ok && check_ident_tail(name, 1u64)
             }
-        }
+        };
+        outcome
 
         machine check_ident_tail(
             name: @[u8],
@@ -809,7 +887,14 @@ public machine hosted_graph_from_observed_product(
             terminates by name.length - position {
             transition position == name.length {
                 true -> true,
-                false -> {
+                false -> check_ident_tail_advance(name, position)
+            }
+
+            machine check_ident_tail_advance(name: @[u8], position: u64) -> bool8
+            requires position <= name.length
+            reaches none
+            terminates by name.length - position
+                requires position != name.length {
                     let octet: u8 = name[position];
                     let valid_char: bool8 = (octet >= 65u8 && octet <= 90u8) || (octet >= 97u8 && octet <= 122u8) || (octet >= 48u8 && octet <= 57u8)
                         || octet == 95u8;
@@ -818,7 +903,6 @@ public machine hosted_graph_from_observed_product(
                         true -> check_ident_tail(name, position + 1u64)
                     }
                 }
-            }
         }
     }
 
@@ -853,19 +937,36 @@ public machine hosted_graph_from_observed_product(
             reaches none
             terminates by path.length - cursor {
             transition cursor == path.length || path[cursor] == 47u8 {
-                true -> {
+                true -> scan_segment_bytes_finish(path, segment_start, cursor),
+                false -> scan_segment_bytes_advance(path, segment_start, cursor)
+            }
+
+            machine scan_segment_bytes_finish(path: @[u8], segment_start: u64, cursor: u64) -> bool8
+            requires segment_start <= cursor && cursor <= path.length
+            reaches none
+            terminates by path.length - cursor {
                     let segment: @[u8] = @path[segment_start..cursor];
                     let segment_ok: bool8 = segment.length > 0u64 && !|buffer_lib|::bytes_equal(segment, ".") && !|buffer_lib|::bytes_equal(segment, "..");
                     transition segment_ok {
                         false -> false,
                         true ->
-                            match cursor == path.length {
+                            scan_segment_bytes_step_2(path, segment_start, cursor, segment_ok)
+                    }
+
+                    machine scan_segment_bytes_step_2(path: @[u8], segment_start: u64, cursor: u64, segment_ok: bool8) -> bool8
+            requires segment_start <= cursor && cursor <= path.length
+            reaches none
+            terminates by path.length - cursor
+                        requires segment_ok { transition cursor == path.length {
                                 true -> true,
                                 false -> check_segment(path, cursor + 1u64)
-                            }
-                    }
-                },
-                false -> {
+                            } }
+                }
+
+            machine scan_segment_bytes_advance(path: @[u8], segment_start: u64, cursor: u64) -> bool8
+            requires segment_start <= cursor && cursor < path.length
+            reaches none
+            terminates by path.length - cursor {
                     let octet: u8 = path[cursor];
                     let byte_ok: bool8 = (octet >= 65u8 && octet <= 90u8) || (octet >= 97u8 && octet <= 122u8) || (octet >= 48u8 && octet <= 57u8)
                         || octet == 95u8 || octet == 46u8 || octet == 45u8;
@@ -874,7 +975,6 @@ public machine hosted_graph_from_observed_product(
                         true -> scan_segment_bytes(path, segment_start, cursor + 1u64)
                     }
                 }
-            }
         }
     }
 
@@ -888,18 +988,25 @@ public machine hosted_graph_from_observed_product(
         terminates by haystack.length - cursor {
         transition cursor == haystack.length {
             true -> false,
-            false -> {
+            false -> tsv_contains_line_advance(haystack, needle, cursor)
+        }
+
+        machine tsv_contains_line_advance(haystack: @[u8], needle: @[u8], cursor: u64) -> bool8
+        requires cursor <= haystack.length
+        reaches none
+        terminates by haystack.length - cursor
+            requires cursor != haystack.length {
                 let line_finish: u64 = find_line_break(haystack, cursor);
                 let next_cursor: u64 = match line_finish < haystack.length {
                     true -> line_finish + 1u64,
                     false -> line_finish
                 };
-                match |buffer_lib|::bytes_equal(@haystack[cursor..line_finish], needle) {
+                let selected_branch: bool8 = |buffer_lib|::bytes_equal(@haystack[cursor..line_finish], needle);
+                transition selected_branch {
                     true -> true,
                     false -> tsv_contains_line(haystack, needle, next_cursor)
                 }
             }
-        }
     }
 
     machine append_line_entry(
@@ -909,10 +1016,11 @@ public machine hosted_graph_from_observed_product(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buffer_lib|::buffer_push_slice(move target, entry) {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move target, entry) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_entry } -> |buffer_lib|::buffer_push_byte(move with_entry, 10u8)
-        }
+        };
+        outcome
     }
 
     machine append_package_tsv_line(
@@ -924,7 +1032,7 @@ public machine hosted_graph_from_observed_product(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buffer_lib|::buffer_push_slice(move target, package_name) {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move target, package_name) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
                 match |buffer_lib|::buffer_push_byte(move step_one, 9u8) {
@@ -944,7 +1052,8 @@ public machine hosted_graph_from_observed_product(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_edge_tsv_line(
@@ -956,7 +1065,7 @@ public machine hosted_graph_from_observed_product(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buffer_lib|::buffer_push_slice(move target, owner) {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move target, owner) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
                 match |buffer_lib|::buffer_push_byte(move step_one, 9u8) {
@@ -976,7 +1085,8 @@ public machine hosted_graph_from_observed_product(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine state_close(
@@ -1048,7 +1158,7 @@ public machine hosted_graph_from_observed_product(
         crashes? Trap
         crashes? Abort {
         let size_hint: u64 = product_rows.length +| inputs_tsv.length +| 256u64;
-        match |buffer_lib|::buffer_open(128u64) {
+        let outcome: HostedGraphBuildOutcome = match |buffer_lib|::buffer_open(128u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as core_name_init } ->
                 match |buffer_lib|::buffer_open(256u64) {
@@ -1084,7 +1194,8 @@ public machine hosted_graph_from_observed_product(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine close_inputs_state(
@@ -1165,7 +1276,7 @@ public machine hosted_graph_from_observed_product(
         let build_storage: @[u8] = |pages|::as_slice::<u8>(@final_inputs.build_edges.run);
         let valid_inputs: bool8 = final_inputs.ok && final_inputs.core_seen && final_inputs.system_seen && final_inputs.core_name.length <= core_name_storage.length
             && final_inputs.core_root.length <= core_root_storage.length && final_inputs.system_name.length <= sys_name_storage.length && final_inputs.build_edges.length <= build_storage.length;
-        transition valid_inputs {
+        let outcome: HostedGraphBuildOutcome = match valid_inputs {
             false -> {
                 close_inputs_state(move final_inputs);
                 HostedGraphBuildOutcome::Failed
@@ -1183,7 +1294,8 @@ public machine hosted_graph_from_observed_product(
                 close_inputs_state(move final_inputs);
                 move result_graph
             }
-        }
+        };
+        outcome
     }
 
     machine scan_inputs_lines(
@@ -1198,38 +1310,49 @@ public machine hosted_graph_from_observed_product(
         crashes? Abort {
         transition cursor == inputs_tsv.length {
             true -> move state,
+            false -> scan_inputs_step(inputs_tsv, cursor, move state)
+        }
+    }
+
+    machine scan_inputs_step(
+        inputs_tsv: @[u8],
+        cursor: u64,
+        state: InputsParseState
+    ) -> InputsParseState
+        requires cursor < inputs_tsv.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let line_finish: u64 = find_line_break(inputs_tsv, cursor);
+        let line: @[u8] = @inputs_tsv[cursor..line_finish];
+        let next_cursor: u64 = match line_finish < inputs_tsv.length {
+            true -> line_finish + 1u64,
+            false -> line_finish
+        };
+        let updated: InputsParseState = match line.length == 0u64 {
+            true -> move state,
             false -> {
-                let line_finish: u64 = find_line_break(inputs_tsv, cursor);
-                let line: @[u8] = @inputs_tsv[cursor..line_finish];
-                let next_cursor: u64 = match line_finish < inputs_tsv.length {
-                    true -> line_finish + 1u64,
-                    false -> line_finish
-                };
-                transition line.length == 0u64 {
-                    true -> scan_inputs_lines(inputs_tsv, next_cursor, move state),
-                    false -> {
-                        let tab_one: u64 = find_tab_byte(line, 0u64);
-                        transition tab_one < line.length {
+                let tab_one: u64 = find_tab_byte(line, 0u64);
+                match tab_one < line.length {
+                    false -> fail_inputs_state(move state),
+                    true -> {
+                        let kind: @[u8] = @line[0..tab_one];
+                        let after_tab_one: u64 = tab_one + 1u64;
+                        match after_tab_one <= line.length {
                             false -> fail_inputs_state(move state),
                             true -> {
-                                let kind: @[u8] = @line[0..tab_one];
-                                let after_tab_one: u64 = tab_one + 1u64;
-                                transition after_tab_one <= line.length {
-                                    false -> fail_inputs_state(move state),
-                                    true -> {
-                                        let rest: @[u8] = @line[after_tab_one..line.length];
-                                        let next_state: InputsParseState = handle_input_line_kind(kind, rest, move state);
-                                        match next_state.ok {
-                                            false -> move next_state,
-                                            true -> scan_inputs_lines(inputs_tsv, next_cursor, move next_state)
-                                        }
-                                    }
-                                }
+                                let rest: @[u8] = @line[after_tab_one..line.length];
+                                handle_input_line_kind(kind, rest, move state)
                             }
                         }
                     }
                 }
             }
+        };
+        transition updated.ok && next_cursor <= inputs_tsv.length {
+            false -> move updated,
+            true -> scan_inputs_lines(inputs_tsv, next_cursor, move updated)
         }
     }
 
@@ -1241,19 +1364,19 @@ public machine hosted_graph_from_observed_product(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::bytes_equal(kind, "core") {
+        let outcome: InputsParseState = match |buffer_lib|::bytes_equal(kind, "core") {
             true ->
                 match state.core_seen {
                     true -> fail_inputs_state(move state),
                     false -> {
                         let tab_one: u64 = find_tab_byte(rest, 0u64);
-                        transition tab_one < rest.length {
+                        match tab_one < rest.length {
                             false -> fail_inputs_state(move state),
                             true -> {
                                 let name_slice: @[u8] = @rest[0..tab_one];
                                 let after_name: u64 = tab_one + 1u64;
                                 let tab_two: u64 = find_tab_byte(rest, after_name);
-                                transition tab_two < rest.length {
+                                match tab_two < rest.length {
                                     false -> fail_inputs_state(move state),
                                     true -> {
                                         let root_slice: @[u8] = @rest[after_name..tab_two];
@@ -1261,7 +1384,7 @@ public machine hosted_graph_from_observed_product(
                                         match |buffer_lib|::parse_u64(role_slice) {
                                             |buffer_lib|::ParseU64Outcome::Invalid -> fail_inputs_state(move state),
                                             |buffer_lib|::ParseU64Outcome::Ok { value as role_u64 } -> {
-                                                transition role_u64 <= 3u64 && is_ascii_ident(name_slice) && is_canonical_posix_path(root_slice) {
+                                                match role_u64 <= 3u64 && is_ascii_ident(name_slice) && is_canonical_posix_path(root_slice) {
                                                     false -> fail_inputs_state(move state),
                                                     true -> store_core_input(move state, name_slice, root_slice, role_u64 as u32)
                                                 }
@@ -1280,12 +1403,12 @@ public machine hosted_graph_from_observed_product(
                             true -> fail_inputs_state(move state),
                             false -> {
                                 let tab_one: u64 = find_tab_byte(rest, 0u64);
-                                transition tab_one < rest.length {
+                                match tab_one < rest.length {
                                     false -> fail_inputs_state(move state),
                                     true -> {
                                         let scope: @[u8] = @rest[0..tab_one];
                                         let sys_name: @[u8] = @rest[tab_one + 1u64..rest.length];
-                                        transition |buffer_lib|::bytes_equal(scope, "system") && sys_name.length > 0u64 {
+                                        match |buffer_lib|::bytes_equal(scope, "system") && sys_name.length > 0u64 {
                                             false -> fail_inputs_state(move state),
                                             true -> store_system_input(move state, sys_name)
                                         }
@@ -1298,18 +1421,18 @@ public machine hosted_graph_from_observed_product(
                             false -> fail_inputs_state(move state),
                             true -> {
                                 let tab_one: u64 = find_tab_byte(rest, 0u64);
-                                transition tab_one < rest.length {
+                                match tab_one < rest.length {
                                     false -> fail_inputs_state(move state),
                                     true -> {
                                         let owner: @[u8] = @rest[0..tab_one];
                                         let after_owner: u64 = tab_one + 1u64;
                                         let tab_two: u64 = find_tab_byte(rest, after_owner);
-                                        transition tab_two < rest.length {
+                                        match tab_two < rest.length {
                                             false -> fail_inputs_state(move state),
                                             true -> {
                                                 let scope: @[u8] = @rest[after_owner..tab_two];
                                                 let supplier: @[u8] = @rest[tab_two + 1u64..rest.length];
-                                                transition |buffer_lib|::bytes_equal(scope, "build") && owner.length > 0u64 && supplier.length > 0u64 {
+                                                match |buffer_lib|::bytes_equal(scope, "build") && owner.length > 0u64 && supplier.length > 0u64 {
                                                     false -> fail_inputs_state(move state),
                                                     true -> store_build_input(move state, owner, supplier)
                                                 }
@@ -1320,7 +1443,8 @@ public machine hosted_graph_from_observed_product(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine store_core_input(
@@ -1342,7 +1466,7 @@ public machine hosted_graph_from_observed_product(
             system_name,
             build_edges
         } = move state;
-        match |buffer_lib|::buffer_push_slice(move core_name, name_slice) {
+        let outcome: InputsParseState = match |buffer_lib|::buffer_push_slice(move core_name, name_slice) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_name } ->
                 InputsParseState {
                     ok: false,
@@ -1379,7 +1503,8 @@ public machine hosted_graph_from_observed_product(
                             build_edges: move build_edges
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine store_system_input(
@@ -1399,7 +1524,7 @@ public machine hosted_graph_from_observed_product(
             system_name,
             build_edges
         } = move state;
-        match |buffer_lib|::buffer_push_slice(move system_name, sys_name) {
+        let outcome: InputsParseState = match |buffer_lib|::buffer_push_slice(move system_name, sys_name) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_sys } ->
                 InputsParseState {
                     ok: false,
@@ -1422,7 +1547,8 @@ public machine hosted_graph_from_observed_product(
                     system_name: move next_sys,
                     build_edges: move build_edges
                 }
-        }
+        };
+        outcome
     }
 
     machine store_build_input(
@@ -1444,7 +1570,7 @@ public machine hosted_graph_from_observed_product(
             build_edges
         } = move state;
         let current_len: u64 = build_edges.length;
-        match append_edge_tsv_line(move build_edges, owner, "build", supplier) {
+        let outcome: InputsParseState = match append_edge_tsv_line(move build_edges, owner, "build", supplier) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
                 InputsParseState {
                     ok: false,
@@ -1474,7 +1600,8 @@ public machine hosted_graph_from_observed_product(
                     build_edges: move appended
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_validated_inputs(
@@ -1490,7 +1617,7 @@ public machine hosted_graph_from_observed_product(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buffer_lib|::buffer_open(128u64) {
+        let outcome: HostedGraphBuildOutcome = match |buffer_lib|::buffer_open(128u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as app_name } ->
                 match |buffer_lib|::buffer_open(256u64) {
@@ -1530,7 +1657,8 @@ public machine hosted_graph_from_observed_product(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine open_remaining_and_scan(
@@ -1550,7 +1678,7 @@ public machine hosted_graph_from_observed_product(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buffer_lib|::buffer_open(size_hint) {
+        let outcome: HostedGraphBuildOutcome = match |buffer_lib|::buffer_open(size_hint) {
             |buffer_lib|::BufferOpenOutcome::Failed -> {
                 |buffer_lib|::buffer_close(move obs_names);
                 |buffer_lib|::buffer_close(move other_pkgs);
@@ -1598,7 +1726,8 @@ public machine hosted_graph_from_observed_product(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_product_rows(
@@ -1616,7 +1745,16 @@ public machine hosted_graph_from_observed_product(
         crashes? Abort {
         transition cursor == product_rows.length {
             true -> move state,
-            false -> {
+            false -> scan_product_rows_advance(product_rows, cursor, core_name, core_root, system_name, move state)
+        }
+
+        machine scan_product_rows_advance(product_rows: @[u8], cursor: u64, core_name: @[u8], core_root: @[u8], system_name: @[u8], state: ObservedBuildState) -> ObservedBuildState
+        requires cursor <= product_rows.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != product_rows.length {
                 let line_finish: u64 = find_line_break(product_rows, cursor);
                 let row: @[u8] = @product_rows[cursor..line_finish];
                 let next_cursor: u64 = match line_finish < product_rows.length {
@@ -1628,16 +1766,24 @@ public machine hosted_graph_from_observed_product(
                 let strictly_greater: bool8 = prev_length <= prev_storage.length && |buffer_lib|::bytes_compare(row, @prev_storage[0..prev_length]) > 0i32;
                 transition strictly_greater {
                     false -> fail_state(move state),
-                    true -> {
+                    true -> scan_product_rows_step_2(product_rows, cursor, core_name, core_root, system_name, move state, strictly_greater, next_cursor, row)
+                }
+
+                machine scan_product_rows_step_2(product_rows: @[u8], cursor: u64, core_name: @[u8], core_root: @[u8], system_name: @[u8], state: ObservedBuildState, strictly_greater: bool8, next_cursor: u64, row: @[u8]) -> ObservedBuildState
+        requires cursor <= product_rows.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != product_rows.length
+                    requires strictly_greater && next_cursor <= product_rows.length {
                         let next_state: ObservedBuildState = process_product_row(row, core_name, core_root, system_name, move state);
                         transition next_state.ok {
                             false -> move next_state,
                             true -> scan_product_rows(product_rows, next_cursor, core_name, core_root, system_name, move next_state)
                         }
                     }
-                }
             }
-        }
     }
 
     machine process_product_row(
@@ -1666,7 +1812,7 @@ public machine hosted_graph_from_observed_product(
         mutable prev_work: |buffer_lib|::ByteBuffer = move previous_row;
         |buffer_lib|::buffer_clear(@mutable prev_work);
         let prev_saved: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move prev_work, row);
-        match move prev_saved {
+        let outcome: ObservedBuildState = match move prev_saved {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_prev } ->
                 ObservedBuildState {
                     ok: false,
@@ -1697,7 +1843,8 @@ public machine hosted_graph_from_observed_product(
                 };
                 dispatch_product_row(row, core_name, core_root, system_name, move rebuilt)
             }
-        }
+        };
+        outcome
     }
 
     machine dispatch_product_row(
@@ -1711,7 +1858,7 @@ public machine hosted_graph_from_observed_product(
         crashes? Trap
         crashes? Abort {
         let tab_one: u64 = find_tab_byte(row, 0u64);
-        transition tab_one < row.length {
+        let outcome: ObservedBuildState = match tab_one < row.length {
             false -> fail_state(move state),
             true -> {
                 let kind: @[u8] = @row[0..tab_one];
@@ -1729,7 +1876,8 @@ public machine hosted_graph_from_observed_product(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine handle_application_row(
@@ -1740,7 +1888,7 @@ public machine hosted_graph_from_observed_product(
         crashes? Trap
         crashes? Abort {
         let has_extra_tab: bool8 = find_tab_byte(rest, 0u64) < rest.length;
-        transition state.seen_application || has_extra_tab || rest.length == 0u64 {
+        let outcome: ObservedBuildState = match state.seen_application || has_extra_tab || rest.length == 0u64 {
             true -> fail_state(move state),
             false -> {
                 let ObservedBuildState {
@@ -1787,7 +1935,8 @@ public machine hosted_graph_from_observed_product(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine handle_package_row(
@@ -1801,24 +1950,25 @@ public machine hosted_graph_from_observed_product(
         crashes? Trap
         crashes? Abort {
         let tab_sep: u64 = find_tab_byte(rest, 0u64);
-        transition tab_sep < rest.length {
+        let outcome: ObservedBuildState = match tab_sep < rest.length {
             false -> fail_state(move state),
             true -> {
                 let pkg_name: @[u8] = @rest[0..tab_sep];
                 let after_name: u64 = tab_sep + 1u64;
                 let has_extra_tab: bool8 = after_name <= rest.length && find_tab_byte(rest, after_name) < rest.length;
-                transition after_name <= rest.length && !has_extra_tab && is_ascii_ident(pkg_name) {
+                match after_name <= rest.length && !has_extra_tab && is_ascii_ident(pkg_name) {
                     false -> fail_state(move state),
                     true -> {
                         let path_entry: @[u8] = @rest[after_name..rest.length];
-                        transition is_canonical_posix_path(path_entry) {
+                        match is_canonical_posix_path(path_entry) {
                             false -> fail_state(move state),
                             true -> resolve_and_record_package(pkg_name, path_entry, core_name, core_root, system_name, move state)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine resolve_and_record_package(
@@ -1838,7 +1988,7 @@ public machine hosted_graph_from_observed_product(
             pkg_name
         );
         let is_source_root: bool8 = |buffer_lib|::bytes_starts_with(path_slice, "source/") && !|buffer_lib|::bytes_starts_with(path_slice, "source/library/");
-        transition matches_installed_name || is_source_root {
+        let outcome: ObservedBuildState = match matches_installed_name || is_source_root {
             false -> fail_state(move state),
             true -> {
                 let role_value: u32 = match matches_installed_name {
@@ -1877,7 +2027,8 @@ public machine hosted_graph_from_observed_product(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine commit_package_observation(
@@ -1893,7 +2044,7 @@ public machine hosted_graph_from_observed_product(
         crashes? Abort {
         let root_storage: @[u8] = |pages|::as_slice::<u8>(@resolved_root_buffer.run);
         let root_length: u64 = resolved_root_buffer.length;
-        transition root_length <= root_storage.length {
+        let outcome: ObservedBuildState = match root_length <= root_storage.length {
             false -> fail_state(move state),
             true -> {
                 let resolved_root: @[u8] = @root_storage[0..root_length];
@@ -1909,12 +2060,13 @@ public machine hosted_graph_from_observed_product(
                     0u64
                 );
                 let is_app_pkg: bool8 = valid_slices && state.seen_application && |buffer_lib|::bytes_equal(pkg_name, @app_storage[0..state.app_name.length]);
-                transition dup_or_core || (is_app_pkg && role_value != 0u32) {
+                match dup_or_core || (is_app_pkg && role_value != 0u32) {
                     true -> fail_state(move state),
                     false -> record_checked_package(pkg_name, resolved_root, role_value, is_app_pkg, move state)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_checked_package(
@@ -1941,7 +2093,7 @@ public machine hosted_graph_from_observed_product(
             previous_row
         } = move state;
         let next_system: bool8 = seen_system_package || role_value == 2u32;
-        match append_line_entry(move observed_names_tsv, pkg_name) {
+        let outcome: ObservedBuildState = match append_line_entry(move observed_names_tsv, pkg_name) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_names } ->
                 ObservedBuildState {
                     ok: false,
@@ -2038,7 +2190,8 @@ public machine hosted_graph_from_observed_product(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine handle_edge_row(
@@ -2049,23 +2202,23 @@ public machine hosted_graph_from_observed_product(
         crashes? Trap
         crashes? Abort {
         let tab_one: u64 = find_tab_byte(rest, 0u64);
-        transition tab_one < rest.length {
+        let outcome: ObservedBuildState = match tab_one < rest.length {
             false -> fail_state(move state),
             true -> {
                 let owner: @[u8] = @rest[0..tab_one];
                 let after_owner: u64 = tab_one + 1u64;
                 let tab_two: u64 = find_tab_byte(rest, after_owner);
-                transition tab_two < rest.length {
+                match tab_two < rest.length {
                     false -> fail_state(move state),
                     true -> {
                         let alias: @[u8] = @rest[after_owner..tab_two];
                         let after_alias: u64 = tab_two + 1u64;
                         let has_extra_tab: bool8 = after_alias <= rest.length && find_tab_byte(rest, after_alias) < rest.length;
-                        transition after_alias <= rest.length && !has_extra_tab {
+                        match after_alias <= rest.length && !has_extra_tab {
                             false -> fail_state(move state),
                             true -> {
                                 let supplier: @[u8] = @rest[after_alias..rest.length];
-                                transition owner.length > 0u64 && supplier.length > 0u64 && |buffer_lib|::bytes_equal(alias, supplier) {
+                                match owner.length > 0u64 && supplier.length > 0u64 && |buffer_lib|::bytes_equal(alias, supplier) {
                                     false -> fail_state(move state),
                                     true -> {
                                         let ObservedBuildState {
@@ -2118,7 +2271,8 @@ public machine hosted_graph_from_observed_product(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine edges_have_known_endpoints(
@@ -2131,36 +2285,42 @@ public machine hosted_graph_from_observed_product(
         terminates by edges_tsv.length - cursor {
         transition cursor == edges_tsv.length {
             true -> true,
-            false -> {
-                let line_finish: u64 = find_line_break(edges_tsv, cursor);
-                let line: @[u8] = @edges_tsv[cursor..line_finish];
-                let next_cursor: u64 = match line_finish < edges_tsv.length {
-                    true -> line_finish + 1u64,
-                    false -> line_finish
-                };
-                transition line.length == 0u64 {
-                    true -> edges_have_known_endpoints(edges_tsv, observed_names, next_cursor),
-                    false -> {
-                        let tab_one: u64 = find_tab_byte(line, 0u64);
-                        transition tab_one < line.length {
-                            false -> false,
-                            true -> {
-                                let owner: @[u8] = @line[0..tab_one];
-                                let after_tab_one: u64 = tab_one + 1u64;
-                                transition after_tab_one <= line.length {
-                                    false -> false,
-                                    true -> {
-                                        let tab_two: u64 = find_tab_byte(line, after_tab_one);
-                                        let after_tab_two: u64 = tab_two +| 1u64;
-                                        transition tab_two < line.length && after_tab_two <= line.length {
-                                            false -> false,
-                                            true -> {
-                                                let supplier: @[u8] = @line[after_tab_two..line.length];
-                                                transition tsv_contains_line(observed_names, owner, 0u64) && tsv_contains_line(observed_names, supplier, 0u64) {
-                                                    false -> false,
-                                                    true -> edges_have_known_endpoints(edges_tsv, observed_names, next_cursor)
-                                                }
-                                            }
+            false -> check_edge_and_advance(edges_tsv, observed_names, cursor)
+        }
+
+        machine check_edge_and_advance(
+            edges_tsv: @[u8],
+            observed_names: @[u8],
+            cursor: u64
+        ) -> bool8
+            requires cursor < edges_tsv.length
+            reaches none
+            terminates by edges_tsv.length - cursor {
+            let line_finish: u64 = find_line_break(edges_tsv, cursor);
+            let line: @[u8] = @edges_tsv[cursor..line_finish];
+            let next_cursor: u64 = match line_finish < edges_tsv.length {
+                true -> line_finish + 1u64,
+                false -> line_finish
+            };
+            let valid: bool8 = match line.length == 0u64 {
+                true -> true,
+                false -> {
+                    let tab_one: u64 = find_tab_byte(line, 0u64);
+                    match tab_one < line.length {
+                        false -> false,
+                        true -> {
+                            let owner: @[u8] = @line[0..tab_one];
+                            let after_tab_one: u64 = tab_one + 1u64;
+                            match after_tab_one <= line.length {
+                                false -> false,
+                                true -> {
+                                    let tab_two: u64 = find_tab_byte(line, after_tab_one);
+                                    let after_tab_two: u64 = tab_two +| 1u64;
+                                    match tab_two < line.length && after_tab_two <= line.length {
+                                        false -> false,
+                                        true -> {
+                                            let supplier: @[u8] = @line[after_tab_two..line.length];
+                                            tsv_contains_line(observed_names, owner, 0u64) && tsv_contains_line(observed_names, supplier, 0u64)
                                         }
                                     }
                                 }
@@ -2168,6 +2328,10 @@ public machine hosted_graph_from_observed_product(
                         }
                     }
                 }
+            };
+            transition valid && next_cursor > cursor && next_cursor <= edges_tsv.length {
+                false -> false,
+                true -> edges_have_known_endpoints(edges_tsv, observed_names, next_cursor)
             }
         }
     }
@@ -2189,7 +2353,7 @@ public machine hosted_graph_from_observed_product(
         let prod_edges_storage: @[u8] = |pages|::as_slice::<u8>(@state.product_edges_tsv.run);
         let slices_valid: bool8 = state.ok && state.seen_application && state.seen_app_package && state.seen_system_package && state.app_package_row.length <= app_row_storage.length
             && state.other_packages_tsv.length <= others_storage.length && state.observed_names_tsv.length <= names_storage.length && state.product_edges_tsv.length <= prod_edges_storage.length;
-        transition slices_valid {
+        let outcome: HostedGraphBuildOutcome = match slices_valid {
             false -> {
                 state_close(move state);
                 HostedGraphBuildOutcome::Failed
@@ -2202,7 +2366,7 @@ public machine hosted_graph_from_observed_product(
                     names_slice,
                     0u64
                 );
-                transition edges_ok {
+                match edges_ok {
                     false -> {
                         state_close(move state);
                         HostedGraphBuildOutcome::Failed
@@ -2210,7 +2374,8 @@ public machine hosted_graph_from_observed_product(
                     true -> assemble_final_tsv_and_build(core_name, core_root, core_role, build_edges_tsv, move state)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine assemble_final_tsv_and_build(
@@ -2227,7 +2392,7 @@ public machine hosted_graph_from_observed_product(
         let app_row_storage: @[u8] = |pages|::as_slice::<u8>(@state.app_package_row.run);
         let others_storage: @[u8] = |pages|::as_slice::<u8>(@state.other_packages_tsv.run);
         let prod_edges_storage: @[u8] = |pages|::as_slice::<u8>(@state.product_edges_tsv.run);
-        transition state.app_package_row.length <= app_row_storage.length && state.other_packages_tsv.length <= others_storage.length && state.product_edges_tsv.length <= prod_edges_storage.length {
+        let outcome: HostedGraphBuildOutcome = match state.app_package_row.length <= app_row_storage.length && state.other_packages_tsv.length <= others_storage.length && state.product_edges_tsv.length <= prod_edges_storage.length {
             false -> {
                 state_close(move state);
                 HostedGraphBuildOutcome::Failed
@@ -2245,7 +2410,8 @@ public machine hosted_graph_from_observed_product(
                 state_close(move state);
                 move built
             }
-        }
+        };
+        outcome
     }
 
     machine assemble_open_and_build(
@@ -2263,7 +2429,7 @@ public machine hosted_graph_from_observed_product(
         crashes? Abort {
         let total_pkgs_size: u64 = app_row_slice.length +| others_slice.length +| core_name.length +| core_root.length +| 32u64;
         let total_deps_size: u64 = prod_edges_slice.length +| build_edges_tsv.length +| 32u64;
-        transition |buffer_lib|::buffer_open(total_pkgs_size) {
+        let outcome: HostedGraphBuildOutcome = match |buffer_lib|::buffer_open(total_pkgs_size) {
             |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as pkgs_init } ->
                 match |buffer_lib|::buffer_open(total_deps_size) {
@@ -2298,7 +2464,8 @@ public machine hosted_graph_from_observed_product(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_from_combined_tsv(
@@ -2313,7 +2480,7 @@ public machine hosted_graph_from_observed_product(
         let d_storage: @[u8] = |pages|::as_slice::<u8>(@deps_buffer.run);
         let p_len: u64 = pkgs_buffer.length;
         let d_len: u64 = deps_buffer.length;
-        transition p_len <= p_storage.length && d_len <= d_storage.length {
+        let selected_outcome: HostedGraphBuildOutcome = match p_len <= p_storage.length && d_len <= d_storage.length {
             false -> {
                 |buffer_lib|::buffer_close(move pkgs_buffer);
                 |buffer_lib|::buffer_close(move deps_buffer);
@@ -2325,6 +2492,7 @@ public machine hosted_graph_from_observed_product(
                 |buffer_lib|::buffer_close(move deps_buffer);
                 move outcome
             }
-        }
+        };
+        selected_outcome
     }
 }

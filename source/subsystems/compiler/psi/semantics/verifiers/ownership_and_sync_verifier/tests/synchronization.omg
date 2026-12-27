@@ -199,9 +199,11 @@ public machine reset(
 public machine kernel(
     input: @Fixture
 ) -> |refusals|::PillarVerifyOutcome
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wait_edges: [|token_wait|::WaitEdge; 20];
-    transition input.live_token_count > input.live_tokens.length || input.live_token_count > input.sites.length || input.interrupt_lock_count > input.interrupt_locks.length {
+    let outcome: |refusals|::PillarVerifyOutcome = match input.live_token_count > input.live_tokens.length || input.live_token_count > input.sites.length
+            || input.interrupt_lock_count > input.interrupt_locks.length {
         true -> {
             crash Trap;
         },
@@ -214,19 +216,21 @@ public machine kernel(
                 @mutable wait_edges[..]
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine suspension(
     input: @Fixture
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable surviving_entries: [|suspension_loans|::SurvivingEntry; 4] = input.loan_surviving;
     mutable materialized_loans: [|suspension_loans|::LoanRecord; 8];
     mutable birth_handles: [u64; 4];
     mutable birth_emitted: [bool8; 4];
     mutable parent_handles: [u64; 4];
-    transition input.suspension.frontier_op_count > input.frontier_op_defs.length || input.suspension.frontier_op_count > input.frontier_op_uses.length {
+    let outcome: u8 = match input.suspension.frontier_op_count > input.frontier_op_defs.length || input.suspension.frontier_op_count > input.frontier_op_uses.length {
         true -> {
             crash Trap;
         },
@@ -244,14 +248,16 @@ public machine suspension(
                 @input.frontier_op_uses[0u64..input.suspension.frontier_op_count]
             ))
         }
-    }
+    };
+    outcome
 }
 
 public machine borrows(
     input: @Fixture,
     returned_state: @mutable ReturnedAddressesState
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable shared_mut_frames: [|shared_mutation|::MutFrame; 32];
     mutable shared_mut_marks: [u8; 128];
     mutable returned_active: [bool8; 4];
@@ -260,7 +266,7 @@ public machine borrows(
     mutable returned_discover: [u64; 8];
     mutable returned_in_work: [bool8; 4];
     mutable returned_queue: [u64; 16];
-    transition returned_state.body_count > returned_state.bodies.length {
+    let outcome: u8 = match returned_state.body_count > returned_state.bodies.length {
         true -> {
             crash Trap;
         },
@@ -287,5 +293,6 @@ public machine borrows(
                 @input.inline_carrier_fields[..]
             ))
         }
-    }
+    };
+    outcome
 }

@@ -12,7 +12,7 @@ machine record_unproved_arithmetic(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
     let slot: u64 = workspace.unproved_count;
-    transition slot < |cverdict|::MAX_CHECKED_VALUES {
+    match slot < |cverdict|::MAX_CHECKED_VALUES {
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, owner, block, instruction, 0),
         true -> {
             match slot == 0 {
@@ -29,7 +29,7 @@ machine record_unproved_arithmetic(
             };
             workspace.unproved_count = slot + 1;
         }
-    }
+    };
 }
 
 machine finalize_canonical_verdict(

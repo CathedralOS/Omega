@@ -26,7 +26,7 @@ public data IntervalPool {
 public machine factor(
     value: ScalarInterval
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         !value.valid || value.lo > value.hi -> 1,
         value.lo == value.hi && value.lo >= -18446744073709551615i128 && value.hi <= 18446744073709551615i128 -> {
             let magnitude: i128 = match value.lo < 0 {
@@ -37,7 +37,8 @@ public machine factor(
         },
         value.divisor != 0 -> value.divisor,
         _ -> 1
-    }
+    };
+    outcome
 }
 
 // Addition, subtraction and joins preserve the greatest common divisor.
@@ -53,7 +54,8 @@ public machine common_factor(
         right: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             right == 0 -> left,
             remaining == 0 -> 1,
@@ -82,7 +84,7 @@ machine interval_min(
     first: i128,
     second: i128
 ) -> i128 {
-    match first <= second {
+    transition first <= second {
         true -> first,
         false -> second
     }
@@ -92,7 +94,7 @@ machine interval_max(
     first: i128,
     second: i128
 ) -> i128 {
-    match first >= second {
+    transition first >= second {
         true -> first,
         false -> second
     }
@@ -103,7 +105,7 @@ public machine full_range(
 ) -> ScalarInterval {
     // Decoded scalar integers occupy one wire word. Use the widened
     // endpoint type so u64::MAX remains positive.
-    transition {
+    let outcome: ScalarInterval = match {
         |scalar|::is_boolean(ty) -> ScalarInterval { valid: true, lo: 0, hi: 1, ty: ty, .. },
         ty.tag != |places|::SCALAR_INTEGER || ty.is_address || ty.width == 0 || ty.width > 64 -> ScalarInterval { .. },
         _ -> {
@@ -114,7 +116,8 @@ public machine full_range(
                 false -> ScalarInterval { valid: true, lo: 0, hi: mask as i128, ty: ty, .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Endpoints of predicates on one carrier. Intersection is used for
@@ -151,7 +154,7 @@ public machine constrain(
     upper: bool8,
     literal: i128
 ) -> ScalarInterval {
-    transition {
+    let outcome: ScalarInterval = match {
         !current.valid || (relation == |proposition|::LESS && (literal < -SAFE_ADD_BOUND || literal > SAFE_ADD_BOUND)) -> current,
         relation == |proposition|::EQUAL ->
             ScalarInterval {
@@ -184,7 +187,8 @@ public machine constrain(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine satisfy(
@@ -193,7 +197,7 @@ public machine satisfy(
     same_value: bool8,
     relation_tag: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !left.valid || !right.valid || left.lo > left.hi || right.lo > right.hi || !|scalar|::same_type(left.ty, right.ty) -> false,
         |scalar|::is_boolean(left.ty) && relation_tag != |proposition|::EQUAL -> false,
         relation_tag == NOT_EQUAL -> !same_value && (left.hi < right.lo || right.hi < left.lo),
@@ -201,7 +205,8 @@ public machine satisfy(
         relation_tag == |proposition|::LESS_OR_EQUAL -> same_value || left.hi <= right.lo,
         relation_tag == |proposition|::LESS -> !same_value && left.hi < right.lo,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine leaf(
@@ -211,7 +216,7 @@ public machine leaf(
 ) -> ScalarInterval {
     let res_ty: |scalar|::ScalarType = operation.result.scalar_type;
     let full: ScalarInterval = full_range(res_ty);
-    transition {
+    let outcome: ScalarInterval = match {
         !full.valid -> full,
         |scalar|::is_boolean(res_ty) -> boolean_result(operation, left_iv, right_iv, full),
         operation.kind == |scalar|::INTEGER_CONSTANT -> decode_int_constant_interval(operation),
@@ -234,7 +239,8 @@ public machine leaf(
                 divisor: left_iv.divisor
             },
         _ -> full
-    }
+    };
+    outcome
 }
 
 // Boolean intervals describe truth values only. Keep their carrier
@@ -245,7 +251,7 @@ machine boolean_result(
     right: ScalarInterval,
     full: ScalarInterval
 ) -> ScalarInterval {
-    transition {
+    let outcome: ScalarInterval = match {
         operation.kind == |scalar|::BOOLEAN_CONSTANT && operation.constant <= 1 -> constrain(full, |proposition|::EQUAL, true, operation.constant as i128),
         !left.valid || !|scalar|::is_boolean(left.ty) || left.lo != left.hi -> full,
         operation.kind == |scalar|::BOOLEAN_NOT ->
@@ -269,7 +275,8 @@ machine boolean_result(
                 }
             ),
         _ -> full
-    }
+    };
+    outcome
 }
 
 // Mirror proofs/prove/counterexample/known_bits.rs. An interval fixes the
@@ -319,7 +326,7 @@ machine bitwise(
     right: ScalarInterval,
     full: ScalarInterval
 ) -> ScalarInterval {
-    transition {
+    let outcome: ScalarInterval = match {
         !in_carrier(left, full) -> full,
         kind == |scalar|::INTEGER_BITWISE_NOT -> {
             let sum: i128 = full.lo +% full.hi;
@@ -371,7 +378,8 @@ machine bitwise(
             };
             ScalarInterval { valid: true, lo: lower, hi: upper, ty: full.ty, .. }
         }
-    }
+    };
+    outcome
 }
 
 // Stage 07 uses the same operation classes as evaluation. The numeric
@@ -391,7 +399,7 @@ public data StructuralRule [copy] {
 public machine structural_rule(
     kind: u8
 ) -> StructuralRule {
-    match kind {
+    transition kind {
         |sop_enc|::OP_EXACT_INTEGER_ADD -> StructuralRule::Add,
         |sop_enc|::OP_EXACT_INTEGER_SUBTRACT -> StructuralRule::Subtract,
         |sop_enc|::OP_EXACT_INTEGER_MULTIPLY -> StructuralRule::Multiply,
@@ -417,7 +425,7 @@ public machine structural(
     res_ty: |scalar|::ScalarType
 ) -> ScalarInterval {
     let full: ScalarInterval = full_range(res_ty);
-    transition full.valid {
+    let outcome: ScalarInterval = match full.valid {
         false -> full,
         true ->
             match structural_rule(kind) {
@@ -441,7 +449,8 @@ public machine structural(
                     },
                 StructuralRule::Unsupported -> full
             }
-    }
+    };
+    outcome
 }
 
 machine decode_int_constant_interval(
@@ -450,10 +459,10 @@ machine decode_int_constant_interval(
     let ty: |scalar|::ScalarType = operation.result.scalar_type;
     let range: ScalarInterval = full_range(ty);
     let invalid: ScalarInterval = ScalarInterval { .. };
-    transition {
+    let outcome: ScalarInterval = match {
         !range.valid || operation.obligation != 0u64 -> invalid,
         !ty.signed -> {
-            transition operation.constant_high == 0u64 && (ty.width == 64u16 || (operation.constant >>((ty.width as u64) & 63u64)) == 0u64) {
+            match operation.constant_high == 0u64 && (ty.width == 64u16 || (operation.constant >>((ty.width as u64) & 63u64)) == 0u64) {
                 true -> {
                     let value: i128 = operation.constant as i128;
                     ScalarInterval { valid: true, lo: value, hi: value, ty: ty, .. }
@@ -465,7 +474,7 @@ machine decode_int_constant_interval(
             let pos_ok: bool8 = operation.constant_high == 0u64 && (operation.constant as i128) <= range.hi;
             let neg_val: i128 = (operation.constant as i128) - 18446744073709551616i128;
             let neg_ok: bool8 = operation.constant_high == 18446744073709551615u64 && neg_val >= range.lo && neg_val < 0i128;
-            transition {
+            match {
                 pos_ok -> ScalarInterval {
                         valid: true,
                         lo: operation.constant as i128,
@@ -477,7 +486,8 @@ machine decode_int_constant_interval(
                 _ -> invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 // Use i128 endpoints for the mathematical image, then apply the
@@ -488,7 +498,7 @@ machine additive(
     right: ScalarInterval,
     subtract: bool8
 ) -> ScalarInterval {
-    transition {
+    let outcome: ScalarInterval = match {
         !left.valid || !right.valid || !|scalar|::same_type(left.ty, right.ty) -> ScalarInterval { .. },
         left.lo > left.hi || right.lo > right.hi || left.lo < -SAFE_ADD_BOUND || left.hi > SAFE_ADD_BOUND || right.lo < -SAFE_ADD_BOUND || right.hi > SAFE_ADD_BOUND ->
             ScalarInterval { .. },
@@ -506,7 +516,8 @@ machine additive(
                 ty: left.ty,
                 divisor: common_factor(left, right)
             }
-    }
+    };
+    outcome
 }
 
 public machine exact_additive(
@@ -517,10 +528,11 @@ public machine exact_additive(
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
     let image: ScalarInterval = additive(left, right, subtract);
-    transition range.valid && image.valid && |scalar|::same_type(ty, image.ty) && image.lo >= range.lo && image.hi <= range.hi {
+    let outcome: ScalarInterval = match range.valid && image.valid && |scalar|::same_type(ty, image.ty) && image.lo >= range.lo && image.hi <= range.hi {
         true -> image,
         false -> ScalarInterval { .. }
-    }
+    };
+    outcome
 }
 
 // Solve x+y=z or x-y=z for either operand. No wraparound is
@@ -536,14 +548,15 @@ public machine operand_bound(
         true -> additive(other, result, true),
         false -> additive(result, other, !subtract)
     };
-    transition candidate.valid && |scalar|::same_type(candidate.ty, current.ty) {
+    let outcome: ScalarInterval = match candidate.valid && |scalar|::same_type(candidate.ty, current.ty) {
         false -> current,
         true -> {
             mutable narrowed: ScalarInterval = intersection(current, candidate);
             narrowed.divisor = current.divisor;
             narrowed
         }
-    }
+    };
+    outcome
 }
 
 machine eval_additive(
@@ -555,7 +568,7 @@ machine eval_additive(
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
     let image: ScalarInterval = additive(left, right, subtract);
-    transition {
+    let outcome: ScalarInterval = match {
         !range.valid || !image.valid || !|scalar|::same_type(ty, image.ty) -> range,
         saturating ->
             ScalarInterval {
@@ -567,7 +580,8 @@ machine eval_additive(
             },
         image.lo >= range.lo && image.hi <= range.hi -> image,
         _ -> range
-    }
+    };
+    outcome
 }
 
 machine eval_mul_interval(
@@ -577,7 +591,7 @@ machine eval_mul_interval(
     saturating: bool8
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
-    transition {
+    let outcome: ScalarInterval = match {
         !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
         left.lo < -SAFE_MUL_BOUND || left.lo > SAFE_MUL_BOUND || left.hi < -SAFE_MUL_BOUND || left.hi > SAFE_MUL_BOUND || right.lo < -SAFE_MUL_BOUND || right.lo > SAFE_MUL_BOUND || right.hi < -SAFE_MUL_BOUND || right.hi > SAFE_MUL_BOUND ->
             range,
@@ -588,7 +602,7 @@ machine eval_mul_interval(
             let p3: i128 = left.hi * right.hi;
             let lo: i128 = interval_min(interval_min(first_param, second_param), interval_min(p2, p3));
             let hi: i128 = interval_max(interval_max(first_param, second_param), interval_max(p2, p3));
-            transition {
+            match {
                 saturating ->
                     ScalarInterval {
                         valid: true,
@@ -607,7 +621,8 @@ machine eval_mul_interval(
                 _ -> range
             }
         }
-    }
+    };
+    outcome
 }
 
 // Both shifts are monotone in the value for each fixed count when
@@ -618,8 +633,9 @@ machine shift_endpoint(
     count: u64,
     leftward: bool8
 ) -> i128
-    requires count < 64u64 {
-    match leftward {
+    requires count < 64u64
+{
+    let outcome: i128 = match leftward {
         true -> value *% ((1u64 << count) as i128),
         false ->
             match value < 0i128 {
@@ -629,7 +645,8 @@ machine shift_endpoint(
                 },
                 false -> (word(value) >> count) as i128
             }
-    }
+    };
+    outcome
 }
 
 machine shift(
@@ -639,7 +656,7 @@ machine shift(
     leftward: bool8
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
-    transition {
+    let outcome: ScalarInterval = match {
         !range.valid || !in_carrier(left, range) || !right.valid -> range,
         right.lo < 0 || right.hi < right.lo || right.hi >= (ty.width as i128) -> range,
         _ -> {
@@ -656,12 +673,13 @@ machine shift(
             // The widest product is a 64-bit word shifted by 63.
             let lo: i128 = shift_endpoint(left.lo, lower_count, leftward);
             let hi: i128 = shift_endpoint(left.hi, upper_count, leftward);
-            transition lo >= range.lo && hi <= range.hi {
+            match lo >= range.lo && hi <= range.hi {
                 true -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty, .. },
                 false -> range
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_div_interval(
@@ -670,7 +688,7 @@ machine eval_div_interval(
     ty: |scalar|::ScalarType
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
-    transition {
+    let outcome: ScalarInterval = match {
         !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
         left.lo < 0i128 || left.hi < left.lo || left.hi > range.hi || left.hi > 18446744073709551615i128 -> range,
         right.lo <= 0i128 || right.hi < right.lo || right.hi > range.hi || right.hi > 18446744073709551615i128 -> range,
@@ -687,7 +705,8 @@ machine eval_div_interval(
                 ..
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_rem_interval(
@@ -697,7 +716,7 @@ machine eval_rem_interval(
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
     let divisor: u64 = word(right.lo);
-    transition {
+    let outcome: ScalarInterval = match {
         !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
         left.lo < range.lo || left.hi < left.lo || left.hi > range.hi -> range,
         right.lo <= 0i128 || right.hi < right.lo || right.hi > range.hi || right.hi > SAFE_ADD_BOUND -> range,
@@ -723,7 +742,8 @@ machine eval_rem_interval(
                 ty: ty,
                 ..
             }
-    }
+    };
+    outcome
 }
 
 machine eval_trapping_interval(
@@ -733,7 +753,7 @@ machine eval_trapping_interval(
     ty: |scalar|::ScalarType
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
-    transition {
+    let outcome: ScalarInterval = match {
         !range.valid -> range,
         sub_tag == |sop_enc|::TRAPPING_ADD -> eval_additive(left, right, ty, false, true),
         sub_tag == |sop_enc|::TRAPPING_SUBTRACT -> eval_additive(left, right, ty, true, true),
@@ -745,11 +765,12 @@ machine eval_trapping_interval(
         sub_tag == |sop_enc|::TRAPPING_CONVERT && left.valid -> {
             let lo: i128 = interval_max(left.lo, range.lo);
             let hi: i128 = interval_min(left.hi, range.hi);
-            transition lo <= hi {
+            match lo <= hi {
                 true -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty, .. },
                 false -> range
             }
         },
         _ -> range
-    }
+    };
+    outcome
 }

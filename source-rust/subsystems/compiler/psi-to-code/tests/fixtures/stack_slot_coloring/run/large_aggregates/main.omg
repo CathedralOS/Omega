@@ -36,7 +36,7 @@ machine disjoint_arms_big(
     arm: u64,
     seed: u64
 ) -> u64 {
-    match arm {
+    let outcome: u64 = match arm {
         0 -> {
             let first: BigBuf = fill_buf(seed);
             sum_buf(@first)
@@ -53,7 +53,8 @@ machine disjoint_arms_big(
             let fourth: BigBuf = fill_buf(seed +% 3);
             sum_buf(@fourth)
         }
-    }
+    };
+    outcome
 }
 
 machine simultaneous_big(

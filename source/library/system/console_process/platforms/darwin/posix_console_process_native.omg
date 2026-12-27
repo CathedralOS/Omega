@@ -32,7 +32,8 @@ public DarwinPosixConsoleProcessTarget satisfies |raw_cp|::PosixConsoleProcessTa
     machine error_kind(
         neg_errno: i32
     ) -> |cp|::ProcessErrorKind
-        reaches none {
+        reaches none
+    {
         transition neg_errno {
             -1 -> |cp|::ProcessErrorKind::PermissionDenied,
             -2 -> |cp|::ProcessErrorKind::NotFound,
@@ -163,7 +164,8 @@ data PackState [copy] {
 
 machine darwin_neg_errno_i32(
 ) -> i32
-    reaches none {
+    reaches none
+{
     let code: i64 = |numeric|::widen_i32_to_i64(|fs_adapter|::posix_errno());
     let neg: i32 = |numeric|::narrow_i64_to_i32_wrapping(0 - code);
     transition neg < 0 {
@@ -174,7 +176,8 @@ machine darwin_neg_errno_i32(
 
 machine darwin_neg_errno_i64(
 ) -> i64
-    reaches none {
+    reaches none
+{
     let code: i64 = |numeric|::widen_i32_to_i64(|fs_adapter|::posix_errno());
     let neg: i64 = 0 - code;
     transition neg < 0 {
@@ -186,7 +189,8 @@ machine darwin_neg_errno_i64(
 machine settle_i32(
     rc: i32
 ) -> i32
-    reaches none {
+    reaches none
+{
     transition rc < 0 {
         true -> darwin_neg_errno_i32(),
         false -> rc
@@ -196,7 +200,8 @@ machine settle_i32(
 machine settle_i64(
     rc: i64
 ) -> i64
-    reaches none {
+    reaches none
+{
     transition rc < 0 {
         true -> darwin_neg_errno_i64(),
         false -> rc
@@ -208,7 +213,8 @@ machine clamp_u64(
     hi: u64
 ) -> u64
     reaches none
-    ensures result <= value && result <= hi {
+    ensures result <= value && result <= hi
+{
     transition value <= hi {
         true -> value,
         false -> hi
@@ -218,14 +224,16 @@ machine clamp_u64(
 machine fail_spawn(
     error: i32
 ) -> |raw_cp|::PosixSpawnRaw
-    reaches none {
+    reaches none
+{
     |raw_cp|::PosixSpawnRaw { pid: error, stdin_fd: -1, stdout_fd: -1, stderr_fd: -1 }
 }
 
 machine close_if_open<const Io: DarwinPosixConsoleProcessIo>(
     fd: i32
 )
-    reaches none {
+    reaches none
+{
     match fd >= 0 {
         true -> {
             _ = Io::close(fd);
@@ -237,7 +245,8 @@ machine close_if_open<const Io: DarwinPosixConsoleProcessIo>(
 machine close_pair<const Io: DarwinPosixConsoleProcessIo>(
     pair: @[i32; 2]
 )
-    reaches none {
+    reaches none
+{
     close_if_open::<Io>(pair[0]);
     close_if_open::<Io>(pair[1]);
 }
@@ -245,9 +254,10 @@ machine close_pair<const Io: DarwinPosixConsoleProcessIo>(
 public machine make_cloexec_pipe<const Io: DarwinPosixConsoleProcessIo>(
     pair: @mutable [i32; 2]
 ) -> i32
-    reaches none {
+    reaches none
+{
     let rc: i32 = settle_i32(Io::pipe(pair));
-    transition rc == 0 {
+    let outcome: i32 = match rc == 0 {
         true -> {
             let first: i32 = settle_i32(Io::fcntl(pair[0], DARWIN_F_SETFD, DARWIN_FD_CLOEXEC));
             let status: i32 = match first == 0 {
@@ -265,29 +275,33 @@ public machine make_cloexec_pipe<const Io: DarwinPosixConsoleProcessIo>(
             status
         },
         false -> rc
-    }
+    };
+    outcome
 }
 
 machine copy_nul_path(
     source: @[u8],
     destination: @mutable [u8; 4096]
 ) -> bool8
-    reaches none {
-    transition source.length < PATH_BUF_CAP {
+    reaches none
+{
+    let outcome: bool8 = match source.length < PATH_BUF_CAP {
         true -> {
             copy_bytes(source, destination, source.length);
             destination[source.length] = 0;
             true
         },
         false -> false
-    }
+    };
+    outcome
 
     machine copy_bytes(
         source: @[u8],
         destination: @mutable [u8; 4096],
         remaining: u64
     )
-        requires remaining <= source.length && source.length < PATH_BUF_CAP {
+        requires remaining <= source.length && source.length < PATH_BUF_CAP
+    {
         _ = |slice_ops|::copy_bytes_range(source, @mutable destination[..], 0u64, 0u64, remaining);
     }
 }
@@ -300,16 +314,16 @@ machine measure_cstr_list(
 ) -> u64
     requires index <= items.length
     reaches none
-    terminates by remaining {
-    transition index < items.length && remaining > 0 {
-        true -> {
-            let item_len: u64 = items[index].length;
-            transition item_len < 65536 && total <= 65536 {
-                true -> measure_cstr_list(items, index + 1, total + item_len + 1, remaining - 1),
-                false -> 65537
-            }
-        },
-        false -> total
+    terminates by remaining
+{
+    let length: u64 = match index < items.length && remaining > 0 {
+        true -> items[index].length,
+        false -> 0
+    };
+    transition {
+        index == items.length || remaining == 0 -> total,
+        index < items.length && remaining > 0 && length < 65536 && total <= 65536 -> measure_cstr_list(items, index + 1, total + length + 1, remaining - 1),
+        _ -> 65537
     }
 }
 
@@ -319,16 +333,18 @@ machine append_slab_cstr(
     source: @[u8]
 ) -> PackState
     requires slab.length <= SLAB_CAP && position <= slab.length
-    reaches none {
+    reaches none
+{
     let rem_cap: u64 = slab.length - position;
-    transition source.length < rem_cap {
+    let outcome: PackState = match source.length < rem_cap {
         true -> {
             copy_in(slab, position, source, 0, source.length);
             slab[position + source.length] = 0;
             PackState { ok: true, pos: position + source.length + 1 }
         },
         false -> PackState { ok: false, pos: position }
-    }
+    };
+    outcome
 
     machine copy_in(
         slab: @mutable [u8],
@@ -342,7 +358,8 @@ machine append_slab_cstr(
             && count <= source.length
             && count <= SLAB_CAP
             && dst_off + count < slab.length
-            && entry_index <= count {
+            && entry_index <= count
+    {
         _ = |slice_ops|::copy_bytes_range(source, slab, entry_index, dst_off + entry_index, count - entry_index);
     }
 }
@@ -356,7 +373,8 @@ machine pack_argv_ptrs(
     ptrs: @mutable [u64; 129]
 ) -> PackState
     requires slab.length <= SLAB_CAP && start_pos <= slab.length && slab_base <= MAX_SLAB_BASE
-    reaches none {
+    reaches none
+{
     ptrs[0] = slab_base + start_pos;
     let first: PackState = append_slab_cstr(slab, start_pos, executable);
     transition first.ok && first.pos <= slab.length {
@@ -374,24 +392,23 @@ machine pack_argv_ptrs(
         remaining: u64
     ) -> PackState
         requires slab.length <= SLAB_CAP && position <= slab.length && slab_base <= MAX_SLAB_BASE
-        terminates by remaining {
-        transition remaining > 0 && index < arguments.length && index < 127 {
-            true -> {
+        terminates by remaining
+    {
+        let step: PackState = match {
+            remaining > 0 && index < arguments.length && index < 127 -> {
                 ptrs[index + 1] = slab_base + position;
-                let step: PackState = append_slab_cstr(slab, position, arguments[index]);
-                match step.ok && step.pos <= slab.length {
-                    true -> walk(slab, slab_base, step.pos, arguments, ptrs, index + 1, remaining - 1),
-                    false -> PackState { ok: false, pos: position }
-                }
+                append_slab_cstr(slab, position, arguments[index])
             },
-            false ->
-                match remaining == 0 && index <= 127 {
-                    true -> {
-                        ptrs[index + 1] = 0;
-                        PackState { ok: true, pos: position }
-                    },
-                    false -> PackState { ok: false, pos: position }
-                }
+            remaining == 0 && index <= 127 -> {
+                ptrs[index + 1] = 0;
+                PackState { ok: true, pos: position }
+            },
+            _ -> PackState { ok: false, pos: position }
+        };
+        transition {
+            remaining == 0 -> step,
+            remaining > 0 && index < 127 && step.ok && step.pos <= slab.length -> walk(slab, slab_base, step.pos, arguments, ptrs, index + 1, remaining - 1),
+            _ -> PackState { ok: false, pos: position }
         }
     }
 }
@@ -404,7 +421,8 @@ machine pack_envp_ptrs(
     ptrs: @mutable [u64; 65]
 ) -> PackState
     requires slab.length <= SLAB_CAP && start_pos <= slab.length && slab_base <= MAX_SLAB_BASE
-    reaches none {
+    reaches none
+{
     walk(slab, slab_base, start_pos, environment, ptrs, 0, environment.length)
 
     machine walk(
@@ -417,24 +435,23 @@ machine pack_envp_ptrs(
         remaining: u64
     ) -> PackState
         requires slab.length <= SLAB_CAP && position <= slab.length && slab_base <= MAX_SLAB_BASE
-        terminates by remaining {
-        transition remaining > 0 && index < environment.length && index < 64 {
-            true -> {
+        terminates by remaining
+    {
+        let step: PackState = match {
+            remaining > 0 && index < environment.length && index < 64 -> {
                 ptrs[index] = slab_base + position;
-                let step: PackState = append_slab_cstr(slab, position, environment[index]);
-                match step.ok && step.pos <= slab.length {
-                    true -> walk(slab, slab_base, step.pos, environment, ptrs, index + 1, remaining - 1),
-                    false -> PackState { ok: false, pos: position }
-                }
+                append_slab_cstr(slab, position, environment[index])
             },
-            false ->
-                match remaining == 0 && index <= 64 {
-                    true -> {
-                        ptrs[index] = 0;
-                        PackState { ok: true, pos: position }
-                    },
-                    false -> PackState { ok: false, pos: position }
-                }
+            remaining == 0 && index <= 64 -> {
+                ptrs[index] = 0;
+                PackState { ok: true, pos: position }
+            },
+            _ -> PackState { ok: false, pos: position }
+        };
+        transition {
+            remaining == 0 -> step,
+            remaining > 0 && index < 64 && step.ok && step.pos <= slab.length -> walk(slab, slab_base, step.pos, environment, ptrs, index + 1, remaining - 1),
+            _ -> PackState { ok: false, pos: position }
         }
     }
 }
@@ -443,7 +460,8 @@ machine encode_neg_errno_le(
     neg_errno: i32,
     out: @mutable [u8; 4]
 )
-    reaches none {
+    reaches none
+{
     let mag: u32 = match neg_errno < 0 && neg_errno >= -4095 {
         true -> (0 - neg_errno) as u32,
         false -> 5u32
@@ -457,7 +475,8 @@ machine encode_neg_errno_le(
 machine decode_neg_errno_le(
     buffer: @[u8; 4]
 ) -> i32
-    reaches none {
+    reaches none
+{
     let mag: u64 = (buffer[0] as u64) | ((buffer[1] as u64) << 8) | ((buffer[2] as u64) << 16) | ((buffer[3] as u64) << 24);
     transition mag > 0 && mag <= 4095 {
         true -> 0 - (mag as i32),
@@ -469,7 +488,8 @@ machine child_report_and_exit<const Io: DarwinPosixConsoleProcessIo>(
     err_write_fd: i32,
     neg_errno: i32
 ) -> i32
-    reaches none {
+    reaches none
+{
     mutable payload: [u8; 4];
     encode_neg_errno_le(neg_errno, @mutable payload);
     _ = Io::write(err_write_fd, @payload[..]);
@@ -484,8 +504,9 @@ machine child_wire_stream<const Io: DarwinPosixConsoleProcessIo>(
     pipe_fd: i32,
     open_flags: i32
 ) -> i32
-    reaches |authority|::ProgramLaunch {
-    transition mode {
+    reaches |authority|::ProgramLaunch
+{
+    let outcome: i32 = match mode {
         1 -> {
             mutable dev_null: [u8; 4096];
             dev_null[0] = 47; // '/'
@@ -537,7 +558,8 @@ machine child_wire_stream<const Io: DarwinPosixConsoleProcessIo>(
                 false -> -9
             },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine child_exec_sequence<const Io: DarwinPosixConsoleProcessIo>(
@@ -556,7 +578,8 @@ machine child_exec_sequence<const Io: DarwinPosixConsoleProcessIo>(
     err_pipe: @[i32; 2],
     status_pipe: @[i32; 2]
 ) -> i32
-    reaches |authority|::ProgramLaunch {
+    reaches |authority|::ProgramLaunch
+{
     let group_status: i32 = settle_i32(Io::setpgid(0, 0));
     let policy_status: i32 = match group_status == 0 && cpu_seconds > 0 {
         true -> {
@@ -586,7 +609,7 @@ machine child_exec_sequence<const Io: DarwinPosixConsoleProcessIo>(
         true -> settle_i32(Io::chdir(cwd_buf)),
         false -> r2
     };
-    transition r3 == 0 {
+    let outcome: i32 = match r3 == 0 {
         true -> {
             let ex: i32 = match inherit_env {
                 true -> settle_i32(Io::execv(exe_buf, argv_ptrs)),
@@ -595,7 +618,8 @@ machine child_exec_sequence<const Io: DarwinPosixConsoleProcessIo>(
             child_report_and_exit::<Io>(status_pipe[1], ex)
         },
         false -> child_report_and_exit::<Io>(status_pipe[1], r3)
-    }
+    };
+    outcome
 }
 
 // End of file means exec, or process death, closed the child's write end. A failed or short read
@@ -603,7 +627,8 @@ machine child_exec_sequence<const Io: DarwinPosixConsoleProcessIo>(
 machine read_status_pipe<const Io: DarwinPosixConsoleProcessIo>(
     read_fd: i32
 ) -> i32
-    reaches none {
+    reaches none
+{
     mutable buffer: [u8; 4];
     let byte_count: i64 = Io::read(read_fd, @mutable buffer[..]);
     transition {
@@ -623,7 +648,8 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
     stderr_mode: i32,
     cpu_seconds: u32
 ) -> |raw_cp|::PosixSpawnRaw
-    reaches |authority|::ProgramLaunch {
+    reaches |authority|::ProgramLaunch
+{
     mutable exe_buf: [u8; 4096];
     mutable cwd_buf: [u8; 4096];
     let has_cwd: bool8 = working_directory.length > 0;
@@ -635,7 +661,7 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
     let arg_bytes: u64 = measure_cstr_list(arguments, 0, 0, arguments.length);
     let env_bytes: u64 = measure_cstr_list(environment, 0, 0, environment.length);
     let need_small: bool8 = executable.length < 4096 && arg_bytes <= 4096 && env_bytes <= 4096 && (executable.length + 1 + arg_bytes + env_bytes) <= 4096;
-    transition exe_ok && cwd_ok {
+    let outcome: |raw_cp|::PosixSpawnRaw = match exe_ok && cwd_ok {
         true ->
             match need_small {
                 true ->
@@ -666,7 +692,8 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
                     )
             },
         false -> fail_spawn(-22)
-    }
+    };
+    outcome
 }
 
 machine darwin_pack_and_fork_small<const Io: DarwinPosixConsoleProcessIo>(
@@ -681,7 +708,8 @@ machine darwin_pack_and_fork_small<const Io: DarwinPosixConsoleProcessIo>(
     stderr_mode: i32,
     cpu_seconds: u32
 ) -> |raw_cp|::PosixSpawnRaw
-    reaches |authority|::ProgramLaunch {
+    reaches |authority|::ProgramLaunch
+{
     mutable slab: [u8; 4096];
     let slab_base: u64 = address_of(@slab[0]) as u64;
     transition slab_base > 0 && slab_base <= MAX_SLAB_BASE {
@@ -716,7 +744,8 @@ machine darwin_pack_and_fork_large<const Io: DarwinPosixConsoleProcessIo>(
     stderr_mode: i32,
     cpu_seconds: u32
 ) -> |raw_cp|::PosixSpawnRaw
-    reaches |authority|::ProgramLaunch {
+    reaches |authority|::ProgramLaunch
+{
     mutable slab: [u8; 32768];
     let slab_base: u64 = address_of(@slab[0]) as u64;
     transition slab_base > 0 && slab_base <= MAX_SLAB_BASE {
@@ -754,7 +783,8 @@ machine darwin_pack_and_fork<const Io: DarwinPosixConsoleProcessIo>(
     cpu_seconds: u32
 ) -> |raw_cp|::PosixSpawnRaw
     requires slab.length <= SLAB_CAP && slab_base <= MAX_SLAB_BASE
-    reaches |authority|::ProgramLaunch {
+    reaches |authority|::ProgramLaunch
+{
     mutable argv_ptrs: [u64; 129];
     mutable envp_ptrs: [u64; 65];
     let inherit_env: bool8 = environment.length == 0;
@@ -784,7 +814,8 @@ machine darwin_pack_and_fork<const Io: DarwinPosixConsoleProcessIo>(
         stderr_mode: i32,
         cpu_seconds: u32
     ) -> |raw_cp|::PosixSpawnRaw
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         mutable status_pipe: [i32; 2] = [-1, -1];
         mutable in_pipe: [i32; 2] = [-1, -1];
         mutable out_pipe: [i32; 2] = [-1, -1];
@@ -802,7 +833,7 @@ machine darwin_pack_and_fork<const Io: DarwinPosixConsoleProcessIo>(
             true -> make_cloexec_pipe::<Io>(@mutable err_pipe),
             false -> r_out
         };
-        transition r_err == 0 {
+        let outcome: |raw_cp|::PosixSpawnRaw = match r_err == 0 {
             true ->
                 do_fork(
                     exe_buf,
@@ -827,7 +858,8 @@ machine darwin_pack_and_fork<const Io: DarwinPosixConsoleProcessIo>(
                 close_pair::<Io>(@err_pipe);
                 fail_spawn(r_err)
             }
-        }
+        };
+        outcome
     }
 
     machine do_fork(
@@ -846,9 +878,10 @@ machine darwin_pack_and_fork<const Io: DarwinPosixConsoleProcessIo>(
         err_pipe: @[i32; 2],
         status_pipe: @[i32; 2]
     ) -> |raw_cp|::PosixSpawnRaw
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         let pid: i32 = settle_i32(Io::fork());
-        transition pid == 0 {
+        let outcome: |raw_cp|::PosixSpawnRaw = match pid == 0 {
             true -> {
                 let child_err: i32 = child_exec_sequence::<Io>(
                     exe_buf,
@@ -904,7 +937,8 @@ machine darwin_pack_and_fork<const Io: DarwinPosixConsoleProcessIo>(
                         fail_spawn(pid)
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -912,7 +946,8 @@ public machine darwin_wait_raw<const Io: DarwinPosixConsoleProcessIo>(
     pid: i32,
     blocking: bool8
 ) -> |raw_cp|::PosixWaitRaw
-    reaches none {
+    reaches none
+{
     let opts: i32 = match blocking {
         true -> 0,
         false -> DARWIN_WNOHANG
@@ -926,16 +961,18 @@ public machine darwin_kill_group_raw<const Io: DarwinPosixConsoleProcessIo>(
     pgid: i32,
     sig: i32
 ) -> i32
-    reaches none {
+    reaches none
+{
     let neg_pgid: i32 = match pgid > 0 {
         true -> 0 - pgid,
         false -> pgid
     };
     let rc: i32 = settle_i32(Io::kill(neg_pgid, sig));
-    transition rc == 0 {
+    let outcome: i32 = match rc == 0 {
         true -> 0,
         false -> settle_i32(Io::kill(pgid, sig))
-    }
+    };
+    outcome
 }
 
 public machine darwin_pipe_read_raw<const Io: DarwinPosixConsoleProcessIo>(
@@ -943,7 +980,8 @@ public machine darwin_pipe_read_raw<const Io: DarwinPosixConsoleProcessIo>(
     buffer: @mutable [u8],
     count: u64
 ) -> i64
-    reaches none {
+    reaches none
+{
     let want: u64 = clamp_u64(count, buffer.length);
     settle_i64(Io::read(fd, @mutable buffer[0..want]))
 }
@@ -952,33 +990,37 @@ public machine darwin_pipe_write_raw<const Io: DarwinPosixConsoleProcessIo>(
     fd: i32,
     bytes: @[u8]
 ) -> i64
-    reaches none {
+    reaches none
+{
     settle_i64(Io::write(fd, bytes))
 }
 
 public machine darwin_pipe_set_nonblocking_raw<const Io: DarwinPosixConsoleProcessIo>(
     fd: i32
 ) -> i32
-    reaches none {
+    reaches none
+{
     let flags: i32 = settle_i32(Io::fcntl(fd, 3, 0i64));
-    transition flags < 0 {
+    let outcome: i32 = match flags < 0 {
         true -> flags,
         false -> {
             let new_flags: i64 = (flags | 4) as i64;
             let rc: i32 = settle_i32(Io::fcntl(fd, 4, new_flags));
-            transition rc < 0 {
+            match rc < 0 {
                 true -> rc,
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine darwin_pipe_write_nonblocking_raw<const Io: DarwinPosixConsoleProcessIo>(
     fd: i32,
     bytes: @[u8]
 ) -> i64
-    reaches none {
+    reaches none
+{
     let rc: i64 = settle_i64(Io::write(fd, bytes));
     transition rc == -35 {
         true -> 0,
@@ -989,6 +1031,7 @@ public machine darwin_pipe_write_nonblocking_raw<const Io: DarwinPosixConsolePro
 public machine darwin_pipe_close_raw<const Io: DarwinPosixConsoleProcessIo>(
     fd: i32
 ) -> i32
-    reaches none {
+    reaches none
+{
     settle_i32(Io::close(fd))
 }

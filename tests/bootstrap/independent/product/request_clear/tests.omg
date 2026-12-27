@@ -18,7 +18,7 @@ public machine push_clear_program_prefix(
     crashes? Trap
     crashes? Abort {
     let caller: @[u8] = "machine main() -> u8 {\n    mutable request: Request;\n    request.length = 1;\n    request.observed = 7;\n    request.bytes[65535] = 42;\n    clear(@mutable request);\n    let canary: u8 = request.bytes[65535];\n    let ok: bool8 = request.length == 0 && request.observed == 0 && remember(@mutable request, canary);\n    let result: u8 = request.bytes[0];\n    result\n}\nmachine remember(request: @mutable Request, canary: u8) -> bool8 {\n    request.bytes[0] = canary;\n    true\n}\n";
-    transition |byte_buffer|::bytes_find_from(request_product, "public machine clear(", 0u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::bytes_find_from(request_product, "public machine clear(", 0u64) {
         |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::FindOutcome::Found { offset as clear_start } ->
             match clear_start <= request_product.length {
@@ -47,7 +47,8 @@ public machine push_clear_program_prefix(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine test_staging_packet_encoding()
@@ -138,5 +139,5 @@ public machine test_staging_packet_encoding()
                             }
                     }
             }
-    }
+    };
 }

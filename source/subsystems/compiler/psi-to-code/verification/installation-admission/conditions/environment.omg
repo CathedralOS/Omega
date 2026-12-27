@@ -127,15 +127,17 @@ public machine digest_is_zero(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match digest[index] == 0u8 {
                     true -> scan(digest, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -159,7 +161,7 @@ public machine validate_provenance_range(
     start: u64,
     end: u64
 ) -> u8 {
-    match start <= end && end <= bytes.length {
+    transition start <= end && end <= bytes.length {
         true -> validate_provenance_slice(@bytes[start..end]),
         false -> DESC_ERR_SPAN_OOB
     }
@@ -174,14 +176,15 @@ data Utf8Step [copy] {
 public machine validate_provenance_slice(
     slice: @[u8]
 ) -> u8 {
-    match slice.length == 0u64 {
+    let outcome: u8 = match slice.length == 0u64 {
         true -> DESC_ERR_PROVENANCE_EMPTY_OR_BLANK,
         false ->
             match slice.length <= MAX_PROVENANCE_BYTES {
                 true -> scan(slice, 0u64, false),
                 false -> DESC_ERR_PROVENANCE_TOO_LONG
             }
-    }
+    };
+    outcome
 
     machine scan(
         slice: @[u8],
@@ -189,16 +192,17 @@ public machine validate_provenance_slice(
         has_non_ws: bool8
     ) -> u8
         requires slice.length <= 4096u64 && position <= slice.length
-        terminates by slice.length - position {
-        transition position < slice.length {
+        terminates by slice.length - position
+    {
+        let selected_outcome: u8 = match position < slice.length {
             true -> {
                 let outcome: Utf8Step = step(slice, position, has_non_ws);
-                transition outcome.status == DESC_OK {
+                match outcome.status == DESC_OK {
                     true -> {
-                        transition outcome.advance >= 1u64 && outcome.advance <= slice.length - position {
+                        match outcome.advance >= 1u64 && outcome.advance <= slice.length - position {
                             true -> {
                                 let next_pos: u64 = position + outcome.advance;
-                                transition (slice.length - next_pos) < (slice.length - position) {
+                                match (slice.length - next_pos) < (slice.length - position) {
                                     true -> scan(slice, next_pos, outcome.non_ws),
                                     false -> DESC_ERR_INVALID_UTF8
                                 }
@@ -214,7 +218,8 @@ public machine validate_provenance_slice(
                     true -> DESC_OK,
                     false -> DESC_ERR_PROVENANCE_EMPTY_OR_BLANK
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine step(
@@ -222,9 +227,10 @@ public machine validate_provenance_slice(
         position: u64,
         has_non_ws: bool8
     ) -> Utf8Step
-        requires slice.length <= 4096u64 && position < slice.length {
+        requires slice.length <= 4096u64 && position < slice.length
+    {
         let b0: u8 = slice[position];
-        match b0 < 0x80u8 {
+        let outcome: Utf8Step = match b0 < 0x80u8 {
             true ->
                 match b0 < 0x20u8 || b0 == 0x7fu8 {
                     true -> Utf8Step {
@@ -238,7 +244,8 @@ public machine validate_provenance_slice(
                     }
                 },
             false -> step_utf8(slice, position, b0, has_non_ws)
-        }
+        };
+        outcome
     }
 
     machine step_utf8(
@@ -247,8 +254,9 @@ public machine validate_provenance_slice(
         b0: u8,
         has_non_ws: bool8
     ) -> Utf8Step
-        requires slice.length <= 4096u64 && position < slice.length {
-        match b0 >= 0xc2u8 && b0 <= 0xdfu8 {
+        requires slice.length <= 4096u64 && position < slice.length
+    {
+        let outcome: Utf8Step = match b0 >= 0xc2u8 && b0 <= 0xdfu8 {
             true -> step_utf8_2(slice, position, b0, has_non_ws),
             false ->
                 match b0 >= 0xe0u8 && b0 <= 0xefu8 {
@@ -263,7 +271,8 @@ public machine validate_provenance_slice(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine step_utf8_2(
@@ -272,8 +281,9 @@ public machine validate_provenance_slice(
         b0: u8,
         has_non_ws: bool8
     ) -> Utf8Step
-        requires slice.length <= 4096u64 && position < slice.length {
-        match position + 1u64 < slice.length {
+        requires slice.length <= 4096u64 && position < slice.length
+    {
+        let outcome: Utf8Step = match position + 1u64 < slice.length {
             true -> {
                 let b1: u8 = slice[position + 1u64];
                 match (b1 & 0xc0u8) == 0x80u8 {
@@ -303,7 +313,8 @@ public machine validate_provenance_slice(
                     advance: 0u64,
                     non_ws: has_non_ws
                 }
-        }
+        };
+        outcome
     }
 
     machine step_utf8_3(
@@ -312,8 +323,9 @@ public machine validate_provenance_slice(
         b0: u8,
         has_non_ws: bool8
     ) -> Utf8Step
-        requires slice.length <= 4096u64 && position < slice.length {
-        match position + 2u64 < slice.length {
+        requires slice.length <= 4096u64 && position < slice.length
+    {
+        let outcome: Utf8Step = match position + 2u64 < slice.length {
             true -> {
                 let b1: u8 = slice[position + 1u64];
                 let b2: u8 = slice[position + 2u64];
@@ -343,7 +355,8 @@ public machine validate_provenance_slice(
                     advance: 0u64,
                     non_ws: has_non_ws
                 }
-        }
+        };
+        outcome
     }
 
     machine step_utf8_4(
@@ -352,8 +365,9 @@ public machine validate_provenance_slice(
         b0: u8,
         has_non_ws: bool8
     ) -> Utf8Step
-        requires slice.length <= 4096u64 && position < slice.length {
-        match position + 3u64 < slice.length {
+        requires slice.length <= 4096u64 && position < slice.length
+    {
+        let outcome: Utf8Step = match position + 3u64 < slice.length {
             true -> {
                 let b1: u8 = slice[position + 1u64];
                 let b2: u8 = slice[position + 2u64];
@@ -380,7 +394,8 @@ public machine validate_provenance_slice(
                     advance: 0u64,
                     non_ws: has_non_ws
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -389,7 +404,7 @@ public machine validate_description_slices(
     source: @[u8],
     caller: @[u8]
 ) -> u8 {
-    match digest_is_zero(digest) {
+    let outcome: u8 = match digest_is_zero(digest) {
         true -> DESC_ERR_ZERO_DIGEST,
         false -> {
             let s_err: u8 = validate_provenance_range(source, 0u64, source.length);
@@ -398,7 +413,8 @@ public machine validate_description_slices(
                 false -> s_err
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_assumption_in_arena(
@@ -406,7 +422,7 @@ public machine validate_assumption_in_arena(
     arena: @[u8],
     host_fallback: |tp|::NativeTarget
 ) -> u8 {
-    match !|pid|::vocabulary_marker_is_current(row.psi.vocabulary_marker) {
+    let outcome: u8 = match !|pid|::vocabulary_marker_is_current(row.psi.vocabulary_marker) {
         true -> DESC_ERR_FOREIGN_VOCABULARY,
         false ->
             match row.entry == 0u64 || row.installation == 0u64 {
@@ -440,13 +456,14 @@ public machine validate_assumption_in_arena(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine validate_fields(
         row: @InstallationEnvironmentAssumption,
         arena: @[u8]
     ) -> u8 {
-        match digest_is_zero(@row.environment_description_sha256) {
+        let outcome: u8 = match digest_is_zero(@row.environment_description_sha256) {
             true -> DESC_ERR_ZERO_DIGEST,
             false -> {
                 let s_err: u8 = validate_provenance_range(arena, row.source_provenance.start, row.source_provenance.end);
@@ -455,6 +472,7 @@ public machine validate_assumption_in_arena(
                     false -> s_err
                 }
             }
-        }
+        };
+        outcome
     }
 }

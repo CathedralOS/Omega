@@ -13,10 +13,10 @@ machine consume(
 machine main()
     crashes? Trap {
     let held: u64 in Nested::Inherited = 3u64 as + Nested + Nested::Inherited;
-    transition consume(held) == 2 {
+    match consume(held) == 2 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

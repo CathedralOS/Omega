@@ -30,8 +30,9 @@ machine lower_bound_identity_step(
     requires low_index <= limit
     requires remaining_span <= limit - low_index
     ensures result <= limit
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -53,7 +54,8 @@ machine lower_bound_identity_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_identities_right(
@@ -63,14 +65,15 @@ machine shift_identities_right(
 )
     requires position <= cursor
     requires cursor < entries.length
-    terminates by cursor - position {
+    terminates by cursor - position
+{
     match cursor > position {
         false -> {},
         true -> {
             entries[cursor] = entries[cursor - 1u64];
             shift_identities_right(entries, position, cursor - 1u64)
         }
-    }
+    };
 }
 
 /*
@@ -84,12 +87,13 @@ public machine insert_selected_toolchain_identity(
 ) -> u64
     requires byte_length < entries.length
     ensures result <= byte_length + 1u64
-    ensures result <= entries.length {
+    ensures result <= entries.length
+{
     let append_at_end: bool8 = match byte_length == 0u64 {
         true -> true,
         false -> entries[byte_length - 1u64].source_id < row.source_id
     };
-    match append_at_end {
+    let outcome: u64 = match append_at_end {
         true -> {
             entries[byte_length] = row;
             byte_length + 1u64
@@ -108,7 +112,8 @@ public machine insert_selected_toolchain_identity(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -123,9 +128,10 @@ machine record_root_bijection_loop(
 ) -> u8
     requires byte_length <= pairs.length
     requires index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     // Returns: 0 = absent (insert), 1 = already matched, 2 = conflict.
-    match index < byte_length {
+    let outcome: u8 = match index < byte_length {
         false -> 0u8,
         true -> {
             let pair: RootPair = pairs[index];
@@ -142,7 +148,8 @@ machine record_root_bijection_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_root_bijection(
@@ -153,16 +160,18 @@ public machine record_root_bijection(
 ) -> BijectionUpdate
     requires byte_length < pairs.length
     ensures result.new_len <= byte_length + 1u64
-    ensures result.new_len <= pairs.length {
+    ensures result.new_len <= pairs.length
+{
     let status: u8 = record_root_bijection_loop(pairs, byte_length, left_root, right_root, 0u64);
-    match status {
+    let outcome: BijectionUpdate = match status {
         1u8 -> BijectionUpdate { compatible: true, new_len: byte_length },
         2u8 -> BijectionUpdate { compatible: false, new_len: byte_length },
         _ -> {
             pairs[byte_length] = RootPair { left_root: left_root, right_root: right_root };
             BijectionUpdate { compatible: true, new_len: byte_length + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -186,8 +195,9 @@ machine collect_kept_packages_loop(
     requires file_index <= files.length
     requires collected_count <= packages_out.length
     ensures result <= packages_out.length
-    terminates by files.length - file_index {
-    match file_index < files.length {
+    terminates by files.length - file_index
+{
+    let outcome: u64 = match file_index < files.length {
         false -> collected_count,
         true -> {
             let file: |si|::SourceFileMeta = files[file_index];
@@ -209,7 +219,8 @@ machine collect_kept_packages_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_strictly_ascending_u64_loop(
@@ -219,15 +230,17 @@ machine is_strictly_ascending_u64_loop(
 ) -> bool8
     requires count <= values.length
     requires entry_index <= count
-    terminates by count - entry_index {
-    match count > 1u64 && entry_index < count - 1u64 {
+    terminates by count - entry_index
+{
+    let outcome: bool8 = match count > 1u64 && entry_index < count - 1u64 {
         false -> true,
         true ->
             match values[entry_index] < values[entry_index + 1u64] {
                 false -> false,
                 true -> is_strictly_ascending_u64_loop(values, count, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64_prefix(
@@ -237,9 +250,10 @@ machine sift_down_u64_prefix(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -254,7 +268,7 @@ machine sift_down_u64_prefix(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
                     let saved_root: u64 = values[root_index];
@@ -264,7 +278,7 @@ machine sift_down_u64_prefix(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_u64_prefix_heap(
@@ -274,7 +288,8 @@ machine build_u64_prefix_heap(
 )
     requires value_count <= values.length
     requires remaining_roots <= value_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -282,7 +297,7 @@ machine build_u64_prefix_heap(
             sift_down_u64_prefix(values, root_index, value_count);
             build_u64_prefix_heap(values, root_index, value_count)
         }
-    }
+    };
 }
 
 machine drain_u64_prefix_heap(
@@ -290,7 +305,8 @@ machine drain_u64_prefix_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -301,21 +317,22 @@ machine drain_u64_prefix_heap(
             sift_down_u64_prefix(values, 0u64, last_index);
             drain_u64_prefix_heap(values, last_index)
         }
-    }
+    };
 }
 
 machine sort_u64_prefix_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length {
+    requires value_count <= values.length
+{
     match value_count <= 1u64 {
         true -> {},
         false -> {
             build_u64_prefix_heap(values, value_count / 2u64, value_count);
             drain_u64_prefix_heap(values, value_count)
         }
-    }
+    };
 }
 
 machine dedup_sorted_u64_loop(
@@ -329,8 +346,9 @@ machine dedup_sorted_u64_loop(
     requires write_index <= read_index
     ensures result <= count
     ensures result <= values.length
-    terminates by count - read_index {
-    match read_index < count {
+    terminates by count - read_index
+{
+    let outcome: u64 = match read_index < count {
         false -> write_index,
         true -> {
             let current: u64 = values[read_index];
@@ -346,7 +364,8 @@ machine dedup_sorted_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine finalize_kept_packages(
@@ -355,9 +374,10 @@ public machine finalize_kept_packages(
     packages_out: @mutable [u64]
 ) -> u64
     requires files.length == selected_flags.length
-    ensures result <= packages_out.length {
+    ensures result <= packages_out.length
+{
     let raw_count: u64 = collect_kept_packages_loop(files, selected_flags, 0u64, packages_out, 0u64);
-    match is_strictly_ascending_u64_loop(packages_out, raw_count, 0u64) {
+    let outcome: u64 = match is_strictly_ascending_u64_loop(packages_out, raw_count, 0u64) {
         true -> raw_count,
         false -> {
             match raw_count > 1u64 {
@@ -368,7 +388,8 @@ public machine finalize_kept_packages(
             };
             dedup_sorted_u64_loop(packages_out, raw_count, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine advance_sorted_cursor_loop(
@@ -380,8 +401,9 @@ machine advance_sorted_cursor_loop(
     requires package_count <= sorted_packages.length
     requires cursor <= package_count
     ensures result <= package_count
-    terminates by package_count - cursor {
-    match cursor < package_count && sorted_packages[cursor] < target {
+    terminates by package_count - cursor
+{
+    transition cursor < package_count && sorted_packages[cursor] < target {
         true -> advance_sorted_cursor_loop(sorted_packages, package_count, cursor + 1u64, target),
         false -> cursor
     }
@@ -401,8 +423,9 @@ machine filter_dependencies_two_pointer_loop(
     requires kept_cursor <= package_count
     requires out_count <= out_rows.length
     ensures result <= out_rows.length
-    terminates by dependencies.length - dep_index {
-    match dep_index < dependencies.length {
+    terminates by dependencies.length - dep_index
+{
+    let outcome: u64 = match dep_index < dependencies.length {
         false -> out_count,
         true -> {
             let row: PackageDependencyRow = dependencies[dep_index];
@@ -424,7 +447,8 @@ machine filter_dependencies_two_pointer_loop(
                 false -> filter_dependencies_two_pointer_loop(dependencies, sorted_packages, package_count, dep_index + 1u64, next_cursor, out_rows, out_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine filter_product_dependencies_two_pointer(
@@ -434,7 +458,8 @@ public machine filter_product_dependencies_two_pointer(
     out_rows: @mutable [PackageDependencyRow]
 ) -> u64
     requires package_count <= sorted_packages.length
-    ensures result <= out_rows.length {
+    ensures result <= out_rows.length
+{
     filter_dependencies_two_pointer_loop(dependencies, sorted_packages, package_count, 0u64, 0u64, out_rows, 0u64)
 }
 
@@ -447,8 +472,9 @@ machine build_selected_ids_loop(
     requires index <= explicit_flags.length
     requires written <= out_ids.length
     ensures result <= out_ids.length
-    terminates by explicit_flags.length - index {
-    match index < explicit_flags.length {
+    terminates by explicit_flags.length - index
+{
+    let outcome: u64 = match index < explicit_flags.length {
         false -> written,
         true ->
             match explicit_flags[index] && written < out_ids.length {
@@ -458,14 +484,16 @@ machine build_selected_ids_loop(
                 },
                 false -> build_selected_ids_loop(explicit_flags, index + 1u64, out_ids, written)
             }
-    }
+    };
+    outcome
 }
 
 public machine build_selected_ids(
     explicit_flags: @[bool8],
     out_ids: @mutable [u64]
 ) -> u64
-    ensures result <= out_ids.length {
+    ensures result <= out_ids.length
+{
     build_selected_ids_loop(explicit_flags, 0u64, out_ids, 0u64)
 }
 
@@ -480,8 +508,9 @@ machine lower_bound_u64_step(
     requires low_index <= limit
     requires remaining_span <= limit - low_index
     ensures result <= limit
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -503,7 +532,8 @@ machine lower_bound_u64_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_u64_right(
@@ -513,14 +543,15 @@ machine shift_u64_right(
 )
     requires position <= cursor
     requires cursor < values.length
-    terminates by cursor - position {
+    terminates by cursor - position
+{
     match cursor > position {
         false -> {},
         true -> {
             values[cursor] = values[cursor - 1u64];
             shift_u64_right(values, position, cursor - 1u64)
         }
-    }
+    };
 }
 
 public machine insert_selected_id_sorted(
@@ -530,12 +561,13 @@ public machine insert_selected_id_sorted(
 ) -> u64
     requires byte_length < ids.length
     ensures result <= byte_length + 1u64
-    ensures result <= ids.length {
+    ensures result <= ids.length
+{
     let append_at_end: bool8 = match byte_length == 0u64 {
         true -> true,
         false -> ids[byte_length - 1u64] < id
     };
-    match append_at_end {
+    let outcome: u64 = match append_at_end {
         true -> {
             ids[byte_length] = id;
             byte_length + 1u64
@@ -551,7 +583,8 @@ public machine insert_selected_id_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_kept_packages_selected_loop(
@@ -566,8 +599,9 @@ machine collect_kept_packages_selected_loop(
     requires sel_index <= selected_count
     requires collected_count <= packages_out.length
     ensures result <= packages_out.length
-    terminates by selected_count - sel_index {
-    match sel_index < selected_count {
+    terminates by selected_count - sel_index
+{
+    let outcome: u64 = match sel_index < selected_count {
         false -> collected_count,
         true -> {
             let fid: u64 = selected_ids[sel_index];
@@ -602,7 +636,8 @@ machine collect_kept_packages_selected_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine finalize_kept_packages_selected(
@@ -612,9 +647,10 @@ public machine finalize_kept_packages_selected(
     packages_out: @mutable [u64]
 ) -> u64
     requires selected_count <= selected_ids.length
-    ensures result <= packages_out.length {
+    ensures result <= packages_out.length
+{
     let raw_count: u64 = collect_kept_packages_selected_loop(files, selected_ids, selected_count, 0u64, packages_out, 0u64);
-    match is_strictly_ascending_u64_loop(@packages_out[..], raw_count, 0u64) {
+    let outcome: u64 = match is_strictly_ascending_u64_loop(@packages_out[..], raw_count, 0u64) {
         true -> raw_count,
         false -> {
             match raw_count > 1u64 {
@@ -625,7 +661,8 @@ public machine finalize_kept_packages_selected(
             };
             dedup_sorted_u64_loop(packages_out, raw_count, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 // Admitted toolchain-digest state retained per source file (`#19385`).
@@ -665,8 +702,9 @@ machine collect_matching_toolchain_identities_loop(
     requires !use_keep_flags || keep_flags.length == files.length
     requires index <= files.length
     requires written <= out.length
-    terminates by files.length - index {
-    transition index < files.length {
+    terminates by files.length - index
+{
+    let outcome: ToolchainIdentityMatchResult = match index < files.length {
         false -> ToolchainIdentityMatchResult {
                 status: TOOLCHAIN_MATCH_OK,
                 count: written,
@@ -679,7 +717,7 @@ machine collect_matching_toolchain_identities_loop(
                 true -> keep_flags[index],
                 false -> file.package_root_id != excluded_root_id
             };
-            transition selected && keep {
+            match selected && keep {
                 false ->
                     collect_matching_toolchain_identities_loop(
                         files,
@@ -695,7 +733,7 @@ machine collect_matching_toolchain_identities_loop(
                     ),
                 true -> {
                     let digest: AdmittedToolchainDigest = digests[index];
-                    transition digest.state == TOOLCHAIN_DIGEST_NONE {
+                    match digest.state == TOOLCHAIN_DIGEST_NONE {
                         true ->
                             collect_matching_toolchain_identities_loop(
                                 files,
@@ -710,7 +748,7 @@ machine collect_matching_toolchain_identities_loop(
                                 written
                             ),
                         false -> {
-                            transition digest.state == TOOLCHAIN_DIGEST_OK {
+                            match digest.state == TOOLCHAIN_DIGEST_OK {
                                 false ->
                                     ToolchainIdentityMatchResult {
                                         status: TOOLCHAIN_MATCH_ERR_INVALID_CUSTODY,
@@ -718,7 +756,7 @@ machine collect_matching_toolchain_identities_loop(
                                         failing_source_id: file.source_id
                                     },
                                 true -> {
-                                    transition written < out.length {
+                                    match written < out.length {
                                         false ->
                                             ToolchainIdentityMatchResult {
                                                 status: TOOLCHAIN_MATCH_ERR_CAPACITY,
@@ -752,7 +790,8 @@ machine collect_matching_toolchain_identities_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -770,7 +809,8 @@ public machine toolchain_source_identities_matching(
     out: @mutable [ToolchainIdentityRow]
 ) -> ToolchainIdentityMatchResult
     requires files.length == digests.length
-    requires keep_flags.length == files.length {
+    requires keep_flags.length == files.length
+{
     collect_matching_toolchain_identities_loop(files, digests, select_all, explicit_flags, true, keep_flags, 0u64, 0u64, out, 0u64)
 }
 
@@ -786,7 +826,8 @@ public machine toolchain_source_identities_excluding_root(
     excluded_root_id: u64,
     out: @mutable [ToolchainIdentityRow]
 ) -> ToolchainIdentityMatchResult
-    requires files.length == digests.length {
+    requires files.length == digests.length
+{
     let empty_flags: [bool8; 0] = [];
     collect_matching_toolchain_identities_loop(files, digests, select_all, explicit_flags, false, @empty_flags[..], excluded_root_id, 0u64, out, 0u64)
 }

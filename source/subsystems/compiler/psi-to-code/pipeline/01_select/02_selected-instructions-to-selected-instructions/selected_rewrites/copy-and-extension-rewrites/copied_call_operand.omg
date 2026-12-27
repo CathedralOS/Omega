@@ -54,16 +54,16 @@ public machine copied_call_result_roster(
     producer_semantic: u8,
     consumer_semantic: u8
 ) -> u8 {
-    transition producer_semantic != SEM_COPY_I64 {
+    let outcome: u8 = match producer_semantic != SEM_COPY_I64 {
         true -> ROSTER_NONE,
         _ -> {
-            transition consumer_semantic == SEM_CALL_UNIT {
+            match consumer_semantic == SEM_CALL_UNIT {
                 true -> ROSTER_EMPTY,
                 _ -> {
-                    transition consumer_semantic == SEM_CALL_SCALAR {
+                    match consumer_semantic == SEM_CALL_SCALAR {
                         true -> ROSTER_SCALAR,
                         _ -> {
-                            transition consumer_semantic == SEM_CALL_AGGREGATE {
+                            match consumer_semantic == SEM_CALL_AGGREGATE {
                                 true -> ROSTER_AGGREGATE,
                                 _ -> ROSTER_NONE
                             }
@@ -72,7 +72,8 @@ public machine copied_call_result_roster(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine declared_call_consumer(
@@ -84,12 +85,13 @@ public machine declared_call_consumer(
 machine inc_capped_u8(
     value: u8
 ) -> u8 {
-    transition value >= 3u8 {
+    let outcome: u8 = match value >= 3u8 {
         true -> 3u8,
         _ -> {
             value + 1u8
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass zero-allocation roster shape check (mirrors optimized pair.rs::admits_roster_shape).
@@ -107,21 +109,22 @@ machine admits_roster_loop(
     requires op_end <= operands.length
     requires op_index >= start
     requires op_index <= op_end
-    terminates by op_end - op_index {
-    transition op_index >= op_end {
+    terminates by op_end - op_index
+{
+    let outcome: bool8 = match op_index >= op_end {
         true -> {
             let total: u64 = op_end - start;
-            transition roster_kind == ROSTER_EMPTY {
+            match roster_kind == ROSTER_EMPTY {
                 true -> {
                     result_count == 0u8
                 },
                 _ -> {
-                    transition roster_kind == ROSTER_SCALAR {
+                    match roster_kind == ROSTER_SCALAR {
                         true -> {
                             result_count == 1u8
                         },
                         _ -> {
-                            transition roster_kind == ROSTER_AGGREGATE {
+                            match roster_kind == ROSTER_AGGREGATE {
                                 true -> {
                                     result_count >= 1u8 && result_count <= 2u8 && total > 0u64
                                 },
@@ -137,18 +140,18 @@ machine admits_roster_loop(
             let position: u64 = op_index - start;
             let meta_ok: bool8 = (operation.operand as u64) == position && !operation.has_tied_to && !operation.early_clobber && (!require_fixed_views
                 || operation.has_fixed_view);
-            transition !meta_ok {
+            match !meta_ok {
                 true -> false,
                 _ -> {
-                    transition operation.access == |cr|::ACCESS_USE {
+                    match operation.access == |cr|::ACCESS_USE {
                         true -> {
-                            transition seen_def {
+                            match seen_def {
                                 true -> false,
                                 _ -> admits_roster_loop(operands, start, op_end, op_index + 1u64, false, result_count, roster_kind, require_fixed_views)
                             }
                         },
                         _ -> {
-                            transition operation.access == |cr|::ACCESS_DEF {
+                            match operation.access == |cr|::ACCESS_DEF {
                                 true ->
                                     admits_roster_loop(
                                         operands,
@@ -167,7 +170,8 @@ machine admits_roster_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admits_roster_shape(
@@ -186,12 +190,13 @@ public machine admits_roster_shape(
 machine bit_u64(
     bit: u16
 ) -> u64 {
-    transition bit >= 64u16 {
+    let outcome: u64 = match bit >= 64u16 {
         true -> 0u64,
         _ -> {
             1u64 << (bit as u64)
         }
-    }
+    };
+    outcome
 }
 
 machine find_call_inst(
@@ -200,17 +205,19 @@ machine find_call_inst(
     inst_index: u64
 ) -> u64
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index >= insts.length {
+    terminates by insts.length - inst_index
+{
+    let outcome: u64 = match inst_index >= insts.length {
         true -> insts.length,
         _ -> {
             let inst: CallInstruction = insts[inst_index];
-            transition !inst.is_terminator && inst.id == inst_id {
+            match !inst.is_terminator && inst.id == inst_id {
                 true -> inst_index,
                 _ -> find_call_inst(insts, inst_id, inst_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_vreg_idx(
@@ -219,16 +226,18 @@ machine find_vreg_idx(
     vreg_index: u64
 ) -> u64
     requires vreg_index <= vregs.length
-    terminates by vregs.length - vreg_index {
-    transition vreg_index >= vregs.length {
+    terminates by vregs.length - vreg_index
+{
+    let outcome: u64 = match vreg_index >= vregs.length {
         true -> vregs.length,
         _ -> {
-            transition vregs[vreg_index].id == vreg_id {
+            match vregs[vreg_index].id == vreg_id {
                 true -> vreg_index,
                 _ -> find_vreg_idx(vregs, vreg_id, vreg_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inst_defines_vreg(
@@ -239,17 +248,19 @@ machine inst_defines_vreg(
 ) -> bool8
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index {
-    transition op_index >= op_end {
+    terminates by op_end - op_index
+{
+    let outcome: bool8 = match op_index >= op_end {
         true -> false,
         _ -> {
             let operation: |cr|::SelectedOperand = operands[op_index];
-            transition operation.access != |cr|::ACCESS_USE && operation.virtual_register == vreg {
+            match operation.access != |cr|::ACCESS_USE && operation.virtual_register == vreg {
                 true -> true,
                 _ -> inst_defines_vreg(operands, op_end, op_index + 1u64, vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_def_between(
@@ -262,21 +273,22 @@ machine has_def_between(
     inst_index: u64
 ) -> bool8
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index >= insts.length {
+    terminates by insts.length - inst_index
+{
+    let outcome: bool8 = match inst_index >= insts.length {
         true -> false,
         _ -> {
             let inst: CallInstruction = insts[inst_index];
             let in_window: bool8 = inst.block_index == block_index && !inst.is_terminator && inst.position > after_pos && inst.position < before_pos;
-            transition !in_window {
+            match !in_window {
                 true -> has_def_between(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64),
                 _ -> {
                     let start: u64 = inst.operands_start as u64;
                     let byte_length: u64 = inst.operands_len as u64;
-                    transition start > operands.length || byte_length > operands.length - start {
+                    match start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
-                            transition inst_defines_vreg(operands, start + byte_length, start, vreg) {
+                            match inst_defines_vreg(operands, start + byte_length, start, vreg) {
                                 true -> true,
                                 _ -> has_def_between(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64)
                             }
@@ -285,7 +297,8 @@ machine has_def_between(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SingleViewAcc [copy] {
@@ -299,10 +312,10 @@ machine observe_view(
     has_v: bool8,
     value: u16
 ) -> SingleViewAcc {
-    transition !accumulator.ok || !has_v {
+    let outcome: SingleViewAcc = match !accumulator.ok || !has_v {
         true -> accumulator,
         _ -> {
-            transition !accumulator.has_view {
+            match !accumulator.has_view {
                 true -> SingleViewAcc { ok: true, has_view: true, view: value },
                 _ -> SingleViewAcc {
                         ok: accumulator.view == value,
@@ -311,7 +324,8 @@ machine observe_view(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Zero-allocation single-view accumulator (mirrors optimized copied_call_operand/admission.rs).
@@ -326,8 +340,9 @@ machine scan_consumer_dest_views(
 ) -> SingleViewAcc
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index {
-    transition op_index >= op_end {
+    terminates by op_end - op_index
+{
+    let outcome: SingleViewAcc = match op_index >= op_end {
         true -> SingleViewAcc {
                 ok: accumulator.ok && seen_use,
                 has_view: accumulator.has_view,
@@ -335,9 +350,9 @@ machine scan_consumer_dest_views(
             },
         _ -> {
             let operation: |cr|::SelectedOperand = operands[op_index];
-            transition operation.access == |cr|::ACCESS_USE && operation.virtual_register == dest_vreg {
+            match operation.access == |cr|::ACCESS_USE && operation.virtual_register == dest_vreg {
                 true -> {
-                    transition operation.reg_class != source_class {
+                    match operation.reg_class != source_class {
                         true -> SingleViewAcc {
                                 ok: false,
                                 has_view: accumulator.has_view,
@@ -345,7 +360,7 @@ machine scan_consumer_dest_views(
                             },
                         _ -> {
                             let next_acc: SingleViewAcc = observe_view(accumulator, operation.has_fixed_view, operation.fixed_view);
-                            transition !next_acc.ok {
+                            match !next_acc.ok {
                                 true -> next_acc,
                                 _ -> scan_consumer_dest_views(operands, op_end, op_index + 1u64, dest_vreg, source_class, true, next_acc)
                             }
@@ -355,7 +370,8 @@ machine scan_consumer_dest_views(
                 _ -> scan_consumer_dest_views(operands, op_end, op_index + 1u64, dest_vreg, source_class, seen_use, accumulator)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_source_views_all(
@@ -365,15 +381,17 @@ machine scan_source_views_all(
     accumulator: SingleViewAcc
 ) -> SingleViewAcc
     requires op_index <= operands.length
-    terminates by operands.length - op_index {
-    transition !accumulator.ok || op_index >= operands.length {
+    terminates by operands.length - op_index
+{
+    let outcome: SingleViewAcc = match !accumulator.ok || op_index >= operands.length {
         true -> accumulator,
         _ -> {
             let operation: |cr|::SelectedOperand = operands[op_index];
             let next_acc: SingleViewAcc = observe_view(accumulator, operation.virtual_register == source_vreg && operation.has_fixed_view, operation.fixed_view);
             scan_source_views_all(operands, source_vreg, op_index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine collect_def_fixed_unit_mask(
@@ -384,15 +402,17 @@ machine collect_def_fixed_unit_mask(
 ) -> u64
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index {
-    transition op_index >= op_end {
+    terminates by op_end - op_index
+{
+    let outcome: u64 = match op_index >= op_end {
         true -> mask,
         _ -> {
             let operation: |cr|::SelectedOperand = operands[op_index];
             let next_mask: u64 = transition_add_mask(mask, operation.access != |cr|::ACCESS_USE && operation.has_fixed_view, operation.fixed_view);
             collect_def_fixed_unit_mask(operands, op_end, op_index + 1u64, next_mask)
         }
-    }
+    };
+    outcome
 }
 
 machine transition_add_mask(
@@ -400,12 +420,13 @@ machine transition_add_mask(
     cond: bool8,
     view: u16
 ) -> u64 {
-    transition cond {
+    let outcome: u64 = match cond {
         true -> {
             mask | bit_u64(view)
         },
         _ -> mask
-    }
+    };
+    outcome
 }
 
 machine dest_pinned_overlaps_mask(
@@ -417,19 +438,21 @@ machine dest_pinned_overlaps_mask(
 ) -> bool8
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index {
-    transition op_index >= op_end {
+    terminates by op_end - op_index
+{
+    let outcome: bool8 = match op_index >= op_end {
         true -> false,
         _ -> {
             let operation: |cr|::SelectedOperand = operands[op_index];
             let hit: bool8 = operation.access == |cr|::ACCESS_USE && operation.virtual_register == dest_vreg && operation.has_fixed_view && (operation.fixed_view >= 64u16
                 || (bit_u64(operation.fixed_view) & written_mask) != 0u64);
-            transition hit {
+            match hit {
                 true -> true,
                 _ -> dest_pinned_overlaps_mask(operands, op_end, op_index + 1u64, dest_vreg, written_mask)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inst_mentions_vreg(
@@ -440,16 +463,18 @@ machine inst_mentions_vreg(
 ) -> bool8
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index {
-    transition op_index >= op_end {
+    terminates by op_end - op_index
+{
+    let outcome: bool8 = match op_index >= op_end {
         true -> false,
         _ -> {
-            transition operands[op_index].virtual_register == vreg {
+            match operands[op_index].virtual_register == vreg {
                 true -> true,
                 _ -> inst_mentions_vreg(operands, op_end, op_index + 1u64, vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mentioned_after_call_insts(
@@ -461,21 +486,22 @@ machine mentioned_after_call_insts(
     inst_index: u64
 ) -> bool8
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index >= insts.length {
+    terminates by insts.length - inst_index
+{
+    let outcome: bool8 = match inst_index >= insts.length {
         true -> false,
         _ -> {
             let inst: CallInstruction = insts[inst_index];
             let skip: bool8 = inst.block_index == call_block && !inst.is_terminator && inst.position <= call_pos;
-            transition skip {
+            match skip {
                 true -> mentioned_after_call_insts(insts, operands, call_block, call_pos, vreg, inst_index + 1u64),
                 _ -> {
                     let start: u64 = inst.operands_start as u64;
                     let byte_length: u64 = inst.operands_len as u64;
-                    transition start > operands.length || byte_length > operands.length - start {
+                    match start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
-                            transition inst_mentions_vreg(operands, start + byte_length, start, vreg) {
+                            match inst_mentions_vreg(operands, start + byte_length, start, vreg) {
                                 true -> true,
                                 _ -> mentioned_after_call_insts(insts, operands, call_block, call_pos, vreg, inst_index + 1u64)
                             }
@@ -484,7 +510,8 @@ machine mentioned_after_call_insts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine successor_mentions_vreg(
@@ -492,7 +519,8 @@ machine successor_mentions_vreg(
     vreg: u32,
     binding_index: u64
 ) -> bool8
-    requires binding_index <= bindings.length {
+    requires binding_index <= bindings.length
+{
     |cr|::successor_mentions(bindings[binding_index..bindings.length], vreg)
 }
 
@@ -522,7 +550,7 @@ public machine admit_copied_call_operand(
     budget_limit: u64
 ) -> CopiedCallAdmission {
     let cons_idx: u64 = find_call_inst(insts, call_id, 0u64);
-    transition cons_idx >= insts.length {
+    let outcome: CopiedCallAdmission = match cons_idx >= insts.length {
         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_CONSUMER),
         _ -> {
             let cons: CallInstruction = insts[cons_idx];
@@ -530,10 +558,10 @@ public machine admit_copied_call_operand(
             let c_start: u64 = cons.operands_start as u64;
             let c_len: u64 = cons.operands_len as u64;
             let cons_ok: bool8 = roster != ROSTER_NONE && admits_roster_shape(operands, c_start, c_len, roster, true);
-            transition !cons_ok {
+            match !cons_ok {
                 true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_CONSUMER),
                 _ -> {
-                    transition !cons.constraint_matches {
+                    match !cons.constraint_matches {
                         true -> call_err(CALL_FOLD_ERR_CONSTRAINT_MISMATCH),
                         _ ->
                             admit_call_producer(
@@ -552,7 +580,8 @@ public machine admit_copied_call_operand(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine admit_call_producer(
@@ -568,14 +597,14 @@ machine admit_call_producer(
     budget_limit: u64
 ) -> CopiedCallAdmission {
     let prod_idx: u64 = find_call_inst(insts, producer_id, 0u64);
-    transition prod_idx >= insts.length {
+    let outcome: CopiedCallAdmission = match prod_idx >= insts.length {
         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_PRODUCER),
         _ -> {
             let prod: CallInstruction = insts[prod_idx];
             let prod_shape_ok: bool8 = prod.block_index == cons.block_index && prod.position < cons.position && prod.semantic_kind == SEM_COPY_I64
                 && prod.operands_len == 2u32 && !prod.has_implicit_uses && !prod.has_implicit_defs && !prod.has_clobbers;
             let p_start: u64 = prod.operands_start as u64;
-            transition !prod_shape_ok || operands.length < 2u64 || p_start > operands.length - 2u64 {
+            match !prod_shape_ok || operands.length < 2u64 || p_start > operands.length - 2u64 {
                 true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_PRODUCER),
                 _ -> {
                     let src_op: |cr|::SelectedOperand = operands[p_start];
@@ -583,7 +612,7 @@ machine admit_call_producer(
                     let ops_ok: bool8 = src_op.operand == 0u16 && src_op.access == |cr|::ACCESS_USE && !src_op.has_fixed_view && !src_op.has_tied_to
                         && !src_op.early_clobber && dst_op.operand == 1u16 && dst_op.access == |cr|::ACCESS_DEF && !dst_op.has_fixed_view && !dst_op.has_tied_to
                         && !dst_op.early_clobber && src_op.virtual_register != dst_op.virtual_register;
-                    transition !ops_ok {
+                    match !ops_ok {
                         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_PRODUCER),
                         _ -> {
                             let dest_redef: bool8 = has_def_between(
@@ -595,10 +624,10 @@ machine admit_call_producer(
                                 dst_op.virtual_register,
                                 0u64
                             );
-                            transition dest_redef {
+                            match dest_redef {
                                 true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_PRODUCER),
                                 _ -> {
-                                    transition !prod.constraint_matches || src_op.reg_class != dst_op.reg_class {
+                                    match !prod.constraint_matches || src_op.reg_class != dst_op.reg_class {
                                         true -> call_err(CALL_FOLD_ERR_CONSTRAINT_MISMATCH),
                                         _ ->
                                             admit_call_views_and_liveness(
@@ -623,7 +652,8 @@ machine admit_call_producer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine admit_call_views_and_liveness(
@@ -643,7 +673,7 @@ machine admit_call_views_and_liveness(
     let src_reg_idx: u64 = find_vreg_idx(vregs, source_vreg, 0u64);
     let c_start: u64 = cons.operands_start as u64;
     let c_len: u64 = cons.operands_len as u64;
-    transition src_reg_idx >= vregs.length || c_start > operands.length || c_len > operands.length - c_start {
+    let outcome: CopiedCallAdmission = match src_reg_idx >= vregs.length || c_start > operands.length || c_len > operands.length - c_start {
         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_USE),
         _ -> {
             let src_reg: |cr|::VirtualRegister = vregs[src_reg_idx];
@@ -655,7 +685,7 @@ machine admit_call_views_and_liveness(
             let after_cons: SingleViewAcc = scan_consumer_dest_views(operands, c_start + c_len, c_start, dest_vreg, src_reg.reg_class, false, init_acc);
             let after_all: SingleViewAcc = scan_source_views_all(operands, source_vreg, 0u64, after_cons);
             let src_redef: bool8 = has_def_between(insts, operands, cons.block_index, prod.position, cons.position, source_vreg, 0u64);
-            transition !after_all.ok || src_redef {
+            match !after_all.ok || src_redef {
                 true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_USE),
                 _ -> {
                     let written_mask: u64 = cons.clobber_unit_mask | cons.implicit_def_unit_mask | collect_def_fixed_unit_mask(
@@ -667,21 +697,21 @@ machine admit_call_views_and_liveness(
                     let pinned_clobbered: bool8 = dest_pinned_overlaps_mask(operands, c_start + c_len, c_start, dest_vreg, written_mask);
                     let live_after: bool8 = pinned_clobbered && (mentioned_after_call_insts(insts, operands, cons.block_index, cons.position, source_vreg, 0u64)
                         || successor_mentions_vreg(successor_bindings, source_vreg, 0u64));
-                    transition live_after {
+                    match live_after {
                         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_USE),
                         _ -> {
-                            transition !prod.effects_admitted || !cons.effects_admitted {
+                            match !prod.effects_admitted || !cons.effects_admitted {
                                 true -> call_err(CALL_FOLD_ERR_EFFECT_SURFACE_MISMATCH),
                                 _ -> {
-                                    transition block_inst_count > 9223372036854775807u64 {
+                                    match block_inst_count > 9223372036854775807u64 {
                                         true -> call_err(CALL_FOLD_ERR_IDENTITY_OVERFLOW),
                                         _ -> {
                                             let double_block: u64 = block_inst_count + block_inst_count;
-                                            transition base_scan_steps > 18446744073709551615u64 - double_block {
+                                            match base_scan_steps > 18446744073709551615u64 - double_block {
                                                 true -> call_err(CALL_FOLD_ERR_IDENTITY_OVERFLOW),
                                                 _ -> {
                                                     let total_steps: u64 = base_scan_steps + double_block;
-                                                    transition total_steps > budget_limit {
+                                                    match total_steps > budget_limit {
                                                         true -> call_err(CALL_FOLD_ERR_WORK_BUDGET_EXCEEDED),
                                                         _ ->
                                                             CopiedCallAdmission {
@@ -705,7 +735,8 @@ machine admit_call_views_and_liveness(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rewrite_call_operands_loop(
@@ -717,12 +748,13 @@ machine rewrite_call_operands_loop(
 ) -> u8
     requires op_end <= operands.length
     requires op_index <= op_end
-    terminates by op_end - op_index {
-    transition op_index >= op_end {
+    terminates by op_end - op_index
+{
+    let outcome: u8 = match op_index >= op_end {
         true -> CALL_FOLD_OK,
         _ -> {
             let operation: |cr|::SelectedOperand = operands[op_index];
-            transition operation.access == |cr|::ACCESS_USE && operation.virtual_register == dest_vreg {
+            match operation.access == |cr|::ACCESS_USE && operation.virtual_register == dest_vreg {
                 true -> {
                     operands[op_index].virtual_register = source_vreg;
                     rewrite_call_operands_loop(operands, op_end, op_index + 1u64, dest_vreg, source_vreg)
@@ -730,7 +762,8 @@ machine rewrite_call_operands_loop(
                 _ -> rewrite_call_operands_loop(operands, op_end, op_index + 1u64, dest_vreg, source_vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine apply_copied_call_operand(

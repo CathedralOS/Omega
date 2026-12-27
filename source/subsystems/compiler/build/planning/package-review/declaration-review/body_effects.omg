@@ -43,8 +43,9 @@ machine binary_contains_u32(
     high: u64
 ) -> bool8
     requires low <= high && high <= sorted_ids.length
-    terminates by high - low {
-    match low < high {
+    terminates by high - low
+{
+    let outcome: bool8 = match low < high {
         false -> false,
         true -> {
             let midpoint: u64 = low + (high - low) / 2u64;
@@ -68,7 +69,8 @@ machine binary_contains_u32(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `callables.rs::validate_body_effect_inventory`:
@@ -88,8 +90,9 @@ public machine validate_body_effect_inventory(
         ref_index: u64
     ) -> u8
         requires ref_index <= refs.length
-        terminates by refs.length - ref_index {
-        match ref_index < refs.length {
+        terminates by refs.length - ref_index
+    {
+        let outcome: u8 = match ref_index < refs.length {
             false -> CLOSURE_OK,
             true -> {
                 let service_id: u32 = refs[ref_index];
@@ -102,7 +105,8 @@ public machine validate_body_effect_inventory(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -110,7 +114,7 @@ public machine validate_body_effect_inventory(
 public machine classify_reviewed_crash_cause(
     semantic_cause: u8
 ) -> u8 {
-    match semantic_cause {
+    transition semantic_cause {
         1u8 -> REVIEW_CRASH_TRAP,
         2u8 -> REVIEW_CRASH_ABORT,
         3u8 -> REVIEW_CRASH_USER,
@@ -143,8 +147,9 @@ public machine aggregate_callable_body_effects(
         requires service_count <= row_index
         requires sync_count <= row_index
         requires crash_count <= row_index
-        terminates by rows.length - row_index {
-        match row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: BodyEffectSummary = match row_index < rows.length {
             false ->
                 BodyEffectSummary {
                     status: CLOSURE_OK,
@@ -229,6 +234,7 @@ public machine aggregate_callable_body_effects(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

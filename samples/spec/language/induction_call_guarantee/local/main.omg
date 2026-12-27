@@ -45,10 +45,10 @@ machine main()
     let count: u64 in |numeric_policy|::Wrapping = 4u64 as + |numeric_policy|::Wrapping;
     let total: u64 in |numeric_policy|::Wrapping = use (count);
     let direct: bool8 = observe(total, count);
-    transition hold(direct) {
+    match hold(direct) {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

@@ -12,7 +12,8 @@ public machine fill(
     destination: @mutable [u8]
 ) -> bool8
     blocks?
-    reaches Random {
+    reaches Random
+{
     blocks? step(destination, 0)
 
     machine step(
@@ -22,16 +23,16 @@ public machine fill(
         requires offset <= destination.length
         blocks?
         reaches Random
-        terminates by destination.length - offset {
-        transition offset == destination.length {
-            true -> true,
-            false -> {
-                let count: u64 = blocks? Random::read(@mutable destination[offset..destination.length]);
-                transition count > 0 && count <= destination.length - offset {
-                    true -> blocks? step(destination, offset + count),
-                    false -> false
-                }
-            }
+        terminates by destination.length - offset
+    {
+        let count: u64 = match offset < destination.length {
+            true -> blocks? Random::read(@mutable destination[offset..destination.length]),
+            false -> 0
+        };
+        transition {
+            offset == destination.length -> true,
+            count > 0 && count <= destination.length - offset -> blocks? step(destination, offset + count),
+            _ -> false
         }
     }
 }

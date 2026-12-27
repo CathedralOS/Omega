@@ -41,8 +41,9 @@ public machine collision(
         let offset: |arm|::Vector = |arm|::difference(center, arm.points[joint]);
         let fraction: f64 = |math|::clamp_f64(|arm|::dot(segment, offset) / |arm|::dot(segment, segment), 0.0, 1.0);
         let separation: |arm|::Vector = |arm|::combine(offset, 1.0, segment, -fraction);
+        let condition_met: bool8 = |arm|::dot(separation, separation) <= threshold;
         transition {
-            |arm|::dot(separation, separation) <= threshold -> hit(),
+            condition_met -> hit(),
             joint < 5 -> inspect(arm, center, threshold, joint + 1),
             _ -> clear()
         }

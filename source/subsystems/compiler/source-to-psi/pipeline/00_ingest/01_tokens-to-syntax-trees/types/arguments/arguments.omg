@@ -48,20 +48,23 @@ public data HandleListCreateOutcome {
 
 public machine handle_list_create(
 ) -> HandleListCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|spans|::PageHandle>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: HandleListCreateOutcome = match |dyn|::allocate::<|spans|::PageHandle>(0u64) {
         |dyn|::CreateOutcome::Failed -> HandleListCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as arguments } ->
             HandleListCreateOutcome::Ok {
                 handles: HandleList { arguments: move arguments, argument_count: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine handle_list_release(
     handles: HandleList
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { arguments, argument_count as _ } = move handles;
     |dyn|::release::<|spans|::PageHandle>(move arguments);
 }
@@ -69,14 +72,16 @@ public machine handle_list_release(
 public machine arguments_slice(
     handles: @HandleList
 ) -> @[|spans|::PageHandle]
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<|spans|::PageHandle>(@handles.arguments)
 }
 
 public machine arguments_mut_slice(
     handles: @mutable HandleList
 ) -> @mutable [|spans|::PageHandle]
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable handles.arguments)
 }
 
@@ -85,7 +90,8 @@ public machine span(
     count: u64,
     generation: u32
 ) -> |spans|::PageHandleSpan
-    requires start < 4294967295u64, count <= 4294967295u64 {
+    requires start < 4294967295u64, count <= 4294967295u64
+{
     transition count == 0 {
         true -> |spans|::PageHandleSpan { .. },
         false -> |spans|::PageHandleSpan {
@@ -101,12 +107,13 @@ public machine push_argument(
     pending: @mutable HandleList,
     value: |spans|::PageHandle
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = pending.argument_count;
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable pending.arguments, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable pending.arguments, slot + 1u64) {
                 false -> false,
                 true -> {
                     let view: @mutable [|spans|::PageHandle] = |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable pending.arguments);
@@ -116,7 +123,8 @@ public machine push_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine finish_arguments(
@@ -127,7 +135,7 @@ public machine finish_arguments(
 ) -> |spans|::PageHandleSpan {
     let end: u64 = pending.argument_count;
     let view: @[|spans|::PageHandle] = |dyn|::as_slice::<|spans|::PageHandle>(@pending.arguments);
-    transition start < end && end <= view.length {
+    let outcome: |spans|::PageHandleSpan = match start < end && end <= view.length {
         false -> |spans|::PageHandleSpan { .. },
         true -> {
             let result: |spans|::PageHandleSpan = publish_arguments(@view[start..end - 1], view[end - 1], table, generation);
@@ -139,7 +147,8 @@ public machine finish_arguments(
             };
             result
         }
-    }
+    };
+    outcome
 }
 
 // Commas suspend earlier arguments. The closing handle can go straight
@@ -151,7 +160,7 @@ public machine publish_arguments(
     generation: u32
 ) -> |spans|::PageHandleSpan {
     let first: u64 = table.argument_count;
-    transition {
+    let outcome: |spans|::PageHandleSpan = match {
         last.arena_index == 0 || preceding.length >= table.arguments.length -> |spans|::PageHandleSpan { .. },
         first >= table.arguments.length || preceding.length >= table.arguments.length - first -> |spans|::PageHandleSpan { .. },
         _ -> {
@@ -161,7 +170,8 @@ public machine publish_arguments(
             table.argument_count = end + 1;
             span(first, preceding.length + 1, generation)
         }
-    }
+    };
+    outcome
 }
 
 machine append_arguments(
@@ -171,14 +181,15 @@ machine append_arguments(
     index: u64
 )
     requires index <= items.length, first <= table.arguments.length, items.length <= table.arguments.length - first
-    terminates by items.length - index {
-    transition index == items.length {
+    terminates by items.length - index
+{
+    match index == items.length {
         true -> {},
         false -> {
             |types|::tref_arguments_set(table, first + index, items[index]);
             append_arguments(items, table, first, index + 1)
         }
-    }
+    };
 }
 
 // The published prefix grows forward. Suspended domains grow backward
@@ -188,14 +199,15 @@ public machine push_constraint(
     domain: |types|::DomainConstraint
 ) -> bool8 {
     let pending: u64 = table.pending_constraint_count;
-    transition {
+    let outcome: bool8 = match {
         pending >= table.constraints.length || table.constraint_count >= table.constraints.length - pending -> false,
         _ -> {
             |types|::tref_constraints_set(table, table.constraints.length - pending - 1, domain);
             table.pending_constraint_count = pending + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine finish_constraints(
@@ -206,14 +218,14 @@ public machine finish_constraints(
 ) -> |spans|::PageHandleSpan {
     let pending: u64 = table.pending_constraint_count;
     let first: u64 = table.constraint_count;
-    transition {
+    let outcome: |spans|::PageHandleSpan = match {
         start > pending || pending >= table.constraints.length || first >= table.constraints.length -> |spans|::PageHandleSpan { .. },
         _ -> {
             let preceding: u64 = pending - start;
             let end: u64 = first + preceding;
             let source_end: u64 = table.constraints.length - start;
             // Reserve the last row below any suspended parent.
-            transition end < source_end && end < table.constraints.length {
+            match end < source_end && end < table.constraints.length {
                 false -> |spans|::PageHandleSpan { .. },
                 true -> {
                     publish_constraints(|types|::tref_constraints_mut_slice(table), first, source_end, preceding);
@@ -224,7 +236,8 @@ public machine finish_constraints(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The source runs backwards. Where the ranges overlap, each swap puts
@@ -236,8 +249,9 @@ machine publish_constraints(
     remaining: u64
 )
     requires source_end <= rows.length, remaining <= source_end
-    terminates by remaining {
-    transition remaining > 0 && destination < source_end {
+    terminates by remaining
+{
+    match remaining > 0 && destination < source_end {
         false -> {},
         true -> {
             let source: u64 = source_end - 1;
@@ -251,5 +265,5 @@ machine publish_constraints(
             rows[destination] = domain;
             publish_constraints(rows, destination + 1, source, remaining - 1)
         }
-    }
+    };
 }

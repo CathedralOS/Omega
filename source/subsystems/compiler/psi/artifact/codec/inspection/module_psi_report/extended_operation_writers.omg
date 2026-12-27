@@ -78,7 +78,7 @@ machine write_packed_int_binary_op(
                 _ -> write_packed_int_binary_unit_name(cursor, out, selector)
             }
         }
-    }
+    };
 
     machine write_lanes(
         cursor: @mutable |fmt|::ReportCursor,
@@ -88,8 +88,9 @@ machine write_packed_int_binary_op(
         lane_index: u64
     )
         requires lane_index <= 8u64
-        terminates by 8u64 - lane_index {
-        transition lane_index == 8u64 || !cursor.ok {
+        terminates by 8u64 - lane_index
+    {
+        match lane_index == 8u64 || !cursor.ok {
             true -> {},
             false -> {
                 match start <= bytes.length && lane_index < bytes.length - start {
@@ -114,7 +115,7 @@ machine write_packed_int_binary_op(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -332,7 +333,7 @@ machine write_packed_int_binary_unit_name(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_packed_count_op(
@@ -354,7 +355,7 @@ machine write_packed_count_op(
             |fmt|::write_u64(cursor, out, count_res.value as u64);
             |fmt|::write_slice(cursor, out, " }");
         }
-    }
+    };
 }
 
 machine write_packed_int_unary_op(
@@ -407,7 +408,7 @@ machine write_packed_int_unary_op(
                 _ -> write_packed_int_unary_unit_name(cursor, out, selector)
             }
         }
-    }
+    };
 }
 
 machine write_packed_int_unary_unit_name(
@@ -486,7 +487,7 @@ machine write_packed_int_unary_unit_name(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_packed_int_ternary_op(
@@ -513,7 +514,7 @@ machine write_packed_int_ternary_op(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_packed_float_unary_op(
@@ -575,7 +576,7 @@ machine write_packed_float_unary_op(
                     cursor.ok = false;
                 }
             }
-    }
+    };
 }
 
 machine write_packed_float_binary_op(
@@ -625,7 +626,7 @@ machine write_packed_float_binary_op(
                     cursor.ok = false;
                 }
             }
-    }
+    };
 }
 
 machine write_packed_float_ternary_op(
@@ -652,7 +653,7 @@ machine write_packed_float_ternary_op(
                     cursor.ok = false;
                 }
             }
-    }
+    };
 }
 
 // ---- Atomic & register access helpers --------------------------------------
@@ -671,7 +672,7 @@ machine write_memory_ordering_debug(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_atomic_access_op(
@@ -819,13 +820,13 @@ machine write_atomic_access_op(
                 }
             }
         }
-    }
+    };
 }
 
 machine system_register_name(
     register_id: u8
 ) -> @[u8] {
-    match register_id {
+    transition register_id {
         0u8 -> "SctlrEl1",
         1u8 -> "TcrEl1",
         2u8 -> "Ttbr0El1",
@@ -988,7 +989,7 @@ machine write_register_access_op(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_byte_sequence_operand_debug(
@@ -1019,7 +1020,7 @@ machine write_byte_sequence_operand_debug(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_element_view_read_op(
@@ -1082,7 +1083,7 @@ machine write_element_view_read_op(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_byte_view_field_store(
@@ -1124,7 +1125,7 @@ machine write_byte_view_field_store(
             };
             |fmt|::write_slice(cursor, out, " }");
         }
-    }
+    };
 }
 
 machine write_scalar_representation_view(
@@ -1691,5 +1692,5 @@ machine write_extended_op_kind(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }

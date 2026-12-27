@@ -19,7 +19,8 @@ public trait BuildValueTests {
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> ok_branch(),
         _ -> fail_branch()
@@ -29,14 +30,16 @@ machine require_true(
     }
 
     machine fail_branch()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_cpu_features_preserves_legacy_presets()
     satisfies BuildValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `cpu_features.rs::build_decodes_per_profile_feature_policies_and_preserves_legacy_presets`.
     let guaranteed_avx2: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(
         |cfp|::CPU_ARCH_X86_64,
@@ -83,7 +86,8 @@ public machine test_cpu_features_preserves_legacy_presets()
 
 public machine test_full_x86_feature_row_keeps_bmi_policies_independent()
     satisfies BuildValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable settings: [|cf|::DecodedCpuFeatureSetting; 21];
     fill_settings(@mutable settings[..], 0);
     require_true(|cf|::initial_cpu_feature_slot_count(|tp|::PROFILE_LINUX_X64) == settings.length);
@@ -97,8 +101,9 @@ public machine test_full_x86_feature_row_keeps_bmi_policies_independent()
         feature_index: u64
     )
         requires feature_index <= settings.length
-        terminates by settings.length - feature_index {
-        transition {
+        terminates by settings.length - feature_index
+    {
+        match {
             feature_index >= settings.length || feature_index >= |xf|::X86_FEATURE_COUNT -> {},
             _ -> {
                 let tag: u8 = |xf|::X86_ALL_FEATURES[feature_index];
@@ -117,13 +122,14 @@ public machine test_full_x86_feature_row_keeps_bmi_policies_independent()
                 );
                 fill_settings(settings, feature_index + 1)
             }
-        }
+        };
     }
 }
 
 public machine test_cpu_features_refuses_mismatch_and_contradiction()
     satisfies BuildValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `cpu_features.rs::build_refuses_an_architecture_mismatch_and_a_contradiction`.
     let bad_arch: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(|cfp|::CPU_ARCH_AARCH64, "Set", 2u64, "Avx2", false, "Runtime", false);
     require_true(bad_arch.status == |cf|::CPU_EXTRACT_ERR_INVALID_FEATURE);
@@ -143,7 +149,8 @@ public machine test_cpu_features_refuses_mismatch_and_contradiction()
 
 public machine test_returned_feature_cases_require_exact_names()
     satisfies BuildValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let architecture: u8 = |cfp|::CPU_ARCH_X86_64;
     require_true(|cf|::decode_cpu_feature_setting(architecture, "Other::Unset", 0, "", false, "", false).status == |cf|::CPU_EXTRACT_ERR_BAD_PAYLOAD);
     require_true(|cf|::decode_cpu_feature_setting(architecture, "Other::Set", 2, "Avx2", false, "Runtime", false).status == |cf|::CPU_EXTRACT_ERR_UNKNOWN_SETTING);
@@ -156,7 +163,8 @@ public machine test_returned_feature_cases_require_exact_names()
 
 public machine test_rejected_cpu_feature_row_discards_partial_overrides()
     satisfies BuildValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let runtime_avx2: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(|cfp|::CPU_ARCH_X86_64, "Set", 2, "Avx2", false, "Runtime", false);
     let invalid: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(|cfp|::CPU_ARCH_X86_64, "Set", 2, "Avx", false, "Unknown", false);
     let malformed: [|cf|::DecodedCpuFeatureSetting; 2] = [runtime_avx2, invalid];
@@ -168,7 +176,8 @@ public machine test_rejected_cpu_feature_row_discards_partial_overrides()
         settings: @[|cf|::DecodedCpuFeatureSetting],
         expected_status: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let row: |cf|::ExtractedCpuFeatureRow = |cf|::extract_cpu_feature_row("linux_x86_64", |ns|::X86_CLAIM_BASELINE, settings);
         require_true(row.status == expected_status && row.profile == |tp|::PROFILE_LINUX_X64);
         require_true(!row.has_overrides && row.override_count == 0);
@@ -179,7 +188,8 @@ public machine test_rejected_cpu_feature_row_discards_partial_overrides()
 
 public machine test_optimization_slots_extract_and_reject()
     satisfies BuildValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots: |opt|::OptimizationSlots = |opt|::initial_optimization_slots();
     require_true(slots.selected.length == |cat|::OPT_COUNT);
     let defaults: |opt|::OptimizationExtractResult = |opt|::extract_optimization_slots(slots.human_report, @slots.selected[..]);
@@ -220,7 +230,8 @@ public machine test_optimization_slots_extract_and_reject()
 
 public machine test_configuration_decodes_facets_and_policies()
     satisfies BuildValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let full_admission: |cfg|::BuildValueAdmission = |cfg|::BuildValueAdmission {
         identifier: true,
         log: true,
@@ -277,7 +288,8 @@ public machine test_configuration_decodes_facets_and_policies()
 
 public machine test_admit_build_value_from_summary_validates_plan_and_refuses_forgeries()
     satisfies BuildValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = "x86_deployment_featuresX86DeploymentFeaturesoptimizationsOptimizationsproductBuildProductpackage_rootBuildPackageRootdirectoriesBuildDirectoriesBuildLogBuildTestsProofWorkPolicy";
     let fields: [|cfg|::BuildActivationFieldSummary; 5] = [
         |cfg|::BuildActivationFieldSummary {
@@ -389,7 +401,8 @@ public machine test_admit_build_value_from_summary_validates_plan_and_refuses_fo
 
 public machine test_wired_build_value_entrypoints()
     satisfies BuildValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unknown_claim: [u8; 2] = [120u8, 121u8];
     let dec_payload: |cfg|::X86ClaimDecodeResult = |entrypoints|::decode_x86_deployment_claim(@unknown_claim[..], true);
     let dec_unknown: |cfg|::X86ClaimDecodeResult = |entrypoints|::decode_x86_deployment_claim(@unknown_claim[..], false);
@@ -404,7 +417,8 @@ public machine test_wired_build_value_entrypoints()
 
 public machine test_subsystem_payload_and_presentation_intent()
     satisfies BuildValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let console: |cfg|::SubsystemDecodeResult = |cfg|::decode_subsystem("Console", false, 0i64);
     require_true(console.status == |cfg|::CONFIG_OK && console.application_intent == |tp|::INTENT_CONSOLE && console.subsystem == 3u16);
     let gui: |cfg|::SubsystemDecodeResult = |cfg|::decode_subsystem("Gui", false, 0i64);
@@ -430,7 +444,8 @@ public machine test_subsystem_payload_and_presentation_intent()
 
 public machine test_deployment_claims_require_payload_free_cases()
     satisfies BuildValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_claim("Baseline", |ns|::X86_CLAIM_BASELINE);
     require_claim("AvxFma3", |ns|::X86_CLAIM_AVX_FMA3);
     require_claim("Avx512Vnni", |ns|::X86_CLAIM_AVX512_VNNI);
@@ -449,7 +464,8 @@ public machine test_deployment_claims_require_payload_free_cases()
         name: @[u8],
         expected: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let decoded: |cfg|::X86ClaimDecodeResult = |cfg|::decode_x86_deployment_claim(name, false);
         require_true(decoded.status == |cfg|::CONFIG_OK && decoded.claim == expected);
     }

@@ -21,10 +21,10 @@ machine extent(
 machine main()
     crashes? Trap {
     let entries: [Entry; 3] = [Entry { value: 7 }, Entry { value: 8 }, Entry { value: 9 }];
-    transition extent(@entries) == 4 {
+    match extent(@entries) == 4 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

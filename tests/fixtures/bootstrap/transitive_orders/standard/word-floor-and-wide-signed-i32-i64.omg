@@ -1,20 +1,20 @@
 
 machine decode_i32(raw: u32) -> i32 {
-    match raw < 2147483648u32 {
+    transition raw < 2147483648u32 {
         true -> raw as i32,
         _ -> ((raw - 2147483648u32) as i32) - 2147483647i32 - 1i32
     }
 }
 
 machine decode_i64(raw: u64) -> i64 {
-    match raw < 9223372036854775808u64 {
+    transition raw < 9223372036854775808u64 {
         true -> raw as i64,
         _ -> ((raw - 9223372036854775808u64) as i64) - 9223372036854775807i64 - 1i64
     }
 }
 
 machine encode_i64(value: i64) -> u64 {
-    match value >= 0i64 {
+    transition value >= 0i64 {
         true -> value as u64,
         _ -> ((value + 9223372036854775807i64 + 1i64) as u64) + 9223372036854775808u64
     }
@@ -45,7 +45,7 @@ machine main() -> u8 {
     let ok_mul: bool8 = mul_i32_safe(46340i32, 46340i32) == 2147395600i32 &&
         mul_i32_safe(-46340i32, 46340i32) == -2147395600i32;
 
-    match ok32 && ok64 && ok_enc && ok_mul {
+    transition ok32 && ok64 && ok_enc && ok_mul {
         true -> 42,
         _ -> 1
     }

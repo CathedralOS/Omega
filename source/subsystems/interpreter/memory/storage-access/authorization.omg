@@ -88,17 +88,17 @@ public machine ordering_valid_cas_failure(
     failure: u8,
     success: u8
 ) -> bool8 {
-    transition (success == ORD_NO_ORDERING || success == ORD_PUBLISH) {
+    let outcome: bool8 = match (success == ORD_NO_ORDERING || success == ORD_PUBLISH) {
         true -> {
             failure == ORD_NO_ORDERING
         },
         false -> {
-            transition (success == ORD_RECEIVE || success == ORD_RECEIVE_PUBLISH) {
+            match (success == ORD_RECEIVE || success == ORD_RECEIVE_PUBLISH) {
                 true -> {
                     failure == ORD_NO_ORDERING || failure == ORD_RECEIVE
                 },
                 false -> {
-                    transition (success == ORD_GLOBAL_ORDER) {
+                    match (success == ORD_GLOBAL_ORDER) {
                         true -> {
                             failure == ORD_NO_ORDERING || failure == ORD_RECEIVE || failure == ORD_GLOBAL_ORDER
                         },
@@ -107,7 +107,8 @@ public machine ordering_valid_cas_failure(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `authorization::validate_operation_ordering`.
@@ -142,27 +143,27 @@ machine permission_admits(
     perms: u64,
     op_kind: u8
 ) -> bool8 {
-    transition (op_kind == OP_READ) {
+    let outcome: bool8 = match (op_kind == OP_READ) {
         true -> {
             (perms & PERM_READ) != 0u64
         },
         false -> {
-            transition (op_kind == OP_TAKE) {
+            match (op_kind == OP_TAKE) {
                 true -> {
                     (perms & PERM_TAKE) != 0u64
                 },
                 false -> {
-                    transition (op_kind == OP_WRITE) {
+                    match (op_kind == OP_WRITE) {
                         true -> {
                             (perms & PERM_WRITE) != 0u64
                         },
                         false -> {
-                            transition (op_kind == OP_SWAP) {
+                            match (op_kind == OP_SWAP) {
                                 true -> {
                                     observation == OBS_STABLE && (perms & PERM_SWAP) != 0u64
                                 },
                                 false -> {
-                                    transition (op_kind == OP_COMPOUND_MUTATION) {
+                                    match (op_kind == OP_COMPOUND_MUTATION) {
                                         true -> {
                                             observation == OBS_STABLE && (perms & PERM_READ) != 0u64 && (perms & PERM_WRITE) != 0u64
                                         },
@@ -175,64 +176,65 @@ machine permission_admits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine permission_admits_atomic(
     perms: u64,
     op_kind: u8
 ) -> bool8 {
-    transition (op_kind == OP_ATOMIC_LOAD) {
+    let outcome: bool8 = match (op_kind == OP_ATOMIC_LOAD) {
         true -> {
             (perms & PERM_ATOMIC_LOAD) != 0u64
         },
         false -> {
-            transition (op_kind == OP_ATOMIC_STORE) {
+            match (op_kind == OP_ATOMIC_STORE) {
                 true -> {
                     (perms & PERM_ATOMIC_STORE) != 0u64
                 },
                 false -> {
-                    transition (op_kind == OP_ATOMIC_FETCH_ADD) {
+                    match (op_kind == OP_ATOMIC_FETCH_ADD) {
                         true -> {
                             (perms & PERM_ATOMIC_FETCH_ADD) != 0u64
                         },
                         false -> {
-                            transition (op_kind == OP_ATOMIC_FETCH_SUB) {
+                            match (op_kind == OP_ATOMIC_FETCH_SUB) {
                                 true -> {
                                     (perms & PERM_ATOMIC_FETCH_SUB) != 0u64
                                 },
                                 false -> {
-                                    transition (op_kind == OP_ATOMIC_FETCH_XOR) {
+                                    match (op_kind == OP_ATOMIC_FETCH_XOR) {
                                         true -> {
                                             (perms & PERM_ATOMIC_FETCH_XOR) != 0u64
                                         },
                                         false -> {
-                                            transition (op_kind == OP_ATOMIC_FETCH_OR) {
+                                            match (op_kind == OP_ATOMIC_FETCH_OR) {
                                                 true -> {
                                                     (perms & PERM_ATOMIC_FETCH_OR) != 0u64
                                                 },
                                                 false -> {
-                                                    transition (op_kind == OP_ATOMIC_FETCH_AND) {
+                                                    match (op_kind == OP_ATOMIC_FETCH_AND) {
                                                         true -> {
                                                             (perms & PERM_ATOMIC_FETCH_AND) != 0u64
                                                         },
                                                         false -> {
-                                                            transition (op_kind == OP_ATOMIC_SWAP) {
+                                                            match (op_kind == OP_ATOMIC_SWAP) {
                                                                 true -> {
                                                                     (perms & PERM_ATOMIC_SWAP) != 0u64
                                                                 },
                                                                 false -> {
-                                                                    transition (op_kind == OP_ATOMIC_CAS) {
+                                                                    match (op_kind == OP_ATOMIC_CAS) {
                                                                         true -> {
                                                                             (perms & PERM_ATOMIC_CAS) != 0u64
                                                                         },
                                                                         false -> {
-                                                                            transition (op_kind == OP_ATOMIC_CAS_ONCE) {
+                                                                            match (op_kind == OP_ATOMIC_CAS_ONCE) {
                                                                                 true -> {
                                                                                     (perms & PERM_ATOMIC_CAS_ONCE) != 0u64
                                                                                 },
                                                                                 false -> {
-                                                                                    transition (op_kind == OP_ATOMIC_TRY_EXCHANGE_ONCE) {
+                                                                                    match (op_kind == OP_ATOMIC_TRY_EXCHANGE_ONCE) {
                                                                                         true -> {
                                                                                             (perms & PERM_ATOMIC_TRY_EXCHANGE_ONCE) != 0u64
                                                                                         },
@@ -257,7 +259,8 @@ machine permission_admits_atomic(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `authorization::authorize_descriptor`.
@@ -269,23 +272,24 @@ public machine authorize_descriptor(
     ordering_primary: u8,
     ordering_failure: u8
 ) -> u8 {
-    transition (!validate_operation_ordering(op_kind, ordering_primary, ordering_failure)) {
+    let outcome: u8 = match (!validate_operation_ordering(op_kind, ordering_primary, ordering_failure)) {
         true -> AUTH_ERR_INVALID_ORDERING,
         false -> {
             let polarities_valid: bool8 = current_borrow <= BORROW_EXCLUSIVE && source_loan <= BORROW_EXCLUSIVE;
             let need_excl: bool8 = receiver_polarity(op_kind) == BORROW_EXCLUSIVE;
             let borrow_ok: bool8 = polarities_valid && (!need_excl || (current_borrow == BORROW_EXCLUSIVE && source_loan == BORROW_EXCLUSIVE));
-            transition (!borrow_ok) {
+            match (!borrow_ok) {
                 true -> AUTH_ERR_BORROW_POLARITY,
                 false -> {
-                    transition (descriptor.observation <= OBS_EXTERNAL && permission_admits(descriptor.observation, descriptor.permissions_mask, op_kind)) {
+                    match (descriptor.observation <= OBS_EXTERNAL && permission_admits(descriptor.observation, descriptor.permissions_mask, op_kind)) {
                         true -> AUTH_OK,
                         false -> AUTH_ERR_PERMISSION_DENIED
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The admitted geometry owns width, relative alignment, byte containment and
@@ -301,7 +305,7 @@ public machine authorize_region_projection(
     ordering_failure: u8
 ) -> u8 {
     let projection: |geometry|::Projection = |geometry|::project_region(region.geometry, byte_offset, transfer_width_bits);
-    transition projection in |geometry|::Projection::Leaf {
+    let outcome: u8 = match projection in |geometry|::Projection::Leaf {
         false -> AUTH_ERR_PROJECTION_BOUNDS,
         true -> {
             let descriptor: FieldAccessDescriptor = FieldAccessDescriptor {
@@ -313,5 +317,6 @@ public machine authorize_region_projection(
             };
             authorize_descriptor(descriptor, current_borrow, source_loan, op_kind, ordering_primary, ordering_failure)
         }
-    }
+    };
+    outcome
 }

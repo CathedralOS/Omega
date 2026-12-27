@@ -11,7 +11,8 @@ machine check(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
+    ensures condition
+{
     transition condition {
         true -> {},
         false -> {
@@ -25,7 +26,8 @@ machine span(
     end: u64
 ) -> |rel|::SyntaxSpan
     requires start <= 4294967295u64 && end <= 4294967295u64
-    ensures result.start == start, result.end == end {
+    ensures result.start == start, result.end == end
+{
     |rel|::SyntaxSpan { start: start as u32, end: end as u32 }
 }
 
@@ -44,7 +46,8 @@ machine operand(
 
 public machine test_revisited_qualifiers_keep_their_role()
     satisfies Stage01FileQualifiersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable uses: [|qualifiers|::Occurrence; 2];
     mutable count: u64 = 0;
     check(|qualifiers|::record(@mutable uses[..], @mutable count, 30, span(31, 35)));
@@ -60,7 +63,8 @@ public machine test_revisited_qualifiers_keep_their_role()
 
 public machine test_root_scan_requirements_fast_paths()
     satisfies Stage01FileQualifiersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let uses: [|qualifiers|::Occurrence; 4] = [
         usage(10, |qualifiers|::QualifierUse::Host),
         usage(20, |qualifiers|::QualifierUse::Product),
@@ -79,7 +83,8 @@ public machine test_root_scan_requirements_fast_paths()
 
 public machine test_unresolved_root_operand_range_precheck()
     satisfies Stage01FileQualifiersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable uses: [|qualifiers|::Occurrence; 14] = [
         usage(1, |qualifiers|::QualifierUse::Host),
         usage(2, |qualifiers|::QualifierUse::Host),
@@ -118,7 +123,8 @@ public machine test_unresolved_root_operand_range_precheck()
 
 public machine test_declaration_closure_and_body_attribution()
     satisfies Stage01FileQualifiersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable uses: [|qualifiers|::Occurrence; 5] = [
         usage(10, |qualifiers|::QualifierUse::Host),
         usage(30, |qualifiers|::QualifierUse::Host),
@@ -139,7 +145,8 @@ public machine test_declaration_closure_and_body_attribution()
 
 public machine test_file_qualifier_role_resolution()
     satisfies Stage01FileQualifiersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let query: |qualifiers|::QualifierUse = |qualifiers|::QualifierUse::Description { api: span(10, 16) };
     let bound: |qualifiers|::QualifierUse = |qualifiers|::QualifierUse::RootOperand { schema: |rel|::PageHandle { arena_index: 1, generation: 2 } };
     check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Product, false, false, false) in |imports|::FileQualifierRole::Product);
@@ -155,7 +162,8 @@ public machine test_file_qualifier_role_resolution()
 
 public machine test_import_spans_preserve_owners_and_source_order()
     satisfies Stage01FileQualifiersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable uses: [|qualifiers|::Occurrence; 3] = [
         usage(10, |qualifiers|::QualifierUse::Host),
         usage(30, |qualifiers|::QualifierUse::Product),
@@ -181,7 +189,7 @@ public machine test_import_spans_preserve_owners_and_source_order()
     check(|imports|::file_qualifiers(@page[..], 2, empty).length == 0);
     let source: @[|imports|::FileQualifier] = |imports|::file_qualifiers(@page[..], 2, last);
     mutable destination: [|imports|::FileQualifier; 2];
-    transition source.length == 2u64 {
+    match source.length == 2u64 {
         false -> {
             crash Trap;
         },
@@ -190,5 +198,5 @@ public machine test_import_spans_preserve_owners_and_source_order()
             check(copy.start.generation == 3 && copy.start.arena_index == 1);
             check(destination[0].offset == 10 && destination[1].offset == 50);
         }
-    }
+    };
 }

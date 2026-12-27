@@ -97,7 +97,7 @@ public data ResyncOriginResult [copy] {
 public machine aegraph_arch_supported(
     arch: u8
 ) -> bool8 {
-    match arch {
+    transition arch {
         1u8 -> true,
         2u8 -> true,
         _ -> false
@@ -137,7 +137,7 @@ public machine spill_register_of_memory_access(
         21u8 -> false,
         _ -> false
     };
-    match is_local_role && slot_tag == SLOT_SPILL {
+    transition is_local_role && slot_tag == SLOT_SPILL {
         true -> VregOpt { valid: true, vreg_id: spill_vreg },
         false -> none
     }
@@ -159,8 +159,9 @@ public machine partition_pure_regions(
         has_clobber: bool8
     ) -> PureRegionSpan
         requires cursor <= rows.length
-        terminates by rows.length - cursor {
-        match cursor >= rows.length {
+        terminates by rows.length - cursor
+    {
+        let outcome: PureRegionSpan = match cursor >= rows.length {
             true -> PureRegionSpan {
                     start_index: cursor,
                     end_index: cursor,
@@ -180,7 +181,8 @@ public machine partition_pure_regions(
                     false -> extend_region(rows, cursor + 1u64, has_select || row.is_select_i64, has_clobber || row.has_clobbers)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_regions(
@@ -190,8 +192,9 @@ public machine partition_pure_regions(
         emitted: u64
     ) -> RegionPartitionResult
         requires cursor <= rows.length && emitted <= regions_out.length
-        terminates by rows.length - cursor {
-        transition cursor >= rows.length {
+        terminates by rows.length - cursor
+    {
+        let outcome: RegionPartitionResult = match cursor >= rows.length {
             true -> RegionPartitionResult { ok: true, region_count: emitted },
             false -> {
                 let head: BodyInstRow = rows[cursor];
@@ -214,7 +217,8 @@ public machine partition_pure_regions(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -242,7 +246,8 @@ public machine resync_defining_insts_and_survivors(
         idx: u64
     )
         requires idx <= table.length
-        terminates by table.length - idx {
+        terminates by table.length - idx
+    {
         match idx >= table.length {
             true -> {},
             false -> {
@@ -254,7 +259,7 @@ public machine resync_defining_insts_and_survivors(
                 };
                 clear_defining(table, idx + 1u64)
             }
-        }
+        };
     }
 
     machine clear_surviving(
@@ -262,14 +267,15 @@ public machine resync_defining_insts_and_survivors(
         idx: u64
     )
         requires idx <= table.length
-        terminates by table.length - idx {
+        terminates by table.length - idx
+    {
         match idx >= table.length {
             true -> {},
             false -> {
                 table[idx] = false;
                 clear_surviving(table, idx + 1u64)
             }
-        }
+        };
     }
 
     machine record_insts(
@@ -279,7 +285,8 @@ public machine resync_defining_insts_and_survivors(
         surviving: @mutable [bool8]
     )
         requires idx <= rows.length
-        terminates by rows.length - idx {
+        terminates by rows.length - idx
+    {
         match idx >= rows.length {
             true -> {},
             false -> {
@@ -305,7 +312,7 @@ public machine resync_defining_insts_and_survivors(
                 };
                 record_insts(rows, idx + 1u64, defining, surviving)
             }
-        }
+        };
     }
 
     machine record_terminators(
@@ -314,7 +321,8 @@ public machine resync_defining_insts_and_survivors(
         surviving: @mutable [bool8]
     )
         requires idx <= term_ids.length
-        terminates by term_ids.length - idx {
+        terminates by term_ids.length - idx
+    {
         match idx >= term_ids.length {
             true -> {},
             false -> {
@@ -327,7 +335,7 @@ public machine resync_defining_insts_and_survivors(
                 };
                 record_terminators(term_ids, idx + 1u64, surviving)
             }
-        }
+        };
     }
 
     machine apply_origin_update(
@@ -340,7 +348,7 @@ public machine resync_defining_insts_and_survivors(
             true -> new_operand,
             false -> row.operand_index
         };
-        match row.origin_kind {
+        transition row.origin_kind {
             4u8 ->
                 VregOriginRow {
                     vreg_id: row.vreg_id,
@@ -400,7 +408,7 @@ public machine resync_defining_insts_and_survivors(
     machine origin_has_anchor(
         origin_kind: u8
     ) -> bool8 {
-        match origin_kind {
+        transition origin_kind {
             4u8 -> true,
             5u8 -> true,
             6u8 -> true,
@@ -426,8 +434,9 @@ public machine resync_defining_insts_and_survivors(
         reanchored: u64
     ) -> ResyncOriginResult
         requires idx <= origins.length
-        terminates by origins.length - idx {
-        match idx >= origins.length {
+        terminates by origins.length - idx
+    {
+        let outcome: ResyncOriginResult = match idx >= origins.length {
             true -> ResyncOriginResult {
                     ok: true,
                     updated_count: updated,
@@ -461,6 +470,7 @@ public machine resync_defining_insts_and_survivors(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

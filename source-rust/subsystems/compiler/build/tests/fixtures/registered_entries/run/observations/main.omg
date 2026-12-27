@@ -19,7 +19,7 @@ public machine with_fixture<const Test: Check>()
 {
     mutable fixture: Fixture = Fixture { value: 8u64 };
     Test(@mutable fixture);
-    match fixture.value == 3u64 {
+    transition fixture.value == 3u64 {
         true -> {},
         false -> {
             crash Trap;
@@ -42,5 +42,5 @@ public machine check_observations(
         false -> {
             crash Trap;
         }
-    }
+    };
 }

@@ -4,4 +4,4 @@ machine identity(n:u32)->u32 {n}
             let count:u32=identity(127);
             transition high>=low && high<=128 {true->pop(high - count),_->0}
         }
-        machine main()->u8 {match slice(46,4)==42 {true->42,_->7}}
+        machine main()->u8 {let outcome: u8 = match slice(46,4)==42 {true->42,_->7}; outcome}

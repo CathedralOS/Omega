@@ -43,7 +43,7 @@ public machine classify(
     regions: @mutable Regions
 ) -> Outcome {
     let count: u64 = blocks.length;
-    transition {
+    let outcome: Outcome = match {
         count > workspace.index.length || count > workspace.marks.length || count > workspace.leaders.length || count > workspace.cursors.length || count > workspace.incoming.length ->
             Outcome::Capacity,
         count > regions.members.length || count > regions.slots.length || count >= regions.offsets.length || targets.length > workspace.incoming.length ->
@@ -51,7 +51,7 @@ public machine classify(
         workspace.ranges.length == 0 || entry >= count || offsets.length != count + 1 -> Outcome::InvalidGraph,
         _ -> {
             let registered: |graph|::BlockIndexRegisterOutcome = |graph|::block_index_pool_register(workspace.ranges, workspace.index, 0, 0, blocks, count);
-            transition {
+            match {
                 !registered.ok || registered.next_pool_len != count -> Outcome::Capacity,
                 !unique_blocks(@workspace.index[..count], 0) || !resolve_targets(workspace, count, targets, 0) -> Outcome::InvalidGraph,
                 _ -> {
@@ -69,7 +69,7 @@ public machine classify(
                         workspace.incoming,
                         workspace.leaders
                     );
-                    transition result {
+                    match result {
                         |components|::CycleOutcome::InvalidGraph -> Outcome::InvalidGraph,
                         |components|::CycleOutcome::Unreachable -> Outcome::Unreachable,
                         |components|::CycleOutcome::InsufficientSpace -> Outcome::Capacity,
@@ -78,7 +78,8 @@ public machine classify(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unique_blocks(
@@ -86,7 +87,8 @@ machine unique_blocks(
     slot: u64
 ) -> bool8
     requires slot <= index.length
-    terminates by index.length - slot {
+    terminates by index.length - slot
+{
     transition {
         slot == index.length -> true,
         index[slot].block_id == 0 || (slot > 0 && index[slot - 1].block_id == index[slot].block_id) -> false,
@@ -100,16 +102,17 @@ public machine block_slot(
     count: u64,
     id: u64
 ) -> u64 {
-    transition count > workspace.index.length || workspace.ranges.length == 0 {
+    let outcome: u64 = match count > workspace.index.length || workspace.ranges.length == 0 {
         true -> count,
         false -> {
             let found: |graph|::BlockIndexLookupOutcome = |graph|::block_index_pool_lookup(workspace.ranges, workspace.index, count, 0, id);
-            transition found.found {
+            match found.found {
                 true -> found.block_slot as u64,
                 false -> count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_targets(
@@ -119,12 +122,13 @@ machine resolve_targets(
     edge: u64
 ) -> bool8
     requires edge <= targets.length
-    terminates by targets.length - edge {
-    transition edge == targets.length {
+    terminates by targets.length - edge
+{
+    let outcome: bool8 = match edge == targets.length {
         true -> true,
         false -> {
             let slot: u64 = block_slot(workspace, count, targets[edge]);
-            transition slot < count {
+            match slot < count {
                 false -> false,
                 true -> {
                     targets[edge] = slot;
@@ -132,7 +136,8 @@ machine resolve_targets(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The first block encountered for each leader in ID order gives the region
@@ -149,26 +154,28 @@ machine pack_regions(
     requires block_count <= workspace.incoming.length
     requires block_count < regions.offsets.length
     requires block_count <= regions.members.length
-    requires block_count <= regions.slots.length {
+    requires block_count <= regions.slots.length
+{
     regions.offsets[0] = 0;
-    transition {
+    let outcome: Outcome = match {
         cycles == 0 -> Outcome::Ready { count: 0 },
         cycles > block_count -> Outcome::InvalidGraph,
         _ -> {
             clear_groups(@mutable workspace.cursors[..block_count], 0);
             let groups: u64 = count_members(workspace, regions, block_count, cycles, 0, 0);
-            transition groups == cycles {
+            match groups == cycles {
                 false -> Outcome::InvalidGraph,
                 true -> {
                     prefix_offsets(regions, workspace.incoming, 0, cycles);
-                    transition scatter_members(workspace, regions, block_count, 0) {
+                    match scatter_members(workspace, regions, block_count, 0) {
                         true -> Outcome::Ready { count: cycles },
                         false -> Outcome::InvalidGraph
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_groups(
@@ -176,14 +183,15 @@ machine clear_groups(
     slot: u64
 )
     requires slot <= groups.length
-    terminates by groups.length - slot {
-    transition slot == groups.length {
+    terminates by groups.length - slot
+{
+    match slot == groups.length {
         true -> {},
         false -> {
             groups[slot] = 0;
             clear_groups(groups, slot + 1)
         }
-    }
+    };
 }
 
 // Each leader slot maps to a one-based group. Zero means unseen.
@@ -202,19 +210,20 @@ machine count_members(
         && count < regions.offsets.length
         && groups <= cycles
         && cycles <= count
-    terminates by count - position {
-    transition position == count {
+    terminates by count - position
+{
+    let outcome: u64 = match position == count {
         true -> groups,
         false -> {
             let slot: u64 = workspace.index[position].block_slot as u64;
-            transition {
+            match {
                 slot >= count -> 0,
                 workspace.leaders[slot] == |components|::ACYCLIC -> count_members(workspace, regions, count, cycles, position + 1, groups),
                 workspace.leaders[slot] >= count -> 0,
                 _ -> {
                     let leader: u64 = workspace.leaders[slot];
                     let group: u64 = workspace.cursors[leader];
-                    transition {
+                    match {
                         group == 0 && groups == cycles -> 0,
                         group == 0 -> {
                             workspace.cursors[leader] = groups + 1;
@@ -230,7 +239,8 @@ machine count_members(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prefix_offsets(
@@ -240,15 +250,16 @@ machine prefix_offsets(
     count: u64
 )
     requires group <= count && count < regions.offsets.length && count <= write_positions.length
-    terminates by count - group {
-    transition group == count {
+    terminates by count - group
+{
+    match group == count {
         true -> {},
         false -> {
             write_positions[group] = regions.offsets[group];
             regions.offsets[group + 1] = regions.offsets[group + 1] +| regions.offsets[group];
             prefix_offsets(regions, write_positions, group + 1, count)
         }
-    }
+    };
 }
 
 machine scatter_members(
@@ -265,23 +276,24 @@ machine scatter_members(
         && count < regions.offsets.length
         && count <= regions.members.length
         && count <= regions.slots.length
-    terminates by count - position {
-    transition position == count {
+    terminates by count - position
+{
+    let outcome: bool8 = match position == count {
         true -> true,
         false -> {
             let block: |graph|::MachineBlockIndexEntry = workspace.index[position];
             let slot: u64 = block.block_slot as u64;
-            transition {
+            match {
                 slot >= count -> false,
                 workspace.leaders[slot] == |components|::ACYCLIC -> scatter_members(workspace, regions, count, position + 1),
                 workspace.leaders[slot] >= count -> false,
                 _ -> {
                     let group: u64 = workspace.cursors[workspace.leaders[slot]];
-                    transition group > 0 && group <= count {
+                    match group > 0 && group <= count {
                         false -> false,
                         true -> {
                             let output: u64 = workspace.incoming[group - 1];
-                            transition output < count && output < regions.offsets[group] {
+                            match output < count && output < regions.offsets[group] {
                                 false -> false,
                                 true -> {
                                     regions.members[output] = block.block_id;
@@ -295,5 +307,6 @@ machine scatter_members(
                 }
             }
         }
-    }
+    };
+    outcome
 }
