@@ -209,7 +209,8 @@ public machine can_widen_carrier(
     target_carrier: u8,
     target_bit_width: u64
 ) -> bool8 {
-    match carrier_is_computational(source_carrier) && carrier_is_computational(target_carrier) && source_bit_width > 0u64 && target_bit_width > 0u64 {
+    let outcome: bool8 = match carrier_is_computational(source_carrier) && carrier_is_computational(target_carrier) && source_bit_width > 0u64
+            && target_bit_width > 0u64 {
         false -> false,
         true ->
             match source_carrier == target_carrier && source_bit_width == target_bit_width {
@@ -220,7 +221,8 @@ public machine can_widen_carrier(
                         false -> source_bit_width < target_bit_width
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `IntegerType::can_exact_cast_to` (`linear.rs` lines 310-320).
@@ -232,7 +234,7 @@ public machine can_exact_cast_carrier(
 ) -> bool8 {
     let source_ok: bool8 = carrier_is_computational(source_carrier) || carrier_is_address(source_carrier);
     let target_ok: bool8 = carrier_is_computational(target_carrier) || carrier_is_address(target_carrier);
-    match source_ok && target_ok && source_bit_width > 0u64 && target_bit_width > 0u64 {
+    transition source_ok && target_ok && source_bit_width > 0u64 && target_bit_width > 0u64 {
         false -> false,
         true -> source_carrier != target_carrier || source_bit_width != target_bit_width
     }
@@ -243,7 +245,8 @@ public machine can_exact_cast_carrier(
 machine none_i64(
 ) -> OptionalI64
     ensures !result.present
-    ensures result.value == 0i64 {
+    ensures result.value == 0i64
+{
     OptionalI64 { present: false, value: 0i64 }
 }
 
@@ -251,14 +254,16 @@ machine some_i64(
     output_value: i64
 ) -> OptionalI64
     ensures result.present
-    ensures result.value == output_value {
+    ensures result.value == output_value
+{
     OptionalI64 { present: true, value: output_value }
 }
 
 machine none_u64(
 ) -> OptionalU64
     ensures !result.present
-    ensures result.value == 0u64 {
+    ensures result.value == 0u64
+{
     OptionalU64 { present: false, value: 0u64 }
 }
 
@@ -266,7 +271,8 @@ machine some_u64(
     output_value: u64
 ) -> OptionalU64
     ensures result.present
-    ensures result.value == output_value {
+    ensures result.value == output_value
+{
     OptionalU64 { present: true, value: output_value }
 }
 
@@ -274,7 +280,7 @@ public machine checked_add_i64(
     left_value: i64,
     right_value: i64
 ) -> OptionalI64 {
-    match right_value >= 0i64 {
+    let outcome: OptionalI64 = match right_value >= 0i64 {
         true ->
             match left_value <= I64_MAX_VALUE - right_value {
                 true -> some_i64(left_value + right_value),
@@ -285,14 +291,15 @@ public machine checked_add_i64(
                 true -> some_i64(left_value + right_value),
                 false -> none_i64()
             }
-    }
+    };
+    outcome
 }
 
 public machine checked_sub_i64(
     left_value: i64,
     right_value: i64
 ) -> OptionalI64 {
-    match right_value >= 0i64 {
+    let outcome: OptionalI64 = match right_value >= 0i64 {
         true ->
             match left_value >= I64_MIN_VALUE + right_value {
                 true -> some_i64(left_value - right_value),
@@ -303,13 +310,14 @@ public machine checked_sub_i64(
                 true -> some_i64(left_value - right_value),
                 false -> none_i64()
             }
-    }
+    };
+    outcome
 }
 
 public machine checked_neg_i64(
     input_value: i64
 ) -> OptionalI64 {
-    match input_value > I64_MIN_VALUE {
+    transition input_value > I64_MIN_VALUE {
         true -> some_i64(0i64 - input_value),
         false -> none_i64()
     }
@@ -318,15 +326,17 @@ public machine checked_neg_i64(
 public machine checked_abs_i64(
     input_value: i64
 ) -> OptionalI64
-    ensures result.value >= 0i64 {
-    match input_value >= 0i64 {
+    ensures result.value >= 0i64
+{
+    let outcome: OptionalI64 = match input_value >= 0i64 {
         true -> some_i64(input_value),
         false ->
             match input_value > I64_MIN_VALUE {
                 true -> some_i64(0i64 - input_value),
                 false -> none_i64()
             }
-    }
+    };
+    outcome
 }
 
 machine checked_mul_positive_step(
@@ -338,8 +348,9 @@ machine checked_mul_positive_step(
     requires current_left >= 1i64
     requires current_right >= 1i64
     requires accumulator >= 0i64
-    terminates by remaining_steps {
-    match remaining_steps == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: OptionalI64 = match remaining_steps == 0u64 {
         true -> none_i64(),
         false -> {
             let is_odd: bool8 = (current_right % 2i64) != 0i64;
@@ -362,7 +373,8 @@ machine checked_mul_positive_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine checked_mul_negative_step(
@@ -374,8 +386,9 @@ machine checked_mul_negative_step(
     requires current_left <= -1i64
     requires current_right >= 1i64
     requires accumulator <= 0i64
-    terminates by remaining_steps {
-    match remaining_steps == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: OptionalI64 = match remaining_steps == 0u64 {
         true -> none_i64(),
         false -> {
             let is_odd: bool8 = (current_right % 2i64) != 0i64;
@@ -398,14 +411,15 @@ machine checked_mul_negative_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine checked_mul_i64(
     left_value: i64,
     right_value: i64
 ) -> OptionalI64 {
-    match left_value == 0i64 || right_value == 0i64 {
+    let outcome: OptionalI64 = match left_value == 0i64 || right_value == 0i64 {
         true -> some_i64(0i64),
         false ->
             match left_value == 1i64 {
@@ -441,28 +455,30 @@ public machine checked_mul_i64(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine checked_div_i64(
     dividend: i64,
     divisor: i64
 ) -> OptionalI64 {
-    match divisor == 0i64 {
+    let outcome: OptionalI64 = match divisor == 0i64 {
         true -> none_i64(),
         false ->
             match divisor == -1i64 {
                 true -> checked_neg_i64(dividend),
                 false -> some_i64(dividend / divisor)
             }
-    }
+    };
+    outcome
 }
 
 public machine checked_rem_i64(
     dividend: i64,
     divisor: i64
 ) -> OptionalI64 {
-    match divisor == 0i64 {
+    let outcome: OptionalI64 = match divisor == 0i64 {
         true -> none_i64(),
         false ->
             match divisor == -1i64 {
@@ -473,7 +489,8 @@ public machine checked_rem_i64(
                     },
                 false -> some_i64(dividend % divisor)
             }
-    }
+    };
+    outcome
 }
 
 machine gcd_nonnegative_step(
@@ -483,14 +500,16 @@ machine gcd_nonnegative_step(
     requires first_value >= 0i64
     requires second_value >= 0i64
     ensures result >= 0i64
-    terminates by second_value as u64 {
-    match second_value == 0i64 {
+    terminates by second_value as u64
+{
+    let outcome: i64 = match second_value == 0i64 {
         true -> first_value,
         false -> {
             let remainder: i64 = first_value % second_value;
             gcd_nonnegative_step(second_value, remainder)
         }
-    }
+    };
+    outcome
 }
 
 public machine gcd_nonnegative_i64(
@@ -499,7 +518,8 @@ public machine gcd_nonnegative_i64(
 ) -> i64
     requires first_value >= 0i64
     requires second_value >= 0i64
-    ensures result >= 0i64 {
+    ensures result >= 0i64
+{
     gcd_nonnegative_step(first_value, second_value)
 }
 
@@ -522,8 +542,9 @@ machine atom_lookup_step(
     requires atom_count <= atoms.length
     requires scan_index <= atom_count
     ensures result.next_atom_count == atom_count
-    terminates by atom_count - scan_index {
-    match scan_index < atom_count {
+    terminates by atom_count - scan_index
+{
+    let outcome: AtomInternResult = match scan_index < atom_count {
         false -> AtomInternResult {
                 succeeded: false,
                 atom_id: INVALID_ATOM_ID,
@@ -538,7 +559,8 @@ machine atom_lookup_step(
                     },
                 false -> atom_lookup_step(atoms, atom_count, candidate, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine atom_interner_lookup(
@@ -547,7 +569,8 @@ public machine atom_interner_lookup(
     candidate: AtomDescriptor
 ) -> AtomInternResult
     requires atom_count <= atoms.length
-    ensures result.next_atom_count == atom_count {
+    ensures result.next_atom_count == atom_count
+{
     atom_lookup_step(atoms, atom_count, candidate, 0u64)
 }
 
@@ -557,9 +580,10 @@ public machine atom_interner_intern(
     candidate: AtomDescriptor
 ) -> AtomInternResult
     requires atom_count <= atoms.length
-    ensures result.next_atom_count <= atoms.length {
+    ensures result.next_atom_count <= atoms.length
+{
     let existing: AtomInternResult = atom_lookup_step(@atoms[..], atom_count, candidate, 0u64);
-    match existing.succeeded {
+    let outcome: AtomInternResult = match existing.succeeded {
         true -> existing,
         false ->
             match atom_count < atoms.length {
@@ -577,7 +601,8 @@ public machine atom_interner_intern(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `linear.rs::OverlayInterner::intern`: checks immutable `base_atoms` first,
@@ -591,9 +616,10 @@ public machine atom_overlay_intern(
 ) -> AtomInternResult
     requires base_count <= base_atoms.length
     requires extra_count <= extra_atoms.length
-    ensures result.next_atom_count <= extra_atoms.length {
+    ensures result.next_atom_count <= extra_atoms.length
+{
     let base_found: AtomInternResult = atom_lookup_step(base_atoms, base_count, candidate, 0u64);
-    match base_found.succeeded {
+    let outcome: AtomInternResult = match base_found.succeeded {
         true -> AtomInternResult {
                 succeeded: true,
                 atom_id: base_found.atom_id,
@@ -633,7 +659,8 @@ public machine atom_overlay_intern(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- 4. Canonical Affine Combination (`LinearForm`) ---
@@ -641,7 +668,8 @@ public machine atom_overlay_intern(
 public machine linear_form_zero(
 ) -> LinearForm
     ensures result.term_count == 0u64
-    ensures result.constant == 0i64 {
+    ensures result.constant == 0i64
+{
     mutable zero_form: LinearForm;
     zero_form.term_count = 0u64;
     zero_form.constant = 0i64;
@@ -652,7 +680,8 @@ public machine linear_form_constant(
     constant_value: i64
 ) -> LinearForm
     ensures result.term_count == 0u64
-    ensures result.constant == constant_value {
+    ensures result.constant == constant_value
+{
     mutable constant_form: LinearForm;
     constant_form.term_count = 0u64;
     constant_form.constant = constant_value;
@@ -663,7 +692,8 @@ public machine linear_form_atom(
     atom_id: u64
 ) -> LinearForm
     ensures result.term_count == 1u64
-    ensures result.constant == 0i64 {
+    ensures result.constant == 0i64
+{
     mutable atom_form: LinearForm;
     atom_form.term_count = 1u64;
     atom_form.constant = 0i64;
@@ -674,7 +704,8 @@ public machine linear_form_atom(
 machine linear_form_failed(
 ) -> LinearFormResult
     ensures !result.succeeded
-    ensures result.form.term_count == 0u64 {
+    ensures result.form.term_count == 0u64
+{
     LinearFormResult { succeeded: false, form: linear_form_zero() }
 }
 
@@ -699,7 +730,7 @@ machine read_term(
 ) -> TermRead {
     let terms: @[LinearTerm] = |dyn|::as_slice::<LinearTerm>(term_store);
     let slot: u64 = form.tail_start +| (index -| 1u64);
-    match index < form.term_count {
+    let outcome: TermRead = match index < form.term_count {
         false -> TermRead { present: false, term: form.first },
         true ->
             match index == 0u64 {
@@ -710,7 +741,8 @@ machine read_term(
                         false -> TermRead { present: false, term: form.first }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine linear_form_copy(
@@ -752,14 +784,15 @@ machine copy_uses_step(
     requires equation_count <= destination_uses.length
     requires equation_count <= source_uses.length
     requires equation_index <= equation_count
-    terminates by equation_count - equation_index {
+    terminates by equation_count - equation_index
+{
     match equation_index < equation_count {
         false -> {},
         true -> {
             destination_uses[equation_index] = source_uses[equation_index];
             copy_uses_step(destination_uses, source_uses, equation_count, equation_index + 1u64)
         }
-    }
+    };
 }
 
 public machine linear_form_is_zero(
@@ -782,8 +815,9 @@ machine linear_form_equals_step(
 ) -> bool8
     requires right_form.term_count == left_form.term_count
     requires term_index <= left_form.term_count
-    terminates by left_form.term_count - term_index {
-    match term_index < left_form.term_count {
+    terminates by left_form.term_count - term_index
+{
+    let outcome: bool8 = match term_index < left_form.term_count {
         false -> true,
         true -> {
             let left_term: LinearTerm = read_term(term_store, left_form, term_index).term;
@@ -793,7 +827,8 @@ machine linear_form_equals_step(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine linear_form_equals(
@@ -801,10 +836,12 @@ public machine linear_form_equals(
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> bool8 {
-    match form_valid(term_store, left_form) && form_valid(term_store, right_form) && right_form.term_count == left_form.term_count && left_form.constant == right_form.constant {
+    let outcome: bool8 = match form_valid(term_store, left_form) && form_valid(term_store, right_form) && right_form.term_count == left_form.term_count
+            && left_form.constant == right_form.constant {
         false -> false,
         true -> linear_form_equals_step(term_store, left_form, right_form, 0u64)
-    }
+    };
+    outcome
 }
 
 machine linear_form_bsearch_step(
@@ -818,8 +855,9 @@ machine linear_form_bsearch_step(
     requires form.term_count == active_count
     requires low <= high && high <= active_count
     ensures result.slot_index <= active_count
-    terminates by high - low {
-    match low < high {
+    terminates by high - low
+{
+    let outcome: AtomSearchResult = match low < high {
         false -> AtomSearchResult { found: false, slot_index: low },
         true -> {
             let mid: u64 = low + ((high - low) / 2u64);
@@ -833,7 +871,8 @@ machine linear_form_bsearch_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine linear_form_find_slot_step(
@@ -845,7 +884,8 @@ machine linear_form_find_slot_step(
 ) -> AtomSearchResult
     requires form.term_count == active_count
     requires slot_index <= active_count
-    ensures result.slot_index <= active_count {
+    ensures result.slot_index <= active_count
+{
     linear_form_bsearch_step(term_store, form, target_atom, slot_index, active_count, active_count)
 }
 
@@ -854,7 +894,7 @@ public machine linear_form_get_coefficient(
     form: @LinearForm,
     target_atom: u64
 ) -> OptionalI64 {
-    match form_valid(term_store, form) {
+    let outcome: OptionalI64 = match form_valid(term_store, form) {
         false -> none_i64(),
         true -> {
             let active_count: u64 = form.term_count;
@@ -864,7 +904,8 @@ public machine linear_form_get_coefficient(
                 false -> none_i64()
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine linear_form_add_atom(
@@ -891,7 +932,7 @@ machine append_term(
     output_form: @mutable LinearForm,
     term: LinearTerm
 ) -> bool8 {
-    match term.coefficient == 0i64 {
+    let outcome: bool8 = match term.coefficient == 0i64 {
         true -> true,
         false ->
             match output_form.term_count == 0u64 {
@@ -909,7 +950,8 @@ machine append_term(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Consume each distinct atom exactly once. Do not borrow a term across growth.
@@ -923,10 +965,11 @@ machine linear_form_merge_step(
     output_form: @mutable LinearForm,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let left: TermRead = read_term(term_store, left_form, left_index);
     let right: TermRead = read_term(term_store, right_form, right_index);
-    match !left.present && !right.present {
+    let outcome: bool8 = match !left.present && !right.present {
         true -> left_index == left_form.term_count && right_index == right_form.term_count,
         false ->
             match remaining > 0u64 {
@@ -967,7 +1010,8 @@ machine linear_form_merge_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine linear_form_zero_into(
@@ -987,7 +1031,7 @@ public machine linear_form_add_scaled_into(
     linear_form_zero_into(out_form);
     let scaled: OptionalI64 = checked_mul_i64(other_form.constant, factor);
     let sum: OptionalI64 = checked_add_i64(target_form.constant, scaled.value);
-    match form_valid(term_store, target_form) && form_valid(term_store, other_form) && scaled.present && sum.present {
+    let outcome: bool8 = match form_valid(term_store, target_form) && form_valid(term_store, other_form) && scaled.present && sum.present {
         false -> false,
         true ->
             match factor == 0i64 || other_form.term_count == 0u64 {
@@ -1017,7 +1061,8 @@ public machine linear_form_add_scaled_into(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine linear_form_subtract_into(
@@ -1037,7 +1082,7 @@ public machine linear_form_add_scaled(
 ) -> LinearFormResult {
     mutable out_form: LinearForm;
     let succeeded: bool8 = linear_form_add_scaled_into(term_store, target_form, other_form, factor, @mutable out_form);
-    match succeeded {
+    transition succeeded {
         true -> LinearFormResult { succeeded: true, form: out_form },
         false -> linear_form_failed()
     }
@@ -1073,7 +1118,8 @@ machine expr_normalize_failed(
 ) -> ExprNormalizeResult
     ensures !result.succeeded
     ensures result.form.term_count == 0u64
-    ensures result.next_atom_count == atom_count {
+    ensures result.next_atom_count == atom_count
+{
     ExprNormalizeResult {
         succeeded: false,
         form: linear_form_zero(),
@@ -1120,7 +1166,7 @@ machine expr_combine_linear_binary(
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> LinearFormResult {
-    match node_kind == LINEAR_EXPR_ADD {
+    let outcome: LinearFormResult = match node_kind == LINEAR_EXPR_ADD {
         true -> linear_form_add_scaled(term_store, left_form, right_form, 1i64),
         false ->
             match node_kind == LINEAR_EXPR_SUBTRACT {
@@ -1139,7 +1185,8 @@ machine expr_combine_linear_binary(
                         false -> linear_form_failed()
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine expr_make_embed_opaque_atom(
@@ -1202,8 +1249,9 @@ machine normalize_expr_workstack_step(
     requires atom_count <= atoms.length
     requires frame_count <= frames.length
     ensures result.next_atom_count <= atoms.length
-    terminates by remaining_steps {
-    match remaining_steps == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: ExprNormalizeResult = match remaining_steps == 0u64 {
         true -> expr_normalize_failed(atom_count),
         false -> {
             let next_steps: u64 = remaining_steps - 1u64;
@@ -1815,7 +1863,8 @@ machine normalize_expr_workstack_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine linear_form_from_expr_slice(
@@ -1830,14 +1879,16 @@ public machine linear_form_from_expr_slice(
 ) -> ExprNormalizeResult
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
-    ensures result.next_atom_count <= atoms.length {
-    match frames.length == 0u64 || step_budget == 0u64 {
+    ensures result.next_atom_count <= atoms.length
+{
+    let outcome: ExprNormalizeResult = match frames.length == 0u64 || step_budget == 0u64 {
         true -> expr_normalize_failed(atom_count),
         false -> {
             frames[0u64] = expr_work_frame_eval(root_index, false, atom_count);
             normalize_expr_workstack_step(term_store, nodes, node_count, atoms, atom_count, frames, 1u64, false, false, linear_form_zero(), step_budget)
         }
-    }
+    };
+    outcome
 }
 
 // Read-only normalization mirroring `Form::of_existing` / `Form::of_existing_scalar`:
@@ -1847,12 +1898,14 @@ machine expr_lookup_existing_atom_form(
     atom_count: u64,
     descriptor: AtomDescriptor
 ) -> LinearFormResult
-    requires atom_count <= atoms.length {
+    requires atom_count <= atoms.length
+{
     let found: AtomInternResult = atom_lookup_step(atoms, atom_count, descriptor, 0u64);
-    match found.succeeded {
+    let outcome: LinearFormResult = match found.succeeded {
         true -> LinearFormResult { succeeded: true, form: linear_form_atom(found.atom_id) },
         false -> linear_form_failed()
-    }
+    };
+    outcome
 }
 
 machine normalize_existing_expr_workstack_step(
@@ -1871,8 +1924,9 @@ machine normalize_existing_expr_workstack_step(
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
     requires frame_count <= frames.length
-    terminates by remaining_steps {
-    match remaining_steps == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: LinearFormResult = match remaining_steps == 0u64 {
         true -> linear_form_failed(),
         false -> {
             let next_steps: u64 = remaining_steps - 1u64;
@@ -2484,7 +2538,8 @@ machine normalize_existing_expr_workstack_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine linear_form_from_existing_expr_slice(
@@ -2498,8 +2553,9 @@ public machine linear_form_from_existing_expr_slice(
     step_budget: u64
 ) -> LinearFormResult
     requires node_count <= nodes.length
-    requires atom_count <= atoms.length {
-    match frames.length == 0u64 || step_budget == 0u64 {
+    requires atom_count <= atoms.length
+{
+    let outcome: LinearFormResult = match frames.length == 0u64 || step_budget == 0u64 {
         true -> linear_form_failed(),
         false -> {
             frames[0u64] = expr_work_frame_eval(root_index, false, atom_count);
@@ -2517,7 +2573,8 @@ public machine linear_form_from_existing_expr_slice(
                 step_budget
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Form::is_linear_scalar` (`linear.rs` lines 472-527) over caller-owned
@@ -2531,8 +2588,9 @@ public machine is_linear_scalar_expr_slice(
     frames: @mutable [ExprWorkFrame],
     step_budget: u64
 ) -> bool8
-    requires node_count <= nodes.length {
-    match frames.length == 0u64 || step_budget == 0u64 {
+    requires node_count <= nodes.length
+{
+    let outcome: bool8 = match frames.length == 0u64 || step_budget == 0u64 {
         true -> false,
         false -> {
             frames[0u64] = expr_work_frame_eval(root_index, true, 0u64);
@@ -2551,7 +2609,8 @@ public machine is_linear_scalar_expr_slice(
             );
             normalized.succeeded
         }
-    }
+    };
+    outcome
 }
 
 // --- 6. Nonnegative Difference Predicates (1:1 with `linear.rs::diff_is_nonnegative`) ---
@@ -2562,15 +2621,17 @@ machine atom_is_known_nonnegative(
     atom_count: u64,
     check_atoms: bool8
 ) -> bool8
-    requires atom_count <= atoms.length {
-    match check_atoms {
+    requires atom_count <= atoms.length
+{
+    let outcome: bool8 = match check_atoms {
         false -> true,
         true ->
             match atom_id < atom_count {
                 true -> atoms[atom_id].known_nonnegative,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine diff_is_nonnegative_step(
@@ -2591,8 +2652,9 @@ machine diff_is_nonnegative_step(
     requires right_index <= right_count
     requires atom_count <= atoms.length
     requires left_count <= INVALID_INDEX - right_count
-    terminates by left_count - left_index + right_count - right_index {
-    match left_index < left_count && right_index < right_count {
+    terminates by left_count - left_index + right_count - right_index
+{
+    let outcome: bool8 = match left_index < left_count && right_index < right_count {
         true -> {
             let left_term: LinearTerm = read_term(term_store, left_form, left_index).term;
             let right_term: LinearTerm = read_term(term_store, right_form, right_index).term;
@@ -2733,7 +2795,8 @@ machine diff_is_nonnegative_step(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Every surviving coefficient must be positive.
@@ -2742,7 +2805,10 @@ public machine diff_is_nonnegative(
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> bool8 {
-    match left_form.term_count <= INVALID_INDEX - right_form.term_count && form_valid(term_store, left_form) && form_valid(term_store, right_form) {
+    let outcome: bool8 = match left_form.term_count <= INVALID_INDEX - right_form.term_count && form_valid(term_store, left_form) && form_valid(
+            term_store,
+            right_form
+        ) {
         false -> false,
         true -> {
             let constant_diff: OptionalI64 = checked_sub_i64(left_form.constant, right_form.constant);
@@ -2765,7 +2831,8 @@ public machine diff_is_nonnegative(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Full sound nonnegative-difference check: requires every surviving nonzero atom
@@ -2777,8 +2844,12 @@ public machine diff_is_nonnegative_with_atoms(
     atoms: @[AtomDescriptor],
     atom_count: u64
 ) -> bool8
-    requires atom_count <= atoms.length {
-    match left_form.term_count <= INVALID_INDEX - right_form.term_count && form_valid(term_store, left_form) && form_valid(term_store, right_form) {
+    requires atom_count <= atoms.length
+{
+    let outcome: bool8 = match left_form.term_count <= INVALID_INDEX - right_form.term_count && form_valid(term_store, left_form) && form_valid(
+            term_store,
+            right_form
+        ) {
         false -> false,
         true -> {
             let constant_diff: OptionalI64 = checked_sub_i64(left_form.constant, right_form.constant);
@@ -2799,7 +2870,8 @@ public machine diff_is_nonnegative_with_atoms(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine form_is_nonnegative_with_atoms(
@@ -2808,7 +2880,8 @@ public machine form_is_nonnegative_with_atoms(
     atoms: @[AtomDescriptor],
     atom_count: u64
 ) -> bool8
-    requires atom_count <= atoms.length {
+    requires atom_count <= atoms.length
+{
     let zero_form: LinearForm = linear_form_zero();
     diff_is_nonnegative_with_atoms(term_store, form, @zero_form, atoms, atom_count)
 }
@@ -2826,8 +2899,9 @@ machine scale_and_subtract_uses_step(
     requires equation_count <= uses.length
     requires equation_count <= previous_uses.length
     requires equation_index <= equation_count
-    terminates by equation_count - equation_index {
-    match equation_index < equation_count {
+    terminates by equation_count - equation_index
+{
+    let outcome: bool8 = match equation_index < equation_count {
         false -> true,
         true -> {
             let scaled_current: OptionalI64 = checked_mul_i64(uses[equation_index], scale_factor);
@@ -2846,7 +2920,8 @@ machine scale_and_subtract_uses_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_i64_prefix_step(
@@ -2856,14 +2931,15 @@ machine zero_i64_prefix_step(
 )
     requires count <= values.length
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
             values[index] = 0i64;
             zero_i64_prefix_step(values, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine swap_i64_slices_step(
@@ -2875,7 +2951,8 @@ machine swap_i64_slices_step(
     requires count <= first.length
     requires count <= second.length
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
@@ -2884,7 +2961,7 @@ machine swap_i64_slices_step(
             second[index] = saved;
             swap_i64_slices_step(first, second, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine subtract_scaled_i64_slices_step(
@@ -2897,8 +2974,9 @@ machine subtract_scaled_i64_slices_step(
     requires count <= current.length
     requires count <= previous.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let scaled_other: OptionalI64 = checked_mul_i64(previous[index], quotient);
@@ -2916,7 +2994,8 @@ machine subtract_scaled_i64_slices_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine row_reduce_with_slice_step(
@@ -2931,9 +3010,10 @@ machine row_reduce_with_slice_step(
 ) -> bool8
     requires equation_count <= current_uses.length
     requires equation_count <= previous_uses.length
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let current_coeff: OptionalI64 = linear_form_get_coefficient(term_store, current_form, pivot_atom);
-    match current_coeff.present {
+    let outcome: bool8 = match current_coeff.present {
         false -> true,
         true ->
             match remaining_steps == 0u64 {
@@ -3016,7 +3096,8 @@ machine row_reduce_with_slice_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine reduce_row_against_basis_slice_step(
@@ -3034,8 +3115,9 @@ machine reduce_row_against_basis_slice_step(
     requires basis_index <= basis_count
     requires equation_count <= working_uses.length
     requires row_offset <= basis_uses.length
-    terminates by basis_count - basis_index {
-    match basis_index < basis_count {
+    terminates by basis_count - basis_index
+{
+    let outcome: bool8 = match basis_index < basis_count {
         false -> true,
         true ->
             match equation_count <= basis_uses.length - row_offset {
@@ -3072,13 +3154,15 @@ machine reduce_row_against_basis_slice_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine basis_build_slice_failed(
 ) -> BasisBuildSliceResult
     ensures !result.succeeded
-    ensures result.basis_count == 0u64 {
+    ensures result.basis_count == 0u64
+{
     BasisBuildSliceResult {
         succeeded: false,
         basis_count: 0u64,
@@ -3108,8 +3192,9 @@ machine build_linear_basis_slice_step(
     requires basis_count <= basis.length
     requires basis_uses_offset <= basis_uses.length
     ensures result.basis_count <= basis.length
-    terminates by equation_count - equation_index {
-    match equation_index < equation_count {
+    terminates by equation_count - equation_index
+{
+    let outcome: BasisBuildSliceResult = match equation_index < equation_count {
         false ->
             BasisBuildSliceResult {
                 succeeded: true,
@@ -3206,7 +3291,8 @@ machine build_linear_basis_slice_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Flat row-major slice basis builder mirroring `linear.rs::build_basis` up to
@@ -3222,8 +3308,9 @@ public machine build_linear_basis_slice(
     contradiction_uses: @mutable [i64]
 ) -> BasisBuildSliceResult
     requires equation_count <= equation_forms.length
-    ensures result.basis_count <= basis.length {
-    match equation_count <= working_uses.length && equation_count <= contradiction_uses.length {
+    ensures result.basis_count <= basis.length
+{
+    let outcome: BasisBuildSliceResult = match equation_count <= working_uses.length && equation_count <= contradiction_uses.length {
         false -> basis_build_slice_failed(),
         true -> {
             zero_i64_prefix_step(contradiction_uses, equation_count, 0u64);
@@ -3242,13 +3329,15 @@ public machine build_linear_basis_slice(
                 contradiction_uses
             )
         }
-    }
+    };
+    outcome
 }
 
 machine target_reduction_slice_failed(
 ) -> TargetReductionSliceResult
     ensures !result.solved
-    ensures result.used_equation_count == 0u64 {
+    ensures result.used_equation_count == 0u64
+{
     TargetReductionSliceResult { solved: false, residual: 0i64, used_equation_count: 0u64 }
 }
 
@@ -3265,8 +3354,9 @@ machine divide_uses_exact_slice_step(
     requires equation_index <= equation_count
     requires nonzero_count <= equation_count
     ensures result.value <= equation_count
-    terminates by equation_count - equation_index {
-    match equation_index < equation_count {
+    terminates by equation_count - equation_index
+{
+    let outcome: OptionalU64 = match equation_index < equation_count {
         false -> some_u64(nonzero_count),
         true -> {
             let current_use: i64 = uses[equation_index];
@@ -3289,7 +3379,8 @@ machine divide_uses_exact_slice_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reduce_target_against_basis_slice_step(
@@ -3308,8 +3399,9 @@ machine reduce_target_against_basis_slice_step(
     requires basis_index <= basis_count
     requires equation_count <= working_uses.length
     requires row_offset <= basis_uses.length
-    terminates by basis_count - basis_index {
-    match basis_index < basis_count {
+    terminates by basis_count - basis_index
+{
+    let outcome: OptionalI64 = match basis_index < basis_count {
         false -> some_i64(target_scale),
         true ->
             match equation_count <= basis_uses.length - row_offset {
@@ -3407,7 +3499,8 @@ machine reduce_target_against_basis_slice_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CachedLinearSystem::reduce_target` over a flat row-major basis slice
@@ -3423,8 +3516,12 @@ public machine reduce_linear_target_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> TargetReductionSliceResult
-    requires basis_count <= basis.length {
-    match equation_count <= working_uses.length && equation_count <= exact_coefficients.length && form_valid(term_store, target_form) {
+    requires basis_count <= basis.length
+{
+    let outcome: TargetReductionSliceResult = match equation_count <= working_uses.length && equation_count <= exact_coefficients.length && form_valid(
+            term_store,
+            target_form
+        ) {
         false -> target_reduction_slice_failed(),
         true -> {
             mutable working_form: LinearForm = linear_form_copy(target_form);
@@ -3472,7 +3569,8 @@ public machine reduce_linear_target_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine solve_linear_constant_slice(
@@ -3485,8 +3583,9 @@ public machine solve_linear_constant_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> OptionalI64
-    requires basis_count <= basis.length {
-    match form_valid(term_store, subject_form) {
+    requires basis_count <= basis.length
+{
+    let outcome: OptionalI64 = match form_valid(term_store, subject_form) {
         false -> none_i64(),
         true ->
             match subject_form.term_count == 0u64 {
@@ -3508,7 +3607,8 @@ public machine solve_linear_constant_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine solve_linear_equality_from_basis_slice(
@@ -3522,9 +3622,10 @@ public machine solve_linear_equality_from_basis_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> TargetReductionSliceResult
-    requires basis_count <= basis.length {
+    requires basis_count <= basis.length
+{
     let target: LinearFormResult = linear_form_subtract(term_store, left_form, right_form);
-    match target.succeeded && !linear_form_is_zero(@target.form) {
+    let outcome: TargetReductionSliceResult = match target.succeeded && !linear_form_is_zero(@target.form) {
         false -> target_reduction_slice_failed(),
         true -> {
             let reduction: TargetReductionSliceResult = reduce_linear_target_slice(
@@ -3542,7 +3643,8 @@ public machine solve_linear_equality_from_basis_slice(
                 false -> target_reduction_slice_failed()
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine solve_linear_order_from_basis_slice(
@@ -3557,9 +3659,10 @@ public machine solve_linear_order_from_basis_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> TargetReductionSliceResult
-    requires basis_count <= basis.length {
+    requires basis_count <= basis.length
+{
     let target: LinearFormResult = linear_form_subtract(term_store, left_form, right_form);
-    match target.succeeded {
+    let outcome: TargetReductionSliceResult = match target.succeeded {
         false -> target_reduction_slice_failed(),
         true -> {
             let reduction: TargetReductionSliceResult = reduce_linear_target_slice(
@@ -3581,7 +3684,8 @@ public machine solve_linear_order_from_basis_slice(
                 false -> target_reduction_slice_failed()
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_linear_equality_contradiction_slice(
@@ -3595,9 +3699,10 @@ public machine check_linear_equality_contradiction_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> bool8
-    requires basis_count <= basis.length {
+    requires basis_count <= basis.length
+{
     let target: LinearFormResult = linear_form_subtract(term_store, left_form, right_form);
-    match target.succeeded {
+    let outcome: bool8 = match target.succeeded {
         false -> false,
         true ->
             match target.form.term_count == 0u64 {
@@ -3616,7 +3721,8 @@ public machine check_linear_equality_contradiction_slice(
                     reduction.solved && reduction.residual != 0i64
                 }
             }
-    }
+    };
+    outcome
 }
 
 // --- 8. Order Premises, Inequality Chaining, Contradiction Detection, & Unsigned Sub Safety ---
@@ -3640,7 +3746,7 @@ public machine normalize_order_premise(
     strict_order: bool8,
     fact_index: u64
 ) -> OrderPremiseResult {
-    match form_valid(term_store, left_form) && form_valid(term_store, right_form) {
+    let outcome: OrderPremiseResult = match form_valid(term_store, left_form) && form_valid(term_store, right_form) {
         false -> OrderPremiseResult { succeeded: false, premise: empty_order_premise() },
         true ->
             OrderPremiseResult {
@@ -3654,7 +3760,8 @@ public machine normalize_order_premise(
                     has_subtract_offset: false
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `linear.rs` lines 1983-2007: normalizes `left_form <= minuend_form - subtrahend_form`
@@ -3667,7 +3774,7 @@ public machine normalize_subtract_order_premise(
     strict_order: bool8,
     fact_index: u64
 ) -> OrderPremiseResult {
-    match form_valid(term_store, minuend_form) {
+    let outcome: OrderPremiseResult = match form_valid(term_store, minuend_form) {
         false -> OrderPremiseResult { succeeded: false, premise: empty_order_premise() },
         true -> {
             let shifted_left: LinearFormResult = linear_form_add(term_store, left_form, subtrahend_form);
@@ -3687,7 +3794,8 @@ public machine normalize_subtract_order_premise(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Canonical integer nonnegativity form of an order relation `left <= right` (or `<`):
@@ -3699,7 +3807,7 @@ machine order_slack_form_into(
     strict_order: bool8,
     out_form: @mutable LinearForm
 ) -> bool8 {
-    match linear_form_subtract_into(term_store, right_form, left_form, out_form) {
+    let outcome: bool8 = match linear_form_subtract_into(term_store, right_form, left_form, out_form) {
         false -> false,
         true ->
             match strict_order {
@@ -3718,7 +3826,8 @@ machine order_slack_form_into(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine order_slack_form(
@@ -3728,10 +3837,11 @@ machine order_slack_form(
     strict_order: bool8
 ) -> LinearFormResult {
     mutable out_form: LinearForm;
-    match order_slack_form_into(term_store, left_form, right_form, strict_order, @mutable out_form) {
+    let outcome: LinearFormResult = match order_slack_form_into(term_store, left_form, right_form, strict_order, @mutable out_form) {
         true -> LinearFormResult { succeeded: true, form: out_form },
         false -> linear_form_failed()
-    }
+    };
+    outcome
 }
 
 machine order_implication_failed_into(
@@ -3777,8 +3887,9 @@ machine prove_order_from_premise_step_into(
     requires premise_count <= premises.length
     requires premise_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - premise_index {
-    match premise_index < premise_count {
+    terminates by premise_count - premise_index
+{
+    let outcome: bool8 = match premise_index < premise_count {
         false -> false,
         true ->
             match premises[premise_index].active && form_valid(term_store, @premises[premise_index].left_form) && form_valid(
@@ -3845,7 +3956,8 @@ machine prove_order_from_premise_step_into(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Prover::linear_order_from_premise` (`linear.rs` lines 2061-2210):
@@ -3863,7 +3975,8 @@ public machine prove_linear_order_from_premise(
     goal_strict: bool8
 ) -> OrderImplicationResult
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length {
+    requires atom_count <= atoms.length
+{
     mutable out_result: OrderImplicationResult;
     match form_valid(term_store, goal_left) && form_valid(term_store, goal_right) {
         false -> order_implication_failed_into(@mutable out_result),
@@ -3907,8 +4020,9 @@ machine form_proved_nonnegative(
     exact_coefficients: @mutable [i64]
 ) -> bool8
     requires basis_count <= basis.length
-    requires atom_count <= atoms.length {
-    match form_is_nonnegative_with_atoms(term_store, candidate_form, atoms, atom_count) {
+    requires atom_count <= atoms.length
+{
+    let outcome: bool8 = match form_is_nonnegative_with_atoms(term_store, candidate_form, atoms, atom_count) {
         true -> true,
         false ->
             match basis_count > 0u64 {
@@ -3927,7 +4041,8 @@ machine form_proved_nonnegative(
                     reduction.solved && reduction.residual >= 0i64 && reduction.used_equation_count <= equation_count
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine prove_order_single_premise_slack_step_into(
@@ -3952,8 +4067,9 @@ machine prove_order_single_premise_slack_step_into(
     requires premise_count <= premises.length
     requires premise_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - premise_index {
-    match premise_index < premise_count {
+    terminates by premise_count - premise_index
+{
+    let outcome: bool8 = match premise_index < premise_count {
         false -> false,
         true ->
             match premises[premise_index].active {
@@ -4046,7 +4162,8 @@ machine prove_order_single_premise_slack_step_into(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine prove_order_pair_inner_step_into(
@@ -4072,8 +4189,9 @@ machine prove_order_pair_inner_step_into(
     requires premise_count <= premises.length
     requires second_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - second_index {
-    match second_index < premise_count {
+    terminates by premise_count - second_index
+{
+    let outcome: bool8 = match second_index < premise_count {
         false -> false,
         true ->
             match premises[second_index].active {
@@ -4169,7 +4287,8 @@ machine prove_order_pair_inner_step_into(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine prove_order_pair_outer_step_into(
@@ -4196,8 +4315,9 @@ machine prove_order_pair_outer_step_into(
     requires premise_count <= premises.length
     requires first_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - first_index {
-    match first_index < premise_count {
+    terminates by premise_count - first_index
+{
+    let outcome: bool8 = match first_index < premise_count {
         false -> false,
         true ->
             match premises[first_index].active {
@@ -4320,7 +4440,8 @@ machine prove_order_pair_outer_step_into(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Unified linear inequality implication prover writing directly into `out_result`
@@ -4344,9 +4465,10 @@ public machine prove_linear_order_implication_into(
 ) -> bool8
     requires basis_count <= basis.length
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length {
+    requires atom_count <= atoms.length
+{
     mutable goal_slack_buf: LinearForm;
-    match order_slack_form_into(term_store, goal_left, goal_right, goal_strict, @mutable goal_slack_buf) {
+    let outcome: bool8 = match order_slack_form_into(term_store, goal_left, goal_right, goal_strict, @mutable goal_slack_buf) {
         false -> {
             order_implication_failed_into(out_result);
             false
@@ -4448,7 +4570,8 @@ public machine prove_linear_order_implication_into(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine prove_linear_order_implication(
@@ -4469,7 +4592,8 @@ public machine prove_linear_order_implication(
 ) -> OrderImplicationResult
     requires basis_count <= basis.length
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length {
+    requires atom_count <= atoms.length
+{
     mutable out_result: OrderImplicationResult;
     _ = prove_linear_order_implication_into(
         term_store,
@@ -4506,9 +4630,10 @@ machine slack_is_contradictory(
     exact_coefficients: @mutable [i64]
 ) -> bool8
     requires basis_count <= basis.length
-    requires atom_count <= atoms.length {
+    requires atom_count <= atoms.length
+{
     let negated_slack: LinearFormResult = linear_form_negate(term_store, slack_form);
-    match negated_slack.succeeded {
+    let outcome: bool8 = match negated_slack.succeeded {
         false -> false,
         true -> {
             let minus_one: LinearForm = linear_form_constant(-1i64);
@@ -4530,7 +4655,8 @@ machine slack_is_contradictory(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine detect_single_contradiction_step(
@@ -4551,8 +4677,9 @@ machine detect_single_contradiction_step(
     requires premise_count <= premises.length
     requires premise_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - premise_index {
-    match premise_index < premise_count {
+    terminates by premise_count - premise_index
+{
+    let outcome: ContradictionResult = match premise_index < premise_count {
         false -> ContradictionResult {
                 contradictory: false,
                 first_premise_index: INVALID_INDEX,
@@ -4614,7 +4741,8 @@ machine detect_single_contradiction_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine detect_pair_contradiction_inner_step(
@@ -4637,8 +4765,9 @@ machine detect_pair_contradiction_inner_step(
     requires premise_count <= premises.length
     requires second_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - second_index {
-    match second_index < premise_count {
+    terminates by premise_count - second_index
+{
+    let outcome: ContradictionResult = match second_index < premise_count {
         false -> ContradictionResult {
                 contradictory: false,
                 first_premise_index: INVALID_INDEX,
@@ -4713,7 +4842,8 @@ machine detect_pair_contradiction_inner_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine detect_pair_contradiction_outer_step(
@@ -4734,8 +4864,9 @@ machine detect_pair_contradiction_outer_step(
     requires premise_count <= premises.length
     requires first_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - first_index {
-    match first_index < premise_count {
+    terminates by premise_count - first_index
+{
+    let outcome: ContradictionResult = match first_index < premise_count {
         false -> ContradictionResult {
                 contradictory: false,
                 first_premise_index: INVALID_INDEX,
@@ -4822,7 +4953,8 @@ machine detect_pair_contradiction_outer_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine detect_order_contradiction(
@@ -4840,7 +4972,8 @@ public machine detect_order_contradiction(
 ) -> ContradictionResult
     requires basis_count <= basis.length
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length {
+    requires atom_count <= atoms.length
+{
     let single_hit: ContradictionResult = detect_single_contradiction_step(
         term_store,
         basis,
@@ -4855,7 +4988,7 @@ public machine detect_order_contradiction(
         working_uses,
         exact_coefficients
     );
-    match single_hit.contradictory {
+    transition single_hit.contradictory {
         true -> single_hit,
         false ->
             detect_pair_contradiction_outer_step(
@@ -4894,7 +5027,8 @@ public machine prove_unsigned_subtraction_no_underflow(
 ) -> bool8
     requires basis_count <= basis.length
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length {
+    requires atom_count <= atoms.length
+{
     let implication: OrderImplicationResult = prove_linear_order_implication(
         term_store,
         basis,
@@ -4937,9 +5071,10 @@ public machine prove_unsigned_subtraction_upper_bound(
 ) -> bool8
     requires basis_count <= basis.length
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length {
+    requires atom_count <= atoms.length
+{
     let shifted_bound: LinearFormResult = linear_form_add(term_store, bound_form, subtrahend_form);
-    match shifted_bound.succeeded {
+    let outcome: bool8 = match shifted_bound.succeeded {
         false -> false,
         true -> {
             let implication: OrderImplicationResult = prove_linear_order_implication(
@@ -4960,7 +5095,8 @@ public machine prove_unsigned_subtraction_upper_bound(
             );
             implication.proved
         }
-    }
+    };
+    outcome
 }
 
 // Full exact unsigned subtraction safety check (`0 <= minuend - subtrahend <= minuend <= U_MAX`):
@@ -4982,7 +5118,8 @@ public machine prove_exact_unsigned_subtraction_safe(
 ) -> UnsignedSubCheckResult
     requires basis_count <= basis.length
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length {
+    requires atom_count <= atoms.length
+{
     let no_underflow: bool8 = prove_unsigned_subtraction_no_underflow(
         term_store,
         basis,
@@ -5034,8 +5171,9 @@ machine find_kept_subject_step(
 ) -> u64
     requires kept_count <= kept_def_indices.length
     requires scan_index <= kept_count
-    terminates by kept_count - scan_index {
-    match scan_index < kept_count {
+    terminates by kept_count - scan_index
+{
+    let outcome: u64 = match scan_index < kept_count {
         false -> INVALID_INDEX,
         true -> {
             let def_index: u64 = kept_def_indices[scan_index];
@@ -5044,7 +5182,8 @@ machine find_kept_subject_step(
                 false -> find_kept_subject_step(definitions, kept_def_indices, kept_count, target_subject, scan_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dependencies_contain_step(
@@ -5055,15 +5194,17 @@ machine dependencies_contain_step(
 ) -> bool8
     requires entry_count <= entries.length
     requires scan_index <= entry_count
-    terminates by entry_count - scan_index {
-    match scan_index < entry_count {
+    terminates by entry_count - scan_index
+{
+    let outcome: bool8 = match scan_index < entry_count {
         false -> false,
         true ->
             match entries[scan_index] == target_value {
                 true -> true,
                 false -> dependencies_contain_step(entries, entry_count, target_value, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data EnqueueDepsResult [copy] {
@@ -5089,8 +5230,9 @@ machine enqueue_deps_step(
     requires seen_count <= seen.length
     ensures result.next_worklist_count <= worklist.length
     ensures result.next_seen_count <= seen.length
-    terminates by dep_count - dep_index {
-    match dep_index < dep_count {
+    terminates by dep_count - dep_index
+{
+    let outcome: EnqueueDepsResult = match dep_index < dep_count {
         false -> EnqueueDepsResult {
                 reaches_subject: false,
                 overflowed: false,
@@ -5136,7 +5278,8 @@ machine enqueue_deps_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ReachabilityOutcome [copy] {
@@ -5159,8 +5302,9 @@ machine reaches_subject_worklist_step(
     requires kept_count <= kept_def_indices.length
     requires worklist_count <= worklist.length
     requires seen_count <= seen.length
-    terminates by remaining_steps {
-    match worklist_count == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: ReachabilityOutcome = match worklist_count == 0u64 {
         true -> ReachabilityOutcome { reaches_subject: false, overflowed: false },
         false ->
             match remaining_steps == 0u64 {
@@ -5228,7 +5372,8 @@ machine reaches_subject_worklist_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine filter_acyclic_slice_step(
@@ -5248,8 +5393,9 @@ machine filter_acyclic_slice_step(
     requires kept_count <= kept_fact_indices.length
     requires kept_count <= kept_def_indices.length
     ensures result.kept_count <= kept_fact_indices.length
-    terminates by definition_count - definition_index {
-    match definition_index < definition_count {
+    terminates by definition_count - definition_index
+{
+    let outcome: AcyclicFilterResult = match definition_index < definition_count {
         false -> AcyclicFilterResult { succeeded: true, kept_count: kept_count },
         true -> {
             let candidate: ValueEqualityDef = definitions[definition_index];
@@ -5405,7 +5551,8 @@ machine filter_acyclic_slice_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice entry mirroring `Prover::acyclic_value_equalities`: fails
@@ -5421,7 +5568,8 @@ public machine filter_acyclic_value_equalities_slice(
     kept_fact_indices: @mutable [u64]
 ) -> AcyclicFilterResult
     requires definition_count <= definitions.length
-    ensures result.kept_count <= kept_fact_indices.length {
+    ensures result.kept_count <= kept_fact_indices.length
+{
     filter_acyclic_slice_step(dependencies, definitions, definition_count, 0u64, linear_only, kept_def_indices, kept_fact_indices, worklist, seen, 0u64)
 }
 
@@ -5518,12 +5666,13 @@ public machine compare_linear_expr_nodes(
     left_root: u64,
     right_root: u64
 ) -> i8
-    requires node_count <= nodes.length {
-    transition {
+    requires node_count <= nodes.length
+{
+    let outcome: i8 = match {
         left_root >= node_count || right_root >= node_count -> LINEAR_CMP_INVALID,
         left_root == right_root -> LINEAR_CMP_EQUAL,
         _ -> {
-            transition |dyn|::allocate_zeroed::<ComparisonFrame>(node_count +| 1u64) {
+            match |dyn|::allocate_zeroed::<ComparisonFrame>(node_count +| 1u64) {
                 |dyn|::CreateOutcome::Failed -> LINEAR_CMP_INVALID,
                 |dyn|::CreateOutcome::Ok { buffer } -> {
                     mutable storage: |dyn|::DynamicBuffer<ComparisonFrame> = move buffer;
@@ -5540,7 +5689,8 @@ public machine compare_linear_expr_nodes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine compare_step(
         nodes: @[LinearExprNode],
@@ -5551,22 +5701,23 @@ public machine compare_linear_expr_nodes(
     ) -> i8
         requires node_count <= nodes.length
         requires stack_len <= stack.length
-        terminates by remaining_steps {
-        transition {
+        terminates by remaining_steps
+    {
+        let outcome: i8 = match {
             stack_len == 0u64 -> LINEAR_CMP_EQUAL,
             remaining_steps == 0u64 -> LINEAR_CMP_INVALID,
             _ -> {
                 let top_slot: u64 = stack_len - 1u64;
                 let left_idx: u64 = stack[top_slot].left;
                 let right_idx: u64 = stack[top_slot].right;
-                transition {
+                match {
                     left_idx >= node_count || right_idx >= node_count -> LINEAR_CMP_INVALID,
                     left_idx == right_idx -> compare_step(nodes, node_count, stack, top_slot, remaining_steps - 1u64),
                     _ -> {
                         let left_node: LinearExprNode = nodes[left_idx];
                         let right_node: LinearExprNode = nodes[right_idx];
                         let hdr_cmp: i8 = linear_node_header_cmp(left_node, right_node);
-                        transition {
+                        match {
                             hdr_cmp != LINEAR_CMP_EQUAL -> hdr_cmp,
                             linear_expr_has_right_child(left_node.kind) ->
                                 match top_slot + 1u64 < stack.length {
@@ -5591,7 +5742,8 @@ public machine compare_linear_expr_nodes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -5603,9 +5755,10 @@ public machine canonicalize_integer_math_equality_operands(
     left_index: u64,
     right_index: u64
 ) -> CanonicalMathEqualityPair
-    requires node_count <= nodes.length {
+    requires node_count <= nodes.length
+{
     let order: i8 = compare_linear_expr_nodes(nodes, node_count, left_index, right_index);
-    transition order == LINEAR_CMP_INVALID {
+    let outcome: CanonicalMathEqualityPair = match order == LINEAR_CMP_INVALID {
         true -> CanonicalMathEqualityPair {
                 valid: false,
                 left_index: 0u64,
@@ -5627,5 +5780,6 @@ public machine canonicalize_integer_math_equality_operands(
                         swapped: false
                     }
             }
-    }
+    };
+    outcome
 }

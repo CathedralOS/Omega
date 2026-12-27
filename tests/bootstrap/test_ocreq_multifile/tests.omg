@@ -40,11 +40,20 @@ machine append_multifile_group_range(
     transition start_group >= end_group {
         true -> |case_table|::OcreqCaseListStepOutcome::Ok { list: move list },
         false ->
-            match |vectors|::append_ocreq_multifile_group(move list, start_group) {
+            append_multifile_group_range_advance(move list, start_group, end_group)
+    }
+
+    machine append_multifile_group_range_advance(list: |case_table|::OcreqCaseList, start_group: u64, end_group: u64) -> |case_table|::OcreqCaseListStepOutcome
+    requires start_group <= end_group && end_group <= 15u64
+    terminates by end_group - start_group
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires start_group < end_group { let selected_branch: |case_table|::OcreqCaseListStepOutcome = |vectors|::append_ocreq_multifile_group(move list, start_group);
+        transition selected_branch {
                 |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
                 |case_table|::OcreqCaseListStepOutcome::Ok { list as next_list } -> append_multifile_group_range(move next_list, start_group + 1u64, end_group)
-            }
-    }
+            } }
 }
 
 machine verify_framing_and_collect_summary(
@@ -55,7 +64,7 @@ machine verify_framing_and_collect_summary(
 ) -> bool8
     reaches none {
     let total: u64 = |case_table|::ocreq_case_list_count(cases);
-    match total >= min_cases {
+    transition total >= min_cases {
         false -> false,
         true -> walk(cases, expected_positives, 0u64, total, 0u64, 0u64, min_refusals)
     }
@@ -74,14 +83,29 @@ machine verify_framing_and_collect_summary(
         reaches none {
         transition case_index >= total {
             true -> positive_cursor == expected_positives.length && refusal_count >= min_refusals,
-            false -> {
+            false -> walk_advance(cases, expected_positives, case_index, total, positive_cursor, refusal_count, min_refusals)
+        }
+
+        machine walk_advance(cases: @|case_table|::OcreqCaseList, expected_positives: @[@[u8]], case_index: u64, total: u64, positive_cursor: u64, refusal_count: u64, min_refusals: u64) -> bool8
+        requires case_index <= total && positive_cursor <= expected_positives.length
+        terminates by total - case_index
+        reaches none
+            requires case_index < total {
                 let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(cases, case_index);
                 let raw: @[u8] = |pages|::as_slice::<u8>(@cases.data_buffer.run);
                 let bounds_ok: bool8 = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start && meta.request_start <= raw.length
                     && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
                 transition bounds_ok {
                     false -> false,
-                    true -> {
+                    true -> walk_step_2(cases, expected_positives, case_index, total, positive_cursor, refusal_count, min_refusals, bounds_ok, raw, meta)
+                }
+
+                machine walk_step_2(cases: @|case_table|::OcreqCaseList, expected_positives: @[@[u8]], case_index: u64, total: u64, positive_cursor: u64, refusal_count: u64, min_refusals: u64, bounds_ok: bool8, raw: @[u8], meta: |case_table|::OcreqCaseMeta) -> bool8
+        requires case_index <= total && positive_cursor <= expected_positives.length
+        terminates by total - case_index
+        reaches none
+            requires case_index < total
+                    requires bounds_ok {
                         let label: @[u8] = @raw[meta.label_start..meta.label_start + meta.label_length];
                         let payload: @[u8] = @raw[meta.request_start..meta.request_start + meta.request_length];
                         let subject_length: u64 = |byte_arena|::read_u32_le(payload, 8u64) as u64;
@@ -90,12 +114,44 @@ machine verify_framing_and_collect_summary(
                         transition framed_ok {
                             false -> false,
                             true ->
-                                match meta.has_expected_value {
+                                walk_step_3(cases, expected_positives, case_index, total, positive_cursor, refusal_count, min_refusals, bounds_ok, meta, framed_ok, label)
+                        }
+
+                        machine walk_step_3(cases: @|case_table|::OcreqCaseList, expected_positives: @[@[u8]], case_index: u64, total: u64, positive_cursor: u64, refusal_count: u64, min_refusals: u64, bounds_ok: bool8, meta: |case_table|::OcreqCaseMeta, framed_ok: bool8, label: @[u8]) -> bool8
+        requires case_index <= total && positive_cursor <= expected_positives.length
+        terminates by total - case_index
+        reaches none
+            requires case_index < total
+                    requires bounds_ok
+                            requires framed_ok { transition meta.has_expected_value {
                                     true ->
-                                        match positive_cursor < expected_positives.length {
+                                        walk_step_4(cases, expected_positives, case_index, total, positive_cursor, refusal_count, min_refusals, bounds_ok, meta, framed_ok, label),
+                                    false -> walk(cases, expected_positives, case_index + 1u64, total, positive_cursor, refusal_count +| 1u64, min_refusals)
+                                }
+
+                            machine walk_step_4(cases: @|case_table|::OcreqCaseList, expected_positives: @[@[u8]], case_index: u64, total: u64, positive_cursor: u64, refusal_count: u64, min_refusals: u64, bounds_ok: bool8, meta: |case_table|::OcreqCaseMeta, framed_ok: bool8, label: @[u8]) -> bool8
+        requires case_index <= total && positive_cursor <= expected_positives.length
+        terminates by total - case_index
+        reaches none
+            requires case_index < total
+                    requires bounds_ok
+                            requires framed_ok
+                                requires meta.has_expected_value { transition positive_cursor < expected_positives.length {
                                             false -> false,
                                             true ->
-                                                match |byte_arena|::bytes_equal(label, expected_positives[positive_cursor]) {
+                                                walk_step_5(cases, expected_positives, case_index, total, positive_cursor, refusal_count, min_refusals, bounds_ok, meta, framed_ok, label)
+                                        }
+
+                                machine walk_step_5(cases: @|case_table|::OcreqCaseList, expected_positives: @[@[u8]], case_index: u64, total: u64, positive_cursor: u64, refusal_count: u64, min_refusals: u64, bounds_ok: bool8, meta: |case_table|::OcreqCaseMeta, framed_ok: bool8, label: @[u8]) -> bool8
+        requires case_index <= total && positive_cursor <= expected_positives.length
+        terminates by total - case_index
+        reaches none
+            requires case_index < total
+                    requires bounds_ok
+                            requires framed_ok
+                                requires meta.has_expected_value
+                                    requires positive_cursor < expected_positives.length { let selected_branch: bool8 = |byte_arena|::bytes_equal(label, expected_positives[positive_cursor]);
+                                    transition selected_branch {
                                                     false -> false,
                                                     true ->
                                                         walk(
@@ -107,15 +163,9 @@ machine verify_framing_and_collect_summary(
                                                             refusal_count,
                                                             min_refusals
                                                         )
-                                                }
-                                        },
-                                    false -> walk(cases, expected_positives, case_index + 1u64, total, positive_cursor, refusal_count +| 1u64, min_refusals)
-                                }
-                        }
+                                                } } } }
                     }
-                }
             }
-        }
     }
 }
 
@@ -144,7 +194,7 @@ machine verify_group_range(
                     require_true(summary_ok);
                 }
             }
-    }
+    };
 }
 
 machine verify_group_0_case(
@@ -169,7 +219,7 @@ machine verify_group_0_case(
                     require_true(summary_ok);
                 }
             }
-    }
+    };
 }
 
 public machine test_multifile_group_0_case_0()

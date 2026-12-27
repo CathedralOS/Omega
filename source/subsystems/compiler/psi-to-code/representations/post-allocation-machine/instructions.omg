@@ -51,17 +51,17 @@ public machine find_operand_footprint(
 ) -> OptFootprintIndex {
     let start: u64 = inst.operands_range.start;
     let end: u64 = inst.operands_range.end;
-    transition start <= end {
+    let outcome: OptFootprintIndex = match start <= end {
         true -> {
-            transition end <= operand_pool.length {
+            match end <= operand_pool.length {
                 true -> {
                     let sub: @[|op|::PhysicalOperandFootprint] = @operand_pool[start..end];
                     let offset: u64 = operand as u64;
-                    transition offset < sub.length {
+                    match offset < sub.length {
                         true -> {
-                            transition sub[offset].operand == operand {
+                            match sub[offset].operand == operand {
                                 true -> {
-                                    transition offset <= 18446744073709551615u64 - start {
+                                    match offset <= 18446744073709551615u64 - start {
                                         true -> OptFootprintIndex { found: true, index: start + offset },
                                         _ -> scan(operand_pool, start, end, operand)
                                     }
@@ -76,7 +76,8 @@ public machine find_operand_footprint(
             }
         },
         _ -> OptFootprintIndex { found: false, index: 0u64 }
-    }
+    };
+    outcome
 
     machine scan(
         pool: @[|op|::PhysicalOperandFootprint],
@@ -85,15 +86,17 @@ public machine find_operand_footprint(
         target: u16
     ) -> OptFootprintIndex
         requires entry_index <= end && end <= pool.length
-        terminates by end - entry_index {
-        match entry_index < end {
+        terminates by end - entry_index
+    {
+        let outcome: OptFootprintIndex = match entry_index < end {
             false -> OptFootprintIndex { found: false, index: 0u64 },
             _ ->
                 match pool[entry_index].operand == target {
                     true -> OptFootprintIndex { found: true, index: entry_index },
                     _ -> scan(pool, entry_index + 1u64, end, target)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -101,7 +104,7 @@ public machine count_function_instructions(
     blocks: @[PostAllocationMachineBlock],
     blocks_range: |rv|::SliceRange
 ) -> u64 {
-    match blocks_range.start <= blocks_range.end && blocks_range.end <= blocks.length {
+    transition blocks_range.start <= blocks_range.end && blocks_range.end <= blocks.length {
         true -> sum_loop(blocks, blocks_range.start, blocks_range.end, 0u64),
         _ -> 0u64
     }
@@ -114,8 +117,9 @@ public machine count_function_instructions(
     ) -> u64
         requires index <= end && end <=
         blocks.length
-        terminates by end - index {
-        match index < end {
+        terminates by end - index
+    {
+        let outcome: u64 = match index < end {
             false -> accumulator,
             _ -> {
                 let ir: |rv|::SliceRange = blocks[index].instructions_range;
@@ -128,6 +132,7 @@ public machine count_function_instructions(
                     _ -> 18446744073709551615u64
                 }
             }
-        }
+        };
+        outcome
     }
 }

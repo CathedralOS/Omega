@@ -27,7 +27,7 @@ use {native_execution_scope}/execution_scope.omg as exec_scope;
 machine to_execution_scope_arch(
     target_arch: u8
 ) -> u8 {
-    match target_arch {
+    transition target_arch {
         0u8 -> 1u8, // TARGET_ARCH_X86_64 -> target_profile::ARCH_X86_64
         1u8 -> 0u8, // TARGET_ARCH_AARCH64 -> target_profile::ARCH_AARCH64
         2u8 -> 2u8, // TARGET_ARCH_WASM -> target_profile::ARCH_WASM32
@@ -39,7 +39,7 @@ machine to_execution_scope_arch(
 machine to_calling_policy_arch(
     target_arch: u8
 ) -> u8 {
-    match target_arch {
+    transition target_arch {
         0u8 -> |call_plans|::ARCH_X86_64,
         1u8 -> |call_plans|::ARCH_AARCH64,
         2u8 -> |call_plans|::ARCH_WASM,
@@ -51,7 +51,7 @@ machine to_calling_policy_arch(
 machine to_arithmetic_operator(
     operation_kind: u8
 ) -> u8 {
-    match operation_kind {
+    transition operation_kind {
         |abstract_ir|::ADMIT_OP_ADD -> |integer|::OP_ADD,
         |abstract_ir|::ADMIT_OP_SUB -> |integer|::OP_SUBTRACT,
         |abstract_ir|::ADMIT_OP_MUL -> |integer|::OP_MULTIPLY,
@@ -199,10 +199,10 @@ machine blocks_are_contiguous(
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
         terminates by limit - cursor
     {
-        transition cursor < limit {
+        let outcome: bool8 = match cursor < limit {
             false -> true,
             true -> {
-                transition prev_id < MAX_U64 {
+                match prev_id < MAX_U64 {
                     false -> false,
                     true -> {
                         let expected_id: u64 = prev_id + 1u64;
@@ -227,7 +227,8 @@ machine blocks_are_contiguous(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -260,13 +261,13 @@ machine index_blocks(
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     terminates by limit - cursor
 {
-    transition cursor < limit {
+    let outcome: bool8 = match cursor < limit {
         false -> true,
         true -> {
             let id: u64 = ad_blks[cursor].block_id;
             let rel_id: u64 = (cursor - src_base) + 1u64;
             let inserted: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(header, slots, id, rel_id as u32);
-            transition inserted.status == |direct_probe|::DIRECT_PROBE_OK && !inserted.replaced {
+            match inserted.status == |direct_probe|::DIRECT_PROBE_OK && !inserted.replaced {
                 false -> false,
                 true ->
                     index_blocks(
@@ -287,7 +288,8 @@ machine index_blocks(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Returns 1-based function-local offset (1..=lookup.count), or 0 when absent.
@@ -296,15 +298,15 @@ machine local_block_id(
     slots: @[|direct_probe|::DirectProbeSlotU64U32],
     id: u64
 ) -> u64 {
-    transition lookup.contiguous {
+    let outcome: u64 = match lookup.contiguous {
         true -> {
             let start_id: u64 = lookup.start_id;
             let count: u64 = lookup.count;
-            transition id >= start_id {
+            match id >= start_id {
                 false -> 0u64,
                 true -> {
                     let offset: u64 = id - start_id;
-                    transition offset < count && offset < PAGE {
+                    match offset < count && offset < PAGE {
                         true -> offset + 1u64,
                         false -> 0u64
                     }
@@ -318,7 +320,8 @@ machine local_block_id(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_input_entry_function(
@@ -373,7 +376,7 @@ machine find_input_entry_function(
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
         terminates by limit - function_index
     {
-        transition function_index < limit {
+        let outcome: bool8 = match function_index < limit {
             true ->
                 match ad_fns[function_index].machine_id == target_machine_id {
                     true -> true,
@@ -394,7 +397,8 @@ machine find_input_entry_function(
                         )
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -413,14 +417,14 @@ machine valid_constant(
 ) -> bool8 {
     let ty: u8 = operation.result_scalar_type;
     let bits: u64 = operation.immediate_magnitude;
-    transition {
+    let outcome: bool8 = match {
         !operation.has_immediate || operation.immediate_negative || operation.register_class != |abstract_ir|::REG_CLASS_GPR64 -> false,
         operation.operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL -> ty == |abstract_ir|::SCALAR_TYPE_BOOL && bits <= 1,
         ty == |abstract_ir|::SCALAR_TYPE_U64 || ty == |abstract_ir|::SCALAR_TYPE_I64 || ty == |abstract_ir|::SCALAR_TYPE_F64 -> true,
         ty == |abstract_ir|::SCALAR_TYPE_F32 -> (bits >> 32u32) == 0u64,
         _ -> {
             let width: u16 = |abstract_ir|::integer_bits(ty);
-            transition {
+            match {
                 width == 0 -> false,
                 width >= 64 -> true,
                 |abstract_ir|::signed_integer(ty) -> {
@@ -430,7 +434,8 @@ machine valid_constant(
                 _ -> (bits >>(width as u32)) == 0
             }
         }
-    }
+    };
+    outcome
 }
 
 data SpanCopy [copy] {
@@ -450,7 +455,7 @@ machine admit_arguments(
     let count: u64 = span.count as u64;
     let dest: u64 = $out_count;
     let failed: SpanCopy = SpanCopy { ok: false, span: |abstract_ir|::CallArgumentSpan { .. } };
-    transition {
+    let outcome: SpanCopy = match {
         !|abstract_ir|::contains_arguments(source, source_values, span) || start > source_values.length || count > source_values.length - start -> failed,
         require_exact && start != dest -> failed,
         dest > out_values.length || count > out_values.length - dest || dest > 4294967295u64 -> failed,
@@ -464,7 +469,8 @@ machine admit_arguments(
                 span: |abstract_ir|::CallArgumentSpan { start: dest as u32, count: span.count }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fill the published row in place. The table is reused between programs, so
@@ -678,7 +684,7 @@ machine lower_operation_entry(
                 _ -> 99u32
             }
     };
-    transition fast_status == |abstract_ir|::ADMIT_OK {
+    let outcome: u32 = match fast_status == |abstract_ir|::ADMIT_OK {
         true -> |abstract_ir|::ADMIT_OK,
         false ->
             match op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
@@ -870,7 +876,8 @@ machine lower_operation_entry(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine retain_operation_fact(
@@ -899,7 +906,7 @@ machine retain_operation_fact(
 {
     let obligation: u64 = ad_ops[index].obligation;
     let dest: u64 = $fact_count;
-    transition {
+    let outcome: bool8 = match {
         obligation == 0 -> true,
         dest >= fact_rows.length || machine_id == 0 -> false,
         _ ->
@@ -927,7 +934,8 @@ machine retain_operation_fact(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine lower_block_operations_loop(
@@ -961,9 +969,9 @@ machine lower_block_operations_loop(
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     terminates by operation_end - operation_cursor
 {
-    transition operation_cursor < operation_end {
+    let outcome: u32 = match operation_cursor < operation_end {
         true -> {
-            transition dest_op_cursor >= out_operations.length {
+            match dest_op_cursor >= out_operations.length {
                 true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, operation_cursor),
                 false -> {
                     mutable has_obligation: bool8 = false;
@@ -985,7 +993,7 @@ machine lower_block_operations_loop(
                         @mutable has_obligation,
                         state
                     );
-                    transition {
+                    match {
                         status != |abstract_ir|::ADMIT_OK -> status,
                         has_obligation && !retain_operation_fact(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, machine_id, operation_cursor, out_facts, @mutable state.fact_count) ->
                             fail_state(state, |abstract_ir|::ADMIT_REFUSAL_OBLIGATION, operation_cursor),
@@ -1015,7 +1023,8 @@ machine lower_block_operations_loop(
             }
         },
         false -> |abstract_ir|::ADMIT_OK
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_machine_id(
@@ -1040,10 +1049,24 @@ machine has_duplicate_machine_id(
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     reaches |vm|::OsPageMemory
 {
-    match strictly_increasing(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, 0u64, 0u64, function_limit) {
+    let outcome: bool8 = match strictly_increasing(
+            input,
+            ad_types,
+            ad_bindings,
+            ad_args,
+            ad_ev_idx,
+            ad_ev_rows,
+            ad_fns,
+            ad_blks,
+            ad_ops,
+            0u64,
+            0u64,
+            function_limit
+        ) {
         true -> false,
         false -> has_duplicate_machine_id_indexed(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, function_limit)
-    }
+    };
+    outcome
 
     machine strictly_increasing(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
@@ -1070,7 +1093,7 @@ machine has_duplicate_machine_id(
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
         terminates by limit - cursor
     {
-        transition cursor < limit {
+        let outcome: bool8 = match cursor < limit {
             false -> true,
             true -> {
                 let id: u64 = ad_fns[cursor].machine_id;
@@ -1079,7 +1102,8 @@ machine has_duplicate_machine_id(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Cold O(F) duplicate check using `omega_arena/direct_probe` when machine
@@ -1106,7 +1130,7 @@ machine has_duplicate_machine_id(
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
         reaches |vm|::OsPageMemory
     {
-        transition limit <= SMALL_PROBE_LIMIT {
+        let outcome: bool8 = match limit <= SMALL_PROBE_LIMIT {
             true -> {
                 mutable slots: [|direct_probe|::DirectProbeSlotU64U32; SMALL_PROBE_SLOTS];
                 mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: SMALL_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
@@ -1127,7 +1151,8 @@ machine has_duplicate_machine_id(
                 )
             },
             false -> has_duplicate_machine_id_wide(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, limit)
-        }
+        };
+        outcome
     }
 
     machine has_duplicate_machine_id_wide(
@@ -1152,7 +1177,7 @@ machine has_duplicate_machine_id(
             && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     {
-        match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(PROBE_SLOTS) {
+        let outcome: bool8 = match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(PROBE_SLOTS) {
             |dyn|::CreateOutcome::Failed -> true,
             |dyn|::CreateOutcome::Ok { buffer as raw_slots } -> {
                 mutable slots_buf: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
@@ -1175,7 +1200,8 @@ machine has_duplicate_machine_id(
                 |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buf);
                 dup
             }
-        }
+        };
+        outcome
     }
 
     machine probe_loop(
@@ -1204,7 +1230,7 @@ machine has_duplicate_machine_id(
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
         terminates by limit - cursor
     {
-        transition cursor < limit {
+        let outcome: bool8 = match cursor < limit {
             false -> false,
             true -> {
                 let inserted: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(
@@ -1213,13 +1239,14 @@ machine has_duplicate_machine_id(
                     ad_fns[cursor].machine_id,
                     (cursor + 1u64) as u32
                 );
-                transition inserted.status != |direct_probe|::DIRECT_PROBE_OK || inserted.replaced {
+                match inserted.status != |direct_probe|::DIRECT_PROBE_OK || inserted.replaced {
                     true -> true,
                     false ->
                         probe_loop(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, header, slots, cursor + 1u64, limit)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1251,7 +1278,7 @@ machine admit_edge(
     let dest: u64 = $out_count;
     let failed: EdgeCopy = EdgeCopy { ok: false, edge: |abstract_ir|::ScalarEdge { .. } };
     let empty_ok: EdgeCopy = EdgeCopy { ok: true, edge: |abstract_ir|::ScalarEdge { .. } };
-    transition {
+    let outcome: EdgeCopy = match {
         target == 0 || target > input.block_count || target > ad_blks.length -> failed,
         |scalar_lower|::check_successor_edge_arity(true, ad_blks[target -1].scalar_param_count, edge_count, ad_blks[target -1].structural_param_count, structural_count) != |scalar_lower|::TERMINATOR_OK ->
             failed,
@@ -1272,7 +1299,8 @@ machine admit_edge(
                 false -> failed
             }
         }
-    }
+    };
+    outcome
 
     machine ascending(
         rows: @[|abstract_ir|::ScalarBinding],
@@ -1303,11 +1331,11 @@ machine admit_edge(
             requires index <= rows.length
             terminates by rows.length - index
         {
-            transition index < rows.length {
+            let outcome: bool8 = match index < rows.length {
                 false -> true,
                 true -> {
                     let parameter: u64 = rows[index].parameter as u64;
-                    transition {
+                    match {
                         parameter >= assigned.length || assigned[parameter] -> false,
                         _ -> {
                             assigned[parameter] = true;
@@ -1315,7 +1343,8 @@ machine admit_edge(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1328,13 +1357,13 @@ machine admit_edge(
         requires index <= rows.length
         terminates by rows.length - index
     {
-        transition index < rows.length {
+        let outcome: bool8 = match index < rows.length {
             false -> true,
             true -> {
                 let row: |abstract_ir|::ScalarBinding = rows[index];
                 let at: u64 = $out_count;
                 let destination: u64 = row.parameter as u64;
-                transition {
+                match {
                     at >= out_rows.length || destination == 0 || destination >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
                     row.argument == 0 || row.argument >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
                     row.scalar_type != |abstract_ir|::SCALAR_TYPE_BOOL && !|abstract_ir|::is_integer(row.scalar_type) && !|abstract_ir|::is_ieee_float(row.scalar_type) ->
@@ -1346,7 +1375,8 @@ machine admit_edge(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1482,7 +1512,7 @@ machine validate_and_lower_terminator(
             ) == |scalar_lower|::TERMINATOR_OK,
         _ -> false
     };
-    match verdict_ok {
+    let outcome: u32 = match verdict_ok {
         false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_TERMINATOR, block_index),
         true -> {
             out_terminators[dest_block_index] = |abstract_ir|::AbstractTerminatorEntry {
@@ -1497,7 +1527,8 @@ machine validate_and_lower_terminator(
             };
             |abstract_ir|::ADMIT_OK
         }
-    }
+    };
+    outcome
 }
 
 machine lower_function_blocks_loop(
@@ -1544,7 +1575,7 @@ machine lower_function_blocks_loop(
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     terminates by block_end - block_cursor
 {
-    transition block_cursor < block_end {
+    let outcome: u32 = match block_cursor < block_end {
         true -> {
             let block_input: @|abstract_ir|::AdmittedBlockInput = @ad_blks[block_cursor];
             let ops_start: u64 = block_input.operations_start as u64;
@@ -1555,7 +1586,7 @@ machine lower_function_blocks_loop(
                 true -> ops_start,
                 false -> state.operation_count
             };
-            transition ops_start <= total_op_count && ops_len <= total_op_count - ops_start && block_cursor < 4294967295u64 && dest_blk < 4294967295u64
+            match ops_start <= total_op_count && ops_len <= total_op_count - ops_start && block_cursor < 4294967295u64 && dest_blk < 4294967295u64
                     && dest_blk < out_blocks.length && dest_blk < out_terminators.length && struct_params <= 4294967295u64 && ops_len <= 4294967295u64
                     && dest_op_start <= out_operations.length && ops_len <= out_operations.length - dest_op_start && dest_op_start <= 4294967295u64
                     && ops_start <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ops_len <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS - ops_start {
@@ -1665,7 +1696,8 @@ machine lower_function_blocks_loop(
             }
         },
         false -> |abstract_ir|::ADMIT_OK
-    }
+    };
+    outcome
 }
 
 machine valid_parameters(
@@ -1676,17 +1708,18 @@ machine valid_parameters(
     requires index <= count
     terminates by count - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == count -> true,
         index >= parameters.length -> false,
         _ -> {
             let ty: u8 = parameters[index];
-            transition ty == |abstract_ir|::SCALAR_TYPE_BOOL || |abstract_ir|::is_integer(ty) || |abstract_ir|::is_ieee_float(ty) {
+            match ty == |abstract_ir|::SCALAR_TYPE_BOOL || |abstract_ir|::is_integer(ty) || |abstract_ir|::is_ieee_float(ty) {
                 true -> valid_parameters(parameters, count, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_function_header(
@@ -1701,7 +1734,7 @@ machine validate_function_header(
     let rf_count: u64 = function_input.result_fields.count as u64;
     let pt_start: u64 = function_input.parameter_types.start as u64;
     let pt_count: u64 = function_input.parameter_types.count as u64;
-    transition {
+    let outcome: u32 = match {
         !|exec_scope|::scope_target_accepts(function_input.assembly_target_req, scope_arch) ->
             fail_state(state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, function_cursor),
         function_input.result_kind > |abstract_calls|::RESULT_STRUCTURAL || (function_input.result_kind == |abstract_calls|::RESULT_STRUCTURAL) != (function_input.result_structural_type != 0) ->
@@ -1712,7 +1745,8 @@ machine validate_function_header(
             fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
         valid_parameters(@scalar_type_bytes[pt_start..pt_start + pt_count], pt_count, 0) -> |abstract_ir|::ADMIT_OK,
         _ -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor)
-    }
+    };
+    outcome
 }
 
 machine emit_function_with_lookup(
@@ -1768,7 +1802,7 @@ machine emit_function_with_lookup(
         true -> dest_blocks_start +| rel_entry,
         false -> 0u64
     };
-    transition entry_id == 0u64 || dest_blocks_start > out_blocks.length || blocks_len > out_blocks.length - dest_blocks_start {
+    let outcome: u32 = match entry_id == 0u64 || dest_blocks_start > out_blocks.length || blocks_len > out_blocks.length - dest_blocks_start {
         true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, function_cursor),
         false -> {
             let block_status: u32 = lower_function_blocks_loop(
@@ -1822,7 +1856,7 @@ machine emit_function_with_lookup(
                         out_scalar_types,
                         out_scalar_type_bytes
                     );
-                    transition !copied_params.ok || !copied_results.ok || entry_id > 4294967295u64 || dest_blocks_start > 4294967295u64 || blocks_len > 4294967295u64 {
+                    match !copied_params.ok || !copied_results.ok || entry_id > 4294967295u64 || dest_blocks_start > 4294967295u64 || blocks_len > 4294967295u64 {
                         true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
                         false -> {
                             out_functions[dest_fn_index] = |abstract_ir|::AbstractFunctionEntry {
@@ -1852,7 +1886,8 @@ machine emit_function_with_lookup(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_functions_with_index(
@@ -1899,11 +1934,11 @@ machine lower_functions_with_index(
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     terminates by function_limit - function_cursor
 {
-    transition function_cursor < function_limit {
+    let outcome: u32 = match function_cursor < function_limit {
         false -> |abstract_ir|::ADMIT_OK,
         true -> {
             let dest_fn: u64 = function_cursor - first_function;
-            transition dest_fn >= out_functions.length {
+            match dest_fn >= out_functions.length {
                 true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
                 false -> {
                     let function_input: |abstract_ir|::AdmittedFunctionInput = ad_fns[function_cursor];
@@ -1917,7 +1952,7 @@ machine lower_functions_with_index(
                                 true -> blocks_start,
                                 false -> state.block_count
                             };
-                            transition blocks_len > 0u64 && blocks_start < block_limit && blocks_len <= block_limit - blocks_start {
+                            match blocks_len > 0u64 && blocks_start < block_limit && blocks_len <= block_limit - blocks_start {
                                 false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
                                 true -> {
                                     let blocks_end: u64 = blocks_start + blocks_len;
@@ -1994,7 +2029,8 @@ machine lower_functions_with_index(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_indexed_function(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
@@ -2044,7 +2080,19 @@ machine lower_functions_with_index(
             && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     {
-        match blocks_are_contiguous(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, blocks_start, blocks_end) {
+        let outcome: u32 = match blocks_are_contiguous(
+                input,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                blocks_start,
+                blocks_end
+            ) {
             true -> {
                 let empty_slots: [|direct_probe|::DirectProbeSlotU64U32; 0] = [];
                 let lookup: BlockLookup = BlockLookup {
@@ -2088,7 +2136,7 @@ machine lower_functions_with_index(
             },
             false -> {
                 |direct_probe|::direct_probe_u64_u32_clear(header, slots);
-                transition !index_blocks(
+                match !index_blocks(
                         input,
                         ad_types,
                         ad_bindings,
@@ -2147,7 +2195,8 @@ machine lower_functions_with_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2194,7 +2243,7 @@ machine lower_functions_indexed(
     reaches |vm|::OsPageMemory
 {
     // Fast path (8 KiB vs 1 MiB exact / 32 KiB batch): covers ordinary functions with zero syscalls.
-    transition block_limit <= SMALL_PROBE_LIMIT {
+    let outcome: u32 = match block_limit <= SMALL_PROBE_LIMIT {
         true -> {
             mutable slots: [|direct_probe|::DirectProbeSlotU64U32; SMALL_PROBE_SLOTS];
             mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: SMALL_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
@@ -2290,7 +2339,8 @@ machine lower_functions_indexed(
                         state
                     )
             }
-    }
+    };
+    outcome
 
     machine lower_functions_batch_probe(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
@@ -2334,7 +2384,7 @@ machine lower_functions_indexed(
             && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     {
-        match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(BATCH_PROBE_SLOTS) {
+        let outcome: u32 = match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(BATCH_PROBE_SLOTS) {
             |dyn|::CreateOutcome::Failed -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
             |dyn|::CreateOutcome::Ok { buffer as raw_slots } -> {
                 mutable slots_buf: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
@@ -2372,7 +2422,8 @@ machine lower_functions_indexed(
                 |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buf);
                 status
             }
-        }
+        };
+        outcome
     }
 
     machine lower_functions_wide_probe(
@@ -2417,7 +2468,7 @@ machine lower_functions_indexed(
             && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     {
-        match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(PROBE_SLOTS) {
+        let outcome: u32 = match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(PROBE_SLOTS) {
             |dyn|::CreateOutcome::Failed -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
             |dyn|::CreateOutcome::Ok { buffer as raw_slots } -> {
                 mutable slots_buf: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
@@ -2455,7 +2506,8 @@ machine lower_functions_indexed(
                 |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buf);
                 status
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2501,11 +2553,11 @@ machine lower_functions_loop(
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     terminates by function_limit - function_cursor
 {
-    transition function_cursor < function_limit {
+    let outcome: u32 = match function_cursor < function_limit {
         false -> |abstract_ir|::ADMIT_OK,
         true -> {
             let dest_fn: u64 = function_cursor - first_function;
-            transition dest_fn >= out_functions.length {
+            match dest_fn >= out_functions.length {
                 true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
                 false -> {
                     let function_input: |abstract_ir|::AdmittedFunctionInput = ad_fns[function_cursor];
@@ -2519,7 +2571,7 @@ machine lower_functions_loop(
                                 true -> blocks_start,
                                 false -> state.block_count
                             };
-                            transition blocks_len > 0u64 && blocks_start < block_limit && blocks_len <= block_limit - blocks_start {
+                            match blocks_len > 0u64 && blocks_start < block_limit && blocks_len <= block_limit - blocks_start {
                                 false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
                                 true -> {
                                     let blocks_end: u64 = blocks_start + blocks_len;
@@ -2646,7 +2698,8 @@ machine lower_functions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_declaration(
@@ -2665,7 +2718,7 @@ machine resolve_declaration(
         slot_boundary_schema_id: custody.slot_boundary_schema_id,
         trait_name_id: custody.trait_name_id
     };
-    match |entry_admit|::admit_entry_schema(custody_check) == |entry_admit|::VERDICT_OK {
+    let outcome: u32 = match |entry_admit|::admit_entry_schema(custody_check) == |entry_admit|::VERDICT_OK {
         false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, 0u64),
         true -> {
             mutable policy_requests: [|call_select|::CallingPolicyRequestSummary; 1];
@@ -2679,7 +2732,7 @@ machine resolve_declaration(
             let empty_formals: [|call_plans|::FormalParamRow; 0] = [];
             let empty_operands: [|call_plans|::OperandRow; 0] = [];
             let default_eligible: bool8 = |call_plans|::default_abi_eligible(policy.declared_default_eligible, @empty_formals[..], @empty_operands[..]);
-            transition policy.settled_count <= 2u64 && policy.policy_instance_count <= 1u64 {
+            match policy.settled_count <= 2u64 && policy.policy_instance_count <= 1u64 {
                 false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 1u64),
                 true -> {
                     mutable settled_rows: [|call_select|::SettledCallingApplicationRecord; 2];
@@ -2735,7 +2788,8 @@ machine resolve_declaration(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine admit_entry(
@@ -2756,12 +2810,12 @@ machine admit_entry(
     state.binding_count = 0;
     state.argument_count = 0;
     out_scalar_types.count = 0;
-    match input.entry {
+    let outcome: u32 = match input.entry {
         |abstract_ir|::EntryInput::Declared { custody, policy } -> resolve_declaration(custody, policy, input.target_arch, policy_arch, state),
         |abstract_ir|::EntryInput::Published { entry } -> {
             let installed: bool8 = entry.contract_entry != 0;
             let committed: bool8 = |fi|::fingerprint_is_nonzero(@entry.physical_source_digest[..]);
-            transition {
+            match {
                 entry.target_profile == 0 || entry.terminal.vocabulary_marker == 0 || !|fi|::fingerprint_is_nonzero(@entry.terminal.program_fingerprint[..]) ->
                     fail_state(state, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, input.entry_machine_id),
                 installed && entry.contract_entry != input.entry_machine_id ->
@@ -2774,7 +2828,8 @@ machine admit_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Run global program header checks once before batch lowering.
@@ -2792,9 +2847,9 @@ public machine validate_input_for_batches(
 ) -> u32
     reaches |vm|::OsPageMemory
 {
-    transition !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
+    let outcome: u32 = match !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
         true -> |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
         false -> {
             mutable state: AdmitState;
@@ -2843,7 +2898,8 @@ public machine validate_input_for_batches(
             sync_to_batch(state, out_batch);
             status
         }
-    }
+    };
+    outcome
 }
 
 // Lower one function batch [first, limit) into a batch-sized AbstractBatchProgram,
@@ -2872,9 +2928,9 @@ public machine admit_batch(
 ) -> u32
     reaches |vm|::OsPageMemory
 {
-    transition !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
+    let outcome: u32 = match !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
         true -> |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
         false -> {
             mutable state: AdmitState;
@@ -2980,7 +3036,8 @@ public machine admit_batch(
             sync_to_batch(state, out_batch);
             status
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_native_inputs_to_abstract_operations(
@@ -3005,9 +3062,9 @@ public machine admit_native_inputs_to_abstract_operations(
 ) -> u32
     reaches |vm|::OsPageMemory
 {
-    transition !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
+    let outcome: u32 = match !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
         true -> |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
         false -> {
             mutable state: AdmitState;
@@ -3105,5 +3162,6 @@ public machine admit_native_inputs_to_abstract_operations(
             sync_to_full(state, out_program);
             status
         }
-    }
+    };
+    outcome
 }

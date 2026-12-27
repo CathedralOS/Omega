@@ -14,10 +14,10 @@ machine build(
     Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
-    transition |gate|::enabled() {
+    match |gate|::enabled() {
         true -> issue(plan, input),
         _ -> {}
-    }
+    };
 
     machine issue<'storage>(
         plan: @mutable BuildPlan<'storage>,

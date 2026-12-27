@@ -57,7 +57,7 @@ machine is_free_unit(
 machine matches_selection(
     request: HostedProgramEntryRequest
 ) -> bool8 {
-    match request.measured.root {
+    let outcome: bool8 = match request.measured.root {
         |demand|::StackEntry::Primary { primary } -> {
             match request.selection {
                 EntrySelection::Primary { function } -> primary == request.primary && primary == function.machine_id,
@@ -76,7 +76,8 @@ machine matches_selection(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify the private RAM allocation fits even at origin zero. Image layout
@@ -92,8 +93,9 @@ machine place_ram(
     offset: u64
 ) -> Extent
     requires cursor <= storage.length
-    terminates by storage.length - cursor {
-    transition {
+    terminates by storage.length - cursor
+{
+    let outcome: Extent = match {
         cursor == storage.length -> Extent { ok: true, end: offset },
         _ -> {
             let extent: |physical|::PrivateRamExtent = storage[cursor].extent;
@@ -101,12 +103,13 @@ machine place_ram(
             let start: u64 = (offset +% mask) & (~mask);
             let header: u64 = start +% extent.contents_bytes;
             let end: u64 = header +% extent.observation_header_bytes;
-            transition {
+            match {
                 extent.alignment == 0 || (extent.alignment & mask) != 0 || start < offset || header < start || end < header -> Extent { ok: false, end: 0 },
                 _ -> place_ram(storage, cursor + 1, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish(
@@ -136,13 +139,13 @@ machine plan_owned(
     };
     let bytes: u64 = (frame +% entry.call_overhead +% 15) & (~15u64);
     let offset: u64 = bytes +% 16;
-    transition {
+    let outcome: Plan = match {
         !|demand|::stack_demand_has_finite_ceiling(request.measured) -> Plan::MissingFiniteBound,
         bytes < frame || offset < bytes -> Plan::InvalidStorage,
         _ -> {
             let placed: Extent = place_ram(storage, 0, offset);
             let layout: |recipe|::HostedStackLayout = |recipe|::HostedStackLayout { stack_byte_count: bytes, minimum_end: placed.end };
-            transition {
+            match {
                 !placed.ok -> Plan::InvalidStorage,
                 _ -> {
                     let backing: |recipe|::HostedStackBacking = match request.selection {
@@ -153,7 +156,8 @@ machine plan_owned(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plan_loader(
@@ -186,7 +190,7 @@ public machine plan_hosted_program_entry(
         EntrySelection::Cohort { function } -> is_free_unit(function),
         EntrySelection::Receiver { receipt } -> true
     };
-    transition {
+    let outcome: Plan = match {
         measured.status != |demand|::ERR_OK || measured.target_id != (profile as u32) || !|fi|::terminal_identity_equals(request.terminal, request.demand_terminal) || !|he|::supports_unit_entry(profile) || !matches_selection(request) ->
             Plan::CustodyMismatch,
         !free -> Plan::NeedsFreeUnitEntry,
@@ -212,7 +216,7 @@ public machine plan_hosted_program_entry(
                     ),
                 false -> |linux_stack|::LinuxStack { ok: true, mapping_bytes: 0 }
             };
-            transition {
+            match {
                 !stack.ok -> Plan::StackOverflow,
                 _ -> {
                     let mode: |recipe|::HostedEntryMode = match {
@@ -225,7 +229,7 @@ public machine plan_hosted_program_entry(
                             }
                     };
                     let entry: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(profile, mode, storage, operations);
-                    transition {
+                    match {
                         entry.status != |he|::STATUS_OK -> Plan::EntryError { status: entry.status },
                         !loader -> plan_owned(request, entry, storage),
                         !linux -> plan_loader(request, entry),
@@ -241,5 +245,6 @@ public machine plan_hosted_program_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }

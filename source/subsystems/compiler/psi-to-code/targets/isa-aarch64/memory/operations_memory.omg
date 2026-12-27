@@ -40,7 +40,8 @@ public data SelectedMemoryFootprint [copy] {
 
 machine failed_footprint(
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length == 0u64 {
+    ensures result.encoded_length == 0u64
+{
     SelectedMemoryFootprint {
         ok: false,
         encoded_length: 0u64,
@@ -59,15 +60,17 @@ machine slices_equal(
     byte_index: u64
 ) -> bool8
     requires left.length == right.length && byte_index <= left.length
-    terminates by left.length - byte_index {
-    transition byte_index < left.length {
+    terminates by left.length - byte_index
+{
+    let outcome: bool8 = match byte_index < left.length {
         false -> true,
         true ->
             match left[byte_index] == right[byte_index] {
                 false -> false,
                 true -> slices_equal(left, right, byte_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors slot-class validation rules in `encode_aarch64_selected_frame_form`.
@@ -78,7 +81,7 @@ public machine frame_slot_policy_valid(
     alignment_bytes: u16,
     byte_offset: u32
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         frame_kind == |cjm|::FRAME_ADDRESS ->
             match slot_class {
                 FrameSlotClass::ActivationBaseSlot -> byte_offset == 0u32 && displacement == 0u32 && alignment_bytes == 1u16,
@@ -97,7 +100,8 @@ public machine frame_slot_policy_valid(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine frame_access_bytes(
@@ -124,8 +128,9 @@ public machine encode_selected_frame_form_with_footprint(
     byte_offset: u32,
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length {
-    transition frame_slot_policy_valid(frame_kind, slot_class, displacement, alignment_bytes, byte_offset) {
+    ensures result.encoded_length <= output.length
+{
+    let outcome: SelectedMemoryFootprint = match frame_slot_policy_valid(frame_kind, slot_class, displacement, alignment_bytes, byte_offset) {
         false -> failed_footprint(),
         true -> {
             let encoded: |io|::AppendBytesResult = |cjm|::encode_frame_memory_form(
@@ -137,11 +142,11 @@ public machine encode_selected_frame_form_with_footprint(
                 byte_offset,
                 output
             );
-            transition encoded.ok {
+            match encoded.ok {
                 false -> failed_footprint(),
                 true -> {
                     let bytes_accessed: u16 = frame_access_bytes(frame_kind);
-                    transition {
+                    match {
                         frame_kind == |cjm|::FRAME_ADDRESS ->
                             SelectedMemoryFootprint {
                                 ok: true,
@@ -190,7 +195,8 @@ public machine encode_selected_frame_form_with_footprint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `validate_aarch64_selected_frame_form`: encodes into `scratch_buffer` and verifies exact byte match.
@@ -215,14 +221,15 @@ public machine validate_selected_frame_form(
         byte_offset,
         scratch_buffer
     );
-    transition encoded.ok && encoded.encoded_length == candidate_bytes.length && encoded.encoded_length <= scratch_buffer.length {
+    let outcome: SelectedMemoryFootprint = match encoded.ok && encoded.encoded_length == candidate_bytes.length && encoded.encoded_length <= scratch_buffer.length {
         false -> failed_footprint(),
         true ->
             match slices_equal(@scratch_buffer[0u64..encoded.encoded_length], candidate_bytes, 0u64) {
                 true -> encoded,
                 false -> failed_footprint()
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedLoad128FramePair` / `PackedStore128FramePair` slot policy + footprint + encoding.
@@ -237,13 +244,14 @@ public machine encode_selected_frame_pair_with_footprint(
     byte_offset: u32,
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length {
+    ensures result.encoded_length <= output.length
+{
     let slot_ok: bool8 = match slot_class {
         FrameSlotClass::ActivationBaseSlot -> false,
         FrameSlotClass::IncomingSlot -> is_load,
         FrameSlotClass::LocalSlot -> true
     };
-    transition slot_ok {
+    let outcome: SelectedMemoryFootprint = match slot_ok {
         false -> failed_footprint(),
         true -> {
             let encoded: |io|::AppendBytesResult = |cjm|::encode_packed_q128_frame_pair(
@@ -256,7 +264,7 @@ public machine encode_selected_frame_pair_with_footprint(
                 byte_offset,
                 output
             );
-            transition encoded.ok {
+            match encoded.ok {
                 false -> failed_footprint(),
                 true ->
                     match is_load {
@@ -285,7 +293,8 @@ public machine encode_selected_frame_pair_with_footprint(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Load{8,16,32,64}Indexed` and `LoadIndexed`/`StoreIndexed` displacement/scale checks and footprints.
@@ -301,8 +310,9 @@ public machine encode_selected_indexed_memory_with_footprint(
     value_or_destination_gpr: u8,
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length {
-    transition displacement == 0i64 && byte_offset == 0u32 {
+    ensures result.encoded_length <= output.length
+{
+    let outcome: SelectedMemoryFootprint = match displacement == 0i64 && byte_offset == 0u32 {
         false -> failed_footprint(),
         true -> {
             let encoded: |io|::AppendBytesResult = |cjm|::encode_indexed_memory_form(
@@ -315,7 +325,7 @@ public machine encode_selected_indexed_memory_with_footprint(
                 value_or_destination_gpr,
                 output
             );
-            transition encoded.ok {
+            match encoded.ok {
                 false -> failed_footprint(),
                 true ->
                     match is_store {
@@ -345,7 +355,8 @@ public machine encode_selected_indexed_memory_with_footprint(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Load{8,16,32,64}` / `Store` displacement==byte_offset checks, encoding, and byte validation.
@@ -358,8 +369,9 @@ public machine encode_selected_pointer_memory_with_footprint(
     value_or_destination_gpr: u8,
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length {
-    transition displacement >= 0i64 && displacement <= 4294967295i64 && (displacement as u32) == byte_offset {
+    ensures result.encoded_length <= output.length
+{
+    let outcome: SelectedMemoryFootprint = match displacement >= 0i64 && displacement <= 4294967295i64 && (displacement as u32) == byte_offset {
         false -> failed_footprint(),
         true -> {
             let encoded: |io|::AppendBytesResult = |cjm|::encode_pointer_scalar_memory_form(
@@ -370,7 +382,7 @@ public machine encode_selected_pointer_memory_with_footprint(
                 byte_offset,
                 output
             );
-            transition encoded.ok {
+            match encoded.ok {
                 false -> failed_footprint(),
                 true ->
                     match is_store {
@@ -399,5 +411,6 @@ public machine encode_selected_pointer_memory_with_footprint(
                     }
             }
         }
-    }
+    };
+    outcome
 }

@@ -11,14 +11,16 @@ public trait SourceEvaluatedBindingsTests {
 public data SourceEvaluatedBindingsTestFn = machine() crashes? Trap;
 
 public machine run_source_evaluated_bindings_test<const Test: SourceEvaluatedBindingsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -89,7 +91,8 @@ machine syscall(
 
 public machine test_import_and_syscall_execution_reports()
     satisfies SourceEvaluatedBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder;
     let names: [|seb|::Name; 3] = [
         |seb|::Name { start: 0, end: 0 },
@@ -136,7 +139,8 @@ public machine test_import_and_syscall_execution_reports()
 
 public machine test_rejoin_full_execution_and_stack_evidence()
     satisfies SourceEvaluatedBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let names: [|seb|::Name; 3] = [
         |seb|::Name { start: 0, end: 0 },
         |seb|::Name { start: 0, end: 7 },
@@ -188,7 +192,8 @@ public machine test_rejoin_full_execution_and_stack_evidence()
 
 public machine test_duplicate_missing_and_ambiguous_demands()
     satisfies SourceEvaluatedBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let names: [|seb|::Name; 2] = [
         |seb|::Name { start: 0, end: 0 },
         |seb|::Name { start: 0, end: 7 }
@@ -235,7 +240,8 @@ public machine test_duplicate_missing_and_ambiguous_demands()
 
 public machine test_eighty_imports_reuse_selection_storage()
     satisfies SourceEvaluatedBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable names: [|seb|::Name; 81];
     mutable rows: [|seb|::PlanRow; 80];
     mutable demand: [u32; 80];
@@ -269,8 +275,9 @@ public machine test_eighty_imports_reuse_selection_storage()
         index: u64
     )
         requires index <= 80
-        terminates by 80 - index {
-        transition index < 80 {
+        terminates by 80 - index
+    {
+        match index < 80 {
             true -> {
                 names[index + 1] = |seb|::Name { start: index, end: index + 1 };
                 text[index] = (index + 33) as u8;
@@ -279,6 +286,6 @@ public machine test_eighty_imports_reuse_selection_storage()
                 fill(names, rows, demand, text, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }

@@ -93,16 +93,18 @@ public machine digest32_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true -> {
-                transition left_slice[index] == bytes[index] {
+                match left_slice[index] == bytes[index] {
                     true -> step(left_slice, bytes, index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -134,16 +136,18 @@ machine span_bytes_eq(
         requires bs_ <= pool_b.length
         requires byte_length <= pool_b.length - bs_
         requires index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             true -> {
-                transition pool_a[as_ + index] == pool_b[bs_ + index] {
+                match pool_a[as_ + index] == pool_b[bs_ + index] {
                     true -> step(pool_a, as_, pool_b, bs_, byte_length, index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -183,7 +187,7 @@ public machine canonical_set_covers_slice(
     req_spans: @[ByteSpan],
     req_pool: @[u8]
 ) -> bool8 {
-    transition (super_masks.crash_mask & 252u8) != 0u8 || (req_masks.crash_mask & 252u8) != 0u8 || (super_masks.crash_mask & req_masks.crash_mask) != req_masks.crash_mask
+    let outcome: bool8 = match (super_masks.crash_mask & 252u8) != 0u8 || (req_masks.crash_mask & 252u8) != 0u8 || (super_masks.crash_mask & req_masks.crash_mask) != req_masks.crash_mask
             || (super_masks.physical_mask & req_masks.physical_mask) != req_masks.physical_mask || !all_spans_in_bounds(
             super_spans,
             super_spans.length,
@@ -192,7 +196,8 @@ public machine canonical_set_covers_slice(
         ) || !all_spans_in_bounds(req_spans, req_spans.length, req_pool, 0u64) {
         true -> false,
         false -> all_services_covered(super_spans, super_spans.length, super_pool, req_spans, req_spans.length, req_pool, 0u64)
-    }
+    };
+    outcome
 
     machine contains_service(
         spans: @[ByteSpan],
@@ -204,16 +209,18 @@ public machine canonical_set_covers_slice(
     ) -> bool8
         requires sn <= spans.length
         requires inner_index <= sn
-        terminates by sn - inner_index {
-        transition inner_index < sn {
+        terminates by sn - inner_index
+    {
+        let outcome: bool8 = match inner_index < sn {
             true -> {
-                transition span_bytes_eq(super_pool, spans[inner_index], req_pool, target) {
+                match span_bytes_eq(super_pool, spans[inner_index], req_pool, target) {
                     true -> true,
                     false -> contains_service(spans, sn, super_pool, target, req_pool, inner_index + 1u64)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine all_services_covered(
@@ -228,16 +235,18 @@ public machine canonical_set_covers_slice(
         requires sn <= super_spans.length
         requires rn <= req_spans.length
         requires index <= rn
-        terminates by rn - index {
-        transition index < rn {
+        terminates by rn - index
+    {
+        let outcome: bool8 = match index < rn {
             true -> {
-                transition contains_service(super_spans, sn, super_pool, req_spans[index], req_pool, 0u64) {
+                match contains_service(super_spans, sn, super_pool, req_spans[index], req_pool, 0u64) {
                     true -> all_services_covered(super_spans, sn, super_pool, req_spans, rn, req_pool, index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -261,16 +270,18 @@ machine all_spans_in_bounds(
 ) -> bool8
     requires count <= spans.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
-            transition span_in_bounds(pool, spans[index]) {
+            match span_in_bounds(pool, spans[index]) {
                 true -> all_spans_in_bounds(spans, count, pool, index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Rust stores service identities in strict byte order. Check each span
@@ -289,24 +300,26 @@ machine services_in_canonical_order(
     ) -> bool8
         requires index <= spans.length
         requires previous.start <= pool.length && previous.len <= pool.length - previous.start
-        terminates by spans.length - index {
-        transition index == spans.length {
+        terminates by spans.length - index
+    {
+        let outcome: bool8 = match index == spans.length {
             true -> true,
             false -> {
                 let span: ByteSpan = spans[index];
-                transition span.start <= pool.length && span.len <= pool.length - span.start {
+                match span.start <= pool.length && span.len <= pool.length - span.start {
                     false -> false,
                     true -> {
                         let prior: @[u8] = @pool[previous.start..previous.start + previous.len];
                         let current: @[u8] = @pool[span.start..span.start + span.len];
-                        transition index == 0 || precedes(prior, current, 0) {
+                        match index == 0 || precedes(prior, current, 0) {
                             false -> false,
                             true -> scan(spans, pool, index + 1, span)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine precedes(
@@ -315,7 +328,8 @@ machine services_in_canonical_order(
         offset: u64
     ) -> bool8
         requires offset <= left.length && offset <= right.length
-        terminates by left.length - offset {
+        terminates by left.length - offset
+    {
         transition {
             offset == left.length || offset == right.length -> left.length < right.length,
             left[offset] != right[offset] -> left[offset] < right[offset],
@@ -345,8 +359,9 @@ machine count_bits_u16(
 ) -> u64
     requires bit <= 16u8
     requires accumulator <= bit as u64
-    terminates by 16u8 - bit {
-    transition bit < 16u8 {
+    terminates by 16u8 - bit
+{
+    let outcome: u64 = match bit < 16u8 {
         true -> {
             let hit: u64 = match (mask & |auth|::authority_class_bit(bit)) != 0u16 {
                 true -> 1u64,
@@ -355,7 +370,8 @@ machine count_bits_u16(
             count_bits_u16(mask, bit + 1u8, accumulator + hit)
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 // Fail-closed receipt digest computation over unbounded caller slices,
@@ -370,10 +386,10 @@ public machine compute_receipt_digest_checked_slice(
     let mn: u64 = selected_machines.length;
     let sn: u64 = service_spans.length;
     let cm: u8 = header.exclusion_masks.crash_mask;
-    transition (cm & 252u8) != 0u8 || !span_in_bounds(text_pool, header.target_span) {
+    let outcome: ReceiptDigestResult = match (cm & 252u8) != 0u8 || !span_in_bounds(text_pool, header.target_span) {
         true -> ReceiptDigestResult { ok: false, digest: zero_digest32() },
         false -> {
-            transition !|ex|::u64_slice_strictly_sorted(selected_machines, mn) || !services_in_canonical_order(service_spans, text_pool) {
+            match !|ex|::u64_slice_strictly_sorted(selected_machines, mn) || !services_in_canonical_order(service_spans, text_pool) {
                 true -> ReceiptDigestResult { ok: false, digest: zero_digest32() },
                 false -> {
                     let domain: [u8; 35] = "omega.behavior-exclusion-receipt.v1";
@@ -401,7 +417,8 @@ public machine compute_receipt_digest_checked_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine feed_span(
         enc: @mutable |dde|::DomainDigestEncoder,
@@ -421,13 +438,13 @@ public machine compute_receipt_digest_checked_slice(
         present: bool8,
         id: [u8; 32]
     ) {
-        transition present {
+        match present {
             true -> {
                 |dde|::dde_byte(enc, 1u8);
                 |dde|::dde_raw(enc, @id[..])
             },
             false -> |dde|::dde_byte(enc, 0u8)
-        }
+        };
     }
 
     machine feed_crash_bit(
@@ -450,14 +467,15 @@ public machine compute_receipt_digest_checked_slice(
     )
         requires count <= machines.length
         requires index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 |dde|::dde_u64(enc, machines[index]);
                 feed_machines(enc, machines, count, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine feed_services(
@@ -469,14 +487,15 @@ public machine compute_receipt_digest_checked_slice(
     )
         requires count <= spans.length
         requires index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 feed_span(enc, pool, spans[index]);
                 feed_services(enc, spans, count, pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine feed_phys_tag(
@@ -484,10 +503,10 @@ public machine compute_receipt_digest_checked_slice(
         mask: u16,
         tag: u8
     ) {
-        transition (mask & |auth|::authority_class_bit(tag)) != 0u16 {
+        match (mask & |auth|::authority_class_bit(tag)) != 0u16 {
             true -> |dde|::dde_byte(enc, tag),
             false -> {}
-        }
+        };
     }
 
     machine feed_physical(
@@ -496,14 +515,15 @@ public machine compute_receipt_digest_checked_slice(
         tag: u8
     )
         requires tag <= 16u8
-        terminates by 16u8 - tag {
-        transition tag < 16u8 {
+        terminates by 16u8 - tag
+    {
+        match tag < 16u8 {
             true -> {
                 feed_phys_tag(enc, mask, tag);
                 feed_physical(enc, mask, tag + 1u8)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -555,11 +575,11 @@ public machine receipt_verify_integrity_slice(
     service_spans: @[ByteSpan],
     text_pool: @[u8]
 ) -> u8 {
-    transition header.schema != BEHAVIOR_EXCLUSION_SCHEMA_V1 {
+    let outcome: u8 = match header.schema != BEHAVIOR_EXCLUSION_SCHEMA_V1 {
         true -> RCPT_ERR_UNSUPPORTED_SCHEMA,
         false -> {
             let expected: ReceiptDigestResult = compute_receipt_digest_checked_slice(enc, header, selected_machines, service_spans, text_pool);
-            transition !expected.ok {
+            match !expected.ok {
                 true -> RCPT_ERR_MALFORMED,
                 false ->
                     match digest32_eq(header.evidence_digest, expected.digest) {
@@ -568,7 +588,8 @@ public machine receipt_verify_integrity_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_slices_eq(
@@ -578,7 +599,8 @@ machine u64_slices_eq(
     nb: u64
 ) -> bool8
     requires na <= left_slice.length
-    requires nb <= bytes.length {
+    requires nb <= bytes.length
+{
     transition na != nb {
         true -> false,
         false -> step(left_slice, bytes, na, 0u64)
@@ -593,16 +615,18 @@ machine u64_slices_eq(
         requires count <= left_slice.length
         requires count <= bytes.length
         requires index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
-                transition left_slice[index] == bytes[index] {
+                match left_slice[index] == bytes[index] {
                     true -> step(left_slice, bytes, count, index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -620,28 +644,28 @@ public machine verify_saved_publication_claim_slice(
     text_pool: @[u8]
 ) -> u8 {
     let integ: u8 = receipt_verify_integrity_slice(enc, claimed, claimed_machines, claimed_services, text_pool);
-    transition integ != RCPT_OK {
+    let outcome: u8 = match integ != RCPT_OK {
         true -> integ,
         false -> {
-            transition !digest32_eq(claimed.artifact_identity, inputs.artifact_identity) {
+            match !digest32_eq(claimed.artifact_identity, inputs.artifact_identity) {
                 true -> RCPT_ERR_ARTIFACT_DIFFERS,
                 false -> {
-                    transition claimed.vocabulary_marker != inputs.vocabulary_marker || !digest32_eq(claimed.program_fingerprint, inputs.program_fingerprint) {
+                    match claimed.vocabulary_marker != inputs.vocabulary_marker || !digest32_eq(claimed.program_fingerprint, inputs.program_fingerprint) {
                         true -> RCPT_ERR_SEMANTIC_DIFFERS,
                         false -> {
-                            transition !span_bytes_eq(text_pool, claimed.target_span, text_pool, inputs.target_span) {
+                            match !span_bytes_eq(text_pool, claimed.target_span, text_pool, inputs.target_span) {
                                 true -> RCPT_ERR_TARGET_DIFFERS,
                                 false -> {
-                                    transition claimed.entry != inputs.entry {
+                                    match claimed.entry != inputs.entry {
                                         true -> RCPT_ERR_ENTRY_DIFFERS,
                                         false -> {
-                                            transition !u64_slices_eq(claimed_machines, claimed_machines.length, expected_scope, expected_scope.length) {
+                                            match !u64_slices_eq(claimed_machines, claimed_machines.length, expected_scope, expected_scope.length) {
                                                 true -> RCPT_ERR_SCOPE_DIFFERS,
                                                 false -> {
-                                                    transition !digest32_eq(claimed.selected_provider_closure, inputs.selected_provider_closure) {
+                                                    match !digest32_eq(claimed.selected_provider_closure, inputs.selected_provider_closure) {
                                                         true -> RCPT_ERR_PROVIDER_CLOSURE_DIFFERS,
                                                         false -> {
-                                                            transition !digest32_eq(
+                                                            match !digest32_eq(
                                                                     claimed.terminal_authority_closure_review,
                                                                     inputs.terminal_authority_closure_review
                                                                 ) {
@@ -652,10 +676,10 @@ public machine verify_saved_publication_claim_slice(
                                                                         claimed.realization_identity,
                                                                         inputs.realization_identity
                                                                     ));
-                                                                    transition !real_match {
+                                                                    match !real_match {
                                                                         true -> RCPT_ERR_REALIZATION_DIFFERS,
                                                                         false -> {
-                                                                            transition !canonical_set_covers_slice(
+                                                                            match !canonical_set_covers_slice(
                                                                                     claimed.exclusion_masks,
                                                                                     claimed_services,
                                                                                     text_pool,
@@ -683,5 +707,6 @@ public machine verify_saved_publication_claim_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

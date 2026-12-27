@@ -7,10 +7,10 @@ machine build(
     plan.product = BuildProduct::Package { name: "registration_validation" };
     let input: DependencyDescription = |dependency|::from_source(Source::Path { location: "supplier" });
     let issued: DependencyRegistration = Build::dependency(plan, input);
-    transition |gate|::enabled() {
+    match |gate|::enabled() {
         true -> check_copy(plan, issued),
         _ -> {}
-    }
+    };
 
     machine check_copy(
         plan: @mutable BuildPlan,

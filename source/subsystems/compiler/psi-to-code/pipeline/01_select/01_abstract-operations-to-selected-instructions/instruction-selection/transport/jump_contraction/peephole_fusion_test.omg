@@ -8,15 +8,17 @@ public trait PeepholeFusionTests {
 public data PeepholeFusionTestFn = machine() crashes? Trap;
 
 public machine run_peephole_fusion_test<const Test: PeepholeFusionTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -90,7 +92,8 @@ machine fact(
 
 public machine test_compare_zero_branch_fusion_pos_and_neg()
     satisfies PeepholeFusionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let branch_constraint: |pf|::FusionConstraintRow = |pf|::FusionConstraintRow {
         present: true,
         operand_count: 1u8,
@@ -133,7 +136,8 @@ public machine test_compare_zero_branch_fusion_pos_and_neg()
 
 public machine test_multiply_add_fusion_and_barriers()
     satisfies PeepholeFusionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let madd_constraint: |pf|::FusionConstraintRow = |pf|::FusionConstraintRow {
         present: true,
         operand_count: 4u8,
@@ -187,7 +191,8 @@ public machine test_multiply_add_fusion_and_barriers()
 
 public machine test_rotate_right_64_32_and_clobber_guard()
     satisfies PeepholeFusionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ror_constraint: |pf|::FusionConstraintRow = |pf|::FusionConstraintRow {
         present: true,
         operand_count: 2u8,

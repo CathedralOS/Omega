@@ -11,7 +11,8 @@ public trait CompilationTextTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -45,7 +46,8 @@ machine empty_perm(
 
 public machine test_compiler_identity_and_occurrence_coordinate_binding()
     satisfies CompilationTextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|ct|::validate_compiler_identity(0u64, 0u64) == |ct|::ERR_COMPILER_IDENTITY);
     assert_true(|ct|::validate_compiler_identity(1u64, 0u64) == |ct|::COMP_OK);
 
@@ -123,7 +125,8 @@ public machine test_compiler_identity_and_occurrence_coordinate_binding()
 
 public machine test_semantic_bindings_permissions_and_budget_bounds()
     satisfies CompilationTextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let coords: |ct|::CompCoordinates = |ct|::CompCoordinates {
         package_id: 10u64,
         purpose: 0u64,
@@ -213,7 +216,8 @@ public machine test_semantic_bindings_permissions_and_budget_bounds()
 
 public machine test_native_bindings_v1_hex_decode_and_absent_contract()
     satisfies CompilationTextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "0a1bff" -> [0x0a, 0x1b, 0xff]
     mutable out_bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     mutable tight_bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 0u64, remaining_elements: 0u64 };
@@ -325,7 +329,8 @@ public machine test_native_bindings_v1_hex_decode_and_absent_contract()
 
 public machine test_lock_text_reader_identity_reuse_and_aggregate_limits()
     satisfies CompilationTextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Canonical u64 index parsing: "0", "42", reject "01", "", and non-digit
     let zero_digits: [u8; 1] = [48u8];
     let parsed_zero: |lr|::ParsedCanonicalIndex = |lr|::parse_canonical_u64_index(@zero_digits[..]);
@@ -444,14 +449,15 @@ machine fill_digest_loop(
     byte_index: u64
 )
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index {
-    transition byte_index < 32u64 {
+    terminates by 32u64 - byte_index
+{
+    match byte_index < 32u64 {
         false -> {},
         true -> {
             out[byte_index] = fill_byte;
             fill_digest_loop(out, fill_byte, byte_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_digest(
@@ -469,15 +475,17 @@ machine slices_equal_loop(
 ) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index {
-    transition byte_index < left.length {
+    terminates by left.length - byte_index
+{
+    let outcome: bool8 = match byte_index < left.length {
         false -> true,
         true ->
             match left[byte_index] == right[byte_index] {
                 true -> slices_equal_loop(left, right, byte_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine slices_equal(
@@ -492,7 +500,8 @@ machine slices_equal(
 
 public machine test_canonical_compilation_wire_encode_recover_and_refusals()
     satisfies CompilationTextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let compiler_id: [u8; 32] = fill_digest(9u8);
     let zero_id: [u8; 32] = zero_value::<[u8; 32]>();
     let pkg_id: [u8; 32] = fill_digest(7u8);
@@ -759,7 +768,8 @@ public machine test_canonical_compilation_wire_encode_recover_and_refusals()
 
 public machine test_unified_compilation_text_entrypoints()
     satisfies CompilationTextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // compilation_text: non-zero compiler identity accepted; all-zero identity fails closed.
     assert_true(|entry|::validate_compiler_identity(1u64, 0u64) == |ct|::COMP_OK);
     assert_true(|entry|::validate_compiler_identity(0u64, 0u64) == |ct|::ERR_COMPILER_IDENTITY);
@@ -789,8 +799,9 @@ machine fill_slice_bindings_and_perms_loop(
     index: u64
 )
     requires binding_count <= 24u64 && binding_count <= bindings.length && perms.length >= 48u64 && index <= binding_count
-    terminates by binding_count - index {
-    transition (index >= binding_count) {
+    terminates by binding_count - index
+{
+    match (index >= binding_count) {
         true -> {},
         false -> {
             let p_off: u64 = index * 2u64;
@@ -818,7 +829,7 @@ machine fill_slice_bindings_and_perms_loop(
             };
             fill_slice_bindings_and_perms_loop(bindings, perms, binding_count, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_lower_hex_80_loop(
@@ -826,20 +837,22 @@ machine fill_lower_hex_80_loop(
     index: u64
 )
     requires buffer.length >= 80u64 && index <= 40u64
-    terminates by 40u64 - index {
-    transition (index >= 40u64) {
+    terminates by 40u64 - index
+{
+    match (index >= 40u64) {
         true -> {},
         false -> {
             buffer[index * 2u64] = 97u8; // 'a' (10)
             buffer[(index * 2u64) + 1u64] = 53u8; // '5' (5) -> 0xa5 = 165
             fill_lower_hex_80_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_validate_compilation_record_in_slice_and_large_hex()
     satisfies CompilationTextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 80 lowercase hex bytes -> 40 decoded bytes (> legacy 64/32-byte cap)
     mutable hex80: [u8; 80];
     fill_lower_hex_80_loop(@mutable hex80[..], 0u64);
@@ -915,7 +928,8 @@ public machine test_validate_compilation_record_in_slice_and_large_hex()
 
 public machine test_compilation_wire_atomicity_and_native_hex_precedence()
     satisfies CompilationTextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable compiler_id: [u8; 32] = zero_value::<[u8; 32]>();
     compiler_id[0u64] = 0x11u8;
     mutable pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
@@ -960,7 +974,7 @@ public machine test_compilation_wire_atomicity_and_native_hex_precedence()
     );
     let enc_len: u64 = enc_ok.written;
     assert_true(enc_ok.status == |ct|::COMP_OK);
-    transition enc_len > 64u64 && enc_len <= full_wire.length {
+    match enc_len > 64u64 && enc_len <= full_wire.length {
         false -> {
             crash Trap;
         },
@@ -1078,5 +1092,5 @@ public machine test_compilation_wire_atomicity_and_native_hex_precedence()
             assert_true(out_n[0u64] == 0xdeu8 && out_n[1u64] == 0xadu8 && out_n[2u64] == 0xbeu8);
             assert_true(bud.remaining_owned_bytes < 8192u64 && bud.remaining_elements < 64u64);
         }
-    }
+    };
 }

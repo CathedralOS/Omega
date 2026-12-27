@@ -21,7 +21,7 @@ machine verify(
     requires frame.length >= 18 {
     let body_end: u64 = frame.length - 12;
     let tag_start: u64 = frame.length - 8;
-    transition {
+    match {
         |codec|::crc32(@frame[0..body_end]) != |codec|::read(@frame[body_end..tag_start]) -> {
             $bad_crc = $bad_crc +% 1;
         },
@@ -29,7 +29,7 @@ machine verify(
             $bad_tag = $bad_tag +% 1;
         },
         _ -> |router|::route(connection, @frame[0..6], @frame[6..body_end])
-    }
+    };
 }
 
 // Mirror writes so that even a frame spanning the wrap point can be borrowed
@@ -43,11 +43,11 @@ machine accept(
     receiver.storage[tail] = octet;
     receiver.storage[tail + 32] = octet;
     receiver.used = receiver.used +% 1;
-    transition receiver.used >= 4 {
+    match receiver.used >= 4 {
         true -> {
             let size: u64 = 18u64 + (receiver.storage[start + 3] as u64);
             let end: u64 = start + size;
-            transition {
+            match {
                 receiver.storage[start] != 0xa5u8 || size > 32 || end > receiver.storage.length -> {
                     receiver.failed = true;
                 },
@@ -55,7 +55,7 @@ machine accept(
                     verify(@mutable receiver.connection, @mutable receiver.bad_crc, @mutable receiver.bad_tag, @receiver.storage[start..end]);
                     receiver.head = end % 32u64;
                     receiver.used = 0;
-                    transition end > 32 {
+                    match end > 32 {
                         true -> {
                             receiver.wrapped = receiver.wrapped +% 1;
                         },
@@ -66,7 +66,7 @@ machine accept(
             }
         },
         false -> {}
-    }
+    };
 }
 
 public machine feed(
@@ -85,11 +85,16 @@ public machine feed(
         requires index <= chunk.length
         terminates by chunk.length - index {
         transition index < chunk.length && !receiver.failed {
-            true -> {
-                accept(receiver, chunk[index]);
-                consume(receiver, chunk, index + 1)
-            },
+            true -> consume_advance(receiver, chunk, index),
             false -> {}
         }
+
+        machine consume_advance(receiver: @mutable Receiver, chunk: @[u8], index: u64)
+        requires index <= chunk.length
+        terminates by chunk.length - index
+            requires index < chunk.length && !receiver.failed {
+                accept(receiver, chunk[index]);
+                consume(receiver, chunk, index + 1)
+            }
     }
 }

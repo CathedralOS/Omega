@@ -6,7 +6,7 @@ machine replace(counter: @mutable Counter, value: u8) -> u8 {
 }
 
 machine check(before: u8, after: u8) -> u8 {
-    match before == 7u8 && after == 42u8 { true -> 42, _ -> 1 }
+    transition before == 7u8 && after == 42u8 { true -> 42, _ -> 1 }
 }
 
 machine main() -> u8 terminates? {

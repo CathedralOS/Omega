@@ -127,8 +127,9 @@ machine ps_zero_u8_slice(
 )
     requires index <= limit && limit <= array.length
     reaches none
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    match index < limit {
         false -> {},
         true ->
             match limit >= 16u64 && index <= limit - 16u64 {
@@ -149,7 +150,7 @@ machine ps_zero_u8_slice(
                         }
                     }
             }
-    }
+    };
 }
 
 machine ps_zero_u32_slice(
@@ -159,21 +160,23 @@ machine ps_zero_u32_slice(
 )
     requires index <= limit && limit <= array.length
     reaches none
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    match index < limit {
         true -> {
             array[index] = 0u32;
             ps_zero_u32_slice(array, index + 1u64, limit)
         },
         false -> {}
-    }
+    };
 }
 
 machine ps_decl_valid_slice(
     decls_len: u64,
     id: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     id > 0u32 && ((id as u64) <= decls_len)
 }
 
@@ -182,7 +185,8 @@ machine ps_decl_slot_slice(
     id: u32
 ) -> u64
     ensures result <= decls_len
-    reaches none {
+    reaches none
+{
     transition id > 0u32 && ((id as u64) <= decls_len) {
         true -> (id as u64) - 1u64,
         false -> decls_len
@@ -193,7 +197,8 @@ machine ps_text_valid_slice(
     identity_nonempty: @[bool8],
     id: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition id > 0u32 && ((id as u64) <= identity_nonempty.length) {
         true -> identity_nonempty[(id as u64) - 1u64],
         false -> false
@@ -207,8 +212,9 @@ machine ps_check_decls_slice(
 ) -> u8
     requires index <= decls.length
     reaches none
-    terminates by decls.length - index {
-    transition index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: u8 = match index < decls.length {
         true -> {
             let row: ProofScopeDeclSpec = decls[index];
             let ok: bool8 = match row.kind == PS_DECL_MISSING {
@@ -235,13 +241,14 @@ machine ps_check_decls_slice(
                     }
                 }
             };
-            transition ok {
+            match ok {
                 true -> ps_check_decls_slice(decls, identity_nonempty, index + 1u64),
                 false -> PS_ERR_DECL_ENTRY
             }
         },
         false -> PS_OK
-    }
+    };
+    outcome
 }
 
 machine ps_check_sync_targets_slice(
@@ -252,21 +259,23 @@ machine ps_check_sync_targets_slice(
 ) -> u8
     requires index <= end && end <= sync_targets.length
     reaches none
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u8 = match index < end {
         true -> {
             let target: ProofSyncTargetSpec = sync_targets[index];
             let app_ok: bool8 = match target.has_application {
                 true -> ps_text_valid_slice(identity_nonempty, target.application_identity),
                 false -> true
             };
-            transition ps_text_valid_slice(identity_nonempty, target.declaration_identity) && app_ok {
+            match ps_text_valid_slice(identity_nonempty, target.declaration_identity) && app_ok {
                 true -> ps_check_sync_targets_slice(sync_targets, identity_nonempty, index + 1u64, end),
                 false -> PS_ERR_HEADER_BODY
             }
         },
         false -> PS_OK
-    }
+    };
+    outcome
 }
 
 // Only a callable declaration commits to the header's callable identity.
@@ -287,9 +296,10 @@ machine ps_check_single_header(
     has_prev: bool8,
     prev_decl: u32
 ) -> u8
-    reaches none {
+    reaches none
+{
     let decl_slot: u64 = ps_decl_slot_slice(decls.length, header.declaration);
-    match {
+    let outcome: u8 = match {
         has_prev && header.declaration <= prev_decl -> PS_ERR_HEADER_ORDER,
         decl_slot >= decls.length -> PS_ERR_ABSENT_DECL,
         _ -> {
@@ -319,7 +329,8 @@ machine ps_check_single_header(
                 _ -> ps_check_sync_targets_slice(sync_targets, identity_nonempty, sync_start, sync_end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ps_check_headers_slice(
@@ -333,18 +344,20 @@ machine ps_check_headers_slice(
 ) -> u8
     requires header_index <= headers.length
     reaches none
-    terminates by headers.length - header_index {
-    transition header_index < headers.length {
+    terminates by headers.length - header_index
+{
+    let outcome: u8 = match header_index < headers.length {
         false -> PS_OK,
         true -> {
             let header: ProofCallableHeaderSpec = headers[header_index];
             let status: u8 = ps_check_single_header(decls, identity_nonempty, header, sync_targets, has_prev, prev_decl);
-            transition status != PS_OK {
+            match status != PS_OK {
                 true -> status,
                 false -> ps_check_headers_slice(decls, identity_nonempty, headers, sync_targets, header_index + 1u64, true, header.declaration)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ps_check_pending_eval_slice(
@@ -354,17 +367,19 @@ machine ps_check_pending_eval_slice(
 ) -> u8
     requires index <= pending_eval_owners.length
     reaches none
-    terminates by pending_eval_owners.length - index {
-    transition index < pending_eval_owners.length {
+    terminates by pending_eval_owners.length - index
+{
+    let outcome: u8 = match index < pending_eval_owners.length {
         true -> {
             let owner: u32 = pending_eval_owners[index];
-            transition owner != 0u32 && !ps_decl_valid_slice(decls_len, owner) {
+            match owner != 0u32 && !ps_decl_valid_slice(decls_len, owner) {
                 true -> PS_ERR_ABSENT_DECL,
                 false -> ps_check_pending_eval_slice(decls_len, pending_eval_owners, index + 1u64)
             }
         },
         false -> PS_OK
-    }
+    };
+    outcome
 }
 
 machine ps_slice_contains_u32(
@@ -375,16 +390,18 @@ machine ps_slice_contains_u32(
 ) -> bool8
     requires index <= end && end <= array.length
     reaches none
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         true -> {
-            transition array[index] == target {
+            match array[index] == target {
                 true -> true,
                 false -> ps_slice_contains_u32(array, index + 1u64, end, target)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine ps_slice_all_distinct_inner(
@@ -395,16 +412,18 @@ machine ps_slice_all_distinct_inner(
 ) -> bool8
     requires index < end && inner_index <= end && end <= array.length
     reaches none
-    terminates by end - inner_index {
-    transition inner_index < end {
+    terminates by end - inner_index
+{
+    let outcome: bool8 = match inner_index < end {
         true -> {
-            transition array[index] == array[inner_index] {
+            match array[index] == array[inner_index] {
                 true -> false,
                 false -> ps_slice_all_distinct_inner(array, index, inner_index + 1u64, end)
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine ps_slice_all_distinct_u32(
@@ -414,16 +433,18 @@ machine ps_slice_all_distinct_u32(
 ) -> bool8
     requires index <= end && end <= array.length
     reaches none
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         true -> {
-            transition ps_slice_all_distinct_inner(array, index, index + 1u64, end) {
+            match ps_slice_all_distinct_inner(array, index, index + 1u64, end) {
                 true -> ps_slice_all_distinct_u32(array, index + 1u64, end),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine ps_find_call_summary_slice(
@@ -434,16 +455,18 @@ machine ps_find_call_summary_slice(
     requires index <= graph_machines.length
     ensures result >= index, result <= graph_machines.length
     reaches none
-    terminates by graph_machines.length - index {
-    transition index < graph_machines.length {
+    terminates by graph_machines.length - index
+{
+    let outcome: u64 = match index < graph_machines.length {
         true -> {
-            transition graph_machines[index].machine == target_machine {
+            match graph_machines[index].machine == target_machine {
                 true -> index,
                 false -> ps_find_call_summary_slice(graph_machines, index + 1u64, target_machine)
             }
         },
         false -> graph_machines.length
-    }
+    };
+    outcome
 }
 
 machine ps_resolve_callee_machine_slice(
@@ -454,8 +477,9 @@ machine ps_resolve_callee_machine_slice(
 ) -> u32
     requires index <= plan_machines.length
     reaches none
-    terminates by plan_machines.length - index {
-    transition index < plan_machines.length {
+    terminates by plan_machines.length - index
+{
+    let outcome: u32 = match index < plan_machines.length {
         true -> {
             let row: ProofPlanMachineSpec = plan_machines[index];
             let s_start: u64 = row.states_start as u64;
@@ -464,13 +488,14 @@ machine ps_resolve_callee_machine_slice(
                 true -> ps_slice_contains_u32(plan_symbols, s_start, s_end, edge_callee),
                 false -> false
             };
-            transition row.machine == edge_callee || in_states {
+            match row.machine == edge_callee || in_states {
                 true -> row.machine,
                 false -> ps_resolve_callee_machine_slice(plan_machines, plan_symbols, index + 1u64, edge_callee)
             }
         },
         false -> 0u32
-    }
+    };
+    outcome
 }
 
 machine ps_mark_rec_members_slice(
@@ -482,15 +507,16 @@ machine ps_mark_rec_members_slice(
 ) -> u8
     requires decls_len <= decl_flags.length && index <= end && end <= rec_members.length
     reaches none
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u8 = match index < end {
         true -> {
             let member: u32 = rec_members[index];
             let slot: u64 = ps_decl_slot_slice(decls_len, member);
-            transition slot < decls_len {
+            match slot < decls_len {
                 true -> {
                     let flags: u8 = decl_flags[slot];
-                    transition (flags & PS_FLAG_RECURSIVE) != 0u8 {
+                    match (flags & PS_FLAG_RECURSIVE) != 0u8 {
                         true -> PS_ERR_RECURSIVE,
                         false -> {
                             decl_flags[slot] = flags | PS_FLAG_RECURSIVE;
@@ -502,7 +528,8 @@ machine ps_mark_rec_members_slice(
             }
         },
         false -> PS_OK
-    }
+    };
+    outcome
 }
 
 machine ps_check_single_rec_call(
@@ -516,9 +543,10 @@ machine ps_check_single_rec_call(
     members_end: u64
 ) -> u8
     requires members_start <= members_end && members_end <= rec_members.length
-    reaches none {
+    reaches none
+{
     let summary_index: u64 = ps_find_call_summary_slice(graph_machines, 0u64, call.caller);
-    match {
+    let outcome: u8 = match {
         !ps_slice_contains_u32(rec_members, members_start, members_end, call.caller) -> PS_ERR_RECURSIVE,
         !ps_slice_contains_u32(rec_members, members_start, members_end, call.callee) -> PS_ERR_RECURSIVE,
         summary_index >= graph_machines.length -> PS_ERR_RECURSIVE,
@@ -540,7 +568,8 @@ machine ps_check_single_rec_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ps_check_rec_calls_slice(
@@ -557,8 +586,9 @@ machine ps_check_rec_calls_slice(
 ) -> u8
     requires members_start <= members_end && members_end <= rec_members.length && call_index <= end && end <= rec_calls.length
     reaches none
-    terminates by end - call_index {
-    transition call_index < end {
+    terminates by end - call_index
+{
+    let outcome: u8 = match call_index < end {
         false -> PS_OK,
         true -> {
             let status: u8 = ps_check_single_rec_call(
@@ -571,7 +601,7 @@ machine ps_check_rec_calls_slice(
                 members_start,
                 members_end
             );
-            transition status != PS_OK {
+            match status != PS_OK {
                 true -> status,
                 false ->
                     ps_check_rec_calls_slice(
@@ -588,7 +618,8 @@ machine ps_check_rec_calls_slice(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ps_check_rec_components_slice(
@@ -605,21 +636,22 @@ machine ps_check_rec_components_slice(
 ) -> u8
     requires decls_len <= decl_flags.length && index <= rec_components.length
     reaches none
-    terminates by rec_components.length - index {
-    transition index < rec_components.length {
+    terminates by rec_components.length - index
+{
+    let outcome: u8 = match index < rec_components.length {
         true -> {
             let comp: ProofRecursiveComponentSpec = rec_components[index];
             let m_start: u64 = comp.members_start as u64;
             let m_end: u64 = m_start + (comp.members_len as u64);
             let c_start: u64 = comp.calls_start as u64;
             let c_end: u64 = c_start + (comp.calls_len as u64);
-            transition m_start <= m_end && m_end <= rec_members.length && c_start <= c_end && c_end <= rec_calls.length {
+            match m_start <= m_end && m_end <= rec_members.length && c_start <= c_end && c_end <= rec_calls.length {
                 true -> {
-                    transition m_start == m_end {
+                    match m_start == m_end {
                         true -> PS_ERR_RECURSIVE,
                         false -> {
                             let st_m: u8 = ps_mark_rec_members_slice(decls_len, rec_members, decl_flags, m_start, m_end);
-                            transition st_m != PS_OK {
+                            match st_m != PS_OK {
                                 true -> st_m,
                                 false -> {
                                     let st_c: u8 = ps_check_rec_calls_slice(
@@ -634,7 +666,7 @@ machine ps_check_rec_components_slice(
                                         c_start,
                                         c_end
                                     );
-                                    transition st_c != PS_OK {
+                                    match st_c != PS_OK {
                                         true -> st_c,
                                         false ->
                                             ps_check_rec_components_slice(
@@ -659,7 +691,8 @@ machine ps_check_rec_components_slice(
             }
         },
         false -> PS_OK
-    }
+    };
+    outcome
 }
 
 machine ps_u64_lb(
@@ -670,17 +703,18 @@ machine ps_u64_lb(
 ) -> u64
     requires lo <= array.length && span <= array.length - lo
     reaches none
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= array.length - lo {
+            match half < span && half <= array.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    transition array[mid] < key {
+                    match array[mid] < key {
                         true -> {
                             let remaining: u64 = span - half;
-                            transition remaining > 0u64 && mid + 1u64 <= array.length && remaining - 1u64 <= array.length - (mid + 1u64) {
+                            match remaining > 0u64 && mid + 1u64 <= array.length && remaining - 1u64 <= array.length - (mid + 1u64) {
                                 true -> ps_u64_lb(array, mid + 1u64, remaining - 1u64, key),
                                 false -> lo
                             }
@@ -692,7 +726,8 @@ machine ps_u64_lb(
             }
         },
         false -> lo
-    }
+    };
+    outcome
 }
 
 machine ps_u64_shift(
@@ -702,14 +737,15 @@ machine ps_u64_shift(
 )
     requires position <= index && index < array.length
     reaches none
-    terminates by index - position {
-    transition index > position {
+    terminates by index - position
+{
+    match index > position {
         true -> {
             array[index] = array[index - 1u64];
             ps_u64_shift(array, position, index - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine ps_insert_emitted_callable(
@@ -718,8 +754,9 @@ machine ps_insert_emitted_callable(
     callable_key: u64
 ) -> u8
     requires emitted_len < emitted_callables.length
-    reaches none {
-    match emitted_len > 0u64 && emitted_callables[emitted_len - 1u64] < callable_key {
+    reaches none
+{
+    let outcome: u8 = match emitted_len > 0u64 && emitted_callables[emitted_len - 1u64] < callable_key {
         true -> {
             emitted_callables[emitted_len] = callable_key;
             PS_OK
@@ -736,7 +773,8 @@ machine ps_insert_emitted_callable(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ps_check_callables_slice(
@@ -749,8 +787,9 @@ machine ps_check_callables_slice(
 ) -> u8
     requires decls_len <= decl_flags.length && emitted_len <= emitted_callables.length && callable_index <= callables.length
     reaches none
-    terminates by callables.length - callable_index {
-    transition callable_index < callables.length {
+    terminates by callables.length - callable_index
+{
+    let outcome: u8 = match callable_index < callables.length {
         false -> PS_OK,
         true -> {
             let row: ProofCallableAssocSpec = callables[callable_index];
@@ -763,14 +802,15 @@ machine ps_check_callables_slice(
                 _ -> {
                     decl_flags[slot] = decl_flags[slot] | PS_FLAG_BOUND;
                     let status: u8 = ps_insert_emitted_callable(emitted_callables, emitted_len, row.callable_key);
-                    transition status != PS_OK {
+                    match status != PS_OK {
                         true -> status,
                         false -> ps_check_callables_slice(decls_len, callables, decl_flags, emitted_callables, emitted_len + 1u64, callable_index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ps_check_decl_list_slice(
@@ -781,16 +821,18 @@ machine ps_check_decl_list_slice(
 ) -> u8
     requires count <= array.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u8 = match index < count {
         true -> {
-            transition ps_decl_valid_slice(decls_len, array[index]) {
+            match ps_decl_valid_slice(decls_len, array[index]) {
                 true -> ps_check_decl_list_slice(decls_len, array, index + 1u64, count),
                 false -> PS_ERR_ABSENT_DECL
             }
         },
         false -> PS_OK
-    }
+    };
+    outcome
 }
 
 machine ps_seed_machine_owners_slice(
@@ -801,8 +843,9 @@ machine ps_seed_machine_owners_slice(
 )
     requires decls_len <= state_owners.length && index <= plan_machines.length
     reaches none
-    terminates by plan_machines.length - index {
-    transition index < plan_machines.length {
+    terminates by plan_machines.length - index
+{
+    match index < plan_machines.length {
         true -> {
             let mach: u32 = plan_machines[index].
 
@@ -818,7 +861,7 @@ machine ps_seed_machine_owners_slice(
             ps_seed_machine_owners_slice(decls_len, plan_machines, state_owners, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine ps_claim_machine_states_slice(
@@ -831,15 +874,16 @@ machine ps_claim_machine_states_slice(
 ) -> u8
     requires decls_len <= state_owners.length && index <= end && end <= plan_symbols.length
     reaches none
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u8 = match index < end {
         true -> {
             let st: u32 = plan_symbols[index];
             let slot: u64 = ps_decl_slot_slice(decls_len, st);
-            transition slot < decls_len {
+            match slot < decls_len {
                 true -> {
                     let existing: u32 = state_owners[slot];
-                    transition existing != 0u32 && existing != owner {
+                    match existing != 0u32 && existing != owner {
                         true -> PS_ERR_STATE_OWNER,
                         false -> {
                             state_owners[slot] = owner;
@@ -851,7 +895,8 @@ machine ps_claim_machine_states_slice(
             }
         },
         false -> PS_OK
-    }
+    };
+    outcome
 }
 
 machine ps_check_single_plan_machine(
@@ -862,13 +907,14 @@ machine ps_check_single_plan_machine(
     state_owners: @mutable [u32]
 ) -> u8
     requires decls_len <= decl_flags.length && decls_len <= state_owners.length
-    reaches none {
+    reaches none
+{
     let slot: u64 = ps_decl_slot_slice(decls_len, row.machine);
     let states_start: u64 = row.states_start as u64;
     let states_end: u64 = states_start + (row.states_len as u64);
     let binders_start: u64 = row.binders_start as u64;
     let binders_end: u64 = binders_start + (row.binders_len as u64);
-    match {
+    let outcome: u8 = match {
         slot >= decls_len -> PS_ERR_ABSENT_DECL,
         (decl_flags[slot] & PS_FLAG_MACHINE) != 0u8 -> PS_ERR_MACHINE_DUP,
         states_start > states_end || states_end > plan_symbols.length -> PS_ERR_SPAN,
@@ -886,7 +932,8 @@ machine ps_check_single_plan_machine(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ps_check_plan_machines_slice(
@@ -899,17 +946,19 @@ machine ps_check_plan_machines_slice(
 ) -> u8
     requires decls_len <= decl_flags.length && decls_len <= state_owners.length && machine_index <= plan_machines.length
     reaches none
-    terminates by plan_machines.length - machine_index {
-    transition machine_index < plan_machines.length {
+    terminates by plan_machines.length - machine_index
+{
+    let outcome: u8 = match machine_index < plan_machines.length {
         false -> PS_OK,
         true -> {
             let status: u8 = ps_check_single_plan_machine(decls_len, plan_machines[machine_index], plan_symbols, decl_flags, state_owners);
-            transition status != PS_OK {
+            match status != PS_OK {
                 true -> status,
                 false -> ps_check_plan_machines_slice(decls_len, plan_machines, plan_symbols, decl_flags, state_owners, machine_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ps_check_providers_slice(
@@ -919,17 +968,19 @@ machine ps_check_providers_slice(
 ) -> u8
     requires index <= plan_providers.length
     reaches none
-    terminates by plan_providers.length - index {
-    transition index < plan_providers.length {
+    terminates by plan_providers.length - index
+{
+    let outcome: u8 = match index < plan_providers.length {
         true -> {
             let position: ProofProviderCandidateSpec = plan_providers[index];
-            transition ps_decl_valid_slice(decls_len, position.requirement) && ps_decl_valid_slice(decls_len, position.realization) {
+            match ps_decl_valid_slice(decls_len, position.requirement) && ps_decl_valid_slice(decls_len, position.realization) {
                 true -> ps_check_providers_slice(decls_len, plan_providers, index + 1u64),
                 false -> PS_ERR_ABSENT_DECL
             }
         },
         false -> PS_OK
-    }
+    };
+    outcome
 }
 
 machine ps_check_summaries_slice(
@@ -940,18 +991,19 @@ machine ps_check_summaries_slice(
 ) -> u8
     requires decls_len <= decl_flags.length && index <= graph_machines.length
     reaches none
-    terminates by graph_machines.length - index {
-    transition index < graph_machines.length {
+    terminates by graph_machines.length - index
+{
+    let outcome: u8 = match index < graph_machines.length {
         true -> {
             let mach: u32 = graph_machines[index].
 
             machine;
 
             let slot: u64 = ps_decl_slot_slice(decls_len, mach);
-            transition slot < decls_len {
+            match slot < decls_len {
                 true -> {
                     let flags: u8 = decl_flags[slot];
-                    transition (flags & PS_FLAG_MACHINE) == 0u8 || (flags & PS_FLAG_SUMMARY) != 0u8 {
+                    match (flags & PS_FLAG_MACHINE) == 0u8 || (flags & PS_FLAG_SUMMARY) != 0u8 {
                         true -> PS_ERR_SUMMARY,
                         false -> {
                             decl_flags[slot] = flags | PS_FLAG_SUMMARY;
@@ -963,7 +1015,8 @@ machine ps_check_summaries_slice(
             }
         },
         false -> PS_OK
-    }
+    };
+    outcome
 }
 
 machine ps_binding_params_distinct_inner_slice(
@@ -974,16 +1027,18 @@ machine ps_binding_params_distinct_inner_slice(
 ) -> bool8
     requires index < end && inner_index <= end && end <= graph_bindings.length
     reaches none
-    terminates by end - inner_index {
-    transition inner_index < end {
+    terminates by end - inner_index
+{
+    let outcome: bool8 = match inner_index < end {
         true -> {
-            transition graph_bindings[index].parameter == graph_bindings[inner_index].parameter {
+            match graph_bindings[index].parameter == graph_bindings[inner_index].parameter {
                 true -> false,
                 false -> ps_binding_params_distinct_inner_slice(graph_bindings, index, inner_index + 1u64, end)
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine ps_binding_params_distinct_slice(
@@ -993,16 +1048,18 @@ machine ps_binding_params_distinct_slice(
 ) -> bool8
     requires index <= end && end <= graph_bindings.length
     reaches none
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         true -> {
-            transition ps_binding_params_distinct_inner_slice(graph_bindings, index, index + 1u64, end) {
+            match ps_binding_params_distinct_inner_slice(graph_bindings, index, index + 1u64, end) {
                 true -> ps_binding_params_distinct_slice(graph_bindings, index + 1u64, end),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine ps_check_graph_calls_slice(
@@ -1013,21 +1070,22 @@ machine ps_check_graph_calls_slice(
 ) -> u8
     requires index <= graph_calls.length
     reaches none
-    terminates by graph_calls.length - index {
-    transition index < graph_calls.length {
+    terminates by graph_calls.length - index
+{
+    let outcome: u8 = match index < graph_calls.length {
         true -> {
             let count: ProofCallEdgeSpec = graph_calls[index];
             let ok_b: bool8 = count.binder == 0u32 || ps_decl_valid_slice(decls_len, count.binder);
             let ok_c: bool8 = count.callee == 0u32 || ps_decl_valid_slice(decls_len, count.callee);
             let ok_s: bool8 = count.state == 0u32 || ps_decl_valid_slice(decls_len, count.state);
             let ok_o: bool8 = count.operator == 0u32 || ps_decl_valid_slice(decls_len, count.operator);
-            transition ok_b && ok_c && ok_s && ok_o {
+            match ok_b && ok_c && ok_s && ok_o {
                 true -> {
                     let a_start: u64 = count.args_start as u64;
                     let a_end: u64 = a_start + (count.args_len as u64);
-                    transition a_start <= a_end && a_end <= graph_bindings.length {
+                    match a_start <= a_end && a_end <= graph_bindings.length {
                         true -> {
-                            transition ps_binding_params_distinct_slice(graph_bindings, a_start, a_end) {
+                            match ps_binding_params_distinct_slice(graph_bindings, a_start, a_end) {
                                 true -> ps_check_graph_calls_slice(decls_len, graph_calls, graph_bindings, index + 1u64),
                                 false -> PS_ERR_PARAM_DUP
                             }
@@ -1039,7 +1097,8 @@ machine ps_check_graph_calls_slice(
             }
         },
         false -> PS_OK
-    }
+    };
+    outcome
 }
 
 machine ps_check_graph_bindings_slice(
@@ -1049,17 +1108,18 @@ machine ps_check_graph_bindings_slice(
 ) -> u8
     requires index <= graph_bindings.length
     reaches none
-    terminates by graph_bindings.length - index {
-    transition index < graph_bindings.length {
+    terminates by graph_bindings.length - index
+{
+    let outcome: u8 = match index < graph_bindings.length {
         true -> {
             let right: ProofStaticBindingSpec = graph_bindings[index];
             let a_start: u64 = right.args_start as u64;
             let a_end: u64 = a_start + (right.args_len as u64);
-            transition a_start <= a_end && a_end <= graph_bindings.length {
+            match a_start <= a_end && a_end <= graph_bindings.length {
                 true -> {
-                    transition ps_binding_params_distinct_slice(graph_bindings, a_start, a_end) {
+                    match ps_binding_params_distinct_slice(graph_bindings, a_start, a_end) {
                         true -> {
-                            transition ps_decl_valid_slice(decls_len, right.parameter) && ps_decl_valid_slice(decls_len, right.selected) {
+                            match ps_decl_valid_slice(decls_len, right.parameter) && ps_decl_valid_slice(decls_len, right.selected) {
                                 true -> ps_check_graph_bindings_slice(decls_len, graph_bindings, index + 1u64),
                                 false -> PS_ERR_ABSENT_DECL
                             }
@@ -1071,7 +1131,8 @@ machine ps_check_graph_bindings_slice(
             }
         },
         false -> PS_OK
-    }
+    };
+    outcome
 }
 
 public machine ps_validate_scope_slice(
@@ -1096,8 +1157,9 @@ public machine ps_validate_scope_slice(
     state_owners: @mutable [u32],
     emitted_callables: @mutable [u64]
 ) -> u8
-    reaches none {
-    transition decl_flags.length < decls.length || state_owners.length < decls.length {
+    reaches none
+{
+    let outcome: u8 = match decl_flags.length < decls.length || state_owners.length < decls.length {
         true -> PS_ERR_SPAN,
         false -> {
             ps_zero_u8_slice(decl_flags, 0u64, decls.length);
@@ -1186,5 +1248,6 @@ public machine ps_validate_scope_slice(
                 false -> status
             }
         }
-    }
+    };
+    outcome
 }

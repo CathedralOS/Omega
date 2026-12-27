@@ -60,7 +60,7 @@ public machine select_unique_field_in_slice(
     expected_symbol: u32
 ) -> u32 {
     let found_index: u64 = scan_matching_field(fields, range_start, remaining_count, target_name_hash, fields.length, 0u32);
-    transition found_index >= fields.length {
+    let outcome: u32 = match found_index >= fields.length {
         true -> PROJECTION_ABSENT,
         false -> {
             let row: ProjectionFieldRow = fields[found_index];
@@ -69,7 +69,8 @@ public machine select_unique_field_in_slice(
                 false -> row.field_type_node
             }
         }
-    }
+    };
+    outcome
 
     machine scan_matching_field(
         fields: @[ProjectionFieldRow],
@@ -79,8 +80,9 @@ public machine select_unique_field_in_slice(
         matched_slot: u64,
         match_count: u32
     ) -> u64
-        terminates by remaining {
-        transition remaining == 0u64 || offset >= fields.length {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 || offset >= fields.length {
             true ->
                 match match_count == 1u32 {
                     true -> matched_slot,
@@ -97,7 +99,8 @@ public machine select_unique_field_in_slice(
                     },
                     false -> scan_matching_field(fields, offset + 1u64, remaining - 1u64, target_name_hash, matched_slot, match_count)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -106,8 +109,9 @@ machine peel_unconstrained_type(
     current_type: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps {
-    transition remaining_steps == 0u32 || (current_type as u64) >= type_nodes.length {
+    terminates by remaining_steps
+{
+    let outcome: u32 = match remaining_steps == 0u32 || (current_type as u64) >= type_nodes.length {
         true -> PROJECTION_ABSENT,
         false -> {
             let node: ProjectionTypeNode = type_nodes[current_type as u64];
@@ -116,7 +120,8 @@ machine peel_unconstrained_type(
                 false -> current_type
             }
         }
-    }
+    };
+    outcome
 }
 
 machine peel_reference_and_constrained(
@@ -124,8 +129,9 @@ machine peel_reference_and_constrained(
     current_type: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps {
-    transition remaining_steps == 0u32 || (current_type as u64) >= type_nodes.length {
+    terminates by remaining_steps
+{
+    let outcome: u32 = match remaining_steps == 0u32 || (current_type as u64) >= type_nodes.length {
         true -> PROJECTION_ABSENT,
         false -> {
             let node: ProjectionTypeNode = type_nodes[current_type as u64];
@@ -134,7 +140,8 @@ machine peel_reference_and_constrained(
                 false -> current_type
             }
         }
-    }
+    };
+    outcome
 }
 
 // Collect the projection spine from `target_expression` down to its root `Name`,
@@ -156,16 +163,17 @@ public machine resolve_projection_spine_type(
         stack_depth: u64,
         current_type: u32
     ) -> u32
-        terminates by stack_depth {
-        transition stack_depth == 0u64 {
+        terminates by stack_depth
+    {
+        let outcome: u32 = match stack_depth == 0u64 {
             true -> current_type,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
-                transition popped_depth >= spine_stack.length {
+                match popped_depth >= spine_stack.length {
                     true -> PROJECTION_ABSENT,
                     false -> {
                         let expression_index: u64 = spine_stack[popped_depth] as u64;
-                        transition expression_index >= expressions.length {
+                        match expression_index >= expressions.length {
                             true -> PROJECTION_ABSENT,
                             false -> {
                                 let node: ProjectionExpressionNode = expressions[expression_index];
@@ -230,7 +238,8 @@ public machine resolve_projection_spine_type(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_spine(
@@ -242,16 +251,17 @@ public machine resolve_projection_spine_type(
         stack_depth: u64,
         remaining_budget: u64
     ) -> u32
-        terminates by remaining_budget {
+        terminates by remaining_budget
+    {
         let cursor_slot: u64 = cursor_expression as u64;
-        transition remaining_budget == 0u64 || cursor_slot >= expressions.length {
+        let outcome: u32 = match remaining_budget == 0u64 || cursor_slot >= expressions.length {
             true -> PROJECTION_ABSENT,
             false -> {
                 let node: ProjectionExpressionNode = expressions[cursor_slot];
                 match node.node_kind {
                     0u32 -> replay_spine(expressions, type_nodes, fields, @spine_stack[..], stack_depth, node.root_type_node),
                     1u32 -> {
-                        transition stack_depth >= spine_stack.length {
+                        match stack_depth >= spine_stack.length {
                             true -> PROJECTION_ABSENT,
                             false -> {
                                 spine_stack[stack_depth] = cursor_expression;
@@ -260,7 +270,7 @@ public machine resolve_projection_spine_type(
                         }
                     },
                     2u32 -> {
-                        transition stack_depth >= spine_stack.length {
+                        match stack_depth >= spine_stack.length {
                             true -> PROJECTION_ABSENT,
                             false -> {
                                 spine_stack[stack_depth] = cursor_expression;
@@ -269,7 +279,7 @@ public machine resolve_projection_spine_type(
                         }
                     },
                     3u32 -> {
-                        transition stack_depth >= spine_stack.length {
+                        match stack_depth >= spine_stack.length {
                             true -> PROJECTION_ABSENT,
                             false -> {
                                 spine_stack[stack_depth] = cursor_expression;
@@ -280,7 +290,8 @@ public machine resolve_projection_spine_type(
                     _ -> PROJECTION_ABSENT
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -289,7 +300,7 @@ public machine classify_contract_owner_role(
     owner_kind: u32,
     has_resolved_entry: bool8
 ) -> u32 {
-    match has_resolved_entry {
+    let outcome: u32 = match has_resolved_entry {
         false -> OWNER_ROLE_UNAVAILABLE,
         true ->
             match owner_kind {
@@ -301,5 +312,6 @@ public machine classify_contract_owner_role(
                 5u32 -> OWNER_ROLE_DATA_FIELDS,
                 _ -> OWNER_ROLE_UNAVAILABLE
             }
-    }
+    };
+    outcome
 }

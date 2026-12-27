@@ -19,7 +19,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -34,7 +35,8 @@ machine parse(
     members: @mutable [|ids|::Identifier],
     used: u32
 ) -> |imports|::ImportResult
-    crashes? Trap {
+    crashes? Trap
+{
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
     check(scan.status == |lexer|::OK);
     let first: |input|::ParserCursor = |input|::cursor_new(stream, 12u32);
@@ -44,7 +46,8 @@ machine parse(
 
 public machine test_rooted_file_and_following_import()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -78,7 +81,8 @@ machine accepted(
     start: u64,
     end: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -97,7 +101,8 @@ machine accepted(
 
 public machine test_explicit_and_inferred_aliases()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     accepted("use reader.omg;", 4, 10);
     accepted("use value-cell.omg as cell;", 22, 26);
     accepted("use writer . omg ;", 4, 10);
@@ -113,7 +118,8 @@ machine refused(
     start: u32,
     end: u32
 ) -> |imports|::ImportStatus
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -134,7 +140,8 @@ machine refused(
 // Each range is the byte diagnostic from Rust omega source parse.
 public machine test_import_refusal_sites()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check(refused("use foo-bar.omg;", 15, 16) in |imports|::ImportStatus::ExplicitAliasRequired);
     check(refused("use machine.omg;", 15, 16) in |imports|::ImportStatus::ExplicitAliasRequired);
     check(refused("use dir / f.omg as machine;", 19, 26) in |imports|::ImportStatus::ExpectedAlias);
@@ -152,7 +159,8 @@ public machine test_import_refusal_sites()
 
 public machine test_refused_imports_leave_the_identifier_page_ready_for_the_next_file()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -182,7 +190,8 @@ public machine test_refused_imports_leave_the_identifier_page_ready_for_the_next
 
 public machine test_full_identifier_page()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -203,7 +212,8 @@ machine file_check(
     source: @[u8],
     generation: u32
 ) -> |imports|::FileImportCheck
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -234,24 +244,42 @@ machine file_check(
         requires 4 <= items.length
         requires count <= 4
         terminates by 4u64 - count
-        crashes? Trap {
+        crashes? Trap
+    {
         transition {
             cursor.pos == cursor.end -> |imports|::check_parsed_imports(source, 12, generation, @items[..count], @members[..]),
-            count < 4 -> {
-                let after_use: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-                let parsed: |imports|::ImportResult = |imports|::parse_use_item(source, stream, after_use, members, used, 42);
-                check(parsed.status in |imports|::ImportStatus::Parsed);
-                items[count] = parsed.item;
-                let component_count: u32 = parsed.item.components.count;
-                transition component_count <= 16 && used <= 16 {
-                    true -> entries(source, stream, parsed.rest, items, count + 1, members, used + component_count, generation),
-                    false -> {
-                        crash Trap;
-                    }
-                }
-            },
+            count < 4 -> entries_advance(source, stream, move cursor, items, count, members, used, generation),
             _ -> {
                 crash Trap;
+            }
+        }
+
+        machine entries_advance(
+            source: @[u8],
+            stream: @|tokens|::CompactTokenStream,
+            cursor: |input|::ParserCursor,
+            items: @mutable [|imports|::UseItem],
+            count: u64,
+            members: @mutable [|ids|::Identifier],
+            used: u32,
+            generation: u32
+        ) -> |imports|::FileImportCheck
+            requires 4 <= items.length
+            requires count <= 4
+            terminates by 4u64 - count
+            crashes? Trap
+            requires count < 4
+        {
+            let after_use: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let parsed: |imports|::ImportResult = |imports|::parse_use_item(source, stream, after_use, members, used, 42);
+            check(parsed.status in |imports|::ImportStatus::Parsed);
+            items[count] = parsed.item;
+            let component_count: u32 = parsed.item.components.count;
+            transition component_count <= 16 && used <= 16 {
+                true -> entries(source, stream, parsed.rest, items, count + 1, members, used + component_count, generation),
+                false -> {
+                    crash Trap;
+                }
             }
         }
     }
@@ -262,20 +290,22 @@ machine duplicate(
     first: u64,
     second: u64
 )
-    crashes? Trap {
-    transition file_check(source, 42) {
+    crashes? Trap
+{
+    match file_check(source, 42) {
         |imports|::FileImportCheck::Duplicate { conflict } -> {
             check(conflict.first == first && conflict.second == second && conflict.length == 1);
         },
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_parsed_alias_conflicts()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     duplicate("use a.omg; use a.omg;", 4, 15);
     duplicate("use a.omg as x; use b.omg as x;", 13, 29);
     duplicate("use a.omg as z;\nuse b.omg as z;\nuse c.omg as a;use d.omg as a;", 45, 60);
@@ -287,7 +317,8 @@ public machine test_parsed_alias_conflicts()
 
 public machine test_interleaved_imports_preserve_duplicate_sites()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -310,20 +341,22 @@ machine packed(
     start: u64,
     end: u64
 )
-    crashes? Trap {
-    transition file_check(source, 42) {
+    crashes? Trap
+{
+    match file_check(source, 42) {
         |imports|::FileImportCheck::PackedContract { site } -> {
             check(site.source_id == 12 && site.span.start == start && site.span.end == end);
         },
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_parsed_packed_contract_paths()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     packed("use {omega}/language/core/hardware/assembly_packed_integer.omg;", 4, 62);
     packed("use omega/language/core/hardware/assembly_packed_integer.omg as renamed;", 4, 71);
     packed("use {omega}/language /*a*/ /core/hardware/assembly_packed_integer.omg;", 4, 69);
@@ -334,7 +367,8 @@ public machine test_parsed_packed_contract_paths()
 
 public machine test_file_roots_share_one_identifier_page()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -380,7 +414,8 @@ public machine test_file_roots_share_one_identifier_page()
 
 public machine test_type_qualifiers_follow_imports_and_keep_declaration_spans()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -410,7 +445,8 @@ public machine test_type_qualifiers_follow_imports_and_keep_declaration_spans()
 
 public machine test_reusing_file_clears_type_qualifiers()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -433,7 +469,8 @@ public machine test_reusing_file_clears_type_qualifiers()
 
 public machine test_machine_signature_qualifiers_belong_to_machine_name()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -459,7 +496,8 @@ public machine test_machine_signature_qualifiers_belong_to_machine_name()
 
 public machine test_machine_head_and_signature_share_the_qualified_owner()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -486,7 +524,8 @@ public machine test_machine_head_and_signature_share_the_qualified_owner()
 
 public machine test_expression_qualifiers_keep_signature_and_body_uses_in_source_order()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -512,7 +551,8 @@ public machine test_expression_qualifiers_keep_signature_and_body_uses_in_source
 
 public machine test_expression_qualifiers_group_by_alias_and_rewind()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -540,7 +580,8 @@ public machine test_expression_qualifiers_group_by_alias_and_rewind()
 
 public machine test_constructor_and_field_qualifiers_are_recorded_once()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -561,7 +602,8 @@ public machine test_constructor_and_field_qualifiers_are_recorded_once()
 
 public machine test_file_qualifiers_fill_the_import_page_and_rewind()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -594,20 +636,33 @@ public machine test_file_qualifiers_fill_the_import_page_and_rewind()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> start,
-            false -> {
-                let next: u64 = |src|::append_bytes(output, start, "|t|::X+ ");
-                operands(output, next, remaining - 1)
-            }
+            false -> operands_advance(output, start, remaining)
+        }
+
+        machine operands_advance(
+            output: @mutable [u8],
+            start: u64,
+            remaining: u64
+        ) -> u64
+            requires start <= output.length
+            ensures result <= output.length
+            terminates by remaining
+            requires remaining != 0
+        {
+            let next: u64 = |src|::append_bytes(output, start, "|t|::X+ ");
+            operands(output, next, remaining - 1)
         }
     }
 }
 
 public machine test_root_paths_are_product_uses_only_at_their_own_offsets()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -632,7 +687,8 @@ public machine test_root_paths_are_product_uses_only_at_their_own_offsets()
 // selection. Only the first occurrence requires a Build binding.
 public machine test_applied_reflection_preserves_each_file_qualifier_role()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -653,7 +709,8 @@ public machine test_applied_reflection_preserves_each_file_qualifier_role()
 
 public machine test_local_descriptions_defer_to_product_but_supplied_files_remain_visible()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -676,7 +733,8 @@ public machine test_local_descriptions_defer_to_product_but_supplied_files_remai
 
 public machine test_reflection_requires_the_installed_file_and_one_symbolic_argument()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -698,7 +756,8 @@ public machine test_reflection_requires_the_installed_file_and_one_symbolic_argu
 
 public machine test_reflected_local_alias_still_loads_for_an_ordinary_call()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -719,7 +778,8 @@ public machine test_reflected_local_alias_still_loads_for_an_ordinary_call()
 
 public machine test_root_descriptions_and_invalid_calls_keep_host_imports()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -739,7 +799,8 @@ public machine test_root_descriptions_and_invalid_calls_keep_host_imports()
 
 public machine test_build_record_shadowing_precedes_product_selection()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -761,7 +822,8 @@ public machine test_build_record_shadowing_precedes_product_selection()
 
 public machine test_static_product_roles_cover_nested_arguments_but_not_runtime_uses()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -780,7 +842,8 @@ public machine test_static_product_roles_cover_nested_arguments_but_not_runtime_
 
 public machine test_ordinary_generics_and_non_designated_operands_stay_host_uses()
     satisfies ImportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

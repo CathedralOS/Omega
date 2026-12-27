@@ -17,7 +17,8 @@ public trait LinearFlowTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> ok(),
         _ -> fail()
@@ -27,7 +28,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -52,10 +54,11 @@ machine run_single_verdict(
     out_sites: @mutable [|fs|::FlowSite],
     out_site_used: @mutable u64
 ) -> |vd|::PrivateWaitFailure
-    requires mach_idx < machines.length {
+    requires mach_idx < machines.length
+{
     mutable carries: [bool8; 8];
     let carries_ok: bool8 = |fc|::compute_carries_token_table(type_rows, type_edges, @mutable carries[..]);
-    match carries_ok {
+    let outcome: |vd|::PrivateWaitFailure = match carries_ok {
         false -> |vd|::wait_failure(0u64, 0u64, |vd|::FAIL_CAPACITY_EXHAUSTED),
         true -> {
             mutable offsets: [u64; 8];
@@ -137,7 +140,8 @@ machine run_single_verdict(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_case_crash(
@@ -194,7 +198,8 @@ machine run_case_crash(
 // Port of `linear/tests.rs::recoverable_crash_requires_an_actual_core_token`.
 public machine test_recoverable_crash_requires_core_token()
     satisfies LinearFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let other_res: |vd|::PrivateWaitFailure = run_case_crash(|fc|::OWNER_OTHER);
     require_true(!other_res.failed);
     let guard_res: |vd|::PrivateWaitFailure = run_case_crash(|fc|::OWNER_GUARD);
@@ -258,7 +263,8 @@ machine run_case_back_edge(
 // Port of `linear/tests.rs::a_loop_cannot_keep_an_obligation_or_receiver_without_a_rank`.
 public machine test_loop_requires_rank_for_obligation_and_receiver()
     satisfies LinearFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ob_fail: |vd|::PrivateWaitFailure = run_case_back_edge(|fc|::OWNER_OBLIGATION, false);
     require_true(ob_fail.failed && ob_fail.cause == |vd|::FAIL_TOKEN_BACK_EDGE);
     let recv_fail: |vd|::PrivateWaitFailure = run_case_back_edge(|fc|::OWNER_CHANNEL_RECEIVER, false);
@@ -273,7 +279,8 @@ public machine test_loop_requires_rank_for_obligation_and_receiver()
 // `an_ambiguous_import_fails_at_the_receiving_operation`.
 public machine test_imported_wait_and_ambiguous_import()
     satisfies LinearFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let type_rows: [|fc|::FlowTypeRow; 3] = [
         |fc|::FlowTypeRow {
             type_id: 1u64,
@@ -639,7 +646,8 @@ public machine test_imported_wait_and_ambiguous_import()
 // plus aggregate token carriage, channel occupancy, and slab-overflow fail-closed checks.
 public machine test_guard_retention_carries_token_and_overflow()
     satisfies LinearFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Aggregate token carriage propagates through container edges and unknown types fail closed.
     let agg_types: [|fc|::FlowTypeRow; 3] = [
         |fc|::FlowTypeRow {

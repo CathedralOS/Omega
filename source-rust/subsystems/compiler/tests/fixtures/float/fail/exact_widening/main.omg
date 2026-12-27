@@ -25,7 +25,8 @@ machine probe() -> bool8 requires true {
 }
 
 machine main() crashes? Trap {
-    transition probe() { true -> done(), _ -> bad() }
+    let valid: bool8 = probe();
+    transition valid { true -> done(), _ -> bad() }
     machine done() { }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

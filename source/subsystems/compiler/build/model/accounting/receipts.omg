@@ -48,8 +48,9 @@ public machine preparations_write_identity_slice(
         index: u64
     )
         requires index <= items.length
-        terminates by items.length - index {
-        transition index < items.length {
+        terminates by items.length - index
+    {
+        match index < items.length {
             true -> {
                 let ev: DependencyPreparation = items[index];
                 |dde|::dde_byte(enc, ev.purpose);
@@ -77,7 +78,7 @@ public machine preparations_write_identity_slice(
                 write_loop(items, enc, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -111,7 +112,8 @@ public machine digest_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    requires left_slice.length == 32u64 && bytes.length == 32u64 {
+    requires left_slice.length == 32u64 && bytes.length == 32u64
+{
     |byte_obs|::load_u64_le(left_slice, 0u64) == |byte_obs|::load_u64_le(bytes, 0u64) && |byte_obs|::load_u64_le(left_slice, 8u64) == |byte_obs|::load_u64_le(
         bytes,
         8u64

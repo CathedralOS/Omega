@@ -34,12 +34,13 @@ machine create_memory_graph(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition |source_graph|::source_graph_create_sized(32u64, 64u64, 64u64) {
+    let outcome: |source_graph|::SourceGraph = match |source_graph|::source_graph_create_sized(32u64, 64u64, 64u64) {
         |source_graph|::SourceGraphCreateOutcome::Ok { graph } -> move graph,
         |source_graph|::SourceGraphCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine create_violations_unwrap(
@@ -49,13 +50,14 @@ machine create_violations_unwrap(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition |dependencies|::violations_create() {
+    let outcome: MemoryGraphStep = match |dependencies|::violations_create() {
         |dependencies|::ViolationCreateOutcome::Ok { list } -> MemoryGraphStep { graph: move graph, violations: move list },
         |dependencies|::ViolationCreateOutcome::Failed -> {
             |source_graph|::source_graph_release(move graph);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine push_memory_file(
@@ -68,7 +70,7 @@ machine push_memory_file(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition |runtime|::arena_create(256u64) {
+    let selected_outcome: |source_graph|::SourceGraphReadOutcome = match |runtime|::arena_create(256u64) {
         |runtime|::TextArenaCreateOutcome::Failed -> {
             |source_graph|::source_graph_release(move graph);
             |dependencies|::violations_release(move violations);
@@ -105,7 +107,8 @@ machine push_memory_file(
                         }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine unwrap_graph_read_success(
@@ -115,13 +118,14 @@ machine unwrap_graph_read_success(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition outcome {
+    let selected_outcome: MemoryGraphStep = match outcome {
         |source_graph|::SourceGraphReadOutcome::Ok { graph, violations } -> MemoryGraphStep { graph: move graph, violations: move violations },
         |source_graph|::SourceGraphReadOutcome::Failed { violations } -> {
             |dependencies|::violations_release(move violations);
             crash Trap;
         }
-    }
+    };
+    selected_outcome
 }
 
 machine new_step(
@@ -171,7 +175,7 @@ machine push_build_fixture(
     reaches |virtual_memory|::OsPageMemory {
     let build_relative_path: |byte_buffers|::BufferCreateOutcome = join_build_path(package_directory_under_subsystems);
     let fixture_source: |byte_buffers|::BufferCreateOutcome = format_build_fixture(package_name, dependency_paths);
-    transition build_relative_path {
+    let selected_outcome: |source_graph|::SourceGraphReadOutcome = match build_relative_path {
         |byte_buffers|::BufferCreateOutcome::Failed -> {
             match move fixture_source {
                 |byte_buffers|::BufferCreateOutcome::Failed -> {},
@@ -205,7 +209,8 @@ machine push_build_fixture(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine join_build_path(
         directory_under_subsystems: @[u8]
@@ -214,7 +219,7 @@ machine push_build_fixture(
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(directory_under_subsystems.length +| 32u64) {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_buffers|::buffer_allocate(directory_under_subsystems.length +| 32u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable working: |byte_buffers|::DynamicBytes = move buffer;
@@ -227,7 +232,8 @@ machine push_build_fixture(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine format_build_fixture(
@@ -240,7 +246,7 @@ machine push_build_fixture(
         reaches |virtual_memory|::OsPageMemory {
         let dependency_bytes: u64 = measure_dependency_bytes(dependency_paths, 0u64, 0u64);
         let exact_bytes: u64 = 128u64 +| package_name.length +| dependency_bytes +| 16u64;
-        transition |byte_buffers|::buffer_allocate(exact_bytes) {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_buffers|::buffer_allocate(exact_bytes) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable working: |byte_buffers|::DynamicBytes = move buffer;
@@ -272,7 +278,8 @@ machine push_build_fixture(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine measure_dependency_bytes(
             dependency_paths: @[@[u8]],
@@ -294,7 +301,7 @@ machine push_build_fixture(
         ) -> bool8
             reaches none
             terminates? {
-            transition index < dependency_paths.length {
+            let outcome: bool8 = match index < dependency_paths.length {
                 false -> true,
                 true -> {
                     let wrote_dependency: bool8 = |byte_buffers|::buffer_write_joined3(
@@ -308,7 +315,8 @@ machine push_build_fixture(
                         true -> append_dependencies(working, dependency_paths, index +| 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -321,7 +329,7 @@ machine finalize_and_check_memory_graph(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
+    let outcome: |dependencies|::ViolationList = match |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
         |source_graph|::SourceGraphReadOutcome::Failed { violations as failed_violations } -> {
             |dependencies|::violations_release(move failed_violations);
             crash Trap;
@@ -334,7 +342,8 @@ machine finalize_and_check_memory_graph(
             |source_graph|::source_graph_release(move sorted_graph);
             move checked
         }
-    }
+    };
+    outcome
 }
 
 machine finalize_and_check_packages_only(
@@ -345,7 +354,7 @@ machine finalize_and_check_packages_only(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
+    let outcome: |dependencies|::ViolationList = match |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
         |source_graph|::SourceGraphReadOutcome::Failed { violations as failed_violations } -> {
             |dependencies|::violations_release(move failed_violations);
             crash Trap;
@@ -368,7 +377,8 @@ machine finalize_and_check_packages_only(
                     move checked
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine finalize_and_check_subsystems_only(
@@ -379,7 +389,7 @@ machine finalize_and_check_subsystems_only(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
+    let outcome: |dependencies|::ViolationList = match |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
         |source_graph|::SourceGraphReadOutcome::Failed { violations as failed_violations } -> {
             |dependencies|::violations_release(move failed_violations);
             crash Trap;
@@ -402,7 +412,8 @@ machine finalize_and_check_subsystems_only(
                     move checked
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_directory_edge_case(
@@ -419,7 +430,7 @@ machine check_directory_edge_case(
     let dependency_locations: [@[u8]; 1] = [location];
     let reader_path: |byte_buffers|::BufferCreateOutcome = join_reader_path(owner);
     let reader_source: |byte_buffers|::BufferCreateOutcome = format_reader_use(dependency);
-    transition reader_path {
+    match reader_path {
         |byte_buffers|::BufferCreateOutcome::Failed -> {
             match move reader_source {
                 |byte_buffers|::BufferCreateOutcome::Failed -> {},
@@ -468,7 +479,7 @@ machine check_directory_edge_case(
                     |x4_tests_helpers|::require_true(matched);
                 }
             }
-    }
+    };
 
     machine join_reader_path(
         owner: @[u8]
@@ -477,7 +488,7 @@ machine check_directory_edge_case(
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(owner.length +| 40u64) {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_buffers|::buffer_allocate(owner.length +| 40u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable working: |byte_buffers|::DynamicBytes = move buffer;
@@ -489,7 +500,8 @@ machine check_directory_edge_case(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine format_reader_use(
@@ -499,7 +511,7 @@ machine check_directory_edge_case(
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(dependency.length +| 32u64) {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_buffers|::buffer_allocate(dependency.length +| 32u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable working: |byte_buffers|::DynamicBytes = move buffer;
@@ -511,7 +523,8 @@ machine check_directory_edge_case(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1495,7 +1508,7 @@ public machine test_executed_dependency_colon_separator_regression()
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition |runtime|::arena_create(512u64) {
+    match |runtime|::arena_create(512u64) {
         |runtime|::TextArenaCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1539,7 +1552,7 @@ public machine test_executed_dependency_colon_separator_regression()
                         }
                     }
             }
-    }
+    };
 }
 
 public machine test_cycles_indirect_and_missing_owners()
@@ -2080,7 +2093,7 @@ public machine test_application_cannot_register_storage_or_import_an_inline_stag
         "use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;\nuse {syntax_trees_text}/storage/owner.omg;\n"
     );
 
-    transition |dependencies|::violations_create() {
+    match |dependencies|::violations_create() {
         |dependencies|::ViolationCreateOutcome::Failed -> {
             blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
             |byte_buffers|::buffer_release(move temporary_directory);
@@ -2102,7 +2115,7 @@ public machine test_application_cannot_register_storage_or_import_an_inline_stag
             |byte_buffers|::buffer_release(move temporary_directory);
             |x4_tests_helpers|::require_true(matched);
         }
-    }
+    };
 }
 
 public machine test_psi_root_grants_no_child_access_to_siblings()
@@ -2316,13 +2329,14 @@ public machine test_missing_sources_and_wrong_package_relative_paths()
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> {
                 crash Trap;
             },
             |dependencies|::ViolationCreateOutcome::Ok { list } ->
                 |x4_tests_helpers|::require_ok_violations(blocks? |subsystems|::source_violations_with_options(root_slice, false, move list))
-        }
+        };
+        outcome
     }
 }
 
@@ -2391,7 +2405,7 @@ public machine application_forbids_numbered_pipeline_stages_and_psi_forbids_nati
         "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"app_commands\" };\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi\" }));\n}\n"
     );
 
-    transition |dependencies|::violations_create() {
+    match |dependencies|::violations_create() {
         |dependencies|::ViolationCreateOutcome::Failed -> {
             blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
             |byte_buffers|::buffer_release(move temporary_directory);
@@ -2454,7 +2468,7 @@ public machine application_forbids_numbered_pipeline_stages_and_psi_forbids_nati
                         }
                     }
             }
-    }
+    };
 }
 
 public machine arithmetic_builders_share_only_the_kernel_term_arena()

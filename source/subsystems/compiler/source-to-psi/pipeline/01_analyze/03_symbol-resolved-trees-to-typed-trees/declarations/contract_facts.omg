@@ -23,7 +23,7 @@ machine type_predicates(
     local_ctx: @mutable |work|::LocalTypeContext,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition facts.count > 0 {
+    match facts.count > 0 {
         true -> {
             stack.len = 0;
             |work|::init_local_type_context(local_ctx);
@@ -31,7 +31,7 @@ machine type_predicates(
             type_predicate_facts(source, tables, resolved, parameters, clauses, facts, machine_contract, 0, 0, stack, local_ctx, typed);
         },
         false -> {}
-    }
+    };
 }
 
 machine type_predicate_facts(
@@ -51,12 +51,12 @@ machine type_predicate_facts(
     requires offset <= facts.count
     terminates by facts.count - offset
 {
-    transition {
+    match {
         offset == facts.count || !|tside|::is_ok(typed) -> {},
         facts.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
             let slot: u64 = ((facts.start.arena_index - 1) as u64) + (offset as u64);
-            transition {
+            match {
                 slot >= (clauses.fact_count as u64) || slot >= clauses.facts.length || slot >= clauses.fact_spans.length || slot >= resolved.fact_syms.length || slot >= typed.fact_targets.length || slot >= typed.fact_indices.length ->
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                 _ -> {
@@ -149,7 +149,7 @@ machine type_predicate_facts(
                 }
             }
         }
-    }
+    };
 }
 
 // A concrete call cannot discharge a symbolic width obligation for an
@@ -168,7 +168,7 @@ machine check_widths(
 {
     // Check uses in local types too. A signature scan misses those and
     // can check the same binder repeatedly when it occurs on both sides.
-    transition {
+    match {
         remaining == 0 || !|tside|::is_ok(typed) -> {},
         parameters.start.arena_index == 0 || remaining > parameters.count ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, remaining),
@@ -179,7 +179,7 @@ machine check_widths(
             // An entry requirement can constrain a runtime value as well.
             // Widths also need a static parameter at the declaration.
             let width: bool8 = id > 0 && id <= resolved.width_parameter.length && |rside|::width_parameter_get(resolved, id - 1);
-            transition width && (!|membership|::static_const_parameter(@tables.generics, resolved, binder) || !positive(
+            match width && (!|membership|::static_const_parameter(@tables.generics, resolved, binder) || !positive(
                     tables,
                     resolved,
                     clauses,
@@ -191,7 +191,7 @@ machine check_widths(
                 false -> check_widths(tables, resolved, clauses, contract, owner, parameters, remaining - 1, typed)
             }
         }
-    }
+    };
 
     machine positive(
         tables: @|trees|::SyntaxTreeTables,
@@ -204,16 +204,17 @@ machine check_widths(
         terminates by left
     {
         let index: u64 = (contract.start.arena_index as u64) + (left as u64);
-        transition {
+        let outcome: bool8 = match {
             left == 0 || contract.start.arena_index == 0 || index < 2 || index - 2 >= clauses.used || index - 2 >= clauses.items.length -> false,
             _ -> {
                 let clause: |machines|::OperationalClause = |machines|::clause_items_get(clauses, index - 2);
-                transition clause.kind in |machines|::ClauseKind::Requires && proves(tables, resolved, clauses, clause.facts, binder, clause.facts.count) {
+                match clause.kind in |machines|::ClauseKind::Requires && proves(tables, resolved, clauses, clause.facts, binder, clause.facts.count) {
                     true -> true,
                     false -> positive(tables, resolved, clauses, contract, binder, left - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine proves(
@@ -227,7 +228,7 @@ machine check_widths(
         terminates by left
     {
         let index: u64 = (facts.start.arena_index as u64) + (left as u64);
-        transition {
+        let outcome: bool8 = match {
             left == 0 || facts.start.arena_index == 0 || index < 2 || index - 2 >= clauses.fact_count || index - 2 >= clauses.facts.length -> false,
             _ -> {
                 let fact: |machines|::ProofFact = |machines|::clause_facts_get(clauses, index - 2);
@@ -272,11 +273,12 @@ machine check_widths(
                     },
                     false -> false
                 };
-                transition established {
+                match established {
                     true -> true,
                     false -> proves(tables, resolved, clauses, facts, binder, left - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }

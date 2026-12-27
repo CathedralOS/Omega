@@ -61,11 +61,12 @@ trait Utf8 {
 WindowsFilesystemUtf8Io satisfies Utf8 {
     machine utf8<const Units: u64, const Bytes: u64>(page: u32, flags: u32, source: @[u16; Units], characters: i32,
         output: @mutable [u8; Bytes], capacity: i32, default_character: u64, used_default: u64) -> i32 {
-        transition page == 65001 && flags == 128 && characters > 0 && characters <= capacity
+        let outcome: i32 = match page == 65001 && flags == 128 && characters > 0 && characters <= capacity
             && default_character == 0 && used_default == 0 {
             true -> ascii(@source[..], @mutable output[..], |numeric|::narrow_i32_to_u64_exact(characters)),
             false -> 0
-        }
+        };
+        outcome
     }
 }
 machine ascii(source: @[u16], output: @mutable [u8], count: u64) -> i32 {

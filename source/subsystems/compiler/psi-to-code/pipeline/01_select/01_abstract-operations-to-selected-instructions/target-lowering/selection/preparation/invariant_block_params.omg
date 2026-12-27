@@ -79,7 +79,8 @@ public data EliminationSummary [copy] {
 machine bit_for_block(
     block_index: u64
 ) -> u64
-    requires block_index < 64u64 {
+    requires block_index < 64u64
+{
     1u64 << block_index
 }
 
@@ -87,7 +88,8 @@ machine mask_has_block(
     mask: u64,
     block_index: u64
 ) -> bool8
-    requires block_index < 64u64 {
+    requires block_index < 64u64
+{
     (mask & (1u64 << block_index)) != 0u64
 }
 
@@ -96,7 +98,7 @@ public machine lattice_meet(
     left_entry: LatticeEntry,
     right_entry: LatticeEntry
 ) -> LatticeEntry {
-    match left_entry.state == LATTICE_TOP {
+    let outcome: LatticeEntry = match left_entry.state == LATTICE_TOP {
         true -> right_entry,
         _ ->
             match right_entry.state == LATTICE_TOP {
@@ -107,7 +109,8 @@ public machine lattice_meet(
                         _ -> LatticeEntry { state: LATTICE_BOTTOM, root_identifier: 0u32 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine reach_step_edges_loop(
@@ -118,8 +121,9 @@ machine reach_step_edges_loop(
     cursor: u64
 ) -> u64
     requires edge_count <= edges.length && block_count <= 64u64 && cursor <= edge_count
-    terminates by edge_count - cursor {
-    transition cursor < edge_count {
+    terminates by edge_count - cursor
+{
+    let outcome: u64 = match cursor < edge_count {
         false -> reachable_mask,
         _ -> {
             let current_edge: CfgEdge = edges[cursor];
@@ -132,7 +136,8 @@ machine reach_step_edges_loop(
             };
             reach_step_edges_loop(edges, edge_count, block_count, next_mask, cursor + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine reach_passes_loop(
@@ -143,8 +148,9 @@ machine reach_passes_loop(
     remaining_passes: u64
 ) -> u64
     requires edge_count <= edges.length && block_count <= 64u64
-    terminates by remaining_passes {
-    transition remaining_passes > 0u64 {
+    terminates by remaining_passes
+{
+    let outcome: u64 = match remaining_passes > 0u64 {
         false -> reachable_mask,
         _ -> {
             let next_mask: u64 = reach_step_edges_loop(edges, edge_count, block_count, reachable_mask, 0u64);
@@ -153,7 +159,8 @@ machine reach_passes_loop(
                 false -> reach_passes_loop(edges, edge_count, block_count, next_mask, remaining_passes - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine edges_within_block_bounds_loop(
@@ -163,8 +170,9 @@ machine edges_within_block_bounds_loop(
     cursor: u64
 ) -> bool8
     requires edge_count <= edges.length && cursor <= edge_count
-    terminates by edge_count - cursor {
-    transition cursor < edge_count {
+    terminates by edge_count - cursor
+{
+    let outcome: bool8 = match cursor < edge_count {
         false -> true,
         _ -> {
             let current_edge: CfgEdge = edges[cursor];
@@ -173,7 +181,8 @@ machine edges_within_block_bounds_loop(
                 _ -> edges_within_block_bounds_loop(edges, edge_count, block_count, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine initialize_dominator_masks_loop(
@@ -185,8 +194,9 @@ machine initialize_dominator_masks_loop(
 )
     requires block_count <= 64u64 && entry_block < block_count
     requires block_count <= dominator_masks.length && cursor <= block_count
-    terminates by block_count - cursor {
-    transition cursor < block_count {
+    terminates by block_count - cursor
+{
+    match cursor < block_count {
         false -> {},
         _ -> {
             dominator_masks[cursor] = match mask_has_block(reachable_mask, cursor) {
@@ -199,7 +209,7 @@ machine initialize_dominator_masks_loop(
             };
             initialize_dominator_masks_loop(block_count, entry_block, reachable_mask, dominator_masks, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine intersect_reachable_predecessors_loop(
@@ -215,8 +225,9 @@ machine intersect_reachable_predecessors_loop(
 ) -> u64
     requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
     requires target_block < block_count && cursor <= edge_count
-    terminates by edge_count - cursor {
-    transition cursor < edge_count {
+    terminates by edge_count - cursor
+{
+    let outcome: u64 = match cursor < edge_count {
         false ->
             match saw_predecessor {
                 true -> accumulated_mask | bit_for_block(target_block),
@@ -261,7 +272,8 @@ machine intersect_reachable_predecessors_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine relax_dominators_once_loop(
@@ -276,8 +288,9 @@ machine relax_dominators_once_loop(
 ) -> bool8
     requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
     requires cursor <= block_count
-    terminates by block_count - cursor {
-    transition cursor < block_count {
+    terminates by block_count - cursor
+{
+    let outcome: bool8 = match cursor < block_count {
         false -> changed,
         _ -> {
             match cursor == entry_block || !mask_has_block(reachable_mask, cursor) {
@@ -309,7 +322,8 @@ machine relax_dominators_once_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine relax_dominators_passes_loop(
@@ -322,8 +336,9 @@ machine relax_dominators_passes_loop(
     remaining_passes: u64
 )
     requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
-    terminates by remaining_passes {
-    transition remaining_passes > 0u64 {
+    terminates by remaining_passes
+{
+    match remaining_passes > 0u64 {
         false -> {},
         _ -> {
             let changed: bool8 = relax_dominators_once_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, 0u64, false);
@@ -332,7 +347,7 @@ machine relax_dominators_passes_loop(
                 true -> relax_dominators_passes_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, remaining_passes - 1u64)
             }
         }
-    }
+    };
 }
 
 // Computes CFG reachability and dominator bitsets for up to 64 blocks.
@@ -344,8 +359,9 @@ public machine compute_cfg_dominance(
     edge_count: u64,
     dominator_masks: @mutable [u64]
 ) -> u64
-    requires edge_count <= edges.length {
-    match block_count == 0u64 || block_count > 64u64 || entry_block >= block_count || block_count > dominator_masks.length {
+    requires edge_count <= edges.length
+{
+    let outcome: u64 = match block_count == 0u64 || block_count > 64u64 || entry_block >= block_count || block_count > dominator_masks.length {
         true -> 0u64,
         _ ->
             match edges_within_block_bounds_loop(edges, edge_count, block_count, 0u64) {
@@ -358,7 +374,8 @@ public machine compute_cfg_dominance(
                     reachable_mask
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine dominates(
@@ -368,15 +385,17 @@ public machine dominates(
     dominator_block: u64,
     target_block: u64
 ) -> bool8
-    requires block_count <= 64u64 && block_count <= dominator_masks.length {
-    match dominator_block < block_count && target_block < block_count {
+    requires block_count <= 64u64 && block_count <= dominator_masks.length
+{
+    let outcome: bool8 = match dominator_block < block_count && target_block < block_count {
         false -> false,
         _ ->
             mask_has_block(reachable_mask, dominator_block) && mask_has_block(reachable_mask, target_block) && mask_has_block(
                 dominator_masks[target_block],
                 dominator_block
             )
-    }
+    };
+    outcome
 }
 
 public machine strictly_dominates(
@@ -386,7 +405,8 @@ public machine strictly_dominates(
     dominator_block: u64,
     target_block: u64
 ) -> bool8
-    requires block_count <= 64u64 && block_count <= dominator_masks.length {
+    requires block_count <= 64u64 && block_count <= dominator_masks.length
+{
     dominator_block != target_block && dominates(reachable_mask, dominator_masks, block_count, dominator_block, target_block)
 }
 
@@ -400,8 +420,9 @@ machine find_same_block_copy_loop(
 ) -> u64
     requires copy_count <= copies.length && cursor <= copy_count
     ensures result <= copy_count
-    terminates by copy_count - cursor {
-    transition cursor < copy_count {
+    terminates by copy_count - cursor
+{
+    let outcome: u64 = match cursor < copy_count {
         false -> copy_count,
         _ -> {
             let copy_row: SameBlockCopyRow = copies[cursor];
@@ -412,7 +433,8 @@ machine find_same_block_copy_loop(
                 _ -> find_same_block_copy_loop(copies, copy_count, place_identifier, predecessor_block, expected_type_hash, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unwrap_same_block_view_copy_loop(
@@ -424,8 +446,9 @@ machine unwrap_same_block_view_copy_loop(
     remaining_hops: u64
 ) -> u32
     requires copy_count <= copies.length
-    terminates by remaining_hops {
-    transition remaining_hops > 0u64 {
+    terminates by remaining_hops
+{
+    let outcome: u32 = match remaining_hops > 0u64 {
         false -> place_identifier,
         _ -> {
             let copy_index: u64 = find_same_block_copy_loop(copies, copy_count, place_identifier, predecessor_block, expected_type_hash, 0u64);
@@ -442,7 +465,8 @@ machine unwrap_same_block_view_copy_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact port of `unwrap_same_block_view_copy`: unwraps ONLY transparent
@@ -455,7 +479,8 @@ public machine unwrap_same_block_view_copy(
     copies: @[SameBlockCopyRow],
     copy_count: u64
 ) -> u32
-    requires copy_count <= copies.length {
+    requires copy_count <= copies.length
+{
     unwrap_same_block_view_copy_loop(place_identifier, predecessor_block, expected_type_hash, copies, copy_count, copy_count)
 }
 
@@ -468,8 +493,9 @@ machine block_has_reachable_case_predecessor_loop(
     cursor: u64
 ) -> bool8
     requires edge_count <= edges.length && block_count <= 64u64 && cursor <= edge_count
-    terminates by edge_count - cursor {
-    transition cursor < edge_count {
+    terminates by edge_count - cursor
+{
+    let outcome: bool8 = match cursor < edge_count {
         false -> false,
         _ -> {
             let current_edge: CfgEdge = edges[cursor];
@@ -480,7 +506,8 @@ machine block_has_reachable_case_predecessor_loop(
                 _ -> block_has_reachable_case_predecessor_loop(edges, edge_count, block_count, reachable_mask, target_block, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parameter_is_eligible(
@@ -492,8 +519,9 @@ machine parameter_is_eligible(
     edge_count: u64,
     is_scalar_mode: bool8
 ) -> bool8
-    requires edge_count <= edges.length && block_count <= 64u64 {
-    match parameter.block_index < block_count {
+    requires edge_count <= edges.length && block_count <= 64u64
+{
+    let outcome: bool8 = match parameter.block_index < block_count {
         false -> false,
         _ -> {
             let base_eligible: bool8 = parameter.block_index != entry_block && mask_has_block(reachable_mask, parameter.block_index) && parameter.is_immutable_candidate
@@ -507,7 +535,8 @@ machine parameter_is_eligible(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data EdgeBindingCheck [copy] {
@@ -528,8 +557,9 @@ machine inspect_edge_bindings_for_parameter_loop(
     found_argument: u32
 ) -> EdgeBindingCheck
     requires binding_count <= edge_bindings.length && cursor <= binding_count
-    terminates by binding_count - cursor {
-    transition cursor < binding_count {
+    terminates by binding_count - cursor
+{
+    let outcome: EdgeBindingCheck = match cursor < binding_count {
         false -> EdgeBindingCheck {
                 valid: found_count == 1u64,
                 found_count: found_count,
@@ -572,7 +602,8 @@ machine inspect_edge_bindings_for_parameter_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_all_incoming_edges_for_parameter_loop(
@@ -588,8 +619,9 @@ machine validate_all_incoming_edges_for_parameter_loop(
 ) -> bool8
     requires block_count <= 64u64 && edge_count <= edges.length
     requires binding_count <= edge_bindings.length && cursor <= edge_count
-    terminates by edge_count - cursor {
-    transition cursor < edge_count {
+    terminates by edge_count - cursor
+{
+    let outcome: bool8 = match cursor < edge_count {
         false -> saw_incoming_edge,
         _ -> {
             let current_edge: CfgEdge = edges[cursor];
@@ -640,7 +672,8 @@ machine validate_all_incoming_edges_for_parameter_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_candidate_index_loop(
@@ -653,15 +686,17 @@ machine find_candidate_index_loop(
     requires parameter_count <= parameters.length && parameter_count <= eligible_flags.length
     requires cursor <= parameter_count
     ensures result <= parameter_count
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    let outcome: u64 = match cursor < parameter_count {
         false -> parameter_count,
         _ ->
             match eligible_flags[cursor] && parameters[cursor].parameter_identifier == identifier {
                 true -> cursor,
                 _ -> find_candidate_index_loop(parameters, parameter_count, eligible_flags, identifier, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine initialize_pass1_states_loop(
@@ -684,8 +719,9 @@ machine initialize_pass1_states_loop(
     requires parameter_count <= parameters.length && parameter_count <= eligible_flags.length
     requires parameter_count <= incoming_valid_flags.length && parameter_count <= pass1_states.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    match cursor < parameter_count {
         false -> {},
         _ -> {
             let current_parameter: BlockParameterDeclaration = parameters[cursor];
@@ -728,7 +764,7 @@ machine initialize_pass1_states_loop(
                 cursor + 1u64
             )
         }
-    }
+    };
 }
 
 machine evaluate_pass1_for_parameter_loop(
@@ -753,8 +789,9 @@ machine evaluate_pass1_for_parameter_loop(
     requires copy_count <= copies.length && parameter_count <= parameters.length
     requires parameter_count <= eligible_flags.length && parameter_count <= pass1_states.length
     requires cursor <= edge_count
-    terminates by edge_count - cursor {
-    transition cursor < edge_count && accumulated.state != LATTICE_BOTTOM {
+    terminates by edge_count - cursor
+{
+    let outcome: LatticeEntry = match cursor < edge_count && accumulated.state != LATTICE_BOTTOM {
         false -> accumulated,
         _ -> {
             let current_edge: CfgEdge = edges[cursor];
@@ -834,7 +871,8 @@ machine evaluate_pass1_for_parameter_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pass1_step_all_parameters_loop(
@@ -857,8 +895,9 @@ machine pass1_step_all_parameters_loop(
     requires copy_count <= copies.length && parameter_count <= parameters.length
     requires parameter_count <= eligible_flags.length && parameter_count <= pass1_states.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    match cursor < parameter_count {
         false -> {},
         _ -> {
             match pass1_states[cursor].state == LATTICE_BOTTOM {
@@ -918,7 +957,7 @@ machine pass1_step_all_parameters_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine pass1_fixpoint_loop(
@@ -940,8 +979,9 @@ machine pass1_fixpoint_loop(
     requires block_count <= 64u64 && edge_count <= edges.length && binding_count <= edge_bindings.length
     requires copy_count <= copies.length && parameter_count <= parameters.length
     requires parameter_count <= eligible_flags.length && parameter_count <= pass1_states.length
-    terminates by remaining_rounds {
-    transition remaining_rounds > 0u64 {
+    terminates by remaining_rounds
+{
+    match remaining_rounds > 0u64 {
         false -> {},
         _ -> {
             pass1_step_all_parameters_loop(
@@ -977,7 +1017,7 @@ machine pass1_fixpoint_loop(
                 remaining_rounds - 1u64
             )
         }
-    }
+    };
 }
 
 machine initialize_pass2_states_loop(
@@ -990,8 +1030,9 @@ machine initialize_pass2_states_loop(
     requires parameter_count <= incoming_valid_flags.length
     requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    match cursor < parameter_count {
         false -> {},
         _ -> {
             let starts_top: bool8 = incoming_valid_flags[cursor] && pass1_states[cursor].state == LATTICE_BOTTOM;
@@ -1001,7 +1042,7 @@ machine initialize_pass2_states_loop(
             };
             initialize_pass2_states_loop(parameter_count, incoming_valid_flags, pass1_states, pass2_states, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine evaluate_pass2_for_parameter_loop(
@@ -1030,8 +1071,9 @@ machine evaluate_pass2_for_parameter_loop(
     requires parameter_count <= eligible_flags.length
     requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
     requires cursor <= edge_count
-    terminates by edge_count - cursor {
-    transition cursor < edge_count && accumulated.state != LATTICE_BOTTOM {
+    terminates by edge_count - cursor
+{
+    let outcome: LatticeEntry = match cursor < edge_count && accumulated.state != LATTICE_BOTTOM {
         false -> accumulated,
         _ -> {
             let current_edge: CfgEdge = edges[cursor];
@@ -1127,7 +1169,8 @@ machine evaluate_pass2_for_parameter_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pass2_step_all_parameters_loop(
@@ -1154,8 +1197,9 @@ machine pass2_step_all_parameters_loop(
     requires parameter_count <= eligible_flags.length
     requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    match cursor < parameter_count {
         false -> {},
         _ -> {
             match pass2_states[cursor].state == LATTICE_BOTTOM {
@@ -1221,7 +1265,7 @@ machine pass2_step_all_parameters_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine pass2_fixpoint_loop(
@@ -1247,8 +1291,9 @@ machine pass2_fixpoint_loop(
     requires copy_count <= copies.length && parameter_count <= parameters.length
     requires parameter_count <= eligible_flags.length
     requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
-    terminates by remaining_rounds {
-    transition remaining_rounds > 0u64 {
+    terminates by remaining_rounds
+{
+    match remaining_rounds > 0u64 {
         false -> {},
         _ -> {
             pass2_step_all_parameters_loop(
@@ -1288,7 +1333,7 @@ machine pass2_fixpoint_loop(
                 remaining_rounds - 1u64
             )
         }
-    }
+    };
 }
 
 machine find_definition_site_loop(
@@ -1299,15 +1344,17 @@ machine find_definition_site_loop(
 ) -> u64
     requires definition_count <= definition_sites.length && cursor <= definition_count
     ensures result <= definition_count
-    terminates by definition_count - cursor {
-    transition cursor < definition_count {
+    terminates by definition_count - cursor
+{
+    let outcome: u64 = match cursor < definition_count {
         false -> definition_count,
         _ ->
             match definition_sites[cursor].identifier == identifier {
                 true -> cursor,
                 _ -> find_definition_site_loop(definition_sites, definition_count, identifier, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine select_resolved_roots_loop(
@@ -1331,8 +1378,9 @@ machine select_resolved_roots_loop(
     requires parameter_count <= pass2_states.length && parameter_count <= resolved_flags.length
     requires parameter_count <= resolved_roots.length && parameter_count <= resolved_root_blocks.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    match cursor < parameter_count {
         false -> {},
         _ -> {
             let current_parameter: BlockParameterDeclaration = parameters[cursor];
@@ -1390,7 +1438,7 @@ machine select_resolved_roots_loop(
                 cursor + 1u64
             )
         }
-    }
+    };
 }
 
 machine copy_bool_slice_loop(
@@ -1401,14 +1449,15 @@ machine copy_bool_slice_loop(
 )
     requires flag_count <= source_flags.length && flag_count <= destination_flags.length
     requires cursor <= flag_count
-    terminates by flag_count - cursor {
-    transition cursor < flag_count {
+    terminates by flag_count - cursor
+{
+    match cursor < flag_count {
         false -> {},
         _ -> {
             destination_flags[cursor] = source_flags[cursor];
             copy_bool_slice_loop(source_flags, destination_flags, flag_count, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine identifier_is_resolved_loop(
@@ -1420,15 +1469,17 @@ machine identifier_is_resolved_loop(
 ) -> bool8
     requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    let outcome: bool8 = match cursor < parameter_count {
         false -> false,
         _ ->
             match resolved_flags[cursor] && parameters[cursor].parameter_identifier == target_identifier {
                 true -> true,
                 _ -> identifier_is_resolved_loop(parameters, parameter_count, resolved_flags, target_identifier, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine drop_chained_resolutions_once_loop(
@@ -1442,8 +1493,9 @@ machine drop_chained_resolutions_once_loop(
     requires parameter_count <= parameters.length && parameter_count <= snapshot_resolved_flags.length
     requires parameter_count <= resolved_flags.length && parameter_count <= resolved_roots.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    match cursor < parameter_count {
         false -> {},
         true -> {
             match snapshot_resolved_flags[cursor] {
@@ -1459,7 +1511,7 @@ machine drop_chained_resolutions_once_loop(
             };
             drop_chained_resolutions_once_loop(parameters, parameter_count, snapshot_resolved_flags, resolved_flags, resolved_roots, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine chain_guard_fixpoint_loop(
@@ -1472,15 +1524,16 @@ machine chain_guard_fixpoint_loop(
 )
     requires parameter_count <= parameters.length && parameter_count <= snapshot_resolved_flags.length
     requires parameter_count <= resolved_flags.length && parameter_count <= resolved_roots.length
-    terminates by remaining_rounds {
-    transition remaining_rounds > 0u64 {
+    terminates by remaining_rounds
+{
+    match remaining_rounds > 0u64 {
         false -> {},
         _ -> {
             copy_bool_slice_loop(@resolved_flags[..], snapshot_resolved_flags, parameter_count, 0u64);
             drop_chained_resolutions_once_loop(parameters, parameter_count, @snapshot_resolved_flags[..], resolved_flags, resolved_roots, 0u64);
             chain_guard_fixpoint_loop(parameters, parameter_count, snapshot_resolved_flags, resolved_flags, resolved_roots, remaining_rounds - 1u64)
         }
-    }
+    };
 }
 
 machine find_resolved_index_by_identifier_loop(
@@ -1493,15 +1546,17 @@ machine find_resolved_index_by_identifier_loop(
     requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
     requires cursor <= parameter_count
     ensures result <= parameter_count
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    let outcome: u64 = match cursor < parameter_count {
         false -> parameter_count,
         _ ->
             match resolved_flags[cursor] && parameters[cursor].parameter_identifier == identifier {
                 true -> cursor,
                 _ -> find_resolved_index_by_identifier_loop(parameters, parameter_count, resolved_flags, identifier, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Whole-function fail-closed audit across ALL blocks (including unreachable blocks).
@@ -1524,8 +1579,9 @@ machine audit_all_uses_loop(
     requires use_count <= uses.length && cursor <= use_count
     requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
     requires parameter_count <= resolved_roots.length && parameter_count <= resolved_root_blocks.length
-    terminates by use_count - cursor {
-    transition cursor < use_count {
+    terminates by use_count - cursor
+{
+    match cursor < use_count {
         false -> {},
         _ -> {
             let current_use: ParameterUseRow = uses[cursor];
@@ -1563,7 +1619,7 @@ machine audit_all_uses_loop(
                 cursor + 1u64
             )
         }
-    }
+    };
 }
 
 machine count_prior_surviving_in_block_loop(
@@ -1576,8 +1632,9 @@ machine count_prior_surviving_in_block_loop(
 ) -> u32
     requires limit_index <= parameters.length && limit_index <= resolved_flags.length
     requires cursor <= limit_index && limit_index <= 1024u64 && count_so_far <= 1024u32
-    terminates by limit_index - cursor {
-    transition cursor < limit_index {
+    terminates by limit_index - cursor
+{
+    let outcome: u32 = match cursor < limit_index {
         false -> count_so_far,
         _ -> {
             let survives_in_block: bool8 = !resolved_flags[cursor] && parameters[cursor].block_index == target_block;
@@ -1587,7 +1644,8 @@ machine count_prior_surviving_in_block_loop(
             };
             count_prior_surviving_in_block_loop(parameters, resolved_flags, limit_index, target_block, cursor + 1u64, next_count)
         }
-    }
+    };
+    outcome
 }
 
 machine renumber_surviving_positions_loop(
@@ -1603,8 +1661,9 @@ machine renumber_surviving_positions_loop(
     requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
     requires parameter_count <= output_positions.length && cursor <= parameter_count
     requires eliminated_count <= cursor && surviving_count <= cursor
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    let outcome: EliminationSummary = match cursor < parameter_count {
         false -> EliminationSummary {
                 eliminated_count: eliminated_count,
                 surviving_count: surviving_count
@@ -1637,7 +1696,8 @@ machine renumber_surviving_positions_loop(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine has_non_entry_parameter_loop(
@@ -1647,15 +1707,17 @@ machine has_non_entry_parameter_loop(
     cursor: u64
 ) -> bool8
     requires parameter_count <= parameters.length && cursor <= parameter_count
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    let outcome: bool8 = match cursor < parameter_count {
         false -> false,
         _ ->
             match parameters[cursor].block_index != entry_block {
                 true -> true,
                 _ -> has_non_entry_parameter_loop(parameters, parameter_count, entry_block, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine clear_resolved_flags_loop(
@@ -1664,14 +1726,15 @@ machine clear_resolved_flags_loop(
     cursor: u64
 )
     requires parameter_count <= resolved_flags.length && cursor <= parameter_count
-    terminates by parameter_count - cursor {
-    transition cursor < parameter_count {
+    terminates by parameter_count - cursor
+{
+    match cursor < parameter_count {
         false -> {},
         _ -> {
             resolved_flags[cursor] = false;
             clear_resolved_flags_loop(resolved_flags, parameter_count, cursor + 1u64)
         }
-    }
+    };
 }
 
 // Complete 2-pass invariant block-parameter solver with same-block copy unwrapping,
@@ -1710,8 +1773,9 @@ public machine solve_invariant_block_parameters(
     requires parameter_count <= eligible_flags.length && parameter_count <= incoming_valid_flags.length
     requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
     requires parameter_count <= resolved_flags.length && parameter_count <= resolved_roots.length
-    requires parameter_count <= resolved_root_blocks.length && parameter_count <= output_positions.length {
-    match parameter_count == 0u64 {
+    requires parameter_count <= resolved_root_blocks.length && parameter_count <= output_positions.length
+{
+    let outcome: EliminationSummary = match parameter_count == 0u64 {
         true -> EliminationSummary { eliminated_count: 0u64, surviving_count: 0u64 },
         _ ->
             match !has_non_entry_parameter_loop(parameters, parameter_count, entry_block, 0u64) {
@@ -1809,7 +1873,8 @@ public machine solve_invariant_block_parameters(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1839,7 +1904,7 @@ public machine build_dominator_euler_from_idom_into(
     let scratch_ok: bool8 = block_count <= 4611686018427387903u64 && entry_block < block_count && block_count <= idom.length && block_count <= reachable.length
         && block_count <= tin.length && block_count <= tout.length && block_count < child_offsets.length && block_count <= child_cursors.length
         && block_count <= child_targets.length && block_count <= stack_nodes.length && block_count <= stack_cursors.length;
-    match scratch_ok {
+    let outcome: bool8 = match scratch_ok {
         false -> false,
         true -> {
             mark_reachable(idom, block_count, reachable, 0u64);
@@ -1855,21 +1920,23 @@ public machine build_dominator_euler_from_idom_into(
             euler_dfs(block_count, @child_offsets[..], @child_targets[..], stack_nodes, stack_cursors, 1u64, 2u64, tin, tout, step_budget);
             true
         }
-    }
+    };
+    outcome
 
     machine zero_bool_slice(
         buffer: @mutable [bool8],
         slot_index: u64
     )
         requires slot_index <= buffer.length
-        terminates by buffer.length - slot_index {
-        transition slot_index < buffer.length {
+        terminates by buffer.length - slot_index
+    {
+        match slot_index < buffer.length {
             false -> {},
             true -> {
                 buffer[slot_index] = false;
                 zero_bool_slice(buffer, slot_index + 1u64)
             }
-        }
+        };
     }
 
     machine zero_u64_slice(
@@ -1877,14 +1944,15 @@ public machine build_dominator_euler_from_idom_into(
         slot_index: u64
     )
         requires slot_index <= buffer.length
-        terminates by buffer.length - slot_index {
-        transition slot_index < buffer.length {
+        terminates by buffer.length - slot_index
+    {
+        match slot_index < buffer.length {
             false -> {},
             true -> {
                 buffer[slot_index] = 0u64;
                 zero_u64_slice(buffer, slot_index + 1u64)
             }
-        }
+        };
     }
 
     machine mark_reachable(
@@ -1894,14 +1962,15 @@ public machine build_dominator_euler_from_idom_into(
         block_index: u64
     )
         requires block_count <= idom.length && block_count <= reachable.length && block_index <= block_count
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        match block_index < block_count {
             false -> {},
             true -> {
                 reachable[block_index] = idom[block_index] < block_count;
                 mark_reachable(idom, block_count, reachable, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine zero_offsets(
@@ -1910,14 +1979,15 @@ public machine build_dominator_euler_from_idom_into(
         slot_index: u64
     )
         requires limit_count <= offsets.length && slot_index <= limit_count
-        terminates by limit_count - slot_index {
-        transition slot_index < limit_count {
+        terminates by limit_count - slot_index
+    {
+        match slot_index < limit_count {
             false -> {},
             true -> {
                 offsets[slot_index] = 0u64;
                 zero_offsets(offsets, limit_count, slot_index + 1u64)
             }
-        }
+        };
     }
 
     machine count_children(
@@ -1928,8 +1998,9 @@ public machine build_dominator_euler_from_idom_into(
         block_index: u64
     )
         requires block_count <= idom.length && block_count < child_offsets.length && block_index <= block_count
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        match block_index < block_count {
             false -> {},
             true -> {
                 let parent_index: u64 = idom[block_index];
@@ -1947,7 +2018,7 @@ public machine build_dominator_euler_from_idom_into(
                 };
                 count_children(idom, block_count, entry_block, child_offsets, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine prefix_sum_children(
@@ -1957,8 +2028,9 @@ public machine build_dominator_euler_from_idom_into(
         block_index: u64
     )
         requires block_count < offsets.length && block_count <= cursors.length && block_index <= block_count
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        match block_index < block_count {
             false -> {},
             true -> {
                 let running_total: u64 = offsets[block_index];
@@ -1974,7 +2046,7 @@ public machine build_dominator_euler_from_idom_into(
                 };
                 prefix_sum_children(offsets, cursors, block_count, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine scatter_children(
@@ -1986,8 +2058,9 @@ public machine build_dominator_euler_from_idom_into(
         block_index: u64
     )
         requires block_count <= idom.length && block_count <= cursors.length && block_count <= targets.length && block_index <= block_count
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        match block_index < block_count {
             false -> {},
             true -> {
                 let parent_index: u64 = idom[block_index];
@@ -2006,7 +2079,7 @@ public machine build_dominator_euler_from_idom_into(
                 };
                 scatter_children(idom, block_count, entry_block, cursors, targets, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine euler_dfs(
@@ -2028,8 +2101,9 @@ public machine build_dominator_euler_from_idom_into(
             && block_count <= tin.length
             && block_count <= tout.length
             && stack_depth <= block_count
-        terminates by budget {
-        transition stack_depth == 0u64 || budget == 0u64 {
+        terminates by budget
+    {
+        match stack_depth == 0u64 || budget == 0u64 {
             true -> {},
             false -> {
                 let top_index: u64 = stack_depth - 1u64;
@@ -2101,7 +2175,7 @@ public machine build_dominator_euler_from_idom_into(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -2113,8 +2187,8 @@ public machine euler_slices_dominates(
     dominator: u64,
     node: u64
 ) -> bool8 {
-    match dominator < block_count && node < block_count && dominator < reachable.length && node < reachable.length && dominator < tin.length && node < tin.length
-            && dominator < tout.length && node < tout.length {
+    transition dominator < block_count && node < block_count && dominator < reachable.length && node < reachable.length && dominator < tin.length
+            && node < tin.length && dominator < tout.length && node < tout.length {
         false -> false,
         true -> reachable[dominator] && reachable[node] && tin[dominator] <= tin[node] && tout[node] <= tout[dominator]
     }
@@ -2165,7 +2239,7 @@ public data CoreOpScalarOperands [copy] {
 machine audit_core_store_variant(
     value_source_kind: u8
 ) -> InvariantCoreOpAuditOutcome {
-    match value_source_kind {
+    transition value_source_kind {
         0u8 -> InvariantCoreOpAuditOutcome {
                 valid: true,
                 rejects_source_path: false,
@@ -2197,7 +2271,7 @@ machine audit_core_store_variant(
 machine audit_core_project_variant(
     address_source_kind: u8
 ) -> InvariantCoreOpAuditOutcome {
-    match address_source_kind {
+    transition address_source_kind {
         0u8 -> InvariantCoreOpAuditOutcome {
                 valid: true,
                 rejects_source_path: false,
@@ -2233,7 +2307,7 @@ public machine audit_core_op_invariant_block_params(
     operation_kind: u8,
     source_variant: u8
 ) -> InvariantCoreOpAuditOutcome {
-    match operation_kind {
+    transition operation_kind {
         0u8 -> audit_core_store_variant(source_variant),
         1u8 -> InvariantCoreOpAuditOutcome {
                 valid: true,
@@ -2276,15 +2350,17 @@ machine lookup_scalar_replacement_loop(
     cursor: u64
 ) -> u32
     requires replacement_count <= replacements.length && cursor <= replacement_count
-    terminates by replacement_count - cursor {
-    transition cursor < replacement_count {
+    terminates by replacement_count - cursor
+{
+    let outcome: u32 = match cursor < replacement_count {
         false -> value_id,
         true ->
             match replacements[cursor].old_value == value_id {
                 true -> replacements[cursor].new_value,
                 false -> lookup_scalar_replacement_loop(replacements, replacement_count, value_id, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Remaps scalar ValueIds in place for CoreResidentStore/Load/Project,
@@ -2296,7 +2372,7 @@ public machine remap_core_op_scalar_operands(
     replacements: @[ScalarReplacementPair],
     replacement_count: u64
 ) -> bool8 {
-    transition replacement_count <= replacements.length {
+    let outcome: bool8 = match replacement_count <= replacements.length {
         false -> false,
         true -> {
             let audit: InvariantCoreOpAuditOutcome = audit_core_op_invariant_block_params(operands.operation_kind, operands.source_variant);
@@ -2325,5 +2401,6 @@ public machine remap_core_op_scalar_operands(
                 }
             }
         }
-    }
+    };
+    outcome
 }

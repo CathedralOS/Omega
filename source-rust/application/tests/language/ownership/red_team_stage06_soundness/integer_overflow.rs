@@ -157,7 +157,7 @@ machine main() crashes? Trap {
     match safe_add_cast(200u64) == 255u8 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }",
     );
 
@@ -166,7 +166,7 @@ machine main() crashes? Trap {
         "legal_guarded_wrapping_nonzero_division",
         r"machine safe_div(x: u8) -> u8 {
     let y: u8 = x +% 1u8;
-    match y > 0u8 {
+    transition y > 0u8 {
         true -> 10u8 / y,
         false -> 0u8,
     }
@@ -175,7 +175,7 @@ machine main() crashes? Trap {
     match safe_div(4u8) == 2u8 && safe_div(255u8) == 0u8 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }",
     );
 
@@ -191,7 +191,7 @@ machine main() crashes? Trap {
     match safe_i8_div(-128i8, 2i8) == -64i8 && safe_i8_div(10i8, 2i8) == 5i8 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }",
     );
 }

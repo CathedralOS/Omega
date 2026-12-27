@@ -20,7 +20,8 @@ public machine compare(
         index: u64
     ) -> i32
         requires index <= 32
-        terminates by 32 - index {
+        terminates by 32 - index
+    {
         transition {
             index == 32 -> 0,
             left_slice[index] < bytes[index] -> -1,
@@ -76,13 +77,14 @@ public machine matches(
         index: u64
     ) -> bool8
         requires index <= left_slice.length && left_slice.length == bytes.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             false -> true,
             true -> {
                 let first_value: SelectedProviderAdapter = left_slice[index];
                 let second_value: SelectedProviderAdapter = bytes[index];
-                transition {
+                match {
                     first_value.requirement_id != second_value.requirement_id || first_value.selected_requirement_id != second_value.selected_requirement_id ->
                         false,
                     first_value.provider_declaration_id != second_value.provider_declaration_id || first_value.provider_identity_id != second_value.provider_identity_id ->
@@ -92,6 +94,7 @@ public machine matches(
                     _ -> compare_rows(left_slice, bytes, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }

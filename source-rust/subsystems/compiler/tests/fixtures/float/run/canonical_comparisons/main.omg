@@ -9,7 +9,7 @@ machine expect(value: bool8) crashes? Trap {
 }
 
 machine choose32(flag: bool8, left: f32, right: f32) -> f32 {
-    match flag { true -> left, false -> right }
+    transition flag { true -> left, false -> right }
 }
 machine same32(value: f32) -> f32 { value }
 machine same64(value: f64) -> f64 { value }

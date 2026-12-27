@@ -32,7 +32,8 @@ public trait IdentitiesTableTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -40,7 +41,8 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -54,7 +56,8 @@ public machine table_intern_and_invocation_local_test(
     bufs: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|tbl|::table_init_portable_slice(@mutable bufs.a_hdr, @mutable bufs.a_starts[..], @mutable bufs.a_lens[..]) == |tbl|::INTERN_OK);
     require_true(|tbl|::index_is_absent(|tbl|::table_index_of_slice(bufs.a_hdr, @bufs.a_text[..], @bufs.a_starts[..], @bufs.a_lens[..], @bufs.buf[..], 0u64)));
 
@@ -186,7 +189,8 @@ public machine nominal_identity_cross_table_test(
     bufs: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|tbl|::table_init_portable_slice(@mutable bufs.a_hdr, @mutable bufs.a_starts[..], @mutable bufs.a_lens[..]) == |tbl|::INTERN_OK);
     require_true(|tbl|::table_init_portable_slice(@mutable bufs.b_hdr, @mutable bufs.b_starts[..], @mutable bufs.b_lens[..]) == |tbl|::INTERN_OK);
 
@@ -331,7 +335,8 @@ public machine checked_machine_declaration_test(
     bufs: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|tbl|::table_init_portable_slice(@mutable bufs.a_hdr, @mutable bufs.a_starts[..], @mutable bufs.a_lens[..]) == |tbl|::INTERN_OK);
     require_true(|tbl|::table_init_portable_slice(@mutable bufs.b_hdr, @mutable bufs.b_starts[..], @mutable bufs.b_lens[..]) == |tbl|::INTERN_OK);
 
@@ -517,7 +522,8 @@ public machine test_wired_identities_table_entrypoints(
     bufs: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|tbl|::table_init_portable_slice(@mutable bufs.a_hdr, @mutable bufs.a_starts[..], @mutable bufs.a_lens[..]) == |tbl|::INTERN_OK);
     require_true(|tbl|::table_init_portable_slice(@mutable bufs.b_hdr, @mutable bufs.b_starts[..], @mutable bufs.b_lens[..]) == |tbl|::INTERN_OK);
     let ra: |tbl|::InternResult = |tbl|::table_intern_slice(
@@ -601,7 +607,8 @@ machine fill_label_10(
     id: u64
 )
     requires buffer.length >= 10u64
-    reaches none {
+    reaches none
+{
     buffer[0u64] = prefix;
     buffer[1u64] = 95u8;
     buffer[2u64] = 105u8;
@@ -627,8 +634,9 @@ machine intern_many_portable_loop(
     requires scratch.length >= 10u64
     requires index <= count
     reaches none
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let selected_outcome: bool8 = match index == count {
         true -> true,
         false -> {
             let logical: u64 = match reverse {
@@ -637,12 +645,13 @@ machine intern_many_portable_loop(
             };
             fill_label_10(scratch, 80u8, logical);
             let outcome: |tbl|::InternResult = |tbl|::table_intern_slice(hdr, text, starts, lens, 24u64, @scratch[..], 10u64);
-            transition outcome.status == |tbl|::INTERN_OK {
+            match outcome.status == |tbl|::INTERN_OK {
                 false -> false,
                 true -> intern_many_portable_loop(hdr, text, starts, lens, scratch, index + 1u64, count, reverse)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine intern_many_local_loop(
@@ -659,8 +668,9 @@ machine intern_many_local_loop(
     requires scratch.length >= 10u64
     requires index <= count
     reaches none
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let selected_outcome: bool8 = match index == count {
         true -> true,
         false -> {
             let logical: u64 = match reverse {
@@ -669,12 +679,13 @@ machine intern_many_local_loop(
             };
             fill_label_10(scratch, 76u8, logical);
             let outcome: |tbl|::InternResult = |tbl|::table_intern_invocation_local_slice(hdr, text, starts, lens, locals, @scratch[..], 10u64);
-            transition outcome.status == |tbl|::INTERN_OK {
+            match outcome.status == |tbl|::INTERN_OK {
                 false -> false,
                 true -> intern_many_local_loop(hdr, text, starts, lens, locals, scratch, index + 1u64, count, reverse)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine fill_params_pair_loop(
@@ -684,8 +695,9 @@ machine fill_params_pair_loop(
 )
     requires index <= 8u64 && params_a.length >= 8u64 && params_b.length >= 8u64
     reaches none
-    terminates by 8u64 - index {
-    transition index == 8u64 {
+    terminates by 8u64 - index
+{
+    match index == 8u64 {
         true -> {},
         false -> {
             // In table A portable logical k is at slot 1 + k; in table B (reversed) it is at slot 20 - k.
@@ -693,7 +705,7 @@ machine fill_params_pair_loop(
             params_b[index] = (20u64 - index) as u32;
             fill_params_pair_loop(params_a, params_b, index + 1u64)
         }
-    }
+    };
 }
 
 // Test 4: Unbounded slice APIs exceeding legacy 16-entry / 256-byte / 16-local / 4-param caps.
@@ -701,7 +713,8 @@ public machine test_identities_table_unbounded_slices(
     bufs: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable st: SliceTableBufs;
     // Empty slice capacity fails closed on init.
     require_true(|tbl|::table_init_portable_slice(@mutable st.hdr_a, @mutable st.starts_a[0u64..0u64], @mutable st.lens_a[..]) == |tbl|::INTERN_ERR_CAPACITY);

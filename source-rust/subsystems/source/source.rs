@@ -20,10 +20,10 @@
 #[cfg(feature = "analysis")]
 #[path = "analysis/analysis.rs"]
 pub mod analysis;
+mod atomic_file;
 #[cfg(feature = "complexity")]
 #[path = "complexity/complexity.rs"]
 pub mod complexity;
-mod atomic_file;
 #[path = "format/format.rs"]
 pub mod format;
 #[cfg(any(feature = "analysis", feature = "complexity"))]

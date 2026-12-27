@@ -30,7 +30,8 @@ public trait StrengthReduceTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -38,7 +39,8 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -100,7 +102,8 @@ public machine test_mul_decomp_and_magic_div_multipliers(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.dead_blocks[0u64] = 0u8;
 
     let d0: |md|::MulDecomp = |md|::decompose_mul_constant(0u64, 63u8, 63u8);
@@ -158,7 +161,8 @@ public machine test_range_check_combine_and_fallthrough_forest(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // ASCII digit range: 48 <= x && x <= 57 -> lo=48, width=10
     let b_lo: |rs|::Bound = |rs|::true_bound_for_select_cond(|rs|::COND_UGE, 48u64, 0i64);
     let b_hi: |rs|::Bound = |rs|::true_bound_for_select_cond(|rs|::COND_ULE, 57u64, 0i64);
@@ -225,14 +229,16 @@ machine zero_u32_buf(
     elem_index: u64
 ) -> u64
     requires elem_index <= buffer.length
-    terminates by buffer.length - elem_index {
-    transition elem_index >= buffer.length {
+    terminates by buffer.length - elem_index
+{
+    let outcome: u64 = match elem_index >= buffer.length {
         true -> 0u64,
         false -> {
             buffer[elem_index] = 0u32;
             zero_u32_buf(buffer, elem_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Test 3: ubfx + AddShiftedLeftI64 + ShiftedAluI64 fusion, settlement guard, and prefix remapping.
@@ -240,7 +246,8 @@ public machine test_fuse_ubfx_and_shifted_alu_with_settlement_remap(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
 
@@ -314,7 +321,8 @@ public machine test_signed_ubfx_sign_fill_boundary(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
 
@@ -374,7 +382,8 @@ public machine test_conditional_select_arithmetic_arms(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.dead_blocks[0u64] = 0u8;
     let plain: |cs|::SelectArm = make_select_arm(1u32, |cs|::ARM_PLAIN, false, 0u64, false, 0u64);
     let increment: |cs|::SelectArm = make_select_arm(4u32, |cs|::ARM_ADD, false, 0u64, true, 1u64);
@@ -425,7 +434,8 @@ public machine test_modular_inverse_divisibility(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.dead_blocks[0u64] = 0u8;
     let odd: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(3u64, 1u32, true));
     require_true(odd.folded && odd.rotate == 0u8 && odd.condition == |rs|::COND_ULE);
@@ -471,7 +481,8 @@ public machine test_shifted_add_cmp_tst_and_word_alu(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
     bufs.insts[0u64] = mk_inst2(|rs|::IK_SHR_S_IMM, 1u32, 2u32, 5u8, 0u8, 0u64);
@@ -559,7 +570,8 @@ public machine test_word_compare_signed_flag_observation(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
     bufs.insts[0u64] = mk_inst2(|rs|::IK_ZEXT_U32, 1u32, 2u32, 0u8, 0u8, 0u64);
@@ -605,7 +617,8 @@ public machine test_word_tst_preserves_observed_nzcv(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
     bufs.insts[0u64] = mk_inst3(|rs|::IK_SHIFTED_WORD, 1u32, 2u32, 3u32);
@@ -643,7 +656,8 @@ public machine test_flag_users_backward_cfg_and_sparse_fallback(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.dead_blocks[0u64] = 0u8;
     // Intra-block observations stop at first flag write.
     let effects: [|swf|::FlagInstructionEffect; 3] = [
@@ -734,7 +748,8 @@ public machine test_word_folder_alu_compare_test_and_move_guards(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.dead_blocks[0u64] = 0u8;
     // Direction checks for zero/sign-extended 32-bit carriers.
     require_true(|swf|::resolve_word_shift_direction(|swf|::INST_ZERO_EXTEND_U32, |swf|::SHIFT_DIR_RIGHT_SIGNED, 5u8) == |swf|::SHIFT_DIR_RIGHT_UNSIGNED);
@@ -942,7 +957,8 @@ public machine test_single_def_copy_const_csr_propagation(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4-hop reverse-ordered CopyI64 chain: v0 (const 42) -> v1 -> v2 -> v3 -> v4,
     // plus v1 -> v5 where v5 has def_count == 2 (multi-def => must stay unknown).
     let def_counts: [u8; 6] = [1u8, 1u8, 1u8, 1u8, 1u8, 2u8];
@@ -996,7 +1012,8 @@ public machine test_strength_reduce_word_flags_and_range_fail_closed(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Flag-user propagation fails closed when entries buffer is shorter than blocks
     //    or when a pass-through block declares more than 2 successors.
     let blocks_short: [|swf|::FlagBlockSummary; 2] = [
@@ -1313,7 +1330,8 @@ public machine test_strength_reduce_soundness_and_commuted_fallback(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Oversized entries scratch slice must not leak stale bits from entries[blocks.length]
     //    when a pass-through block names an out-of-range successor.
     let blocks_oob_succ: [|swf|::FlagBlockSummary; 1] = [|swf|::FlagBlockSummary { block_id: 0u32, local_readers: |swf|::FLAG_READ_NONE, passes_through: true, successor_count: 1u8, successor_0: 1u32, successor_1: 0u32 }];
@@ -1614,7 +1632,8 @@ public machine test_strength_reduce_settlements_and_cross_block_flag_guards(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.dead_blocks[0u64] = 0u8;
 
     // 1. Divisibility / block-level settlement guards (positive + negative twins).
@@ -1735,7 +1754,8 @@ public machine test_wired_all_strength_reduce_entrypoints(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _d: @mutable [u8; 8] = @mutable bufs.dead_blocks;
 
     // 1. conditional_select.omg (fail-closed when !has_select_row -> SELECT_PLAIN)
@@ -1767,8 +1787,9 @@ machine build_128_flag_blocks_loop(
 )
     requires index <= 128u64 && 128u64 <=
     blocks.length
-    terminates by 128u64 - index {
-    transition index < 128u64 {
+    terminates by 128u64 - index
+{
+    match index < 128u64 {
         false -> {},
         true -> {
             let id_u32: u32 = index as u32;
@@ -1844,7 +1865,7 @@ machine build_128_flag_blocks_loop(
             };
             build_128_flag_blocks_loop(index + 1u64, blocks)
         }
-    }
+    };
 }
 
 machine verify_128_flag_entries_loop(
@@ -1853,8 +1874,9 @@ machine verify_128_flag_entries_loop(
     reference_entries: @[u8]
 ) -> bool8
     requires index <= 128u64 && 128u64 <= worklist_entries.length && 128u64 <= reference_entries.length
-    terminates by 128u64 - index {
-    transition index < 128u64 {
+    terminates by 128u64 - index
+{
+    let outcome: bool8 = match index < 128u64 {
         false -> true,
         true -> {
             let expected: u8 = match index <= 32u64 {
@@ -1874,14 +1896,16 @@ machine verify_128_flag_entries_loop(
                 true -> verify_128_flag_entries_loop(index + 1u64, worklist_entries, reference_entries)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_flag_users_worklist_u32_128_block_chain_and_fail_closed(
     _bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable blocks: [|swf|::FlagBlockSummary; 128];
     build_128_flag_blocks_loop(0u64, @mutable blocks[..]);
 
@@ -1941,8 +1965,9 @@ machine verify_md_ctz_shr_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap {
-    transition bit < 64u64 {
+    crashes? Trap
+{
+    match bit < 64u64 {
         false -> {},
         true -> {
             let single: u64 = 1u64 << bit;
@@ -1951,14 +1976,15 @@ machine verify_md_ctz_shr_loop(
             require_true(|md|::shr_u64(single, bit as u8) == 1u64);
             verify_md_ctz_shr_loop(bit + 1u64)
         }
-    }
+    };
 }
 
 public machine test_mul_div_model_binary_search_ctz_and_shr(
     _bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|md|::trailing_zeros_u64(0u64) == 64u8);
     require_true(|md|::trailing_zeros_u64(18446744073709551615u64) == 0u8);
     require_true(|md|::shr_u64(18446744073709551615u64, 64u8) == 0u64);

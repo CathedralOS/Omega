@@ -9,9 +9,14 @@ machine bad(table: @mutable Table, entry_index: u64)
 {
     transition entry_index == table.entry_count {
         true -> {},
-        false -> {
+        false -> bad_advance(table, entry_index)
+    }
+
+    machine bad_advance(table: @mutable Table, entry_index: u64)
+    requires entry_index <= table.entry_count && table.entry_count <= 8u64
+    terminates by table.entry_count - entry_index
+        requires entry_index != table.entry_count {
             table.entry_count = 8u64;
             bad(table, entry_index + 1u64)
         }
-    }
 }

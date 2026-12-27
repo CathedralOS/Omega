@@ -40,8 +40,9 @@ public machine term(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Read
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |refs|::stack_create() {
+    crashes? Trap
+{
+    let outcome: Read = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> Read::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created } -> {
             mutable stack: |refs|::Stack = move created;
@@ -49,7 +50,8 @@ public machine term(
             |refs|::stack_release(move stack);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine term_with_stack(
@@ -60,13 +62,15 @@ public machine term_with_stack(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Read
-    crashes? Trap {
-    transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, tables, stack) {
+    crashes? Trap
+{
+    let outcome: Read = match |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, tables, stack) {
         |expr_state|::ExpressionResult::Incomplete -> Read::Incomplete,
         |expr_state|::ExpressionResult::Expected { code, site } -> Read::Refused { error: Error::Expected { code: code }, site: site },
         |expr_state|::ExpressionResult::Refused { error, site } -> Read::Refused { error: Error::Expression { issue: error }, site: site },
         |expr_state|::ExpressionResult::Parsed { handle, rest } -> Read::Parsed { handle: handle, rest: rest }
-    }
+    };
+    outcome
 }
 
 machine push_type(
@@ -76,7 +80,7 @@ machine push_type(
     rest: |input|::ParserCursor
 ) -> Read {
     let slot: u32 = page.used.types;
-    transition (slot as u64) < page.types.length {
+    let outcome: Read = match (slot as u64) < page.types.length {
         false -> Read::Incomplete,
         true -> {
             |math|::math_types_set(page, slot as u64, node);
@@ -86,7 +90,8 @@ machine push_type(
                 rest: rest
             }
         }
-    }
+    };
+    outcome
 }
 
 // Publish the application only after all nested expressions and the closing
@@ -100,7 +105,7 @@ machine application(
     stack: @mutable |refs|::Stack,
     callee: |spans|::PageHandle
 ) -> Read {
-    transition |lists|::parse_expression_list_with_stack(source, stream, cursor, generation, |lists|::ListKind::TypeApplication, tables, stack) {
+    let outcome: Read = match |lists|::parse_expression_list_with_stack(source, stream, cursor, generation, |lists|::ListKind::TypeApplication, tables, stack) {
         |lists|::Result::Parsed { span, rest } -> {
             let node: |math|::TypeNode = |math|::TypeNode::Application { callee: callee, arguments: span };
             push_type(@mutable tables.mathematics, node, generation, rest)
@@ -108,7 +113,8 @@ machine application(
         |lists|::Result::Expected { code, site } -> Read::Refused { error: Error::Expected { code: code }, site: site },
         |lists|::Result::Expression { error, site } -> Read::Refused { error: Error::Expression { issue: error }, site: site },
         |lists|::Result::Incomplete -> Read::Incomplete
-    }
+    };
+    outcome
 }
 
 data Step [copy] {
@@ -130,8 +136,9 @@ public machine annotation(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Read
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |refs|::stack_create() {
+    crashes? Trap
+{
+    let outcome: Read = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> Read::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created } -> {
             mutable stack: |refs|::Stack = move created;
@@ -139,7 +146,8 @@ public machine annotation(
             |refs|::stack_release(move stack);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine annotation_with_stack(
@@ -151,7 +159,8 @@ public machine annotation_with_stack(
     stack: @mutable |refs|::Stack
 ) -> Read
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Only entries below depth are live. Each push overwrites its retained slot.
     walk(source, stream, cursor, generation, tables, stack, 0, Step::Atom, |tokens|::COMPACT_MAX_TOKENS)
 
@@ -168,18 +177,20 @@ public machine annotation_with_stack(
     ) -> Read
         reaches |vm|::OsPageMemory
         terminates by fuel
-        crashes? Trap {
-        transition fuel == 0 {
+        crashes? Trap
+    {
+        let outcome: Read = match fuel == 0 {
             true -> Read::Incomplete,
             false -> {
                 let next: Progress = advance(source, stream, cursor, generation, tables, stack, depth, step);
-                transition next {
+                match next {
                     Progress::Done { result } -> result,
                     Progress::Next { cursor as tail, depth as level, step as action } ->
                         walk(source, stream, tail, generation, tables, stack, level, action, fuel - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -194,12 +205,13 @@ machine advance(
     step: Step
 ) -> Progress
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition step {
+    let outcome: Progress = match step {
         Step::Atom -> {
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition {
+            match {
                 code == OPEN && |input|::cursor_code(stream, after) != CLOSE -> {
                     let colon: |input|::ParserCursor = |input|::cursor_advance(stream, after);
                     let named: bool8 = |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) && |input|::cursor_code(stream, colon) == COLON;
@@ -215,14 +227,14 @@ machine advance(
                         true -> |input|::cursor_advance(stream, colon),
                         false -> after
                     };
-                    transition depth != 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|refs|::AnnotationFrame>(
+                    match depth != 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|refs|::AnnotationFrame>(
                             @mutable stack.annotation_frames,
                             depth + 1u64
                         ) {
                         false -> Progress::Done { result: Read::Incomplete },
                         true -> {
                             let frames_view: @mutable [|refs|::AnnotationFrame] = |dyn|::as_mut_slice::<|refs|::AnnotationFrame>(@mutable stack.annotation_frames);
-                            transition depth < frames_view.length {
+                            match depth < frames_view.length {
                                 false -> Progress::Done { result: Read::Incomplete },
                                 true -> {
                                     frames_view[depth] = |refs|::AnnotationFrame::Group { binder: binder };
@@ -233,7 +245,7 @@ machine advance(
                     }
                 },
                 _ -> {
-                    transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables, stack) {
+                    match |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables, stack) {
                         |refs|::TypeResult::Incomplete -> Progress::Done { result: Read::Incomplete },
                         |refs|::TypeResult::Refused { error, site } ->
                             Progress::Done {
@@ -241,7 +253,7 @@ machine advance(
                             },
                         |refs|::TypeResult::Parsed { handle, rest } -> {
                             let atom: Read = push_type(@mutable tables.mathematics, |math|::TypeNode::Ordinary { reference: handle }, generation, rest);
-                            transition atom {
+                            match atom {
                                 Read::Parsed { handle as node,.. } ->
                                     Progress::Next {
                                         cursor: rest,
@@ -256,10 +268,10 @@ machine advance(
             }
         },
         Step::Domain { handle, binder } -> {
-            transition {
+            match {
                 code == ARROW && depth != 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|refs|::AnnotationFrame>(@mutable stack.annotation_frames, depth + 1u64) -> {
                     let frames_view: @mutable [|refs|::AnnotationFrame] = |dyn|::as_mut_slice::<|refs|::AnnotationFrame>(@mutable stack.annotation_frames);
-                    transition depth < frames_view.length {
+                    match depth < frames_view.length {
                         false -> Progress::Done { result: Read::Incomplete },
                         true -> {
                             frames_view[depth] = |refs|::AnnotationFrame::Arrow { binder: binder, domain: handle };
@@ -275,7 +287,7 @@ machine advance(
                 binder.kind != |ids|::IDENT_KIND_MISSING -> Progress::Done { result: Read::Refused { error: Error::Arrow, site: cursor } },
                 code == OPEN -> {
                     let applied: Read = application(source, stream, cursor, generation, tables, stack, handle);
-                    transition applied {
+                    match applied {
                         Read::Parsed { handle as node, rest } ->
                             Progress::Next {
                                 cursor: rest,
@@ -293,17 +305,17 @@ machine advance(
             }
         },
         Step::Reduce { handle } -> {
-            transition depth == 0 {
+            match depth == 0 {
                 true -> Progress::Done { result: Read::Parsed { handle: handle, rest: cursor } },
                 false -> {
                     let frames_view: @[|refs|::AnnotationFrame] = |dyn|::as_slice::<|refs|::AnnotationFrame>(@stack.annotation_frames);
-                    transition depth <= frames_view.length {
+                    match depth <= frames_view.length {
                         false -> Progress::Done { result: Read::Incomplete },
                         true -> {
                             let frame: |refs|::AnnotationFrame = frames_view[depth - 1];
-                            transition frame {
+                            match frame {
                                 |refs|::AnnotationFrame::Group { binder } -> {
-                                    transition {
+                                    match {
                                         binder.kind != |ids|::IDENT_KIND_MISSING && code == |input|::PUNCT_COMMA ->
                                             Progress::Done { result: Read::Refused { error: Error::Comma, site: cursor } },
                                         code != CLOSE -> Progress::Done {
@@ -324,7 +336,7 @@ machine advance(
                                         generation,
                                         cursor
                                     );
-                                    transition result {
+                                    match result {
                                         Read::Parsed { handle as node,.. } ->
                                             Progress::Next {
                                                 cursor: cursor,
@@ -340,5 +352,6 @@ machine advance(
                 }
             }
         }
-    }
+    };
+    outcome
 }

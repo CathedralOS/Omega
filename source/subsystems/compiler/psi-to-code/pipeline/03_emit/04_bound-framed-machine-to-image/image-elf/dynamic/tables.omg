@@ -139,8 +139,9 @@ public machine elf_hash(
         hash: u32
     ) -> u32
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: u32 = match index < bytes.length {
             true -> {
                 let shifted: u64 = (((hash as u64) << 4u64) + (bytes[index] as u64)) & 4294967295u64;
                 let h1: u32 = shifted as u32;
@@ -153,7 +154,8 @@ public machine elf_hash(
                 step(bytes, index + 1u64, h3)
             },
             false -> hash
-        }
+        };
+        outcome
     }
 }
 
@@ -168,14 +170,16 @@ public machine gnu_hash(
         hash: u32
     ) -> u32
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: u32 = match index < bytes.length {
             true -> {
                 let next: u64 = (((hash as u64) * 33u64) + (bytes[index] as u64)) & 4294967295u64;
                 step(bytes, index + 1u64, next as u32)
             },
             false -> hash
-        }
+        };
+        outcome
     }
 }
 
@@ -189,7 +193,7 @@ public machine build_sysv_hash_slices(
     tails: @mutable [u32]
 ) -> ElfSysvHashHeader {
     let fail: ElfSysvHashHeader = ElfSysvHashHeader { ok: false, bucket_count: 0u32, chain_count: 0u32 };
-    match names.length > 4294967294u64 {
+    let outcome: ElfSysvHashHeader = match names.length > 4294967294u64 {
         true -> fail,
         false -> {
             let bcount: u64 = match names.length == 0u64 {
@@ -197,7 +201,7 @@ public machine build_sysv_hash_slices(
                 false -> names.length
             };
             let ccount: u64 = names.length + 1u64;
-            transition bcount <= buckets.length && bcount <= tails.length && ccount <= chains.length {
+            match bcount <= buckets.length && bcount <= tails.length && ccount <= chains.length {
                 false -> fail,
                 true -> {
                     zero_buckets(buckets, tails, 0u64, bcount);
@@ -214,7 +218,8 @@ public machine build_sysv_hash_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine zero_buckets(
         buckets: @mutable [u32],
@@ -223,15 +228,16 @@ public machine build_sysv_hash_slices(
         count: u64
     )
         requires count <= buckets.length && count <= tails.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 buckets[index] = 0u32;
                 tails[index] = 0u32;
                 zero_buckets(buckets, tails, index + 1u64, count)
             },
             false -> {}
-        }
+        };
     }
 
     machine zero_chains(
@@ -240,14 +246,15 @@ public machine build_sysv_hash_slices(
         count: u64
     )
         requires count <= chains.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 chains[index] = 0u32;
                 zero_chains(chains, index + 1u64, count)
             },
             false -> {}
-        }
+        };
     }
 
     machine insert_all(
@@ -266,8 +273,9 @@ public machine build_sysv_hash_slices(
             && bcount <= tails.length
             && ccount <= chains.length
             && index <= names.length
-        terminates by names.length - index {
-        transition index < names.length {
+        terminates by names.length - index
+    {
+        let outcome: bool8 = match index < names.length {
             true -> {
                 let sp: NameSpan = names[index];
                 let st: u64 = sp.start;
@@ -306,7 +314,8 @@ public machine build_sysv_hash_slices(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -326,7 +335,7 @@ public machine build_gnu_hash_slices(
         bucket0: 0u32,
         chain_count: 0u64
     };
-    transition names.length <= 4294967294u64 && names.length <= chains.length {
+    let outcome: ElfGnuHashHeader = match names.length <= 4294967294u64 && names.length <= chains.length {
         false -> fail,
         true -> {
             let filled: GnuFillResult = fill(pool, names, chains, 0u64, 0u64);
@@ -357,7 +366,8 @@ public machine build_gnu_hash_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine fill(
         pool: @[u8],
@@ -367,8 +377,9 @@ public machine build_gnu_hash_slices(
         bloom: u64
     ) -> GnuFillResult
         requires names.length <= chains.length && index <= names.length
-        terminates by names.length - index {
-        transition index < names.length {
+        terminates by names.length - index
+    {
+        let outcome: GnuFillResult = match index < names.length {
             true -> {
                 let sp: NameSpan = names[index];
                 let st: u64 = sp.start;
@@ -387,7 +398,8 @@ public machine build_gnu_hash_slices(
                 }
             },
             false -> GnuFillResult { ok: true, bloom0: bloom }
-        }
+        };
+        outcome
     }
 }
 
@@ -410,8 +422,9 @@ public machine encode_dynsym(
         symbol_index: u64
     ) -> |cb|::WriteResult
         requires symbol_index <= syms.length
-        terminates by syms.length - symbol_index {
-        transition symbol_index < syms.length {
+        terminates by syms.length - symbol_index
+    {
+        let outcome: |cb|::WriteResult = match symbol_index < syms.length {
             true -> {
                 let state: ElfDynamicSymbol = syms[symbol_index];
                 let first_value: |cb|::WriteResult = |cb|::write_u32(out, position, state.name);
@@ -426,7 +439,8 @@ public machine encode_dynsym(
                 }
             },
             false -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 }
 
@@ -438,8 +452,9 @@ machine write_u32_slice(
     count: u64
 ) -> |cb|::WriteResult
     requires count <= values.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: |cb|::WriteResult = match index < count {
         true -> {
             let range_value: |cb|::WriteResult = |cb|::write_u32(out, position, values[index]);
             match range_value.ok {
@@ -448,7 +463,8 @@ machine write_u32_slice(
             }
         },
         false -> |cb|::WriteResult { ok: true, next_pos: position }
-    }
+    };
+    outcome
 }
 
 public machine encode_sysv_hash_slices(
@@ -460,7 +476,7 @@ public machine encode_sysv_hash_slices(
 ) -> |cb|::WriteResult {
     let bc: u64 = header.bucket_count as u64;
     let cc: u64 = header.chain_count as u64;
-    transition header.ok && header.bucket_count >= 1u32 && bc <= buckets.length && cc <= chains.length {
+    let outcome: |cb|::WriteResult = match header.ok && header.bucket_count >= 1u32 && bc <= buckets.length && cc <= chains.length {
         false -> |cb|::WriteResult { ok: false, next_pos: position },
         true -> {
             let first_value: |cb|::WriteResult = |cb|::write_u32(out, position, header.bucket_count);
@@ -476,7 +492,8 @@ public machine encode_sysv_hash_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_gnu_hash_slices(
@@ -485,7 +502,7 @@ public machine encode_gnu_hash_slices(
     header: ElfGnuHashHeader,
     chains: @[u32]
 ) -> |cb|::WriteResult {
-    transition header.ok && header.bucket_count >= 1u32 && header.bloom_count >= 1u32 && header.chain_count <= chains.length {
+    let outcome: |cb|::WriteResult = match header.ok && header.bucket_count >= 1u32 && header.bloom_count >= 1u32 && header.chain_count <= chains.length {
         false -> |cb|::WriteResult { ok: false, next_pos: position },
         true -> {
             let first_value: |cb|::WriteResult = |cb|::write_u32(out, position, header.bucket_count);
@@ -499,7 +516,8 @@ public machine encode_gnu_hash_slices(
                 false -> |cb|::WriteResult { ok: false, next_pos: position }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_versym(
@@ -516,8 +534,9 @@ public machine encode_versym(
         version_index: u64
     ) -> |cb|::WriteResult
         requires version_index <= versions.length
-        terminates by versions.length - version_index {
-        transition version_index < versions.length {
+        terminates by versions.length - version_index
+    {
+        let outcome: |cb|::WriteResult = match version_index < versions.length {
             true -> {
                 let range_value: |cb|::WriteResult = |cb|::write_u16(out, position, versions[version_index]);
                 match range_value.ok {
@@ -526,7 +545,8 @@ public machine encode_versym(
                 }
             },
             false -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 }
 
@@ -545,8 +565,9 @@ public machine encode_verneed(
         aux_index: u64,
         remaining: u64
     ) -> |cb|::WriteResult
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: |cb|::WriteResult = match remaining > 0u64 {
             true ->
                 match aux_index < auxiliaries.length {
                     false -> |cb|::WriteResult { ok: false, next_pos: position },
@@ -564,7 +585,8 @@ public machine encode_verneed(
                     }
                 },
             false -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 
     machine walk_needs(
@@ -575,8 +597,9 @@ public machine encode_verneed(
         need_index: u64
     ) -> |cb|::WriteResult
         requires need_index <= needs.length
-        terminates by needs.length - need_index {
-        transition need_index < needs.length {
+        terminates by needs.length - need_index
+    {
+        let outcome: |cb|::WriteResult = match need_index < needs.length {
             true -> {
                 let total_count: ElfVersionNeed = needs[need_index];
                 let start: u64 = total_count.aux_start;
@@ -607,7 +630,8 @@ public machine encode_verneed(
                 }
             },
             false -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 }
 
@@ -619,7 +643,7 @@ public machine dynamic_table_byte_size(
         true -> 18u64,
         false -> 15u64
     };
-    match needed_count > 18446744073709551615u64 / |se|::ELF64_DYNAMIC_ROW_SIZE - fixed_rows {
+    transition needed_count > 18446744073709551615u64 / |se|::ELF64_DYNAMIC_ROW_SIZE - fixed_rows {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
         false -> |cb|::OptU64 {
                 some: true,
@@ -653,7 +677,7 @@ public machine encode_dynamic_table(
     addrs: @DynamicTableAddresses
 ) -> |cb|::WriteResult {
     let r_need: |cb|::WriteResult = write_needed(out, position, needed, 0u64);
-    match !r_need.ok {
+    let outcome: |cb|::WriteResult = match !r_need.ok {
         true -> r_need,
         false -> {
             let first_value: |cb|::WriteResult = push_dyn_row(out, r_need.next_pos, DT_PLTRELSZ, rela_plt_size);
@@ -689,7 +713,8 @@ public machine encode_dynamic_table(
                 next_pos: r14.next_pos
             }
         }
-    }
+    };
+    outcome
 
     machine write_needed(
         out: @mutable [u8],
@@ -698,8 +723,9 @@ public machine encode_dynamic_table(
         needed_index: u64
     ) -> |cb|::WriteResult
         requires needed_index <= needed.length
-        terminates by needed.length - needed_index {
-        transition needed_index < needed.length {
+        terminates by needed.length - needed_index
+    {
+        let outcome: |cb|::WriteResult = match needed_index < needed.length {
             true -> {
                 let range_value: |cb|::WriteResult = push_dyn_row(out, position, DT_NEEDED, needed[needed_index] as u64);
                 match range_value.ok {
@@ -708,7 +734,8 @@ public machine encode_dynamic_table(
                 }
             },
             false -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 }
 
@@ -717,7 +744,7 @@ public machine aarch64_page_delta_covers_extent(
     target_start: u64,
     target_size: u64
 ) -> bool8 {
-    match target_size == 0u64 {
+    let outcome: bool8 = match target_size == 0u64 {
         true -> false,
         false -> {
             let span: u64 = target_size - 1u64;
@@ -732,13 +759,14 @@ public machine aarch64_page_delta_covers_extent(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine page_delta_ok(
         src_page: u64,
         dst_page: u64
     ) -> bool8 {
-        match dst_page >= src_page {
+        transition dst_page >= src_page {
             true -> dst_page - src_page <= 1048575u64,
             false -> src_page - dst_page <= 1048576u64
         }
@@ -749,10 +777,11 @@ public machine validate_pt_load_headers(
     headers: @[PlannedProgramHeader],
     page_size: u64
 ) -> u8 {
-    match page_size == 0u64 || !|se|::is_power_of_two_u64(page_size) {
+    let outcome: u8 = match page_size == 0u64 || !|se|::is_power_of_two_u64(page_size) {
         true -> LAYOUT_ERR_CONGRUENCE,
         false -> check_each(headers, page_size, 0u64)
-    }
+    };
+    outcome
 
     machine check_each(
         headers: @[PlannedProgramHeader],
@@ -760,8 +789,9 @@ public machine validate_pt_load_headers(
         header_index: u64
     ) -> u8
         requires page_size > 0u64 && header_index <= headers.length
-        terminates by headers.length - header_index {
-        transition header_index < headers.length {
+        terminates by headers.length - header_index
+    {
+        let outcome: u8 = match header_index < headers.length {
             true -> {
                 let handle: PlannedProgramHeader = headers[header_index];
                 match handle.alignment != page_size || (handle.file_offset % page_size) != (handle.virtual_address % page_size) {
@@ -786,7 +816,8 @@ public machine validate_pt_load_headers(
                 }
             },
             false -> check_pairs(headers, 0u64)
-        }
+        };
+        outcome
     }
 
     machine check_pairs(
@@ -794,8 +825,9 @@ public machine validate_pt_load_headers(
         header_index: u64
     ) -> u8
         requires header_index <= headers.length
-        terminates by headers.length - header_index {
-        transition headers.length > 1u64 && header_index < headers.length - 1u64 {
+        terminates by headers.length - header_index
+    {
+        let outcome: u8 = match headers.length > 1u64 && header_index < headers.length - 1u64 {
             true -> {
                 let left: PlannedProgramHeader = headers[header_index];
                 let right: PlannedProgramHeader = headers[header_index + 1u64];
@@ -809,7 +841,8 @@ public machine validate_pt_load_headers(
                 }
             },
             false -> LAYOUT_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -817,7 +850,7 @@ public machine require_disjoint_fragments_with_scratch(
     frags: @[FileFragment],
     sorted: @mutable [FileFragment]
 ) -> bool8 {
-    match already_sorted_disjoint(frags, 0u64, false, 0u64) {
+    let outcome: bool8 = match already_sorted_disjoint(frags, 0u64, false, 0u64) {
         true -> true,
         false ->
             match frags.length > sorted.length {
@@ -830,7 +863,8 @@ public machine require_disjoint_fragments_with_scratch(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine already_sorted_disjoint(
         frags: @[FileFragment],
@@ -839,8 +873,9 @@ public machine require_disjoint_fragments_with_scratch(
         prev_end: u64
     ) -> bool8
         requires index <= frags.length
-        terminates by frags.length - index {
-        transition index < frags.length {
+        terminates by frags.length - index
+    {
+        let outcome: bool8 = match index < frags.length {
             true -> {
                 let field_value: FileFragment = frags[index];
                 match field_value.start <= field_value.end && (!has_prev || prev_end <= field_value.start) {
@@ -849,7 +884,8 @@ public machine require_disjoint_fragments_with_scratch(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine find_slot(
@@ -860,15 +896,17 @@ public machine require_disjoint_fragments_with_scratch(
     ) -> u64
         requires count <= sorted.length && index <= count
         ensures result <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             true ->
                 match sorted[index].start > start {
                     true -> index,
                     false -> find_slot(sorted, index + 1u64, count, start)
                 },
             false -> count
-        }
+        };
+        outcome
     }
 
     machine shift_right(
@@ -877,14 +915,15 @@ public machine require_disjoint_fragments_with_scratch(
         position: u64
     )
         requires slot <= position && position < sorted.length
-        terminates by position - slot {
-        transition position > slot {
+        terminates by position - slot
+    {
+        match position > slot {
             true -> {
                 sorted[position] = sorted[position - 1u64];
                 shift_right(sorted, slot, position - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine insert_all(
@@ -893,8 +932,9 @@ public machine require_disjoint_fragments_with_scratch(
         index: u64
     ) -> bool8
         requires frags.length <= sorted.length && index <= frags.length
-        terminates by frags.length - index {
-        transition index < frags.length {
+        terminates by frags.length - index
+    {
+        let outcome: bool8 = match index < frags.length {
             true -> {
                 let field_value: FileFragment = frags[index];
                 match field_value.start > field_value.end {
@@ -908,7 +948,8 @@ public machine require_disjoint_fragments_with_scratch(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine check_adjacent(
@@ -917,14 +958,16 @@ public machine require_disjoint_fragments_with_scratch(
         count: u64
     ) -> bool8
         requires count <= sorted.length && index <= count
-        terminates by count - index {
-        transition count >= 2u64 && index < count - 1u64 {
+        terminates by count - index
+    {
+        let outcome: bool8 = match count >= 2u64 && index < count - 1u64 {
             true ->
                 match sorted[index].end <= sorted[index + 1u64].start {
                     true -> check_adjacent(sorted, index + 1u64, count),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }

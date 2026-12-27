@@ -233,16 +233,18 @@ public machine bytes_eq(
         byte_index: u64
     ) -> bool8
         requires left.length == right.length, byte_index <= left.length
-        terminates by left.length - byte_index {
-        transition byte_index < left.length {
+        terminates by left.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < left.length {
             true -> {
-                transition left[byte_index] == right[byte_index] {
+                match left[byte_index] == right[byte_index] {
                     true -> walk(left, right, byte_index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -261,7 +263,7 @@ public machine profile_identity_tag(
 public machine profile_platform_family(
     profile: u8
 ) -> u8 {
-    match profile {
+    transition profile {
         1u8 -> FAMILY_LINUX,
         2u8 -> FAMILY_LINUX,
         16u8 -> FAMILY_LINUX,
@@ -303,7 +305,7 @@ public machine macho_platform_is_ios(
 public machine macho_platform_build_version_id(
     platform: u8
 ) -> u32 {
-    match platform {
+    transition platform {
         1u8 -> 1u32, // PLATFORM_MACOS
         2u8 -> 2u32, // PLATFORM_IOS
         3u8 -> 7u32, // PLATFORM_IOSSIMULATOR
@@ -314,7 +316,7 @@ public machine macho_platform_build_version_id(
 public machine macho_platform_minos_version(
     platform: u8
 ) -> u32 {
-    match platform {
+    transition platform {
         1u8 -> 13u32 << 16u32,
         2u8 -> 17u32 << 16u32,
         3u8 -> 17u32 << 16u32,
@@ -331,7 +333,7 @@ public machine macho_platform_sdk_version(
 public machine profile_macho_platform(
     profile: u8
 ) -> u8 {
-    match profile {
+    transition profile {
         3u8 -> MACHO_PLATFORM_MACOS,
         9u8 -> MACHO_PLATFORM_MACOS,
         17u8 -> MACHO_PLATFORM_IOS,
@@ -361,7 +363,7 @@ public machine profile_imports_through_pe(
 public machine profile_address_bits(
     profile: u8
 ) -> OptU32 {
-    match profile {
+    let outcome: OptU32 = match profile {
         11u8 -> OptU32 { some: true, value: 32u32 },
         12u8 -> OptU32 { some: true, value: 32u32 },
         13u8 -> OptU32 { some: true, value: 32u32 },
@@ -373,7 +375,8 @@ public machine profile_address_bits(
                 true -> OptU32 { some: true, value: 64u32 },
                 false -> OptU32 { some: false, value: 0u32 }
             }
-    }
+    };
+    outcome
 }
 
 public machine profile_admit_address_representation(
@@ -398,7 +401,7 @@ public machine profile_from_root_slot_owner(
 public machine profile_identity(
     profile: u8
 ) -> @[u8] {
-    match profile {
+    transition profile {
         1u8 -> "omega.target-profile.v1:linux_arm64",
         2u8 -> "omega.target-profile.v1:linux_x86_64",
         3u8 -> "omega.target-profile.v1:macos_arm64",
@@ -430,7 +433,7 @@ public machine profile_target_name(
 public machine profile_build_case_name(
     profile: u8
 ) -> @[u8] {
-    match profile {
+    transition profile {
         1u8 -> "LinuxArm64",
         2u8 -> "LinuxX86_64",
         3u8 -> "MacosArm64",
@@ -456,7 +459,7 @@ public machine profile_build_case_name(
 public machine profile_from_target_name(
     name: @[u8]
 ) -> u8 {
-    match name.length {
+    let outcome: u8 = match name.length {
         9u64 ->
             match bytes_eq(name, "ios_arm64") {
                 true -> PROFILE_IOS_ARM64,
@@ -538,13 +541,14 @@ public machine profile_from_target_name(
                     }
             },
         _ -> PROFILE_NONE
-    }
+    };
+    outcome
 }
 
 public machine profile_from_build_case_name(
     name: @[u8]
 ) -> u8 {
-    match name.length {
+    let outcome: u8 = match name.length {
         8u64 ->
             match bytes_eq(name, "IosArm64") {
                 true -> PROFILE_IOS_ARM64,
@@ -627,7 +631,8 @@ public machine profile_from_build_case_name(
                     }
             },
         _ -> PROFILE_NONE
-    }
+    };
+    outcome
 }
 
 public machine native_target(
@@ -647,7 +652,7 @@ public machine native_target(
 public machine machine_model(
     target: NativeTarget
 ) -> u8 {
-    match {
+    transition {
         target.architecture == ARCH_X86_64 || target.architecture == ARCH_AARCH64 || target.architecture == ARCH_ALPHA || target.architecture == ARCH_RISCV64 ->
             MACHINE_MODEL_REGISTER,
         target.architecture == ARCH_WASM32 || target.architecture == ARCH_WASM64 -> MACHINE_MODEL_STACK,
@@ -742,7 +747,7 @@ public machine profile_native_target(
     profile: u8,
     host_fallback: NativeTarget
 ) -> NativeTarget {
-    match profile {
+    transition profile {
         1u8 -> target_linux_arm64(),
         2u8 -> target_linux_x64(),
         3u8 -> target_macos_arm64(),
@@ -768,7 +773,8 @@ public machine profile_native_target(
 public machine profile_supports_host_cpu_observations(
     profile: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     profile == PROFILE_LINUX_X64 || profile == PROFILE_LINUX_ARM64 || profile == PROFILE_MACOS_X64 || profile == PROFILE_MACOS_ARM64 || profile == PROFILE_WINDOWS_X64
         || profile == PROFILE_WINDOWS_ARM64
 }
@@ -789,7 +795,7 @@ public machine profile_layout_target_facts(
     profile: u8
 ) -> TargetLayoutFacts {
     let bits: OptU32 = profile_address_bits(profile);
-    transition bits.some && profile_has_native_realization(profile) {
+    let outcome: TargetLayoutFacts = match bits.some && profile_has_native_realization(profile) {
         true -> {
             let realized: NativeTarget = profile_native_target(profile, target_linux_x64());
             TargetLayoutFacts {
@@ -812,13 +818,14 @@ public machine profile_layout_target_facts(
                 case_tag_alignment: 0u64,
                 little_endian: false
             }
-    }
+    };
+    outcome
 }
 
 public machine hosted_intrinsic_bundle_target_profile(
     bundle: u8
 ) -> u8 {
-    match bundle {
+    transition bundle {
         1u8 -> PROFILE_LINUX_ARM64,
         2u8 -> PROFILE_LINUX_X64,
         3u8 -> PROFILE_MACOS_ARM64,
@@ -837,20 +844,21 @@ public machine hosted_intrinsic_bundle_target_name(
 public machine hosted_intrinsic_bundle_from_target_name(
     name: @[u8]
 ) -> u8 {
-    match profile_from_target_name(name) {
+    let outcome: u8 = match profile_from_target_name(name) {
         1u8 -> BUNDLE_LINUX_ARM64,
         2u8 -> BUNDLE_LINUX_X64,
         3u8 -> BUNDLE_MACOS_ARM64,
         9u8 -> BUNDLE_MACOS_X64,
         16u8 -> BUNDLE_LINUX_RISCV64,
         _ -> BUNDLE_NONE
-    }
+    };
+    outcome
 }
 
 public machine hosted_intrinsic_bundle_from_native_target(
     target: NativeTarget
 ) -> u8 {
-    match target.pointer_size == 8u64 && target.pointer_alignment == 8u64 {
+    let outcome: u8 = match target.pointer_size == 8u64 && target.pointer_alignment == 8u64 {
         false -> BUNDLE_NONE,
         true ->
             match target.architecture {
@@ -873,13 +881,14 @@ public machine hosted_intrinsic_bundle_from_native_target(
                     },
                 _ -> BUNDLE_NONE
             }
-    }
+    };
+    outcome
 }
 
 public machine stack_commit_granule_bytes(
     target: NativeTarget
 ) -> OptU64 {
-    match target.architecture {
+    let outcome: OptU64 = match target.architecture {
         1u8 ->
             match target.object_format == FMT_ELF || target.object_format == FMT_MACHO || target.object_format == FMT_COFF {
                 true -> OptU64 { some: true, value: 4096u64 },
@@ -898,13 +907,14 @@ public machine stack_commit_granule_bytes(
                 false -> OptU64 { some: false, value: 0u64 }
             },
         _ -> OptU64 { some: false, value: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine call_entry_stack_residue_bytes(
     target: NativeTarget
 ) -> OptU32 {
-    match target.architecture {
+    let outcome: OptU32 = match target.architecture {
         1u8 ->
             match target.object_format == FMT_ELF || target.object_format == FMT_MACHO || target.object_format == FMT_COFF {
                 true -> OptU32 { some: true, value: 8u32 },
@@ -921,17 +931,18 @@ public machine call_entry_stack_residue_bytes(
                 false -> OptU32 { some: false, value: 0u32 }
             },
         _ -> OptU32 { some: false, value: 0u32 }
-    }
+    };
+    outcome
 }
 
 public machine loader_stack_supply_bytes(
     target: NativeTarget,
     frame_bytes: u64
 ) -> OptU64 {
-    transition target.object_format == FMT_ELF {
+    let outcome: OptU64 = match target.object_format == FMT_ELF {
         true -> OptU64 { some: true, value: POSIX_LOADER_STACK_LIMIT_BYTES },
         false -> {
-            transition target.object_format == FMT_MACHO || target.object_format == FMT_COFF || target.object_format == FMT_WASM_MODULE || target.object_format == FMT_WASM_COMPONENT {
+            match target.object_format == FMT_MACHO || target.object_format == FMT_COFF || target.object_format == FMT_WASM_MODULE || target.object_format == FMT_WASM_COMPONENT {
                 true -> {
                     let min_reserve: u64 = match {
                         target.object_format == FMT_MACHO -> POSIX_LOADER_STACK_LIMIT_BYTES,
@@ -939,11 +950,11 @@ public machine loader_stack_supply_bytes(
                         _ -> WASM_SHADOW_STACK_RESERVE_BYTES
                     };
                     let max_u64: u64 = 18446744073709551615u64;
-                    transition frame_bytes <= max_u64 - LOADER_STACK_HEADROOM_BYTES {
+                    match frame_bytes <= max_u64 - LOADER_STACK_HEADROOM_BYTES {
                         true -> {
                             let with_headroom: u64 = frame_bytes + LOADER_STACK_HEADROOM_BYTES;
                             let mask: u64 = LOADER_STACK_HEADROOM_BYTES - 1u64;
-                            transition with_headroom <= max_u64 - mask {
+                            match with_headroom <= max_u64 - mask {
                                 true -> {
                                     let rounded: u64 = (with_headroom + mask) & (~mask);
                                     let final_val: u64 = match rounded >= min_reserve {
@@ -961,7 +972,8 @@ public machine loader_stack_supply_bytes(
                 false -> OptU64 { some: false, value: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // LC_MAIN stacksize for a specific Darwin platform. On iOS, the OS main-thread
@@ -977,12 +989,12 @@ public machine macho_stack_size_for_platform(
         false -> POSIX_LOADER_STACK_LIMIT_BYTES
     };
     let max_u64: u64 = 18446744073709551615u64;
-    transition {
+    let outcome: OptU64 = match {
         target.object_format != FMT_MACHO || frames > max_u64 - LOADER_STACK_HEADROOM_BYTES -> OptU64 { some: false, value: 0 },
         _ -> {
             let with_headroom: u64 = frames + LOADER_STACK_HEADROOM_BYTES;
             let mask: u64 = LOADER_STACK_HEADROOM_BYTES - 1u64;
-            transition {
+            match {
                 with_headroom > max_u64 - mask -> OptU64 { some: false, value: 0 },
                 _ -> {
                     let rounded: u64 = (with_headroom + mask) & (~mask);
@@ -990,7 +1002,7 @@ public machine macho_stack_size_for_platform(
                         true -> rounded,
                         false -> default_limit
                     };
-                    transition {
+                    match {
                         supply > 9223372036854775807u64 -> OptU64 { some: false, value: 0 },
                         supply == default_limit -> OptU64 { some: true, value: 0 },
                         _ -> OptU64 { some: true, value: supply }
@@ -998,7 +1010,8 @@ public machine macho_stack_size_for_platform(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A zero LC_MAIN stacksize leaves the loader default in force.
@@ -1044,7 +1057,7 @@ public machine native_target_identity_bytes(
 public machine native_target_wire_identity_bytes(
     target: NativeTarget
 ) -> WireIdentityBytesResult {
-    transition target.architecture > ARCH_RISCV64 || target.object_format > FMT_ALPHA_TAPE {
+    let outcome: WireIdentityBytesResult = match target.architecture > ARCH_RISCV64 || target.object_format > FMT_ALPHA_TAPE {
         true -> WireIdentityBytesResult {
                 ok: false,
                 bytes: [
@@ -1080,13 +1093,14 @@ public machine native_target_wire_identity_bytes(
                 ]
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine native_target_from_wire_identity_bytes(
     encoded: @[u8]
 ) -> WireTargetResult {
-    transition encoded.length == 18u64 {
+    let outcome: WireTargetResult = match encoded.length == 18u64 {
         false -> WireTargetResult {
                 error: WIRE_ERR_INVALID_LENGTH,
                 bad_tag: 0u8,
@@ -1094,10 +1108,10 @@ public machine native_target_from_wire_identity_bytes(
             },
         true -> {
             let arch_tag: u8 = encoded[0u64];
-            transition arch_tag >= 1u8 && arch_tag <= 6u8 {
+            match arch_tag >= 1u8 && arch_tag <= 6u8 {
                 true -> {
                     let fmt_tag: u8 = encoded[1u64];
-                    transition fmt_tag >= 1u8 && fmt_tag <= 6u8 {
+                    match fmt_tag >= 1u8 && fmt_tag <= 6u8 {
                         true -> {
                             let ps: u64 = |cb|::u64_from_le_bytes(
                                 encoded[2u64],
@@ -1150,7 +1164,8 @@ public machine native_target_from_wire_identity_bytes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine entry_slot_none(
@@ -1171,7 +1186,7 @@ public machine entry_slot_none(
 public machine profile_program_entry_slot(
     profile: u8
 ) -> EntrySlotInfo {
-    match profile {
+    transition profile {
         5u8 ->
             EntrySlotInfo {
                 exists: true,
@@ -1395,7 +1410,7 @@ public machine profile_program_entry_slot(
 public machine profile_alternate_entry_slot(
     profile: u8
 ) -> EntrySlotInfo {
-    match profile {
+    transition profile {
         2u8 ->
             EntrySlotInfo {
                 exists: true,
@@ -1439,7 +1454,7 @@ public machine profile_alternate_entry_slot(
 public machine entry_slot_name(
     slot: EntrySlotInfo
 ) -> @[u8] {
-    transition slot.exists && profile_is_valid(slot.owner) {
+    let outcome: @[u8] = match slot.exists && profile_is_valid(slot.owner) {
         true ->
             match slot.slot_kind {
                 1u8 -> "ProgramEntry",
@@ -1453,13 +1468,14 @@ public machine entry_slot_name(
                 _ -> ""
             },
         false -> ""
-    }
+    };
+    outcome
 }
 
 public machine entry_slot_semantic_arrival_requirement(
     slot: EntrySlotInfo
 ) -> @[u8] {
-    transition slot.exists && profile_is_valid(slot.owner) {
+    let outcome: @[u8] = match slot.exists && profile_is_valid(slot.owner) {
         true ->
             match slot.slot_kind {
                 1u8 ->
@@ -1477,13 +1493,14 @@ public machine entry_slot_semantic_arrival_requirement(
                 _ -> ""
             },
         false -> ""
-    }
+    };
+    outcome
 }
 
 public machine entry_slot_physical_arrival_requirement(
     slot: EntrySlotInfo
 ) -> @[u8] {
-    transition slot.exists && profile_is_valid(slot.owner) {
+    let outcome: @[u8] = match slot.exists && profile_is_valid(slot.owner) {
         true ->
             match slot.slot_kind {
                 1u8 ->
@@ -1516,13 +1533,14 @@ public machine entry_slot_physical_arrival_requirement(
                 _ -> ""
             },
         false -> ""
-    }
+    };
+    outcome
 }
 
 public machine entry_slot_boundary_schema(
     slot: EntrySlotInfo
 ) -> @[u8] {
-    transition slot.exists && profile_is_valid(slot.owner) {
+    let outcome: @[u8] = match slot.exists && profile_is_valid(slot.owner) {
         true ->
             match slot.slot_kind {
                 1u8 ->
@@ -1555,7 +1573,8 @@ public machine entry_slot_boundary_schema(
                 _ -> ""
             },
         false -> ""
-    }
+    };
+    outcome
 }
 
 public machine entry_slot_eq(
@@ -1570,44 +1589,46 @@ public machine entry_slot_eq(
 public machine profile_entry_slot_count(
     profile: u8
 ) -> u64 {
-    transition profile_is_valid(profile) {
+    let outcome: u64 = match profile_is_valid(profile) {
         true ->
             match profile_alternate_entry_slot(profile).exists {
                 true -> 2u64,
                 false -> 1u64
             },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine profile_recognizes_entry_slot(
     profile: u8,
     slot: EntrySlotInfo
 ) -> bool8 {
-    transition slot.exists && profile_is_valid(profile) {
+    let outcome: bool8 = match slot.exists && profile_is_valid(profile) {
         true -> {
             let primary: EntrySlotInfo = profile_program_entry_slot(profile);
             let alternate: EntrySlotInfo = profile_alternate_entry_slot(profile);
             entry_slot_eq(slot, primary) || (alternate.exists && entry_slot_eq(slot, alternate))
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine profile_entry_slot_for_boundary_schema(
     profile: u8,
     boundary_schema: @[u8]
 ) -> EntrySlotInfo {
-    transition boundary_schema.length > 0u64 && profile_is_valid(profile) {
+    let outcome: EntrySlotInfo = match boundary_schema.length > 0u64 && profile_is_valid(profile) {
         true -> {
             let primary: EntrySlotInfo = profile_program_entry_slot(profile);
             let primary_schema: @[u8] = entry_slot_boundary_schema(primary);
-            transition primary_schema.length > 0u64 && bytes_eq(primary_schema, boundary_schema) {
+            match primary_schema.length > 0u64 && bytes_eq(primary_schema, boundary_schema) {
                 true -> primary,
                 false -> {
                     let alternate: EntrySlotInfo = profile_alternate_entry_slot(profile);
                     let alternate_schema: @[u8] = entry_slot_boundary_schema(alternate);
-                    transition alternate.exists && alternate_schema.length > 0u64 && bytes_eq(alternate_schema, boundary_schema) {
+                    match alternate.exists && alternate_schema.length > 0u64 && bytes_eq(alternate_schema, boundary_schema) {
                         true -> alternate,
                         false -> entry_slot_none()
                     }
@@ -1615,21 +1636,22 @@ public machine profile_entry_slot_for_boundary_schema(
             }
         },
         false -> entry_slot_none()
-    }
+    };
+    outcome
 }
 
 public machine profile_required_root_slot(
     profile: u8,
     slot_name: @[u8]
 ) -> EntrySlotInfo {
-    transition slot_name.length > 0u64 && profile_is_valid(profile) {
+    let outcome: EntrySlotInfo = match slot_name.length > 0u64 && profile_is_valid(profile) {
         true -> {
             let primary: EntrySlotInfo = profile_program_entry_slot(profile);
-            transition bytes_eq(entry_slot_name(primary), slot_name) {
+            match bytes_eq(entry_slot_name(primary), slot_name) {
                 true -> primary,
                 false -> {
                     let alternate: EntrySlotInfo = profile_alternate_entry_slot(profile);
-                    transition alternate.exists && bytes_eq(entry_slot_name(alternate), slot_name) {
+                    match alternate.exists && bytes_eq(entry_slot_name(alternate), slot_name) {
                         true -> alternate,
                         false -> entry_slot_none()
                     }
@@ -1637,35 +1659,38 @@ public machine profile_required_root_slot(
             }
         },
         false -> entry_slot_none()
-    }
+    };
+    outcome
 }
 
 public machine resolve_program_entry_slot(
     qualified_slot: @[u8]
 ) -> ResolvedEntrySlot {
-    transition qualified_slot.length >= 2u64 {
+    let outcome: ResolvedEntrySlot = match qualified_slot.length >= 2u64 {
         true -> find_last_separator(qualified_slot, qualified_slot.length - 2u64),
         false -> ResolvedEntrySlot {
                 error: SLOT_RESOLVE_ERR_NOT_QUALIFIED,
                 slot: entry_slot_none()
             }
-    }
+    };
+    outcome
 
     machine find_last_separator(
         input: @[u8],
         separator_index: u64
     ) -> ResolvedEntrySlot
         requires input.length >= 2u64, separator_index <= input.length - 2u64
-        terminates by separator_index {
-        transition input[separator_index] == 58u8 && input[separator_index + 1u64] == 58u8 {
+        terminates by separator_index
+    {
+        let outcome: ResolvedEntrySlot = match input[separator_index] == 58u8 && input[separator_index + 1u64] == 58u8 {
             true -> {
                 let owner_name: @[u8] = @input[0u64..separator_index];
                 let slot_name: @[u8] = @input[separator_index + 2u64..input.length];
                 let profile: u8 = profile_from_root_slot_owner(owner_name);
-                transition profile != PROFILE_NONE {
+                match profile != PROFILE_NONE {
                     true -> {
                         let required_slot: EntrySlotInfo = profile_required_root_slot(profile, slot_name);
-                        transition required_slot.exists {
+                        match required_slot.exists {
                             true -> ResolvedEntrySlot { error: SLOT_RESOLVE_OK, slot: required_slot },
                             false -> ResolvedEntrySlot {
                                     error: SLOT_RESOLVE_ERR_UNDECLARED_SLOT,
@@ -1680,7 +1705,7 @@ public machine resolve_program_entry_slot(
                 }
             },
             false -> {
-                transition separator_index > 0u64 {
+                match separator_index > 0u64 {
                     true -> find_last_separator(input, separator_index - 1u64),
                     false -> ResolvedEntrySlot {
                             error: SLOT_RESOLVE_ERR_NOT_QUALIFIED,
@@ -1688,14 +1713,15 @@ public machine resolve_program_entry_slot(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine profile_standalone_app_meta(
     profile: u8
 ) -> StandaloneAppMeta {
-    match profile == PROFILE_UEFI_X64 {
+    transition profile == PROFILE_UEFI_X64 {
         true -> StandaloneAppMeta { intent: INTENT_NONE, subsystem: 10u16 },
         false -> StandaloneAppMeta { intent: INTENT_CONSOLE, subsystem: 3u16 }
     }
@@ -1724,15 +1750,16 @@ public machine validate_application_identifier(
         has_empty_segment: bool8
     ) -> u8
         requires byte_index <= input.length
-        terminates by input.length - byte_index {
-        transition byte_index < input.length {
+        terminates by input.length - byte_index
+    {
+        let outcome: u8 = match byte_index < input.length {
             true -> {
                 let current_byte: u8 = input[byte_index];
-                transition current_byte >= 128u8 {
+                match current_byte >= 128u8 {
                     true -> APP_ID_NON_ASCII,
                     false -> {
                         let next_invalid_byte: bool8 = has_invalid_byte || !is_allowed(current_byte);
-                        transition current_byte == 46u8 {
+                        match current_byte == 46u8 {
                             true -> check_bytes(input, byte_index + 1u64, true, next_invalid_byte, has_empty_segment || at_segment_start),
                             false -> check_bytes(input, byte_index + 1u64, false, next_invalid_byte, has_empty_segment)
                         }
@@ -1748,6 +1775,7 @@ public machine validate_application_identifier(
                             false -> APP_ID_OK
                         }
                 }
-        }
+        };
+        outcome
     }
 }

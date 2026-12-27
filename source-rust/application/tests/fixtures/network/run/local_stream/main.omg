@@ -12,7 +12,7 @@ machine exercise(
 ) -> bool8
     blocks?
     reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkServe + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |files|::FilesystemMetadataQuery + |files|::FilesystemNamespaceMutation {
-    transition blocks? |streams|::LocalStreams::connect(path) {
+    let outcome: bool8 = match blocks? |streams|::LocalStreams::connect(path) {
         |net|::FlowOutcome::Ok { flow } -> {
             let passed: bool8 = match blocks? |net|::NetworkService::accept_flow(listener) {
                 |net|::FlowOutcome::Ok { flow as server } -> blocks? transfer(@flow, server),
@@ -22,7 +22,8 @@ machine exercise(
             passed
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine transfer(

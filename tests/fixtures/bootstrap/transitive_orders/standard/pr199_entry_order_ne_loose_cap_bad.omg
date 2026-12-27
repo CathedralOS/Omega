@@ -18,13 +18,22 @@ machine pack_all(
     requires out_spans.length >= 5u64
     requires idx <= machine_count
     terminates by machine_count - idx {
-    match idx == machine_count {
+    transition idx == machine_count {
         true -> {},
-        false -> {
+        false -> pack_all_advance(signatures, machine_count, out_params, out_spans, idx)
+    }
+
+    machine pack_all_advance(signatures: @[Sig], machine_count: u64, out_params: @mutable [u64], out_spans: @mutable [Span], idx: u64)
+    requires machine_count <= 5u64
+    requires machine_count <= signatures.length
+    requires out_params.length >= 16u64
+    requires out_spans.length >= 5u64
+    requires idx <= machine_count
+    terminates by machine_count - idx
+        requires idx != machine_count {
             out_spans[idx] = pack_one(@signatures[idx], out_params, idx * 4u64);
             pack_all(signatures, machine_count, out_params, out_spans, idx + 1u64)
         }
-    }
 }
 public machine main() -> u8 {
     mutable sigs: [Sig; 2];
@@ -33,7 +42,7 @@ public machine main() -> u8 {
     mutable params: [u64; 16];
     mutable spans: [Span; 5];
     pack_all(@sigs[..], 2u64, @mutable params[..], @mutable spans[..], 0u64);
-    match params[0u64] == 10u64 && params[4u64] == 32u64 {
+    transition params[0u64] == 10u64 && params[4u64] == 32u64 {
         true -> 42u8,
         _ -> 1u8
     }

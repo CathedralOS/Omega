@@ -142,14 +142,15 @@ machine zero_u8_slice(
     byte_index: u64
 )
     requires byte_count <= buffer.length && byte_index <= byte_count
-    terminates by byte_count - byte_index {
-    transition byte_index < byte_count {
+    terminates by byte_count - byte_index
+{
+    match byte_index < byte_count {
         true -> {
             buffer[byte_index] = 0u8;
             zero_u8_slice(buffer, byte_count, byte_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine project_step(
@@ -161,14 +162,15 @@ machine project_step(
     occurrence_index: u64
 ) -> ProjectionResult
     requires placements.length <= seen_placements.length && occurrences.length <= out_proposals.length && occurrence_index <= occurrences.length
-    terminates by occurrences.length - occurrence_index {
-    transition occurrence_index < occurrences.length {
+    terminates by occurrences.length - occurrence_index
+{
+    let outcome: ProjectionResult = match occurrence_index < occurrences.length {
         false -> ProjectionResult { count: occurrences.length, status: STATUS_OK },
         true -> {
             let occurrence: CallbackOccurrence = occurrences[occurrence_index];
             let slot: u64 = occurrence.placement_index;
             let app: u64 = occurrence.application_index;
-            transition {
+            match {
                 slot >= placements.length -> ProjectionResult { count: 0, status: STATUS_ABSENT_PLACEMENT },
                 seen_placements[slot] != 0 -> ProjectionResult { count: 0, status: STATUS_DUPLICATE_PLACEMENT },
                 !placements[slot].has_materialization -> ProjectionResult { count: 0, status: STATUS_ABSENT_MATERIALIZATION },
@@ -188,7 +190,8 @@ machine project_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine project_native_callback_arguments(
@@ -198,7 +201,7 @@ public machine project_native_callback_arguments(
     seen_placements: @mutable [u8],
     out_proposals: @mutable [EntryRequest]
 ) -> ProjectionResult {
-    match occurrences.length == 0u64 {
+    let outcome: ProjectionResult = match occurrences.length == 0u64 {
         true -> ProjectionResult { count: 0u64, status: STATUS_OK },
         false ->
             match seen_placements.length < placements.length || out_proposals.length < occurrences.length {
@@ -208,7 +211,8 @@ public machine project_native_callback_arguments(
                     project_step(applications, placements, occurrences, seen_placements, out_proposals, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine u64_ranges_equal(
@@ -224,15 +228,17 @@ machine u64_ranges_equal(
         && right_start <= right_slice.length
         && element_count <= right_slice.length - right_start
         && element_index <= element_count
-    terminates by element_count - element_index {
-    transition element_index < element_count {
+    terminates by element_count - element_index
+{
+    let outcome: bool8 = match element_index < element_count {
         true ->
             match left_slice[left_start + element_index] == right_slice[right_start + element_index] {
                 true -> u64_ranges_equal(left_slice, left_start, right_slice, right_start, element_count, element_index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine same_parameter(
@@ -258,8 +264,9 @@ machine collect_formal_pairs(
         && formal_count <= actual_params.length - actual_start
         && formal_count <= pairs.length
         && formal_index <= formal_count
-    terminates by formal_count - formal_index {
-    transition formal_index < formal_count {
+    terminates by formal_count - formal_index
+{
+    let outcome: bool8 = match formal_index < formal_count {
         true -> {
             let expected_param: EntryParameterSpec = expected_params[expected_start + formal_index];
             let actual_param: EntryParameterSpec = actual_params[actual_start + formal_index];
@@ -273,7 +280,8 @@ machine collect_formal_pairs(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine map_formals(
@@ -283,8 +291,9 @@ machine map_formals(
     entry_index: u64
 ) -> u8
     requires pairs.length == formals.length && formals.length <= out.length && entry_index <= formals.length
-    terminates by formals.length - entry_index {
-    transition entry_index < formals.length {
+    terminates by formals.length - entry_index
+{
+    let outcome: u8 = match entry_index < formals.length {
         false -> STATUS_OK,
         true -> {
             let formal: u64 = formals[entry_index];
@@ -292,7 +301,7 @@ machine map_formals(
                 true -> entry_index,
                 false -> |index|::find(pairs, |index|::plain(formal, 0))
             };
-            transition {
+            match {
                 slot >= pairs.length -> STATUS_MISSING_SEMANTIC_FORMAL,
                 pairs[slot].seen -> STATUS_DUPLICATE_SEMANTIC_FORMAL,
                 _ -> {
@@ -302,7 +311,8 @@ machine map_formals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine project_parameters(
@@ -317,7 +327,7 @@ machine project_parameters(
     let count: u64 = body_formals.length;
     let start: u64 = occurrence.entry_param_start;
     let first: u64 = inbound.param_start;
-    transition {
+    let outcome: u8 = match {
         inbound.plan_id != occurrence.boundary_entry_plan_id -> STATUS_INBOUND_PLAN_DRIFT,
         inbound.has_dispatch_only_formal || count != occurrence.entry_param_count || count != inbound.param_count -> STATUS_PARAMETER_ROSTER_DRIFT,
         start > actual.length || count > actual.length - start -> STATUS_CAPACITY_EXCEEDED,
@@ -326,13 +336,15 @@ machine project_parameters(
         !collect_formal_pairs(expected, first, actual, start, count, 0, scratch) -> STATUS_PARAMETER_ORIGIN_OR_PLACEMENT_DRIFT,
         !|index|::prepare(@mutable scratch[..count]) -> STATUS_DUPLICATE_SEMANTIC_FORMAL,
         _ -> map_formals(@mutable scratch[..count], body_formals, out, 0)
-    }
+    };
+    outcome
 }
 
 machine refused(
     status: u8
 ) -> AdmissionResult
-    ensures result.ordinal_count == 0 {
+    ensures result.ordinal_count == 0
+{
     AdmissionResult { entry_count: 0, ordinal_count: 0, status: status }
 }
 
@@ -357,10 +369,11 @@ machine checked_entry(
     cursor: u64
 ) -> AdmissionResult
     requires entry_index < entries.length && cursor <= ordinals.length
-    ensures result.ordinal_count <= ordinals.length {
+    ensures result.ordinal_count <= ordinals.length
+{
     let body_slot: u64 = |index|::ordinal(bodies, |index|::plain(occurrence.thunk_entry_machine, 0), machines.length);
     let abi_slot: u64 = |index|::find(bindings, |index|::plain(callback.boundary_id, 0));
-    transition {
+    let outcome: AdmissionResult = match {
         !callback.entry_admitted || callback.application_index != occurrence.application_index || callback.registrar_operation != occurrence.terminal_operation ->
             refused(STATUS_ENTRY_IDENTITY_DRIFT),
         occurrence.thunk_caller_psi != plan_psi || occurrence.thunk_artifact_psi != plan_psi || !occurrence.has_thunk_placement_index || occurrence.thunk_placement_index != occurrence.placement_index ->
@@ -375,7 +388,7 @@ machine checked_entry(
             let thunk_start: u64 = occurrence.thunk_formal_start;
             let key: |index|::Row = |index|::calling(bindings[abi_slot].ordinal, true, callback.calling_owner_id, 0);
             let slot: u64 = |index|::ordinal(plans, key, calling.length);
-            transition {
+            match {
                 !body.has_declaration || body.declaration_id != callback.body_declaration_id || count != occurrence.thunk_formal_count ->
                     refused(STATUS_BODY_FORMALS_DRIFT),
                 start > formals.length || count > formals.length - start -> refused(STATUS_CAPACITY_EXCEEDED),
@@ -385,7 +398,7 @@ machine checked_entry(
                 slot >= calling.length -> refused(STATUS_MISSING_CALLING),
                 _ -> {
                     let inbound: InstalledCalling = calling[slot];
-                    transition {
+                    match {
                         inbound.target_id != target_id || inbound.commitment != inbound.recomputed_commitment -> refused(STATUS_CALLING_COMMITMENT_DRIFT),
                         _ -> {
                             let status: u8 = project_parameters(
@@ -397,7 +410,7 @@ machine checked_entry(
                                 scratch,
                                 @mutable ordinals[cursor..]
                             );
-                            transition status == STATUS_OK {
+                            match status == STATUS_OK {
                                 false -> refused(status),
                                 true -> {
                                     entries[entry_index] = AdmittedEntry {
@@ -420,7 +433,8 @@ machine checked_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine admit_proposals(
@@ -446,8 +460,9 @@ machine admit_proposals(
     cursor: u64
 ) -> AdmissionResult
     requires entry_index <= proposals.length && proposals.length <= entries.length && cursor <= ordinals.length
-    terminates by proposals.length - entry_index {
-    transition entry_index < proposals.length {
+    terminates by proposals.length - entry_index
+{
+    let outcome: AdmissionResult = match entry_index < proposals.length {
         false -> AdmissionResult {
                 entry_count: entry_index,
                 ordinal_count: cursor,
@@ -456,7 +471,7 @@ machine admit_proposals(
         true -> {
             let proposal: EntryRequest = proposals[entry_index];
             let slot: u64 = |index|::find(placements, |index|::plain(proposal.placement_index, 0));
-            transition {
+            match {
                 slot >= placements.length -> refused(STATUS_ABSENT_OCCURRENCE),
                 placements[slot].seen -> refused(STATUS_DUPLICATE_PLACEMENT),
                 placements[slot].ordinal >= occurrences.length -> refused(STATUS_ABSENT_OCCURRENCE),
@@ -464,7 +479,7 @@ machine admit_proposals(
                     let occurrence: CallbackOccurrence = occurrences[placements[slot].ordinal];
                     placements[slot].seen = true;
                     let app: u64 = occurrence.application_index;
-                    transition {
+                    match {
                         occurrence.terminal_operation != proposal.terminal_operation || occurrence.callback_thunk_id != proposal.callback_function ->
                             refused(STATUS_OCCURRENCE_DRIFT),
                         app >= applications.length -> refused(STATUS_ABSENT_APPLICATION),
@@ -490,7 +505,7 @@ machine admit_proposals(
                                 ordinals,
                                 cursor
                             );
-                            transition entry.status == STATUS_OK {
+                            match entry.status == STATUS_OK {
                                 false -> entry,
                                 true ->
                                     admit_proposals(
@@ -521,7 +536,8 @@ machine admit_proposals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Index only the tables needed by the retained occurrences. Scratch is
@@ -553,7 +569,7 @@ public machine admit_callback_entries(
         true -> machines.length,
         false -> 0
     };
-    transition {
+    let outcome: AdmissionResult = match {
         body_count > bodies.length || entries.length < proposals.length -> refused(STATUS_CAPACITY_EXCEEDED),
         !index_bodies(@machines[..body_count], @mutable bodies[..body_count], 0) -> refused(STATUS_DUPLICATE_BODY_ID),
         count == 0 && proposals.length > 0 -> refused(STATUS_ABSENT_OCCURRENCE),
@@ -562,7 +578,7 @@ public machine admit_callback_entries(
             refused(STATUS_CAPACITY_EXCEEDED),
         _ -> {
             index_occurrences(occurrences, placements, scratch, 0);
-            transition {
+            match {
                 !|index|::prepare(@mutable placements[..count]) -> refused(STATUS_DUPLICATE_PLACEMENT),
                 !|index|::prepare(@mutable scratch[..count]) -> refused(STATUS_DUPLICATE_APPLICATION),
                 !index_plans(calling, @mutable plans[..calling.length], 0) -> refused(STATUS_DUPLICATE_CALLING),
@@ -592,7 +608,8 @@ public machine admit_callback_entries(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_occurrences(
@@ -602,15 +619,16 @@ machine index_occurrences(
     entry_index: u64
 )
     requires entry_index <= occurrences.length && occurrences.length <= placements.length && occurrences.length <= apps.length
-    terminates by occurrences.length - entry_index {
-    transition entry_index < occurrences.length {
+    terminates by occurrences.length - entry_index
+{
+    match entry_index < occurrences.length {
         false -> {},
         true -> {
             placements[entry_index] = |index|::plain(occurrences[entry_index].placement_index, entry_index);
             apps[entry_index] = |index|::plain(occurrences[entry_index].application_index, entry_index);
             index_occurrences(occurrences, placements, apps, entry_index + 1)
         }
-    }
+    };
 }
 
 machine index_bodies(
@@ -619,14 +637,16 @@ machine index_bodies(
     entry_index: u64
 ) -> bool8
     requires entry_index <= source.length && source.length == rows.length
-    terminates by source.length - entry_index {
-    transition entry_index < source.length {
+    terminates by source.length - entry_index
+{
+    let outcome: bool8 = match entry_index < source.length {
         false -> |index|::prepare(rows),
         true -> {
             rows[entry_index] = |index|::plain(source[entry_index].machine_id, entry_index);
             index_bodies(source, rows, entry_index + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine index_plans(
@@ -635,14 +655,16 @@ machine index_plans(
     entry_index: u64
 ) -> bool8
     requires entry_index <= source.length && source.length == rows.length
-    terminates by source.length - entry_index {
-    transition entry_index < source.length {
+    terminates by source.length - entry_index
+{
+    let outcome: bool8 = match entry_index < source.length {
         false -> |index|::prepare(rows),
         true -> {
             rows[entry_index] = |index|::calling(source[entry_index].abi_id, source[entry_index].has_owner, source[entry_index].owner_id, entry_index);
             index_plans(source, rows, entry_index + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine index_bindings(
@@ -651,12 +673,14 @@ machine index_bindings(
     entry_index: u64
 ) -> bool8
     requires entry_index <= source.length && source.length == rows.length
-    terminates by source.length - entry_index {
-    transition entry_index < source.length {
+    terminates by source.length - entry_index
+{
+    let outcome: bool8 = match entry_index < source.length {
         false -> |index|::prepare(rows),
         true -> {
             rows[entry_index] = |index|::plain(source[entry_index].boundary_id, source[entry_index].abi_id);
             index_bindings(source, rows, entry_index + 1)
         }
-    }
+    };
+    outcome
 }

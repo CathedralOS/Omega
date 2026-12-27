@@ -68,7 +68,7 @@ public machine plan_static_interrupt_op(
         word_checks: 0u64,
         clears_debt_and_frame: false
     };
-    match !is_x86_64 || has_scalar_result {
+    let outcome: StaticInterruptPlan = match !is_x86_64 || has_scalar_result {
         true -> invalid_plan,
         false ->
             match operation {
@@ -134,7 +134,8 @@ public machine plan_static_interrupt_op(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_shared_arrival_frame_reference(
@@ -149,7 +150,7 @@ public machine is_shared_arrival_frame_reference(
 public machine plan_installation_call(
     role: InstallationCallRoleKind
 ) -> InstallationCallPlan {
-    match role {
+    transition role {
         InstallationCallRoleKind::Validate -> InstallationCallPlan {
                 appends_boolean_output: true,
                 finishes_installation_work: false,
@@ -166,7 +167,7 @@ public machine plan_installation_call(
 public machine foreign_entry_family(
     mechanism: ForeignMechanismKind
 ) -> ConstraintFamilyKind {
-    match mechanism {
+    transition mechanism {
         ForeignMechanismKind::SystemCall -> ConstraintFamilyKind::SystemCall,
         _ -> ConstraintFamilyKind::Call
     }
@@ -206,15 +207,17 @@ machine advance_private_to_at_least(
 ) -> u64
     requires priv_idx <= private_ordinals.length
     ensures result <= private_ordinals.length
-    terminates by private_ordinals.length - priv_idx {
-    match priv_idx < private_ordinals.length {
+    terminates by private_ordinals.length - priv_idx
+{
+    let outcome: u64 = match priv_idx < private_ordinals.length {
         false -> priv_idx,
         true ->
             match private_ordinals[priv_idx] < target {
                 true -> advance_private_to_at_least(private_ordinals, priv_idx + 1u64, target),
                 false -> priv_idx
             }
-    }
+    };
+    outcome
 }
 
 machine strictly_ascending_bounded_loop(
@@ -223,8 +226,9 @@ machine strictly_ascending_bounded_loop(
     limit: u64
 ) -> bool8
     requires index <= xs.length
-    terminates by xs.length - index {
-    match index >= xs.length {
+    terminates by xs.length - index
+{
+    let outcome: bool8 = match index >= xs.length {
         true -> true,
         false -> {
             let current: u64 = xs[index];
@@ -237,7 +241,8 @@ machine strictly_ascending_bounded_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_scalar_order_loop(
@@ -249,8 +254,9 @@ machine validate_scalar_order_loop(
 ) -> bool8
     requires index <= scalar_indices.length
     requires priv_idx <= private_ordinals.length
-    terminates by scalar_indices.length - index {
-    match index >= scalar_indices.length {
+    terminates by scalar_indices.length - index
+{
+    let outcome: bool8 = match index >= scalar_indices.length {
         true -> true,
         false -> {
             let position: u64 = scalar_indices[index];
@@ -265,7 +271,8 @@ machine validate_scalar_order_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_foreign_scalar_arguments(
@@ -273,8 +280,9 @@ public machine validate_foreign_scalar_arguments(
     private_ordinals: @[u64],
     operand_count: u64
 ) -> bool8 {
-    match strictly_ascending_bounded_loop(private_ordinals, 0u64, operand_count) {
+    let outcome: bool8 = match strictly_ascending_bounded_loop(private_ordinals, 0u64, operand_count) {
         false -> false,
         true -> validate_scalar_order_loop(scalar_indices, private_ordinals, 0u64, 0u64, operand_count)
-    }
+    };
+    outcome
 }

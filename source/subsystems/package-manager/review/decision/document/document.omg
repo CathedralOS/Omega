@@ -31,7 +31,8 @@ machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left_slice.length == bytes.length {
         true -> step(left_slice, bytes, 0u64),
         _ -> false
@@ -44,16 +45,18 @@ machine bytes_eq(
     ) -> bool8
         requires left_slice.length == bytes.length && index <= left_slice.length
         reaches none
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             true -> {
-                transition left_slice[index] == bytes[index] {
+                match left_slice[index] == bytes[index] {
                     true -> step(left_slice, bytes, index + 1u64),
                     _ -> false
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -61,7 +64,8 @@ machine starts_with_bytes(
     line: @[u8],
     prefix: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition line.length >= prefix.length {
         true -> bytes_eq(line[0u64..prefix.length], prefix),
         _ -> false
@@ -72,14 +76,16 @@ machine ends_with_bytes(
     line: @[u8],
     suffix: @[u8]
 ) -> bool8
-    reaches none {
-    transition line.length >= suffix.length {
+    reaches none
+{
+    let outcome: bool8 = match line.length >= suffix.length {
         true -> {
             let start: u64 = line.length - suffix.length;
             bytes_eq(line[start..line.length], suffix)
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine has_cr(
@@ -88,16 +94,18 @@ machine has_cr(
 ) -> bool8
     requires index <= text.length
     reaches none
-    terminates by text.length - index {
-    transition index < text.length {
+    terminates by text.length - index
+{
+    let outcome: bool8 = match index < text.length {
         true -> {
-            transition text[index] == 13u8 {
+            match text[index] == 13u8 {
                 true -> true,
                 _ -> has_cr(text, index + 1u64)
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine find_newline(
@@ -107,16 +115,18 @@ machine find_newline(
     requires index <= text.length
     ensures result >= index, result <= text.length
     reaches none
-    terminates by text.length - index {
-    transition index < text.length {
+    terminates by text.length - index
+{
+    let outcome: u64 = match index < text.length {
         true -> {
-            transition text[index] == 10u8 {
+            match text[index] == 10u8 {
                 true -> index,
                 _ -> find_newline(text, index + 1u64)
             }
         },
         _ -> text.length
-    }
+    };
+    outcome
 }
 
 // Parses decision token slice:
@@ -124,21 +134,23 @@ machine find_newline(
 machine parse_disposition_token(
     tok: @[u8]
 ) -> u8
-    reaches none {
-    transition bytes_eq(tok, "accept") {
+    reaches none
+{
+    let outcome: u8 = match bytes_eq(tok, "accept") {
         true -> 0u8,
         _ -> {
-            transition bytes_eq(tok, "reject") {
+            match bytes_eq(tok, "reject") {
                 true -> 1u8,
                 _ -> {
-                    transition bytes_eq(tok, "pending") {
+                    match bytes_eq(tok, "pending") {
                         true -> 2u8,
                         _ -> 3u8
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data RecoveryScanHeader [copy] {
@@ -160,16 +172,17 @@ machine scan_document_lines_slice(
 ) -> u8
     requires t_pos <= template.length && a_pos <= actual.length && subj_idx <= template_subjects.length
     reaches none
-    terminates by template.length - t_pos {
-    transition t_pos < template.length {
+    terminates by template.length - t_pos
+{
+    let outcome: u8 = match t_pos < template.length {
         false -> {
-            transition a_pos < actual.length {
+            match a_pos < actual.length {
                 true -> DOC_ERR_CHANGED_FINDINGS,
                 _ -> DOC_OK
             }
         },
         true -> {
-            transition a_pos < actual.length {
+            match a_pos < actual.length {
                 false -> DOC_ERR_CHANGED_FINDINGS,
                 true -> {
                     let t_nl: u64 = find_newline(template, t_pos);
@@ -184,27 +197,27 @@ machine scan_document_lines_slice(
                     };
                     let t_line: @[u8] = template[t_pos..t_nl];
                     let a_line: @[u8] = actual[a_pos..a_nl];
-                    transition starts_with_bytes(t_line, "comparison ") {
+                    match starts_with_bytes(t_line, "comparison ") {
                         true -> {
-                            transition bytes_eq(t_line, a_line) {
+                            match bytes_eq(t_line, a_line) {
                                 true -> scan_document_lines_slice(template, t_next, actual, a_next, template_subjects, subj_idx, decisions, state, dry_run),
                                 _ -> DOC_ERR_DECISION_FAILED
                             }
                         },
                         _ -> {
-                            transition starts_with_bytes(t_line, "decision ") {
+                            match starts_with_bytes(t_line, "decision ") {
                                 true -> {
-                                    transition ends_with_bytes(t_line, "pending") && t_line.length >= 7u64 && subj_idx < template_subjects.length {
+                                    match ends_with_bytes(t_line, "pending") && t_line.length >= 7u64 && subj_idx < template_subjects.length {
                                         false -> DOC_ERR_CHANGED_FINDINGS,
                                         true -> {
                                             let prefix_len: u64 = t_line.length - 7u64;
                                             let prefix: @[u8] = t_line[0u64..prefix_len];
-                                            transition starts_with_bytes(a_line, prefix) && a_line.length >= prefix_len {
+                                            match starts_with_bytes(a_line, prefix) && a_line.length >= prefix_len {
                                                 false -> DOC_ERR_CHANGED_FINDINGS,
                                                 true -> {
                                                     let subj: |dec|::PackagePolicyDecisionSubject = template_subjects[subj_idx];
                                                     let tok: u8 = parse_disposition_token(a_line[prefix_len..a_line.length]);
-                                                    transition tok == 2u8 {
+                                                    match tok == 2u8 {
                                                         true -> {
                                                             let already: bool8 = state.has_unresolved;
                                                             let keep_subj: |dec|::PackagePolicyDecisionSubject = match already {
@@ -226,11 +239,11 @@ machine scan_document_lines_slice(
                                                             )
                                                         },
                                                         _ -> {
-                                                            transition tok == 3u8 {
+                                                            match tok == 3u8 {
                                                                 true -> DOC_ERR_INVALID_DECISION,
                                                                 _ -> {
                                                                     let dlen: u64 = state.decisions_len;
-                                                                    transition dlen < decisions.length && dlen < 18446744073709551615u64 {
+                                                                    match dlen < decisions.length && dlen < 18446744073709551615u64 {
                                                                         false -> DOC_ERR_ALLOCATION_FAILED,
                                                                         true -> {
                                                                             let disp: u8 = match tok == 0u8 {
@@ -270,7 +283,7 @@ machine scan_document_lines_slice(
                                     }
                                 },
                                 _ -> {
-                                    transition bytes_eq(t_line, a_line) {
+                                    match bytes_eq(t_line, a_line) {
                                         true ->
                                             scan_document_lines_slice(template, t_next, actual, a_next, template_subjects, subj_idx, decisions, state, dry_run),
                                         _ -> DOC_ERR_CHANGED_FINDINGS
@@ -282,7 +295,8 @@ machine scan_document_lines_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded caller-slice mirror of `document.rs::recover_package_policy_review`:
@@ -300,7 +314,8 @@ public machine recover_package_policy_review_into(
     sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
     out_decisions: @mutable [|dec|::PackagePolicyDecision]
 ) -> DocumentRecoverySliceResult
-    reaches none {
+    reaches none
+{
     let third_value: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
     let empty_res: |dec|::PackagePolicySliceResolution = |dec|::PackagePolicySliceResolution {
         comparison: changes_fingerprint,
@@ -308,7 +323,7 @@ public machine recover_package_policy_review_into(
         error: |dec|::DECISION_OK,
         error_subject: third_value
     };
-    transition actual_text.length > maximum_bytes || template_text.length > maximum_bytes {
+    let selected_outcome: DocumentRecoverySliceResult = match actual_text.length > maximum_bytes || template_text.length > maximum_bytes {
         true ->
             DocumentRecoverySliceResult {
                 status: DOC_ERR_BYTE_LIMIT,
@@ -317,7 +332,7 @@ public machine recover_package_policy_review_into(
                 resolution: empty_res
             },
         _ -> {
-            transition actual_text.length == 0u64 || actual_text[actual_text.length - 1u64] != 10u8 || has_cr(actual_text, 0u64) {
+            match actual_text.length == 0u64 || actual_text[actual_text.length - 1u64] != 10u8 || has_cr(actual_text, 0u64) {
                 true ->
                     DocumentRecoverySliceResult {
                         status: DOC_ERR_CHANGED_FINDINGS,
@@ -342,7 +357,7 @@ public machine recover_package_policy_review_into(
                         @mutable dry_state,
                         true
                     );
-                    transition dry_st != DOC_OK {
+                    match dry_st != DOC_OK {
                         true -> {
                             let derr: u8 = match dry_st == DOC_ERR_DECISION_FAILED {
                                 true -> |dec|::DECISION_ERR_WRONG_COMPARISON,
@@ -356,7 +371,7 @@ public machine recover_package_policy_review_into(
                             }
                         },
                         _ -> {
-                            transition dry_state.has_unresolved {
+                            match dry_state.has_unresolved {
                                 true ->
                                     DocumentRecoverySliceResult {
                                         status: DOC_ERR_UNRESOLVED_DECISION,
@@ -365,7 +380,7 @@ public machine recover_package_policy_review_into(
                                         resolution: empty_res
                                     },
                                 _ -> {
-                                    transition dry_state.decisions_len <= scanned_decisions.length {
+                                    match dry_state.decisions_len <= scanned_decisions.length {
                                         false ->
                                             DocumentRecoverySliceResult {
                                                 status: DOC_ERR_ALLOCATION_FAILED,
@@ -391,7 +406,7 @@ public machine recover_package_policy_review_into(
                                                 false
                                             );
                                             let dlen: u64 = state.decisions_len;
-                                            transition scan_st != DOC_OK || dlen > scanned_decisions.length {
+                                            match scan_st != DOC_OK || dlen > scanned_decisions.length {
                                                 true ->
                                                     DocumentRecoverySliceResult {
                                                         status: match scan_st != DOC_OK {
@@ -411,7 +426,7 @@ public machine recover_package_policy_review_into(
                                                         sorted_subjects,
                                                         out_decisions
                                                     );
-                                                    transition outcome.error != |dec|::DECISION_OK {
+                                                    match outcome.error != |dec|::DECISION_OK {
                                                         true ->
                                                             DocumentRecoverySliceResult {
                                                                 status: DOC_ERR_DECISION_FAILED,
@@ -438,7 +453,8 @@ public machine recover_package_policy_review_into(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // ---- Streaming zero-template recovery verifier (1:1 mirror of `document.rs::RecoveryVerifier`) ----
@@ -458,7 +474,8 @@ public machine begin_streaming_recovery_header(
     actual_text: @[u8],
     maximum_bytes: u64
 ) -> StreamingRecoveryVerifierHeader
-    reaches none {
+    reaches none
+{
     let zero_subj: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
     let initial_status: u8 = match actual_text.length > maximum_bytes {
         true -> DOC_ERR_BYTE_LIMIT,
@@ -484,17 +501,18 @@ machine charge_generated_bytes(
     verifier: @mutable StreamingRecoveryVerifierHeader,
     delta: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let max_b: u64 = verifier.maximum_bytes;
     let gen_b: u64 = verifier.generated_bytes;
-    transition delta <= max_b {
+    let outcome: bool8 = match delta <= max_b {
         false -> {
             verifier.status = DOC_ERR_BYTE_LIMIT;
             false
         },
         true -> {
             let remaining: u64 = max_b - delta;
-            transition gen_b <= remaining {
+            match gen_b <= remaining {
                 false -> {
                     verifier.status = DOC_ERR_BYTE_LIMIT;
                     false
@@ -505,7 +523,8 @@ machine charge_generated_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_streaming_line_header(
@@ -513,37 +532,38 @@ public machine verify_streaming_line_header(
     actual_text: @[u8],
     expected_line: @[u8]
 )
-    reaches none {
-    transition verifier.status != DOC_OK {
+    reaches none
+{
+    match verifier.status != DOC_OK {
         true -> {},
         false -> {
-            transition expected_line.length == 18446744073709551615u64 {
+            match expected_line.length == 18446744073709551615u64 {
                 true -> {
                     verifier.status = DOC_ERR_BYTE_LIMIT;
                 },
                 false -> {
                     let line_bytes: u64 = expected_line.length + 1u64;
-                    transition charge_generated_bytes(verifier, line_bytes) {
+                    match charge_generated_bytes(verifier, line_bytes) {
                         false -> {},
                         true -> {
                             let cursor: u64 = verifier.actual_cursor;
-                            transition cursor >= actual_text.length {
+                            match cursor >= actual_text.length {
                                 true -> {
                                     verifier.status = DOC_ERR_CHANGED_FINDINGS;
                                 },
                                 false -> {
                                     let newline_pos: u64 = find_newline(actual_text, cursor);
-                                    transition newline_pos >= actual_text.length {
+                                    match newline_pos >= actual_text.length {
                                         true -> {
                                             verifier.status = DOC_ERR_CHANGED_FINDINGS;
                                         },
                                         false -> {
                                             verifier.actual_cursor = newline_pos + 1u64;
                                             let actual_line: @[u8] = actual_text[cursor..newline_pos];
-                                            transition bytes_eq(actual_line, expected_line) {
+                                            match bytes_eq(actual_line, expected_line) {
                                                 true -> {},
                                                 false -> {
-                                                    transition starts_with_bytes(expected_line, "comparison ") {
+                                                    match starts_with_bytes(expected_line, "comparison ") {
                                                         true -> {
                                                             verifier.status = DOC_ERR_DECISION_FAILED;
                                                             verifier.decision_error = |dec|::DECISION_ERR_WRONG_COMPARISON;
@@ -563,7 +583,7 @@ public machine verify_streaming_line_header(
                 }
             }
         }
-    }
+    };
 }
 
 public machine verify_streaming_choice_into(
@@ -573,43 +593,44 @@ public machine verify_streaming_choice_into(
     choice_prefix: @[u8],
     subject: |dec|::PackagePolicyDecisionSubject
 )
-    reaches none {
-    transition verifier.status != DOC_OK {
+    reaches none
+{
+    match verifier.status != DOC_OK {
         true -> {},
         false -> {
-            transition choice_prefix.length > 18446744073709551615u64 - 8u64 {
+            match choice_prefix.length > 18446744073709551615u64 - 8u64 {
                 true -> {
                     verifier.status = DOC_ERR_BYTE_LIMIT;
                 },
                 false -> {
                     // Canonical template line is `{choice_prefix}pending\n` (+8 bytes).
                     let template_line_bytes: u64 = choice_prefix.length + 8u64;
-                    transition charge_generated_bytes(verifier, template_line_bytes) {
+                    match charge_generated_bytes(verifier, template_line_bytes) {
                         false -> {},
                         true -> {
                             let cursor: u64 = verifier.actual_cursor;
-                            transition cursor >= actual_text.length {
+                            match cursor >= actual_text.length {
                                 true -> {
                                     verifier.status = DOC_ERR_CHANGED_FINDINGS;
                                 },
                                 false -> {
                                     let newline_pos: u64 = find_newline(actual_text, cursor);
-                                    transition newline_pos >= actual_text.length {
+                                    match newline_pos >= actual_text.length {
                                         true -> {
                                             verifier.status = DOC_ERR_CHANGED_FINDINGS;
                                         },
                                         false -> {
                                             verifier.actual_cursor = newline_pos + 1u64;
                                             let actual_line: @[u8] = actual_text[cursor..newline_pos];
-                                            transition !starts_with_bytes(actual_line, choice_prefix) || actual_line.length < choice_prefix.length {
+                                            match !starts_with_bytes(actual_line, choice_prefix) || actual_line.length < choice_prefix.length {
                                                 true -> {
                                                     verifier.status = DOC_ERR_CHANGED_FINDINGS;
                                                 },
                                                 false -> {
                                                     let token_kind: u8 = parse_disposition_token(actual_line[choice_prefix.length..actual_line.length]);
-                                                    transition token_kind == 2u8 {
+                                                    match token_kind == 2u8 {
                                                         true -> {
-                                                            transition !verifier.has_unresolved {
+                                                            match !verifier.has_unresolved {
                                                                 true -> {
                                                                     verifier.has_unresolved = true;
                                                                     verifier.unresolved = subject;
@@ -618,13 +639,13 @@ public machine verify_streaming_choice_into(
                                                             }
                                                         },
                                                         false -> {
-                                                            transition token_kind == 3u8 {
+                                                            match token_kind == 3u8 {
                                                                 true -> {
                                                                     verifier.status = DOC_ERR_INVALID_DECISION;
                                                                 },
                                                                 false -> {
                                                                     let current_len: u64 = verifier.decisions_len;
-                                                                    transition current_len >= decisions.length || current_len >= 18446744073709551615u64 {
+                                                                    match current_len >= decisions.length || current_len >= 18446744073709551615u64 {
                                                                         true -> {
                                                                             verifier.status = DOC_ERR_ALLOCATION_FAILED;
                                                                         },
@@ -655,7 +676,7 @@ public machine verify_streaming_choice_into(
                 }
             }
         }
-    }
+    };
 }
 
 public machine finish_streaming_recovery_into(
@@ -667,7 +688,8 @@ public machine finish_streaming_recovery_into(
     sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
     out_decisions: @mutable [|dec|::PackagePolicyDecision]
 ) -> DocumentRecoverySliceResult
-    reaches none {
+    reaches none
+{
     let zero_subj: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
     let empty_resolution: |dec|::PackagePolicySliceResolution = |dec|::PackagePolicySliceResolution {
         comparison: changes_fingerprint,
@@ -675,7 +697,7 @@ public machine finish_streaming_recovery_into(
         error: |dec|::DECISION_OK,
         error_subject: zero_subj
     };
-    transition verifier.status != DOC_OK {
+    let outcome: DocumentRecoverySliceResult = match verifier.status != DOC_OK {
         true ->
             DocumentRecoverySliceResult {
                 status: verifier.status,
@@ -684,7 +706,7 @@ public machine finish_streaming_recovery_into(
                 resolution: empty_resolution
             },
         false -> {
-            transition verifier.actual_cursor != actual_text.length {
+            match verifier.actual_cursor != actual_text.length {
                 true ->
                     DocumentRecoverySliceResult {
                         status: DOC_ERR_CHANGED_FINDINGS,
@@ -693,7 +715,7 @@ public machine finish_streaming_recovery_into(
                         resolution: empty_resolution
                     },
                 false -> {
-                    transition verifier.has_unresolved {
+                    match verifier.has_unresolved {
                         true ->
                             DocumentRecoverySliceResult {
                                 status: DOC_ERR_UNRESOLVED_DECISION,
@@ -703,7 +725,7 @@ public machine finish_streaming_recovery_into(
                             },
                         false -> {
                             let decision_count: u64 = verifier.decisions_len;
-                            transition decision_count > decisions.length {
+                            match decision_count > decisions.length {
                                 true ->
                                     DocumentRecoverySliceResult {
                                         status: DOC_ERR_ALLOCATION_FAILED,
@@ -720,7 +742,7 @@ public machine finish_streaming_recovery_into(
                                         sorted_subjects,
                                         out_decisions
                                     );
-                                    transition resolved.error != |dec|::DECISION_OK {
+                                    match resolved.error != |dec|::DECISION_OK {
                                         true ->
                                             DocumentRecoverySliceResult {
                                                 status: DOC_ERR_DECISION_FAILED,
@@ -743,5 +765,6 @@ public machine finish_streaming_recovery_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }

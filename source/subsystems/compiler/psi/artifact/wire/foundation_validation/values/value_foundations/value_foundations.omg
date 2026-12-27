@@ -161,8 +161,9 @@ machine validate_packed_operands_loop(
     index: u64
 ) -> u32
     requires index <= operands.length
-    terminates by operands.length - index {
-    match index >= operands.length {
+    terminates by operands.length - index
+{
+    let outcome: u32 = match index >= operands.length {
         true -> OK,
         false -> {
             let operation: PackedOperandSpec = operands[index];
@@ -181,14 +182,15 @@ machine validate_packed_operands_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_packed_op(
     outcome: PackedOpResultSpec,
     operands: @[PackedOperandSpec]
 ) -> u32 {
-    match outcome.has_structural_result {
+    let selected_outcome: u32 = match outcome.has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
             let res_ok: bool8 = outcome.unrestricted_plain && outcome.estab_empty && outcome.add_input_empty && outcome.result_lane_valid && outcome.is_op_result_home;
@@ -197,7 +199,8 @@ public machine validate_packed_op(
                 true -> validate_packed_operands_loop(operands, 0u64)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // --- Scalar array establishment ---
@@ -217,7 +220,7 @@ public machine validate_establish_scalar_array(
     has_app_leaf: bool8,
     leaf_has_restriction: bool8
 ) -> u32 {
-    match has_structural_result {
+    let outcome: u32 = match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
             let proj_ok: bool8 = match proj_quals_empty {
@@ -249,7 +252,8 @@ public machine validate_establish_scalar_array(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Scalar case establishment ---
@@ -260,8 +264,9 @@ machine all_proj_inactive_sibling(
     index: u64
 ) -> bool8
     requires index <= projs.length
-    terminates by projs.length - index {
-    match index >= projs.length {
+    terminates by projs.length - index
+{
+    let outcome: bool8 = match index >= projs.length {
         true -> true,
         false -> {
             let position: ScalarCaseProjItem = projs[index];
@@ -274,7 +279,8 @@ machine all_proj_inactive_sibling(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_scalar_case_fields(
@@ -284,8 +290,9 @@ machine check_scalar_case_fields(
 ) -> u32
     requires index <= decls.length
     requires decls.length == inits.length
-    terminates by decls.length - index {
-    match index >= decls.length {
+    terminates by decls.length - index
+{
+    let outcome: u32 = match index >= decls.length {
         true -> OK,
         false -> {
             let declaration: FieldDeclItem = decls[index];
@@ -297,7 +304,8 @@ machine check_scalar_case_fields(
                 true -> check_scalar_case_fields(decls, inits, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_establish_scalar_case(
@@ -313,7 +321,7 @@ public machine validate_establish_scalar_case(
     decls: @[FieldDeclItem],
     inits: @[FieldInitItem]
 ) -> u32 {
-    match has_structural_result {
+    let outcome: u32 = match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
             let surface_ok: bool8 = multiplicity <= MULT_AFFINE && claims_empty && all_proj_inactive_sibling(projs, active_case, 0u64);
@@ -342,7 +350,8 @@ public machine validate_establish_scalar_case(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Constructor claim ordering & disjointness ---
@@ -353,15 +362,17 @@ machine claims_strictly_increasing(
     prev: u64
 ) -> bool8
     requires index <= claims.length
-    terminates by claims.length - index {
-    match index >= claims.length {
+    terminates by claims.length - index
+{
+    let outcome: bool8 = match index >= claims.length {
         true -> true,
         false ->
             match claims[index].claim_id <= prev {
                 true -> false,
                 false -> claims_strictly_increasing(claims, index + 1u64, claims[index].claim_id)
             }
-    }
+    };
+    outcome
 }
 
 machine claims_all_static(
@@ -369,15 +380,17 @@ machine claims_all_static(
     index: u64
 ) -> bool8
     requires index <= claims.length
-    terminates by claims.length - index {
-    match index >= claims.length {
+    terminates by claims.length - index
+{
+    let outcome: bool8 = match index >= claims.length {
         true -> true,
         false ->
             match claims[index].static_owned_valid {
                 false -> false,
                 true -> claims_all_static(claims, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine claim_disjoint_from_tail(
@@ -386,15 +399,17 @@ machine claim_disjoint_from_tail(
     index: u64
 ) -> bool8
     requires index <= claims.length
-    terminates by claims.length - index {
-    match index >= claims.length {
+    terminates by claims.length - index
+{
+    let outcome: bool8 = match index >= claims.length {
         true -> true,
         false ->
             match claims[index].storage_key == key {
                 true -> false,
                 false -> claim_disjoint_from_tail(claims, key, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine claims_all_disjoint(
@@ -402,22 +417,24 @@ machine claims_all_disjoint(
     index: u64
 ) -> bool8
     requires index <= claims.length
-    terminates by claims.length - index {
-    match index >= claims.length {
+    terminates by claims.length - index
+{
+    let outcome: bool8 = match index >= claims.length {
         true -> true,
         false ->
             match claim_disjoint_from_tail(claims, claims[index].storage_key, index + 1u64) {
                 false -> false,
                 true -> claims_all_disjoint(claims, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_constructor_claims(
     claims: @[ConstructorClaimItem]
 ) -> u32 {
     // Fast path: empty claims (common non-linear constructors).
-    match claims.length == 0u64 {
+    let outcome: u32 = match claims.length == 0u64 {
         true -> OK,
         false ->
             match claims_strictly_increasing(claims, 1u64, claims[0u64].claim_id) {
@@ -432,7 +449,8 @@ public machine validate_constructor_claims(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- Constructor field validation ---
@@ -441,7 +459,7 @@ public machine validate_constructor_field(
     init: FieldInitItem,
     decl: FieldDeclItem
 ) -> u32 {
-    match init.value_kind == FIELD_VAL_UNINIT {
+    let outcome: u32 = match init.value_kind == FIELD_VAL_UNINIT {
         true -> OK,
         false ->
             match init.value_kind == FIELD_VAL_PENDING_SCALAR {
@@ -487,7 +505,8 @@ public machine validate_constructor_field(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- Structural case & record establishment (zero-alloc streaming over non-erased roster) ---
@@ -502,8 +521,9 @@ machine validate_streaming_fields(
 ) -> u32
     requires d_idx <= decls.length
     requires i_idx <= inits.length
-    terminates by decls.length - d_idx {
-    match d_idx >= decls.length {
+    terminates by decls.length - d_idx
+{
+    let outcome: u32 = match d_idx >= decls.length {
         true ->
             match i_idx == inits.length {
                 true -> OK,
@@ -540,7 +560,8 @@ machine validate_streaming_fields(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_establish_structural_case(
@@ -553,7 +574,7 @@ public machine validate_establish_structural_case(
     combined_decls: @[FieldDeclItem],
     inits: @[FieldInitItem]
 ) -> u32 {
-    match has_structural_result {
+    let outcome: u32 = match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
             let claim_code: u32 = validate_constructor_claims(claims);
@@ -578,7 +599,8 @@ public machine validate_establish_structural_case(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_establish_record(
@@ -590,7 +612,7 @@ public machine validate_establish_record(
     decls: @[FieldDeclItem],
     inits: @[FieldInitItem]
 ) -> u32 {
-    match has_structural_result {
+    let outcome: u32 = match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
             let claim_code: u32 = validate_constructor_claims(claims);
@@ -611,7 +633,8 @@ public machine validate_establish_record(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Byte-sequence literal, zeroed, vacant, trivial-affine, primitive, concat ---
@@ -622,7 +645,7 @@ public machine validate_establish_byte_sequence_literal(
     type_known: bool8,
     is_borrowed_byte_view: bool8
 ) -> u32 {
-    match result_is_unit {
+    let outcome: u32 = match result_is_unit {
         false -> ERR_BYTE_LITERAL_RESULT,
         true ->
             match literal_decl_found {
@@ -637,7 +660,8 @@ public machine validate_establish_byte_sequence_literal(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_establish_zeroed_structural(
@@ -649,7 +673,7 @@ public machine validate_establish_zeroed_structural(
     zeroed_proj_hold: bool8,
     zeroed_shape_ok: bool8
 ) -> u32 {
-    match has_structural_result {
+    let outcome: u32 = match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
             // Cheap-first custody & multiplicity checks before projected qualification check.
@@ -659,7 +683,8 @@ public machine validate_establish_zeroed_structural(
                 true -> OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_establish_structural_local(
@@ -667,7 +692,7 @@ public machine validate_establish_structural_local(
     vacant_local_valid: bool8,
     is_op_result_home: bool8
 ) -> u32 {
-    match has_structural_result {
+    let outcome: u32 = match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true ->
             match vacant_local_valid {
@@ -678,7 +703,8 @@ public machine validate_establish_structural_local(
                         true -> OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_establish_trivial_affine_local(
@@ -688,7 +714,7 @@ public machine validate_establish_trivial_affine_local(
     type_known: bool8,
     is_empty_record: bool8
 ) -> u32 {
-    match result_is_unit {
+    let outcome: u32 = match result_is_unit {
         false -> ERR_TRIVIAL_AFFINE_RESULT,
         true ->
             match local_decl_found {
@@ -707,7 +733,8 @@ public machine validate_establish_trivial_affine_local(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_establish_primitive_local(
@@ -727,7 +754,7 @@ public machine validate_establish_primitive_local(
     is_primitive_scalar: bool8,
     carrier_scalar_type: u64
 ) -> u32 {
-    match has_structural_result {
+    let outcome: u32 = match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true ->
             match source_found {
@@ -746,7 +773,8 @@ public machine validate_establish_primitive_local(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_establish_byte_sequence_concatenation(
@@ -754,14 +782,15 @@ public machine validate_establish_byte_sequence_concatenation(
     is_op_result_home: bool8,
     is_bounded_owned: bool8
 ) -> u32 {
-    match has_structural_result {
+    let outcome: u32 = match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true ->
             match is_op_result_home && is_bounded_owned {
                 false -> ERR_BYTE_CONCAT_CARRIER,
                 true -> OK
             }
-    }
+    };
+    outcome
 }
 
 // --- Structural array establishment ---
@@ -773,8 +802,9 @@ machine check_array_elements_loop(
     index: u64
 ) -> u32
     requires index <= elements.length
-    terminates by elements.length - index {
-    match index >= elements.length {
+    terminates by elements.length - index
+{
+    let outcome: u32 = match index >= elements.length {
         true -> OK,
         false -> {
             let entry: ArrayElementItem = elements[index];
@@ -785,7 +815,8 @@ machine check_array_elements_loop(
                 true -> check_array_elements_loop(elements, result_home_id, expected_element_type, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_establish_structural_array(
@@ -807,7 +838,7 @@ public machine validate_establish_structural_array(
     elem_descriptor_cleanup: bool8,
     elements: @[ArrayElementItem]
 ) -> u32 {
-    match has_structural_result {
+    let outcome: u32 = match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
             let claim_code: u32 = validate_constructor_claims(claims);
@@ -852,7 +883,8 @@ public machine validate_establish_structural_array(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Machine address & native code layout ---
@@ -863,7 +895,7 @@ public machine validate_machine_address(
     is_address_int: bool8,
     quals_empty: bool8
 ) -> u32 {
-    match has_scalar_result && machine_known && is_address_int && quals_empty {
+    transition has_scalar_result && machine_known && is_address_int && quals_empty {
         false -> ERR_MACHINE_ADDRESS_INVALID,
         true -> OK
     }
@@ -872,7 +904,7 @@ public machine validate_machine_address(
 public machine validate_native_code_layout(
     spec: NativeCodeLayoutSpec
 ) -> u32 {
-    match spec.has_structural_result {
+    let outcome: u32 = match spec.has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
             let custody_ok: bool8 = spec.machine_known && spec.multiplicity <= MULT_AFFINE && spec.custody_empty;
@@ -907,5 +939,6 @@ public machine validate_native_code_layout(
                     }
             }
         }
-    }
+    };
+    outcome
 }

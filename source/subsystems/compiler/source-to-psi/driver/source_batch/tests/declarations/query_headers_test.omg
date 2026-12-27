@@ -18,7 +18,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -60,7 +61,8 @@ machine compare(
     helper: @[u8],
     expected: Outcome
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: [u8; 512];
     let limit: u64 = entry.length +| helper.length;
     check(|wire|::write_bytes(@mutable storage[..], 0, entry).ok);
@@ -178,8 +180,9 @@ machine compare(
     )
         reaches |vm|::OsPageMemory
         crashes? Trap
-        requires bindings.length >= 1 {
-        transition expected in Outcome::UnrelatedMember {
+        requires bindings.length >= 1
+    {
+        match expected in Outcome::UnrelatedMember {
             false -> {},
             true -> {
                 check(|resolve_batch|::resolve_imported_member_headers(
@@ -206,7 +209,7 @@ machine compare(
                 rows[0].headers_only = false;
                 bindings[0].headers_only = false;
                 rows[1].headers_only = false;
-                transition |prep|::prepared_syntax_side_table_create() {
+                match |prep|::prepared_syntax_side_table_create() {
                     |prep|::PreparedCreateOutcome::Failed -> {
                         crash Trap;
                     },
@@ -260,7 +263,7 @@ machine compare(
                     }
                 }
             }
-        }
+        };
     }
 
     machine check_header_result(
@@ -280,8 +283,9 @@ machine compare(
     )
         reaches |vm|::OsPageMemory
         crashes? Trap
-        requires bindings.length >= 1 {
-        transition expected {
+        requires bindings.length >= 1
+    {
+        match expected {
             Outcome::InvalidHeader -> check(result in |resolve_batch|::ModuleResult::Refused),
             Outcome::UnrelatedMember -> {
                 check(first.member_owner == |side|::SYMBOL_NONE);
@@ -311,7 +315,7 @@ machine compare(
                 check(|resolve_batch|::symbol_at(symbols, first.root_syms, 0) == |side|::SYMBOL_NONE);
                 let owner: u64 = |resolve_batch|::symbol_at(symbols, first.root_syms, 1) as u64;
                 check(owner > 0 && owner <= typed.sym_types.length && |types|::sym_types_get(typed, owner - 1) != |types|::TYPE_NONE);
-                transition |prep|::prepared_syntax_side_table_create() {
+                match |prep|::prepared_syntax_side_table_create() {
                     |prep|::PreparedCreateOutcome::Failed -> {
                         crash Trap;
                     },
@@ -356,7 +360,7 @@ machine compare(
                     }
                 }
             }
-        }
+        };
     }
 
     machine check_full_result(
@@ -375,8 +379,9 @@ machine compare(
         facts: @mutable |prepare|::PreparedBatch
     )
         crashes? Trap
-        requires bindings.length >= 1 {
-        transition expected {
+        requires bindings.length >= 1
+    {
+        match expected {
             Outcome::InvalidBodyName -> check(full in |resolve_batch|::ModuleResult::Refused),
             _ -> {
                 check(full in |resolve_batch|::ModuleResult::Complete);
@@ -393,7 +398,7 @@ machine compare(
                     typed,
                     output
                 );
-                transition expected {
+                match expected {
                     Outcome::Complete -> {
                         check(verdict in |type_batch|::ModuleResult::Complete);
                         check(!|type_batch|::identity(output, 0).headers_only && !|type_batch|::identity(output, 1).headers_only);
@@ -402,13 +407,14 @@ machine compare(
                     _ -> check(verdict in |type_batch|::ModuleResult::Refused)
                 }
             }
-        }
+        };
     }
 }
 
 public machine test_query_headers_keep_imports_and_refuse_missing_types()
     satisfies QueryHeaderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let helper: @[u8] = "public data Header { length: u64; }";
     compare(
         "use helper.omg as h; public data Request { header: |h|::Header; } public data Other { value: u64; bad: |h|::Missing; }",
@@ -436,7 +442,8 @@ public machine test_query_headers_keep_imports_and_refuse_missing_types()
 
 public machine test_executable_passes_still_check_bodies_on_both_pages()
     satisfies QueryHeaderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entry: @[u8] = "use helper.omg as h; public data Request { header: |h|::Header; }";
     compare(
         "use helper.omg as h; public data Request { header: |h|::Header; } machine unused() -> u64 { missing() }",
@@ -452,7 +459,8 @@ public machine test_executable_passes_still_check_bodies_on_both_pages()
 
 public machine test_query_defers_unreferenced_mathematical_terms()
     satisfies QueryHeaderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entry: @[u8] = "use helper.omg as h; public data Request { header: |h|::Header; }";
     // An unrelated proof term cannot supply a fact in the header query.
     // The same pages must still fail when checked for execution.
@@ -468,7 +476,8 @@ public machine test_query_defers_unreferenced_mathematical_terms()
 
 public machine test_member_query_types_the_carrier_of_an_attached_predicate()
     satisfies QueryHeaderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     compare(
         "use helper.omg as h; public data Request { header: |h|::Header; } public data Packet { count: u64; } public domain Packet::Valid requires self.count > 0u64; public data Other { bad: |h|::Missing; }",
         "public data Header { length: u64; }",

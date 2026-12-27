@@ -34,7 +34,7 @@ public data WideBitsAbovePlan [copy] {
 public machine pow2_u64(
     exp: u64
 ) -> u64 {
-    match exp >= 64u64 {
+    transition exp >= 64u64 {
         true -> 0u64,
         false -> 1u64 << exp
     }
@@ -44,7 +44,7 @@ public machine wide_top_limb_min(
     bit_width: u64,
     is_signed: bool8
 ) -> u64 {
-    match !is_signed || bit_width <= 64u64 || bit_width > 4096u64 {
+    let outcome: u64 = match !is_signed || bit_width <= 64u64 || bit_width > 4096u64 {
         true -> 0u64,
         false -> {
             let remaining: u64 = bit_width % 64u64;
@@ -60,14 +60,15 @@ public machine wide_top_limb_min(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine wide_top_limb_max(
     bit_width: u64,
     is_signed: bool8
 ) -> u64 {
-    match bit_width <= 64u64 || bit_width > 4096u64 {
+    let outcome: u64 = match bit_width <= 64u64 || bit_width > 4096u64 {
         true -> 0u64,
         false -> {
             let remaining: u64 = bit_width % 64u64;
@@ -96,7 +97,8 @@ public machine wide_top_limb_max(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine canonicalize_top_limb_word(
@@ -104,7 +106,7 @@ public machine canonicalize_top_limb_word(
     bit_width: u64,
     is_signed: bool8
 ) -> u64 {
-    match bit_width <= 64u64 || bit_width > 4096u64 {
+    let outcome: u64 = match bit_width <= 64u64 || bit_width > 4096u64 {
         true -> top_word,
         false -> {
             let remaining: u64 = bit_width % 64u64;
@@ -130,7 +132,8 @@ public machine canonicalize_top_limb_word(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine wrapping_add_u64(
@@ -163,8 +166,9 @@ machine negate_limbs_loop(
 ) -> u64
     requires count <= limbs.length
     requires index <= count
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> borrow,
         false -> {
             let first_value: u64 = limbs[index];
@@ -181,14 +185,15 @@ machine negate_limbs_loop(
             limbs[index] = d2;
             negate_limbs_loop(limbs, count, index + 1u64, b1 | b2)
         }
-    }
+    };
+    outcome
 }
 
 public machine wide_negate_limbs(
     limbs: @mutable [u64],
     count: u64
 ) -> u64 {
-    match count > limbs.length {
+    transition count > limbs.length {
         true -> 0u64,
         false -> negate_limbs_loop(limbs, count, 0u64, 0u64)
     }
@@ -207,8 +212,9 @@ machine add_sub_limbs_loop(
     requires count <= bytes.length
     requires count <= out.length
     requires index <= count
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> carry_or_borrow,
         false -> {
             let av: u64 = left_slice[index];
@@ -244,7 +250,8 @@ machine add_sub_limbs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine wide_add_sub_limbs(
@@ -254,7 +261,7 @@ public machine wide_add_sub_limbs(
     count: u64,
     is_sub: bool8
 ) -> u64 {
-    match count > left_slice.length || count > bytes.length || count > out.length {
+    transition count > left_slice.length || count > bytes.length || count > out.length {
         true -> 0u64,
         false -> add_sub_limbs_loop(left_slice, bytes, out, count, 0u64, 0u64, is_sub)
     }
@@ -269,7 +276,7 @@ public machine u64_mod_width_3fold(
     input: u64,
     divisor: u64
 ) -> u64 {
-    match divisor < 65u64 || divisor > 4096u64 {
+    let outcome: u64 = match divisor < 65u64 || divisor > 4096u64 {
         true -> 0u64,
         false ->
             match (divisor & (divisor - 1u64)) == 0u64 {
@@ -312,14 +319,15 @@ public machine u64_mod_width_3fold(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine signed_i64_mod_width(
     input_bits: u64,
     divisor: u64
 ) -> u64 {
-    match divisor < 65u64 || divisor > 4096u64 {
+    let outcome: u64 = match divisor < 65u64 || divisor > 4096u64 {
         true -> 0u64,
         false -> {
             let biased: u64 = input_bits ^ 9223372036854775808u64;
@@ -339,7 +347,8 @@ public machine signed_i64_mod_width(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_wide_to_narrow_convert(
@@ -348,7 +357,7 @@ public machine plan_wide_to_narrow_convert(
     dst_signed: bool8,
     policy: u64
 ) -> WideConvertNarrowPlan {
-    match dst_bits == 0u64 || dst_bits > 64u64 || policy > WIDE_POLICY_TRAPPING {
+    let outcome: WideConvertNarrowPlan = match dst_bits == 0u64 || dst_bits > 64u64 || policy > WIDE_POLICY_TRAPPING {
         true ->
             WideConvertNarrowPlan {
                 valid: false,
@@ -410,14 +419,15 @@ public machine plan_wide_to_narrow_convert(
                 max_val: max_val
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_wide_bits_above_check(
     src_limbs: u64,
     bit_pos: u64
 ) -> WideBitsAbovePlan {
-    match bit_pos > 4096u64 || src_limbs > 64u64 {
+    let outcome: WideBitsAbovePlan = match bit_pos > 4096u64 || src_limbs > 64u64 {
         true ->
             WideBitsAbovePlan {
                 in_range: false,
@@ -461,14 +471,15 @@ public machine plan_wide_bits_above_check(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine limb_ext_word(
     limbs: @[u64],
     is_signed: bool8
 ) -> u64 {
-    match !is_signed || limbs.length == 0u64 {
+    let outcome: u64 = match !is_signed || limbs.length == 0u64 {
         true -> 0u64,
         false -> {
             let top: u64 = limbs[limbs.length - 1u64];
@@ -477,7 +488,8 @@ machine limb_ext_word(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_limbs_down_loop(
@@ -487,8 +499,9 @@ machine compare_limbs_down_loop(
     b_ext: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> 0u64,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -509,7 +522,8 @@ machine compare_limbs_down_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact mixed-width multiword comparison returning 0 (eq), 1 (lt), or 2 (gt)
@@ -521,7 +535,7 @@ public machine wide_compare_limbs(
     b_signed: bool8,
     pred: u64
 ) -> bool8 {
-    match left_slice.length == 0u64 || bytes.length == 0u64 || pred > CMP_LESS_OR_EQUAL {
+    let outcome: bool8 = match left_slice.length == 0u64 || bytes.length == 0u64 || pred > CMP_LESS_OR_EQUAL {
         true -> false,
         false -> {
             let a_ext: u64 = limb_ext_word(left_slice, a_signed);
@@ -549,7 +563,8 @@ public machine wide_compare_limbs(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -596,14 +611,15 @@ public machine classify_wide_const_128_extension(
     lo: u64,
     hi: u64
 ) -> u8 {
-    match hi == 0u64 {
+    let outcome: u8 = match hi == 0u64 {
         true -> WIDE_EXT_UNSIGNED,
         false ->
             match hi == 18446744073709551615u64 && (lo >> 63u64) == 1u64 {
                 true -> WIDE_EXT_SIGNED,
                 false -> WIDE_EXT_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `shifts_compare_convert.rs::emit_convert_with_policy` (`#16751`):
@@ -614,7 +630,7 @@ public machine classify_widen_to_128_extension(
     dst_signed: bool8,
     policy: u64
 ) -> u8 {
-    match policy > WIDE_POLICY_TRAPPING {
+    let outcome: u8 = match policy > WIDE_POLICY_TRAPPING {
         true -> WIDE_EXT_NONE,
         false ->
             match src_signed && !dst_signed && (policy == WIDE_POLICY_TRAPPING || policy == WIDE_POLICY_SATURATING) {
@@ -625,7 +641,8 @@ public machine classify_widen_to_128_extension(
                         false -> WIDE_EXT_UNSIGNED
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_wide_pair_loop(
@@ -636,8 +653,9 @@ machine lookup_wide_pair_loop(
     remaining: u64
 ) -> WidePairLookup
     requires count <= pairs.length && remaining <= count
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: WidePairLookup = match remaining == 0u64 {
         true -> WidePairLookup {
                 found: false,
                 lo_reg: 0u64,
@@ -666,7 +684,8 @@ machine lookup_wide_pair_loop(
                 false -> lookup_wide_pair_loop(pairs, count, value_id, open_block_id, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WideEmitter::pair` (`#16751`): restricts register-pair reuse to the
@@ -677,7 +696,7 @@ public machine lookup_wide_register_pair(
     value_id: u64,
     open_block_id: u64
 ) -> WidePairLookup {
-    match count > pairs.length {
+    transition count > pairs.length {
         true -> WidePairLookup {
                 found: false,
                 lo_reg: 0u64,
@@ -717,26 +736,30 @@ public machine wrapping_shl_u64(
     shift: u64
 ) -> u64
     requires shift < 64u64
-    terminates by shift {
-    match shift == 0u64 {
+    terminates by shift
+{
+    let outcome: u64 = match shift == 0u64 {
         true -> value,
         false -> {
             let low63: u64 = value & 9223372036854775807u64;
             wrapping_shl_u64(low63 * 2u64, shift - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine sar_u64_bits(
     first_value: u64,
     shift: u64
 ) -> u64
-    requires shift < 64u64 {
+    requires shift < 64u64
+{
     let logical: u64 = first_value >> shift;
-    match (first_value & 9223372036854775808u64) == 0u64 || shift == 0u64 {
+    let outcome: u64 = match (first_value & 9223372036854775808u64) == 0u64 || shift == 0u64 {
         true -> logical,
         false -> logical | wrapping_shl_u64(18446744073709551615u64, 64u64 - shift)
-    }
+    };
+    outcome
 }
 
 // Mirrors `shifts_compare_convert.rs::emit_shift` 128-bit straight-line
@@ -750,7 +773,7 @@ public machine wide_shift_128_straight_line(
     is_left: bool8,
     is_signed: bool8
 ) -> WideShift128Result {
-    match count >= 128u64 {
+    let outcome: WideShift128Result = match count >= 128u64 {
         true -> WideShift128Result { valid: false, lo: 0u64, hi: 0u64 },
         false -> {
             let words: u64 = count >> 6u64;
@@ -791,5 +814,6 @@ public machine wide_shift_128_straight_line(
                 false -> WideShift128Result { valid: true, lo: inner_res, hi: outer_res }
             }
         }
-    }
+    };
+    outcome
 }

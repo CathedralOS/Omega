@@ -119,21 +119,23 @@ machine calls_sorted_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= calls.length
-    terminates by calls.length - index {
-    match index < calls.length {
+    terminates by calls.length - index
+{
+    let outcome: bool8 = match index < calls.length {
         false -> true,
         true ->
             match calls[index - 1u64].instruction <= calls[index].instruction {
                 false -> false,
                 true -> calls_sorted_loop(calls, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine calls_are_sorted(
     calls: @[CallSiteRow]
 ) -> bool8 {
-    match calls.length <= 1u64 {
+    transition calls.length <= 1u64 {
         true -> true,
         false -> calls_sorted_loop(calls, 1u64)
     }
@@ -146,8 +148,9 @@ machine bs_call_site(
     span: u64
 ) -> UniqueCallLookup
     requires lo <= calls.length && span <= calls.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: UniqueCallLookup = match span == 0u64 {
         true -> UniqueCallLookup { found: false, index: 0u64 },
         false -> {
             let half: u64 = span >> 1u64;
@@ -193,7 +196,8 @@ machine bs_call_site(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine linear_unique_call(
@@ -204,8 +208,9 @@ machine linear_unique_call(
     found_idx: u64
 ) -> UniqueCallLookup
     requires entry_index <= calls.length
-    terminates by calls.length - entry_index {
-    match entry_index >= calls.length {
+    terminates by calls.length - entry_index
+{
+    let outcome: UniqueCallLookup = match entry_index >= calls.length {
         true -> UniqueCallLookup { found: found, index: found_idx },
         false ->
             match calls[entry_index].instruction == inst_id {
@@ -216,7 +221,8 @@ machine linear_unique_call(
                         false -> linear_unique_call(calls, inst_id, entry_index + 1u64, true, entry_index)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine find_unique_call_site(
@@ -224,10 +230,11 @@ public machine find_unique_call_site(
     sorted: bool8,
     inst_id: u64
 ) -> UniqueCallLookup {
-    match sorted && calls_are_sorted(calls) {
+    let outcome: UniqueCallLookup = match sorted && calls_are_sorted(calls) {
         true -> bs_call_site(calls, inst_id, 0u64, calls.length),
         false -> linear_unique_call(calls, inst_id, 0u64, false, 0u64)
-    }
+    };
+    outcome
 }
 
 public machine validate_successor_provenance(
@@ -237,7 +244,7 @@ public machine validate_successor_provenance(
     let role_ok: bool8 = actual.role == ROLE_SEMANTIC || (actual.role == ROLE_INTERNAL && actual.work_len == 0u64);
     let ok: bool8 = actual.role == source.role && actual.psi_edge == source.psi_edge && role_ok && actual.block == source.block && actual.source_target == source.source_target
         && actual.bindings_hash == source.bindings_hash && actual.work_len == source.work_len && actual.work_hash == source.work_hash;
-    match ok {
+    transition ok {
         true -> STATUS_OK,
         false -> ERR_ARTIFACT_MISMATCH
     }
@@ -250,7 +257,7 @@ public machine check_import_free(
     ordinal: u64,
     foreign_calls: @[ForeignCallRow]
 ) -> ImportFreeResult {
-    match inst_kind > INST_BRANCH_IF_ZERO_I64 {
+    let outcome: ImportFreeResult = match inst_kind > INST_BRANCH_IF_ZERO_I64 {
         true -> ImportFreeResult { status: ERR_ROOT_MISMATCH, import_free: false },
         false ->
             match inst_kind != INST_NORMALIZED_FOREIGN_CALL {
@@ -270,7 +277,8 @@ public machine check_import_free(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine err_control(
@@ -317,7 +325,7 @@ machine resolve_call_control_provenance(
     call_target: u64
 ) -> ControlProvenanceResult {
     let lookup: UniqueCallLookup = find_unique_call_site(calls, calls_sorted, inst_id);
-    match lookup.found && lookup.index < calls.length {
+    let outcome: ControlProvenanceResult = match lookup.found && lookup.index < calls.length {
         false -> err_control(),
         true -> {
             let row: CallSiteRow = calls[lookup.index];
@@ -343,7 +351,8 @@ machine resolve_call_control_provenance(
                 _ -> err_control()
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_foreign_control_provenance(
@@ -352,7 +361,7 @@ machine resolve_foreign_control_provenance(
     foreign_boundary: u64,
     foreign_ordinal: u64
 ) -> ControlProvenanceResult {
-    match foreign_ordinal < foreign_calls.length {
+    let outcome: ControlProvenanceResult = match foreign_ordinal < foreign_calls.length {
         false -> err_control(),
         true -> {
             let frow: ForeignCallRow = foreign_calls[foreign_ordinal];
@@ -361,14 +370,15 @@ machine resolve_foreign_control_provenance(
                 true -> ok_control(PROV_NORMALIZED_FOREIGN_CALL, PRED_NONE, frow.invocation_site, 0u64, foreign_ordinal)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_conditional_branch_predicate(
     term_kind: u64,
     inst_kind: u64
 ) -> u64 {
-    match {
+    transition {
         term_kind == TERM_COND_NONZERO && inst_kind == INST_BRANCH_IF_NONZERO_I64 -> PRED_BRANCH_IF_NONZERO_I64_V1,
         term_kind == TERM_COND_NONZERO -> PRED_NONZERO_V1,
         term_kind == TERM_COND_ZERO && inst_kind == INST_BRANCH_IF_ZERO_I64 -> PRED_BRANCH_IF_ZERO_I64_V1,
@@ -388,7 +398,7 @@ machine resolve_terminator_control_provenance(
 ) -> ControlProvenanceResult {
     let is_cond_branch: bool8 = term.kind == TERM_COND_NONZERO || term.kind == TERM_COND_ZERO || term.kind == TERM_COND_U64_LT || term.kind == TERM_COND_I64_LT
         || term.kind == TERM_COND_U64_GE || term.kind == TERM_COND_I64_GE || term.kind == TERM_COND_U64_LE || term.kind == TERM_COND_U64_GT;
-    match {
+    let outcome: ControlProvenanceResult = match {
         term.kind == TERM_TAIL_CALL || term.kind == TERM_INVOKE_NO_NORMAL || term.kind == TERM_OPERATION_INVOKE_NO_NORMAL -> err_control(),
         term.kind == TERM_JUMP && successor_valid(term.taken) -> ok_control(PROV_JUMP, PRED_NONE, term.taken.psi_edge, 0u64, 0u64),
         term.kind == TERM_RETURN -> ok_control(PROV_RETURN, PRED_NONE, term.psi_edge_or_op, 0u64, 0u64),
@@ -400,7 +410,8 @@ machine resolve_terminator_control_provenance(
         is_cond_branch && successor_valid(term.taken) && successor_valid(term.fallthrough) ->
             ok_control(PROV_CONDITIONAL_BRANCH, resolve_conditional_branch_predicate(term.kind, inst_kind), term.taken.psi_edge, 0u64, 0u64),
         _ -> err_control()
-    }
+    };
+    outcome
 }
 
 public machine resolve_control_provenance(
@@ -415,7 +426,7 @@ public machine resolve_control_provenance(
     foreign_ordinal: u64
 ) -> ControlProvenanceResult {
     let is_call: bool8 = inst_kind == INST_INTERNAL_CALL || inst_kind == INST_TAIL_CALL || inst_kind == INST_INVOKE_NO_NORMAL;
-    match {
+    transition {
         inst_kind > INST_BRANCH_IF_ZERO_I64 -> err_control(),
         is_call -> resolve_call_control_provenance(calls, calls_sorted, term, inst_id, inst_kind, call_target),
         inst_kind == INST_NORMALIZED_FOREIGN_CALL -> resolve_foreign_control_provenance(foreign_calls, inst_id, foreign_boundary, foreign_ordinal),

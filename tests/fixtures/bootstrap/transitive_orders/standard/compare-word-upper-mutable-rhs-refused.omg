@@ -1,7 +1,7 @@
 
 machine bad(code: u64) -> u64 {
     mutable m: u64 = 10u64;
-    match code <= m {
+    transition code <= m {
         true -> code + 1,
         _ -> 0u64
     }

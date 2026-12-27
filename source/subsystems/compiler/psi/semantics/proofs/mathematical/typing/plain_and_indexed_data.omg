@@ -120,7 +120,7 @@ machine checked_add_u32(
     right: u32
 ) -> PlainIndexResult {
     let sum: u64 = (left as u64) + (right as u64);
-    match sum <= (|lv|::U32_MAX as u64) {
+    transition sum <= (|lv|::U32_MAX as u64) {
         true -> PlainIndexResult { ok: true, index: sum as u32 },
         false -> PlainIndexResult { ok: false, index: 0u32 }
     }
@@ -135,8 +135,9 @@ machine validate_plain_fields(
     has_payload: bool8
 ) -> PlainBlockValidation
     requires offset <= end_offset && end_offset <= fields.length
-    terminates by end_offset - offset {
-    transition offset < end_offset {
+    terminates by end_offset - offset
+{
+    let outcome: PlainBlockValidation = match offset < end_offset {
         true -> {
             let field: PlainFieldSpec = fields[offset];
             match field.kind {
@@ -184,7 +185,8 @@ machine validate_plain_fields(
                 has_payload: has_payload,
                 is_mutual: member_count > 1u32
             }
-    }
+    };
+    outcome
 }
 
 machine validate_plain_member_cases(
@@ -197,8 +199,9 @@ machine validate_plain_member_cases(
     has_payload: bool8
 ) -> PlainBlockValidation
     requires case_offset <= case_end && case_end <= cases.length
-    terminates by case_end - case_offset {
-    transition case_offset < case_end {
+    terminates by case_end - case_offset
+{
+    let outcome: PlainBlockValidation = match case_offset < case_end {
         true -> {
             let cs: PlainCaseSpan = cases[case_offset];
             let f_start: u64 = cs.field_start as u64;
@@ -230,7 +233,8 @@ machine validate_plain_member_cases(
                 has_payload: has_payload,
                 is_mutual: member_count > 1u32
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PlainData::block` validation and summary metadata.
@@ -239,7 +243,7 @@ public machine validate_plain_data_block(
     cases: @[PlainCaseSpan],
     fields: @[PlainFieldSpec]
 ) -> PlainBlockValidation {
-    match members.length == 0u64 {
+    let outcome: PlainBlockValidation = match members.length == 0u64 {
         true -> PlainBlockValidation {
                 status: PLAIN_DATA_ERR_EMPTY_BLOCK,
                 member_count: 0u32,
@@ -259,7 +263,8 @@ public machine validate_plain_data_block(
                     },
                 false -> scan_members(members, cases, fields, 0u64, members.length as u32, 0u32, false)
             }
-    }
+    };
+    outcome
 
     machine scan_members(
         members: @[PlainMemberSpan],
@@ -272,8 +277,9 @@ public machine validate_plain_data_block(
     ) -> PlainBlockValidation
         requires member_idx <= members.length
         requires (member_count as u64) == members.length
-        terminates by members.length - member_idx {
-        transition member_idx < members.length {
+        terminates by members.length - member_idx
+    {
+        let outcome: PlainBlockValidation = match member_idx < members.length {
             true -> {
                 let ms: PlainMemberSpan = members[member_idx];
                 match ms.case_count == 0u32 {
@@ -338,7 +344,8 @@ public machine validate_plain_data_block(
                     has_payload: has_payload,
                     is_mutual: member_count > 1u32
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -348,7 +355,7 @@ public machine validate_generic_plain_data(
     cases: @[PlainCaseSpan],
     fields: @[PlainFieldSpec]
 ) -> PlainBlockValidation {
-    match parameter_count == 0u32 {
+    let outcome: PlainBlockValidation = match parameter_count == 0u32 {
         true -> PlainBlockValidation {
                 status: PLAIN_DATA_ERR_BAD_PARAM,
                 member_count: 0u32,
@@ -379,7 +386,8 @@ public machine validate_generic_plain_data(
                         false -> scan_generic_cases(parameter_count, cases, fields, 0u64, false)
                     }
             }
-    }
+    };
+    outcome
 
     machine scan_generic_fields(
         parameter_count: u32,
@@ -389,8 +397,9 @@ public machine validate_generic_plain_data(
         has_payload: bool8
     ) -> PlainBlockValidation
         requires offset <= end_offset && end_offset <= fields.length
-        terminates by end_offset - offset {
-        transition offset < end_offset {
+        terminates by end_offset - offset
+    {
+        let outcome: PlainBlockValidation = match offset < end_offset {
             true -> {
                 let field: PlainFieldSpec = fields[offset];
                 match field.kind {
@@ -425,7 +434,8 @@ public machine validate_generic_plain_data(
                     has_payload: has_payload,
                     is_mutual: false
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_generic_cases(
@@ -437,8 +447,9 @@ public machine validate_generic_plain_data(
     ) -> PlainBlockValidation
         requires case_idx <= cases.length
         requires cases.length <= (|lv|::U32_MAX as u64)
-        terminates by cases.length - case_idx {
-        transition case_idx < cases.length {
+        terminates by cases.length - case_idx
+    {
+        let outcome: PlainBlockValidation = match case_idx < cases.length {
             true -> {
                 let cs: PlainCaseSpan = cases[case_idx];
                 let f_start: u64 = cs.field_start as u64;
@@ -470,7 +481,8 @@ public machine validate_generic_plain_data(
                     has_payload: has_payload,
                     is_mutual: false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -488,13 +500,14 @@ public machine plain_data_case_hypotheses(
 ) -> u32 {
     let start: u64 = case_span.field_start as u64;
     let count: u64 = case_span.field_count as u64;
-    match start <= fields.length && count <= fields.length - start {
+    let outcome: u32 = match start <= fields.length && count <= fields.length - start {
         true -> {
             let end_offset: u64 = start + count;
             count_rec(fields, start, end_offset, 0u32)
         },
         false -> 0u32
-    }
+    };
+    outcome
 
     machine count_rec(
         fields: @[PlainFieldSpec],
@@ -503,8 +516,9 @@ public machine plain_data_case_hypotheses(
         accumulator: u32
     ) -> u32
         requires offset <= end_offset && end_offset <= fields.length
-        terminates by end_offset - offset {
-        transition offset < end_offset {
+        terminates by end_offset - offset
+    {
+        let outcome: u32 = match offset < end_offset {
             true -> {
                 let next_acc: u32 = match plain_field_is_recursive(fields[offset]) && accumulator < |lv|::U32_MAX {
                     true -> accumulator + 1u32,
@@ -513,7 +527,8 @@ public machine plain_data_case_hypotheses(
                 count_rec(fields, offset + 1u64, end_offset, next_acc)
             },
             false -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -528,7 +543,7 @@ public machine plain_data_field_member(
     let count: u64 = case_span.field_count as u64;
     let idx_u64: u64 = field_index as u64;
     let position: u64 = start + idx_u64;
-    match idx_u64 < count && start <= fields.length && count <= fields.length - start && position < fields.length {
+    let outcome: PlainFieldMemberResult = match idx_u64 < count && start <= fields.length && count <= fields.length - start && position < fields.length {
         true -> {
             let field: PlainFieldSpec = fields[position];
             match field.kind {
@@ -539,7 +554,8 @@ public machine plain_data_field_member(
             }
         },
         false -> PlainFieldMemberResult { has_member: false, member: 0u32 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PlainData::constructor_position`.
@@ -549,7 +565,7 @@ public machine plain_data_constructor_position(
     case_index: u32
 ) -> PlainIndexResult {
     let member_u64: u64 = member as u64;
-    match member_u64 < members.length {
+    let outcome: PlainIndexResult = match member_u64 < members.length {
         true -> {
             let ms: PlainMemberSpan = members[member_u64];
             match case_index < ms.case_count {
@@ -558,7 +574,8 @@ public machine plain_data_constructor_position(
             }
         },
         false -> PlainIndexResult { ok: false, index: 0u32 }
-    }
+    };
+    outcome
 
     machine sum_before(
         members: @[PlainMemberSpan],
@@ -568,8 +585,9 @@ public machine plain_data_constructor_position(
         case_index: u32
     ) -> PlainIndexResult
         requires entry_index <= target && target < members.length
-        terminates by target -entry_index {
-        transition entry_index < target {
+        terminates by target -entry_index
+    {
+        let outcome: PlainIndexResult = match entry_index < target {
             true -> {
                 let next_sum: PlainIndexResult = checked_add_u32(accumulator, members[entry_index].case_count);
                 match next_sum.ok {
@@ -578,7 +596,8 @@ public machine plain_data_constructor_position(
                 }
             },
             false -> checked_add_u32(accumulator, case_index)
-        }
+        };
+        outcome
     }
 }
 
@@ -589,7 +608,7 @@ public machine plain_data_constructor_entry(
     ctor_position: u32
 ) -> PlainIndexResult {
     let base: PlainIndexResult = checked_add_u32(first, member_count);
-    match base.ok {
+    transition base.ok {
         true -> checked_add_u32(base.index, ctor_position),
         false -> PlainIndexResult { ok: false, index: 0u32 }
     }
@@ -603,7 +622,7 @@ public machine plain_data_induction_entry(
     member: u32
 ) -> PlainIndexResult {
     let s1: PlainIndexResult = checked_add_u32(first, member_count);
-    match s1.ok {
+    let outcome: PlainIndexResult = match s1.ok {
         true -> {
             let s2: PlainIndexResult = checked_add_u32(s1.index, total_constructors);
             match s2.ok {
@@ -612,7 +631,8 @@ public machine plain_data_induction_entry(
             }
         },
         false -> PlainIndexResult { ok: false, index: 0u32 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PlainData::field`: `inner + hypotheses + arity - 1 - field_index`.
@@ -622,7 +642,7 @@ public machine plain_data_field_db_index(
     field_index: u32,
     inner: u32
 ) -> PlainIndexResult {
-    match field_index < arity {
+    let outcome: PlainIndexResult = match field_index < arity {
         true -> {
             let tail: u32 = (arity - 1u32) - field_index;
             let s1: PlainIndexResult = checked_add_u32(inner, hypotheses);
@@ -632,7 +652,8 @@ public machine plain_data_field_db_index(
             }
         },
         false -> PlainIndexResult { ok: false, index: 0u32 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PlainData::hypothesis`: `inner + hypotheses - 1 - rec_pos_before_field`.
@@ -647,14 +668,15 @@ public machine plain_data_hypothesis_db_index(
     let idx_u64: u64 = field_index as u64;
     let target: u64 = start + idx_u64;
     let end_offset: u64 = start + count;
-    match start <= end_offset && target < end_offset && end_offset <= fields.length && target < fields.length {
+    let outcome: PlainIndexResult = match start <= end_offset && target < end_offset && end_offset <= fields.length && target < fields.length {
         true ->
             match plain_field_is_recursive(fields[target]) {
                 true -> count_rec_positions(fields, start, target, end_offset, 0u32, 0u32, inner),
                 false -> PlainIndexResult { ok: false, index: 0u32 }
             },
         false -> PlainIndexResult { ok: false, index: 0u32 }
-    }
+    };
+    outcome
 
     machine count_rec_positions(
         fields: @[PlainFieldSpec],
@@ -667,8 +689,9 @@ public machine plain_data_hypothesis_db_index(
     ) -> PlainIndexResult
         requires offset <= end_offset && target < end_offset && end_offset <= fields.length
         requires before_rec <= total_rec
-        terminates by end_offset - offset {
-        transition offset < end_offset {
+        terminates by end_offset - offset
+    {
+        let outcome: PlainIndexResult = match offset < end_offset {
             true -> {
                 let is_rec: bool8 = plain_field_is_recursive(fields[offset]);
                 let can_inc: bool8 = is_rec && total_rec < |lv|::U32_MAX;
@@ -690,7 +713,8 @@ public machine plain_data_hypothesis_db_index(
                     },
                     false -> PlainIndexResult { ok: false, index: 0u32 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -732,8 +756,9 @@ machine apply_argument_slice(
     index: u64
 ) -> |tw|::TermOpResult
     requires index <= args.length
-    terminates by args.length - index {
-    transition index < args.length {
+    terminates by args.length - index
+{
+    let outcome: |tw|::TermOpResult = match index < args.length {
         true -> {
             let arg: u32 = args[index];
             match arg < byte_length {
@@ -758,7 +783,8 @@ machine apply_argument_slice(
                 next_len: byte_length,
                 budget: |tw|::budget_default()
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PlainData::field_types` for a single field.
@@ -769,7 +795,7 @@ public machine build_plain_field_type(
     own_member: u32,
     field: PlainFieldSpec
 ) -> |tw|::TermOpResult {
-    match field.kind {
+    let outcome: |tw|::TermOpResult = match field.kind {
         0u8 -> {
             let decl: PlainIndexResult = checked_add_u32(first, own_member);
             match decl.ok {
@@ -842,7 +868,8 @@ public machine build_plain_field_type(
                 next_len: byte_length,
                 budget: |tw|::budget_default()
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors constructor type synthesis in `PlainData::declarations`:
@@ -857,7 +884,7 @@ public machine build_plain_constructor_type(
 ) -> |tw|::TermOpResult {
     let start: u64 = case_span.field_start as u64;
     let count: u64 = case_span.field_count as u64;
-    match start <= fields.length && count <= fields.length - start {
+    let outcome: |tw|::TermOpResult = match start <= fields.length && count <= fields.length - start {
         true -> {
             let own_decl: PlainIndexResult = checked_add_u32(first, own_member);
             match own_decl.ok {
@@ -882,7 +909,8 @@ public machine build_plain_constructor_type(
                 next_len: byte_length,
                 budget: |tw|::budget_default()
             }
-    }
+    };
+    outcome
 
     machine fold_fields_rev(
         nodes: @mutable [|tw|::TermNode],
@@ -895,8 +923,9 @@ public machine build_plain_constructor_type(
         codomain: u32
     ) -> |tw|::TermOpResult
         requires start <= end_offset && end_offset <= fields.length
-        terminates by end_offset - start {
-        transition start < end_offset {
+        terminates by end_offset - start
+    {
+        let outcome: |tw|::TermOpResult = match start < end_offset {
             true -> {
                 let prev_end: u64 = end_offset - 1u64;
                 let field: PlainFieldSpec = fields[prev_end];
@@ -918,7 +947,8 @@ public machine build_plain_constructor_type(
                     next_len: byte_length,
                     budget: |tw|::budget_default()
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -932,7 +962,7 @@ public machine build_plain_case_value(
     inner: u32
 ) -> |tw|::TermOpResult {
     let head: |tw|::TermOpResult = push_const(nodes, length, ctor_entry);
-    match head.status == |tw|::KERNEL_OK {
+    transition head.status == |tw|::KERNEL_OK {
         true -> apply_fields(nodes, head.next_len, head.handle, 0u32, arity, hypotheses, inner),
         false -> head
     }
@@ -947,8 +977,9 @@ public machine build_plain_case_value(
         inner: u32
     ) -> |tw|::TermOpResult
         requires field_idx <= arity
-        terminates by arity - field_idx {
-        transition field_idx < arity {
+        terminates by arity - field_idx
+    {
+        let outcome: |tw|::TermOpResult = match field_idx < arity {
             true -> {
                 let db: PlainIndexResult = plain_data_field_db_index(arity, hypotheses, field_idx, inner);
                 match db.ok {
@@ -979,7 +1010,8 @@ public machine build_plain_case_value(
                     next_len: length,
                     budget: |tw|::budget_default()
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -999,7 +1031,7 @@ public machine build_plain_case_hypothesis_binder(
     remap_frames: @mutable [|tw|::RemapFrame],
     remap_steps: u64
 ) -> |tw|::TermOpResult {
-    match field_idx < arity && plain_field_is_recursive(field) {
+    let outcome: |tw|::TermOpResult = match field_idx < arity && plain_field_is_recursive(field) {
         true -> {
             let depth_u64: u64 = (arity as u64) + (hypothesis_idx as u64);
             match depth_u64 <= (|lv|::U32_MAX as u64) {
@@ -1129,7 +1161,8 @@ public machine build_plain_case_hypothesis_binder(
                 next_len: byte_length,
                 budget: |tw|::budget_default()
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PlainData::analysis_motives` for one member: returns `own_motive`
@@ -1142,7 +1175,7 @@ public machine build_plain_analysis_motive(
     target_member: u32,
     own_motive: u32
 ) -> |tw|::TermOpResult {
-    match target_member == own_member {
+    let outcome: |tw|::TermOpResult = match target_member == own_member {
         true ->
             match own_motive < byte_length && (own_motive as u64) < nodes.length {
                 true -> |tw|::TermOpResult {
@@ -1193,7 +1226,8 @@ public machine build_plain_analysis_motive(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PlainData::induct_in`: `I.rec motives... branches... subject`.
@@ -1205,7 +1239,7 @@ public machine build_plain_induct_in(
     branches: @[u32],
     subject: u32
 ) -> |tw|::TermOpResult {
-    match subject < byte_length && (subject as u64) < nodes.length {
+    let outcome: |tw|::TermOpResult = match subject < byte_length && (subject as u64) < nodes.length {
         true -> {
             let head: |tw|::TermOpResult = push_const(nodes, byte_length, induction_entry);
             match head.status == |tw|::KERNEL_OK {
@@ -1231,7 +1265,8 @@ public machine build_plain_induct_in(
                 next_len: byte_length,
                 budget: |tw|::budget_default()
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1251,8 +1286,9 @@ public machine indexed_field_position(
         target_name: u32
     ) -> PlainIndexResult
         requires entry_index <= fields.length
-        terminates by fields.length - entry_index {
-        transition entry_index < fields.length {
+        terminates by fields.length - entry_index
+    {
+        let outcome: PlainIndexResult = match entry_index < fields.length {
             true ->
                 match fields[entry_index].name == target_name {
                     true ->
@@ -1263,7 +1299,8 @@ public machine indexed_field_position(
                     false -> scan(fields, entry_index + 1u64, target_name)
                 },
             false -> PlainIndexResult { ok: false, index: 0u32 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1289,8 +1326,9 @@ public machine indexed_count_uniform_parameters(
         accumulator: u32
     ) -> u32
         requires index <= parameters.length
-        terminates by parameters.length - index {
-        transition index < parameters.length {
+        terminates by parameters.length - index
+    {
+        let outcome: u32 = match index < parameters.length {
             true -> {
                 let next_acc: u32 = match indexed_param_is_uniform(parameters[index].name, fields) && accumulator < |lv|::U32_MAX {
                     true -> accumulator + 1u32,
@@ -1299,7 +1337,8 @@ public machine indexed_count_uniform_parameters(
                 count(parameters, fields, index + 1u64, next_acc)
             },
             false -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -1314,7 +1353,8 @@ machine hash_field_name_slot(
     mask: u64
 ) -> u64
     reaches none
-    ensures result <= mask {
+    ensures result <= mask
+{
     let widened: u64 = name as u64;
     let low_limb: u64 = widened & 65535u64;
     let high_limb: u64 = (widened >> 16u64) & 65535u64;
@@ -1329,7 +1369,8 @@ machine field_probe_contains(
     mask: u64,
     target_name: u32
 ) -> bool8
-    requires slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires slots.length > 0u64 && mask == slots.length - 1u64
+{
     let start_slot: u64 = hash_field_name_slot(target_name, mask);
     step(fields, slots, mask, target_name, start_slot, 0u64)
 
@@ -1342,8 +1383,9 @@ machine field_probe_contains(
         probe_count: u64
     ) -> bool8
         requires slots.length > 0u64 && mask == slots.length - 1u64 && slot_index < slots.length && probe_count <= slots.length
-        terminates by slots.length - probe_count {
-        transition probe_count < slots.length {
+        terminates by slots.length - probe_count
+    {
+        let outcome: bool8 = match probe_count < slots.length {
             true -> {
                 let encoded: u16 = slots[slot_index];
                 match encoded > 0u16 {
@@ -1358,7 +1400,8 @@ machine field_probe_contains(
                 }
             },
             false -> indexed_field_position(fields, target_name).ok
-        }
+        };
+        outcome
     }
 }
 
@@ -1375,7 +1418,8 @@ machine field_probe_insert_unique(
         && end_offset <= fields.length
         && end_offset - start <= FIELD_PROBE_WIDE_CAP
         && slots.length > 0u64
-        && mask == slots.length - 1u64 {
+        && mask == slots.length - 1u64
+{
     let entry_name: u32 = fields[index].name;
     let start_slot: u64 = hash_field_name_slot(entry_name, mask);
     step(fields, start, end_offset, index, entry_name, slots, mask, start_slot, 0u64)
@@ -1399,8 +1443,9 @@ machine field_probe_insert_unique(
             && mask == slots.length - 1u64
             && slot_index < slots.length
             && probe_count <= slots.length
-        terminates by slots.length - probe_count {
-        transition probe_count < slots.length {
+        terminates by slots.length - probe_count
+    {
+        let outcome: bool8 = match probe_count < slots.length {
             true -> {
                 let encoded: u16 = slots[slot_index];
                 match encoded > 0u16 {
@@ -1436,7 +1481,8 @@ machine field_probe_insert_unique(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -1454,15 +1500,17 @@ machine field_probe_build_unique(
         && end_offset - start <= FIELD_PROBE_WIDE_CAP
         && slots.length > 0u64
         && mask == slots.length - 1u64
-    terminates by end_offset - index {
-    transition index < end_offset {
+    terminates by end_offset - index
+{
+    let outcome: bool8 = match index < end_offset {
         true ->
             match field_probe_insert_unique(fields, start, end_offset, index, slots, mask) {
                 true -> true,
                 false -> field_probe_build_unique(fields, start, end_offset, index + 1u64, slots, mask)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine slice_has_duplicate_field_name_wide(
@@ -1470,7 +1518,8 @@ machine slice_has_duplicate_field_name_wide(
     start: u64,
     end_offset: u64
 ) -> bool8
-    requires start <= end_offset && end_offset <= fields.length && end_offset - start <= FIELD_PROBE_WIDE_CAP {
+    requires start <= end_offset && end_offset <= fields.length && end_offset - start <= FIELD_PROBE_WIDE_CAP
+{
     mutable slots: [u16; 4096];
     field_probe_build_unique(fields, start, end_offset, start, @mutable slots[..], FIELD_PROBE_WIDE_MASK)
 }
@@ -1480,9 +1529,10 @@ machine slice_has_duplicate_field_name(
     start: u64,
     end_offset: u64
 ) -> bool8
-    requires start <= end_offset && end_offset <= fields.length {
+    requires start <= end_offset && end_offset <= fields.length
+{
     let count: u64 = end_offset - start;
-    match count > FIELD_PROBE_LINEAR_THRESHOLD && count <= FIELD_PROBE_SMALL_CAP {
+    let outcome: bool8 = match count > FIELD_PROBE_LINEAR_THRESHOLD && count <= FIELD_PROBE_SMALL_CAP {
         true -> {
             mutable slots: [u16; 512];
             field_probe_build_unique(fields, start, end_offset, start, @mutable slots[..], FIELD_PROBE_SMALL_MASK)
@@ -1492,7 +1542,8 @@ machine slice_has_duplicate_field_name(
                 true -> slice_has_duplicate_field_name_wide(fields, start, end_offset),
                 false -> outer(fields, start, end_offset)
             }
-    }
+    };
+    outcome
 
     machine inner(
         fields: @[IndexedFieldSpec],
@@ -1501,15 +1552,17 @@ machine slice_has_duplicate_field_name(
         end_offset: u64
     ) -> bool8
         requires inner_index <= end_offset && end_offset <= fields.length
-        terminates by end_offset - inner_index {
-        transition inner_index < end_offset {
+        terminates by end_offset - inner_index
+    {
+        let outcome: bool8 = match inner_index < end_offset {
             true ->
                 match fields[inner_index].name == probe_name {
                     true -> true,
                     false -> inner(fields, probe_name, inner_index + 1u64, end_offset)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine outer(
@@ -1518,15 +1571,17 @@ machine slice_has_duplicate_field_name(
         end_offset: u64
     ) -> bool8
         requires index <= end_offset && end_offset <= fields.length
-        terminates by end_offset - index {
-        transition index < end_offset {
+        terminates by end_offset - index
+    {
+        let outcome: bool8 = match index < end_offset {
             true ->
                 match inner(fields, fields[index].name, index + 1u64, end_offset) {
                     true -> true,
                     false -> outer(fields, index + 1u64, end_offset)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1537,15 +1592,17 @@ machine payload_collides_with_fields(
     end_offset: u64
 ) -> bool8
     requires offset <= end_offset && end_offset <= payloads.length
-    terminates by end_offset - offset {
-    transition offset < end_offset {
+    terminates by end_offset - offset
+{
+    let outcome: bool8 = match offset < end_offset {
         true ->
             match indexed_field_position(fields, payloads[offset].name).ok {
                 true -> true,
                 false -> payload_collides_with_fields(fields, payloads, offset + 1u64, end_offset)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine payload_collides_with_fields_indexed(
@@ -1557,15 +1614,17 @@ machine payload_collides_with_fields_indexed(
     end_offset: u64
 ) -> bool8
     requires field_slots.length > 0u64 && mask == field_slots.length - 1u64 && offset <= end_offset && end_offset <= payloads.length
-    terminates by end_offset - offset {
-    transition offset < end_offset {
+    terminates by end_offset - offset
+{
+    let outcome: bool8 = match offset < end_offset {
         true ->
             match field_probe_contains(fields, field_slots, mask, payloads[offset].name) {
                 true -> true,
                 false -> payload_collides_with_fields_indexed(fields, field_slots, mask, payloads, offset + 1u64, end_offset)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine validate_fields_indices_cases_with_slots(
@@ -1577,11 +1636,13 @@ machine validate_fields_indices_cases_with_slots(
     payloads: @[IndexedFieldSpec],
     child_indices_len: u64
 ) -> u8
-    requires fields.length <= FIELD_PROBE_WIDE_CAP && field_slots.length > 0u64 && mask == field_slots.length - 1u64 {
-    match field_probe_build_unique(fields, 0u64, fields.length, 0u64, field_slots, mask) {
+    requires fields.length <= FIELD_PROBE_WIDE_CAP && field_slots.length > 0u64 && mask == field_slots.length - 1u64
+{
+    let outcome: u8 = match field_probe_build_unique(fields, 0u64, fields.length, 0u64, field_slots, mask) {
         true -> INDEXED_ERR_DUPLICATE_FIELD,
         false -> check_indices_indexed(fields, @field_slots[..], mask, indices, 0u64, cases, payloads, child_indices_len)
-    }
+    };
+    outcome
 
     machine check_indices_indexed(
         fields: @[IndexedFieldSpec],
@@ -1594,15 +1655,17 @@ machine validate_fields_indices_cases_with_slots(
         child_indices_len: u64
     ) -> u8
         requires field_slots.length > 0u64 && mask == field_slots.length - 1u64 && index <= indices.length
-        terminates by indices.length - index {
-        transition index < indices.length {
+        terminates by indices.length - index
+    {
+        let outcome: u8 = match index < indices.length {
             true ->
                 match field_probe_contains(fields, field_slots, mask, indices[index]) {
                     true -> check_indices_indexed(fields, field_slots, mask, indices, index + 1u64, cases, payloads, child_indices_len),
                     false -> INDEXED_ERR_UNKNOWN_INDEX_FIELD
                 },
             false -> check_cases_indexed(fields, field_slots, mask, cases, payloads, child_indices_len, 0u64)
-        }
+        };
+        outcome
     }
 
     machine check_cases_indexed(
@@ -1615,8 +1678,9 @@ machine validate_fields_indices_cases_with_slots(
         case_idx: u64
     ) -> u8
         requires field_slots.length > 0u64 && mask == field_slots.length - 1u64 && case_idx <= cases.length
-        terminates by cases.length - case_idx {
-        transition case_idx < cases.length {
+        terminates by cases.length - case_idx
+    {
+        let outcome: u8 = match case_idx < cases.length {
             true -> {
                 let cs: IndexedCaseSpec = cases[case_idx];
                 let p_start: u64 = cs.payload_start as u64;
@@ -1642,7 +1706,8 @@ machine validate_fields_indices_cases_with_slots(
                 }
             },
             false -> INDEXED_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -1653,7 +1718,8 @@ machine validate_fields_indices_cases_wide(
     payloads: @[IndexedFieldSpec],
     child_indices_len: u64
 ) -> u8
-    requires fields.length <= FIELD_PROBE_WIDE_CAP {
+    requires fields.length <= FIELD_PROBE_WIDE_CAP
+{
     mutable field_slots: [u16; 4096];
     validate_fields_indices_cases_with_slots(fields, @mutable field_slots[..], FIELD_PROBE_WIDE_MASK, indices, cases, payloads, child_indices_len)
 }
@@ -1667,7 +1733,7 @@ public machine validate_indexed_data_spec(
     payloads: @[IndexedFieldSpec],
     child_indices_len: u64
 ) -> u8 {
-    match cases.length == 0u64 {
+    let outcome: u8 = match cases.length == 0u64 {
         true -> INDEXED_ERR_EMPTY_CASES,
         false ->
             match slice_has_duplicate_field_name(parameters, 0u64, parameters.length) {
@@ -1697,7 +1763,8 @@ public machine validate_indexed_data_spec(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine check_indices(
         fields: @[IndexedFieldSpec],
@@ -1708,15 +1775,17 @@ public machine validate_indexed_data_spec(
         child_indices_len: u64
     ) -> u8
         requires index <= indices.length
-        terminates by indices.length - index {
-        transition index < indices.length {
+        terminates by indices.length - index
+    {
+        let outcome: u8 = match index < indices.length {
             true ->
                 match indexed_field_position(fields, indices[index]).ok {
                     true -> check_indices(fields, indices, index + 1u64, cases, payloads, child_indices_len),
                     false -> INDEXED_ERR_UNKNOWN_INDEX_FIELD
                 },
             false -> check_cases(fields, cases, payloads, child_indices_len, 0u64)
-        }
+        };
+        outcome
     }
 
     machine check_cases(
@@ -1727,8 +1796,9 @@ public machine validate_indexed_data_spec(
         case_idx: u64
     ) -> u8
         requires case_idx <= cases.length
-        terminates by cases.length - case_idx {
-        transition case_idx < cases.length {
+        terminates by cases.length - case_idx
+    {
+        let outcome: u8 = match case_idx < cases.length {
             true -> {
                 let cs: IndexedCaseSpec = cases[case_idx];
                 let p_start: u64 = cs.payload_start as u64;
@@ -1747,7 +1817,8 @@ public machine validate_indexed_data_spec(
                 }
             },
             false -> INDEXED_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -1767,7 +1838,7 @@ public machine compute_indexed_block_layout(
     child_indices_len: u64
 ) -> IndexedBlockLayout {
     let valid: u8 = validate_indexed_data_spec(parameters, fields, indices, cases, payloads, child_indices_len);
-    match valid != INDEXED_OK {
+    let outcome: IndexedBlockLayout = match valid != INDEXED_OK {
         true ->
             IndexedBlockLayout {
                 status: valid,
@@ -1845,7 +1916,8 @@ public machine compute_indexed_block_layout(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `self.declared.inductive + 1 + case` with bounds and overflow checking.
@@ -1854,7 +1926,7 @@ public machine indexed_constructor_decl(
     case_index: u32,
     case_count: u32
 ) -> PlainIndexResult {
-    match case_index < case_count {
+    let outcome: PlainIndexResult = match case_index < case_count {
         true -> {
             let base: PlainIndexResult = checked_add_u32(inductive_decl, 1u32);
             match base.ok {
@@ -1863,7 +1935,8 @@ public machine indexed_constructor_decl(
             }
         },
         false -> PlainIndexResult { ok: false, index: 0u32 }
-    }
+    };
+    outcome
 }
 
 // Mirrors argument arity validation in `IndexedInstance::constructor`.
@@ -1898,7 +1971,7 @@ public machine build_indexed_unit_type(
             c3: 0u32
         }
     );
-    match empty.status == |tw|::KERNEL_OK {
+    let outcome: |tw|::TermOpResult = match empty.status == |tw|::KERNEL_OK {
         true -> {
             let arrow: |tw|::TermOpResult = push_binary(nodes, empty.next_len, |tw|::TERM_PI, empty.handle, empty.handle);
             match arrow.status == |tw|::KERNEL_OK {
@@ -1919,7 +1992,8 @@ public machine build_indexed_unit_type(
             }
         },
         false -> empty
-    }
+    };
+    outcome
 }
 
 // Builds `BoxIntro(Empty -> Empty, λx:Empty. x)` (the empty-index unit value).
@@ -1939,7 +2013,7 @@ public machine build_indexed_unit_value(
             c3: 0u32
         }
     );
-    match empty.status == |tw|::KERNEL_OK {
+    let outcome: |tw|::TermOpResult = match empty.status == |tw|::KERNEL_OK {
         true -> {
             let arrow: |tw|::TermOpResult = push_binary(nodes, empty.next_len, |tw|::TERM_PI, empty.handle, empty.handle);
             match arrow.status == |tw|::KERNEL_OK {
@@ -1960,7 +2034,8 @@ public machine build_indexed_unit_value(
             }
         },
         false -> empty
-    }
+    };
+    outcome
 }
 
 // Builds the right-nested `Sigma` index type:
@@ -1972,7 +2047,7 @@ public machine build_indexed_sigma_type(
     byte_length: u32,
     domains: @[u32]
 ) -> |tw|::TermOpResult {
-    match domains.length == 0u64 {
+    let outcome: |tw|::TermOpResult = match domains.length == 0u64 {
         true -> build_indexed_unit_type(nodes, byte_length),
         false -> {
             let last_idx: u64 = domains.length - 1u64;
@@ -1987,7 +2062,8 @@ public machine build_indexed_sigma_type(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine fold_sigma_rev(
         nodes: @mutable [|tw|::TermNode],
@@ -1997,8 +2073,9 @@ public machine build_indexed_sigma_type(
         accumulator: u32
     ) -> |tw|::TermOpResult
         requires remaining <= domains.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: |tw|::TermOpResult = match remaining > 0u64 {
             true -> {
                 let next_rem: u64 = remaining - 1u64;
                 let dom: u32 = domains[next_rem];
@@ -2024,7 +2101,8 @@ public machine build_indexed_sigma_type(
                     next_len: byte_length,
                     budget: |tw|::budget_default()
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2037,7 +2115,7 @@ public machine build_indexed_value_tuple(
     byte_length: u32,
     values: @[u32]
 ) -> |tw|::TermOpResult {
-    match values.length == 0u64 {
+    let outcome: |tw|::TermOpResult = match values.length == 0u64 {
         true -> build_indexed_unit_value(nodes, byte_length),
         false -> {
             let last_idx: u64 = values.length - 1u64;
@@ -2052,7 +2130,8 @@ public machine build_indexed_value_tuple(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine fold_pair_rev(
         nodes: @mutable [|tw|::TermNode],
@@ -2062,8 +2141,9 @@ public machine build_indexed_value_tuple(
         accumulator: u32
     ) -> |tw|::TermOpResult
         requires remaining <= values.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: |tw|::TermOpResult = match remaining > 0u64 {
             true -> {
                 let next_rem: u64 = remaining - 1u64;
                 let value: u32 = values[next_rem];
@@ -2089,7 +2169,8 @@ public machine build_indexed_value_tuple(
                     next_len: byte_length,
                     budget: |tw|::budget_default()
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2101,7 +2182,7 @@ public machine build_indexed_family_type(
     uniform_args: @[u32],
     index_term: u32
 ) -> |tw|::TermOpResult {
-    match index_term < byte_length && (index_term as u64) < nodes.length {
+    let outcome: |tw|::TermOpResult = match index_term < byte_length && (index_term as u64) < nodes.length {
         true -> {
             let head: |tw|::TermOpResult = push_const(nodes, byte_length, inductive_decl);
             match head.status == |tw|::KERNEL_OK {
@@ -2121,7 +2202,8 @@ public machine build_indexed_family_type(
                 next_len: byte_length,
                 budget: |tw|::budget_default()
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `IndexedInstance::constructor`:
@@ -2136,7 +2218,7 @@ public machine build_indexed_constructor_value(
     constraints_proof: u32,
     child_args: @[u32]
 ) -> |tw|::TermOpResult {
-    match constraints_proof < byte_length && (constraints_proof as u64) < nodes.length {
+    let outcome: |tw|::TermOpResult = match constraints_proof < byte_length && (constraints_proof as u64) < nodes.length {
         true -> {
             let head: |tw|::TermOpResult = push_const(nodes, byte_length, ctor_decl);
             match head.status == |tw|::KERNEL_OK {
@@ -2174,7 +2256,8 @@ public machine build_indexed_constructor_value(
                 next_len: byte_length,
                 budget: |tw|::budget_default()
             }
-    }
+    };
+    outcome
 }
 
 public data DefinitionPrefix [copy] {
@@ -2201,20 +2284,21 @@ public machine declare_indexed_invariant(
     summaries: @mutable [|tw|::TermSummary],
     visits: @mutable [|lv|::LevelVisit]
 ) -> Retained {
-    transition {
+    let outcome: Retained = match {
         index_type >= prefix.term_len || invariant >= prefix.term_len || result_level >= prefix.level_len || (prefix.term_len as u64) > terms.length || (prefix.level_len as u64) > levels.length ->
             Retained { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
         _ -> {
             mutable state: |build|::State = |build|::State { term_count: prefix.term_len as u64, .. };
             let sort: u32 = |build|::type_at(@mutable state, terms, result_level);
             let ty: u32 = |build|::pi(@mutable state, terms, index_type, sort);
-            transition {
+            match {
                 state.term_count >(|lv|::U32_MAX as u64) -> Retained { status: |tw|::KERNEL_ERR_OVERFLOW, .. },
                 state.status != |tw|::KERNEL_OK -> Retained { status: state.status, .. },
                 _ -> retain_closed(prefix, terms, levels, declarations, ty, invariant, @mutable state, summaries, visits)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Quantify over the level parameters of both the type and its witness.
@@ -2230,12 +2314,13 @@ machine retain_closed(
     summaries: @mutable [|tw|::TermSummary],
     visits: @mutable [|lv|::LevelVisit]
 ) -> Retained
-    requires state.term_count <= 4294967295u64 {
+    requires state.term_count <= 4294967295u64
+{
     let slot: u64 = prefix.declarations as u64;
     let built: u64 = |summary|::term_summaries_build(@terms[..], state.term_count as u32, @levels[..], prefix.level_len, visits, summaries);
     let target: u64 = ty as u64;
     let right: u64 = body as u64;
-    transition {
+    let outcome: Retained = match {
         slot >= declarations.length || prefix.declarations == |lv|::U32_MAX -> Retained { status: |tw|::KERNEL_ERR_ARENA_FULL, .. },
         target >= built || right >= built -> Retained { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
         !|summary|::closed_in(@summaries[..built], ty, slot) || !|summary|::closed_in(@summaries[..built], body, slot) ->
@@ -2243,11 +2328,11 @@ machine retain_closed(
         _ -> {
             let roots: [u32; 2] = [ty, body];
             let needed: |lv|::LevelGraph = |summary|::universe_parameter_arity(@summaries[..built], @roots[..]);
-            transition needed.status == |lv|::LEVEL_OK {
+            match needed.status == |lv|::LEVEL_OK {
                 false -> Retained { status: |tw|::level_error(needed.status), .. },
                 true -> {
                     let args: |lv|::LevelAllocResult = |lv|::append_parameters(levels, prefix.level_len, needed.arity);
-                    transition args.status != |lv|::LEVEL_OK {
+                    match args.status != |lv|::LEVEL_OK {
                         true -> Retained { status: |tw|::level_error(args.status), .. },
                         false -> {
                             let named: u32 = |build|::constant_with_levels(
@@ -2256,7 +2341,7 @@ machine retain_closed(
                                 prefix.declarations,
                                 |lv|::Arguments { first: args.handle, count: needed.arity }
                             );
-                            transition {
+                            match {
                                 state.term_count >(|lv|::U32_MAX as u64) -> Retained { status: |tw|::KERNEL_ERR_OVERFLOW, .. },
                                 state.status != |tw|::KERNEL_OK -> Retained { status: state.status, .. },
                                 _ -> {
@@ -2279,7 +2364,8 @@ machine retain_closed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the motive construction in `IndexedInstance::induction`:
@@ -2295,7 +2381,8 @@ public machine build_indexed_induction_motive(
     remap_frames: @mutable [|tw|::RemapFrame],
     remap_steps: u64
 ) -> |tw|::TermOpResult {
-    match index_type < byte_length && invariant < byte_length && (index_type as u64) < nodes.length && (invariant as u64) < nodes.length {
+    let selected_outcome: |tw|::TermOpResult = match index_type < byte_length && invariant < byte_length && (index_type as u64) < nodes.length
+            && (invariant as u64) < nodes.length {
         true -> {
             let first_index: |tw|::TermOpResult = push_var(nodes, byte_length, 0u32);
             match first_index.status == |tw|::KERNEL_OK {
@@ -2361,5 +2448,6 @@ public machine build_indexed_induction_motive(
                 next_len: byte_length,
                 budget: |tw|::budget_default()
             }
-    }
+    };
+    selected_outcome
 }

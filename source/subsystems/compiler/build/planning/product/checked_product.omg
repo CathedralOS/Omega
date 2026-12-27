@@ -64,7 +64,7 @@ public data ProgramQueryOutcome [copy] {
 public machine target_profile_bit(
     profile: u8
 ) -> u16 {
-    match profile > 0u8 && profile <= 15u8 {
+    transition profile > 0u8 && profile <= 15u8 {
         true -> 1u16 << (profile as u16),
         false -> 0u16
     }
@@ -74,7 +74,7 @@ public machine target_pointer_size(
     profile: u8
 ) -> u8 {
     let bits: |catalog|::OptU32 = |catalog|::profile_address_bits(profile);
-    match bits.some && bits.value <= 255u32 {
+    transition bits.some && bits.value <= 255u32 {
         true -> (bits.value as u8) / 8u8,
         false -> 0u8
     }
@@ -107,7 +107,7 @@ public machine validate_requested_deployments(
     requested_mask: u16
 ) -> u8 {
     let clean_stage: u16 = stage_deployments_mask & ALL_SUPPORTED_PROFILES_MASK;
-    match requested_mask == 0u16 || (requested_mask & clean_stage) != requested_mask {
+    transition requested_mask == 0u16 || (requested_mask & clean_stage) != requested_mask {
         true -> CHECKED_ERR_INVALID_REQUESTED_SUBSET,
         false -> CHECKED_OK
     }
@@ -143,8 +143,9 @@ public machine plan_checked_targets(
         index: u64
     )
         requires index <= 15
-        terminates by 15 - index {
-        transition index < 15 {
+        terminates by 15 - index
+    {
+        match index < 15 {
             false -> {},
             true -> {
                 let profile: u8 = |catalog|::PROFILE_ALL_ORDER[index];
@@ -159,7 +160,7 @@ public machine plan_checked_targets(
                 };
                 collect(result_plan, bound, index + 1)
             }
-        }
+        };
     }
 
     machine add_to_partition(
@@ -169,8 +170,9 @@ public machine plan_checked_targets(
         index: u64
     )
         requires index <= result_plan.partitions.length
-        terminates by result_plan.partitions.length - index {
-        transition {
+        terminates by result_plan.partitions.length - index
+    {
+        match {
             index >= result_plan.partitions.length -> {
                 result_plan.status = CHECKED_ERR_CAPACITY_EXHAUSTED;
             },
@@ -182,7 +184,7 @@ public machine plan_checked_targets(
                 result_plan.partitions[index].calling_mask = result_plan.partitions[index].calling_mask | bit;
             },
             _ -> add_to_partition(result_plan, width, bit, index + 1)
-        }
+        };
     }
 }
 
@@ -191,7 +193,7 @@ public machine partition_calling_mask(
     partition_index: u8
 ) -> u16 {
     let index: u64 = partition_index as u64;
-    match partition_index < plan.partition_count && index < plan.partitions.length {
+    transition partition_index < plan.partition_count && index < plan.partitions.length {
         true -> plan.partitions[index].calling_mask,
         false -> 0u16
     }
@@ -239,7 +241,7 @@ public machine checked_product_apply_row(
     error_count: u64,
     program_id: u64
 ) -> u8 {
-    match !|catalog|::profile_is_valid(target) {
+    let outcome: u8 = match !|catalog|::profile_is_valid(target) {
         true -> CHECKED_ERR_INVALID_TARGET,
         false ->
             match selected {
@@ -297,7 +299,8 @@ public machine checked_product_apply_row(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine saturating_add(
@@ -305,7 +308,7 @@ machine saturating_add(
     right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match left <= max_u64 - right {
+    transition left <= max_u64 - right {
         true -> left + right,
         false -> max_u64
     }
@@ -319,15 +322,17 @@ machine find_deployment_index(
 ) -> u64
     requires count <= rows.length && row_index <= count
     ensures result <= count
-    terminates by count - row_index {
-    match row_index < count {
+    terminates by count - row_index
+{
+    let outcome: u64 = match row_index < count {
         true ->
             match rows[row_index].target == target {
                 true -> row_index,
                 false -> find_deployment_index(rows, count, target, row_index + 1u64)
             },
         false -> count
-    }
+    };
+    outcome
 }
 
 // Backfills requested deployments that did not require target checking (`checked.rs:362-370`).
@@ -336,7 +341,7 @@ public machine checked_product_backfill_requested(
     rows: @mutable [CheckedDeploymentRow],
     requested_mask: u16
 ) -> u8 {
-    match (requested_mask & ~ALL_SUPPORTED_PROFILES_MASK) != 0u16 {
+    let outcome: u8 = match (requested_mask & ~ALL_SUPPORTED_PROFILES_MASK) != 0u16 {
         true -> CHECKED_ERR_INVALID_TARGET,
         false ->
             match state.deployment_count <= rows.length {
@@ -349,7 +354,8 @@ public machine checked_product_backfill_requested(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine count_missing(
         destination: @[CheckedDeploymentRow],
@@ -360,8 +366,9 @@ public machine checked_product_backfill_requested(
     ) -> u64
         requires count <= destination.length && position <= 15u8 && accumulator <= position as u64
         ensures result <= 15u64
-        terminates by 15u8 - position {
-        match position < 15u8 {
+        terminates by 15u8 - position
+    {
+        let outcome: u64 = match position < 15u8 {
             true -> {
                 let profile: u8 = |catalog|::PROFILE_ALL_ORDER[position as u64];
                 let bit: u16 = target_profile_bit(profile);
@@ -377,7 +384,8 @@ public machine checked_product_backfill_requested(
                 }
             },
             false -> accumulator
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -387,8 +395,9 @@ public machine checked_product_backfill_requested(
         position: u8
     ) -> u8
         requires position <= 15u8
-        terminates by 15u8 - position {
-        match position < 15u8 {
+        terminates by 15u8 - position
+    {
+        let outcome: u8 = match position < 15u8 {
             true -> {
                 let profile: u8 = |catalog|::PROFILE_ALL_ORDER[position as u64];
                 let bit: u16 = target_profile_bit(profile);
@@ -424,7 +433,8 @@ public machine checked_product_backfill_requested(
                 }
             },
             false -> CHECKED_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -432,7 +442,7 @@ public machine checked_product_backfill_requested(
 public machine checked_product_shared_advisories_count(
     state: CheckedProductState
 ) -> u64 {
-    match state.unrequested_ok {
+    transition state.unrequested_ok {
         true -> saturating_add(state.source_advisory_count, state.unrequested_advisory_count),
         false -> state.source_advisory_count
     }
@@ -444,7 +454,7 @@ public machine checked_product_for_target(
     rows: @[CheckedDeploymentRow],
     target: u8
 ) -> TargetQueryOutcome {
-    match state.deployment_count <= rows.length {
+    let outcome: TargetQueryOutcome = match state.deployment_count <= rows.length {
         false -> TargetQueryOutcome {
                 status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
                 advisory_count: 0u64,
@@ -484,7 +494,8 @@ public machine checked_product_for_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CheckedProduct::outgoing_operations` target resolution order (`checked.rs:69-103`):
@@ -494,7 +505,7 @@ public machine checked_product_outgoing_operations_program(
     rows: @[CheckedDeploymentRow],
     target: u8
 ) -> ProgramQueryOutcome {
-    match state.deployment_count <= rows.length {
+    let outcome: ProgramQueryOutcome = match state.deployment_count <= rows.length {
         false -> ProgramQueryOutcome {
                 status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
                 program_id: 0u64,
@@ -542,7 +553,8 @@ public machine checked_product_outgoing_operations_program(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CheckedProduct::into_native_program` check order (`checked.rs:107-135`):
@@ -552,7 +564,7 @@ public machine checked_product_into_native_program(
     rows: @[CheckedDeploymentRow],
     target: u8
 ) -> ProgramQueryOutcome {
-    match !state.unrequested_ok {
+    transition !state.unrequested_ok {
         true -> ProgramQueryOutcome {
                 status: CHECKED_ERR_UNREQUESTED_ROW_FAILED,
                 program_id: 0u64,
@@ -645,8 +657,9 @@ public machine check_wire_compatibility(
     candidate_major: u32,
     exact_layout_matches: bool8
 ) -> u8
-    reaches none {
-    match demand.schema_id == 0u64 || demand.schema_id != candidate_schema_id {
+    reaches none
+{
+    let outcome: u8 = match demand.schema_id == 0u64 || demand.schema_id != candidate_schema_id {
         true -> WIRE_COMPAT_ERR_SCHEMA_MISMATCH,
         false ->
             match demand.subject_hash != candidate_subject_hash {
@@ -661,7 +674,8 @@ public machine check_wire_compatibility(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine repr_dup_prior(
@@ -670,15 +684,17 @@ machine repr_dup_prior(
     prior_index: u64
 ) -> bool8
     requires current_index < selections.length && prior_index <= current_index
-    terminates by current_index - prior_index {
-    transition prior_index < current_index {
+    terminates by current_index - prior_index
+{
+    let outcome: bool8 = match prior_index < current_index {
         false -> false,
         true ->
             match selections[prior_index].opaque_decl_id == selections[current_index].opaque_decl_id {
                 true -> true,
                 false -> repr_dup_prior(selections, current_index, prior_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_repr_selection_core(
@@ -686,7 +702,7 @@ machine validate_repr_selection_core(
     active_activation_id: u64,
     target_profile: u8
 ) -> u8 {
-    match !selection.is_compiler_owned_trait {
+    let outcome: u8 = match !selection.is_compiler_owned_trait {
         true -> REPR_ERR_LOOKALIKE_TRAIT,
         false ->
             match selection.activation_id == 0u64 || selection.activation_id != active_activation_id {
@@ -697,13 +713,14 @@ machine validate_repr_selection_core(
                         false -> REPR_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_repr_selection_lifecycle(
     selection: OpaqueRepresentationSelection
 ) -> u8 {
-    match selection.lifecycle_role != LIFECYCLE_INERT {
+    let outcome: u8 = match selection.lifecycle_role != LIFECYCLE_INERT {
         true -> REPR_ERR_NON_INERT_LIFECYCLE,
         false ->
             match selection.carrier_has_cleanup {
@@ -714,7 +731,8 @@ machine validate_repr_selection_lifecycle(
                         false -> REPR_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_repr_selections_loop(
@@ -724,8 +742,9 @@ machine validate_repr_selections_loop(
     index: u64
 ) -> RepresentationValidationResult
     requires index <= selections.length
-    terminates by selections.length - index {
-    transition index < selections.length {
+    terminates by selections.length - index
+{
+    let outcome: RepresentationValidationResult = match index < selections.length {
         false -> RepresentationValidationResult { status: REPR_OK, failing_index: 0u64 },
         true -> {
             let selection: OpaqueRepresentationSelection = selections[index];
@@ -745,7 +764,8 @@ machine validate_repr_selections_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_repr_for_opaque(
@@ -754,15 +774,17 @@ machine find_repr_for_opaque(
     index: u64
 ) -> bool8
     requires index <= selections.length
-    terminates by selections.length - index {
-    transition index < selections.length {
+    terminates by selections.length - index
+{
+    let outcome: bool8 = match index < selections.length {
         false -> false,
         true ->
             match selections[index].opaque_decl_id == opaque_decl_id {
                 true -> true,
                 false -> find_repr_for_opaque(selections, opaque_decl_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_repr_demands_loop(
@@ -771,8 +793,9 @@ machine check_repr_demands_loop(
     index: u64
 ) -> RepresentationValidationResult
     requires index <= required_by_value_opaques.length
-    terminates by required_by_value_opaques.length - index {
-    transition index < required_by_value_opaques.length {
+    terminates by required_by_value_opaques.length - index
+{
+    let outcome: RepresentationValidationResult = match index < required_by_value_opaques.length {
         false -> RepresentationValidationResult { status: REPR_OK, failing_index: 0u64 },
         true ->
             match find_repr_for_opaque(selections, required_by_value_opaques[index], 0u64) {
@@ -782,7 +805,8 @@ machine check_repr_demands_loop(
                         failing_index: index
                     }
             }
-    }
+    };
+    outcome
 }
 
 /// Validates every explicit `Build::select_representation` row (even unused ones)
@@ -795,7 +819,7 @@ public machine validate_opaque_representation_selections(
     target_profile: u8
 ) -> RepresentationValidationResult {
     let sel_res: RepresentationValidationResult = validate_repr_selections_loop(selections, active_activation_id, target_profile, 0u64);
-    match sel_res.status != REPR_OK {
+    transition sel_res.status != REPR_OK {
         true -> sel_res,
         false -> check_repr_demands_loop(selections, required_by_value_opaques, 0u64)
     }
@@ -809,15 +833,17 @@ machine find_artifact_row(
 ) -> u64
     requires count <= rows.length && index <= count
     ensures result <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> count,
         true ->
             match rows[index].artifact_id == artifact_id {
                 true -> index,
                 false -> find_artifact_row(rows, count, artifact_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine require_artifact_transition(
@@ -826,7 +852,7 @@ public machine require_artifact_transition(
     artifact_id: u64
 ) -> u8 {
     let total_count: u64 = $count;
-    match total_count > rows.length {
+    let outcome: u8 = match total_count > rows.length {
         true -> ARTIFACT_ERR_CAPACITY,
         false -> {
             let found: u64 = find_artifact_row(@rows[0u64..total_count], total_count, artifact_id, 0u64);
@@ -848,7 +874,8 @@ public machine require_artifact_transition(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine complete_artifact_transition(
@@ -858,7 +885,7 @@ public machine complete_artifact_transition(
     digest_lo: u64,
     digest_hi: u64
 ) -> u8 {
-    match count > rows.length {
+    let outcome: u8 = match count > rows.length {
         true -> ARTIFACT_ERR_CAPACITY,
         false -> {
             let found: u64 = find_artifact_row(@rows[0u64..count], count, artifact_id, 0u64);
@@ -883,7 +910,8 @@ public machine complete_artifact_transition(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fail_artifact_transition(
@@ -891,7 +919,7 @@ public machine fail_artifact_transition(
     count: u64,
     artifact_id: u64
 ) -> u8 {
-    match count > rows.length {
+    let outcome: u8 = match count > rows.length {
         true -> ARTIFACT_ERR_CAPACITY,
         false -> {
             let found: u64 = find_artifact_row(@rows[0u64..count], count, artifact_id, 0u64);
@@ -916,7 +944,8 @@ public machine fail_artifact_transition(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_artifacts_for_completion(
@@ -926,8 +955,9 @@ machine scan_artifacts_for_completion(
     completed: u64
 ) -> u8
     requires count <= rows.length && index <= count && completed <= index
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u8 = match index < count {
         false ->
             match completed == 0u64 {
                 true -> ARTIFACT_ERR_ONLY_NEEDS_COMPLETED_ARTIFACT,
@@ -938,7 +968,8 @@ machine scan_artifacts_for_completion(
                 2u8 -> scan_artifacts_for_completion(rows, count, index + 1u64, completed + 1u64),
                 _ -> ARTIFACT_ERR_ONLY_PENDING_OR_FAILED
             }
-    }
+    };
+    outcome
 }
 
 /// Enforces the `artifact_only` contract (`wiki/spec/build/scoped_execution.md:18`):
@@ -951,7 +982,7 @@ public machine validate_artifact_only_completion(
     rows: @[RequiredArtifactRow],
     count: u64
 ) -> u8 {
-    match count > rows.length {
+    let outcome: u8 = match count > rows.length {
         true -> ARTIFACT_ERR_CAPACITY,
         false ->
             match !is_artifact_only {
@@ -966,7 +997,8 @@ public machine validate_artifact_only_completion(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const CONSENT_OK: u8 = 0u8;
@@ -1009,8 +1041,9 @@ public machine check_bound_row_consents(
         row_index: u64
     ) -> BoundRowConsentOutcome
         requires row_index <= bound_rows.length
-        terminates by bound_rows.length - row_index {
-        match row_index < bound_rows.length {
+        terminates by bound_rows.length - row_index
+    {
+        let outcome: BoundRowConsentOutcome = match row_index < bound_rows.length {
             false -> BoundRowConsentOutcome { status: CONSENT_OK, failing_target: 0u8, failing_index: 0u64 },
             true -> {
                 let row: BoundRowConsentState = bound_rows[row_index];
@@ -1032,6 +1065,7 @@ public machine check_bound_row_consents(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

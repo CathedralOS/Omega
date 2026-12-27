@@ -49,7 +49,7 @@ public machine validate_projection_header(
     let kind_ok: bool8 = (row.expr_kind == EXPR_COUNTED_QUANTITY && row.algebra_kind == ALGEBRA_COUNTED_QUANTITY) || (row.expr_kind == EXPR_INTERVAL_SET
         && row.algebra_kind == ALGEBRA_INTERVAL_SET);
     let fp_ok: bool8 = row.stored_fingerprint == row.expected_fingerprint;
-    match domain_ok && param_ok && kind_ok && fp_ok {
+    transition domain_ok && param_ok && kind_ok && fp_ok {
         true -> PROJ_OK,
         false -> PROJ_FOREIGN_IDENTITY
     }
@@ -61,7 +61,7 @@ public machine check_expression_depth(
     depth: u64,
     node_count: u64
 ) -> u64 {
-    match depth >= node_count {
+    transition depth >= node_count {
         true -> PROJ_DEPTH_EXCEEDED,
         false -> PROJ_OK
     }
@@ -72,7 +72,7 @@ public machine is_valid_embedded_scalar(
     is_unsigned: bool8,
     bit_width: u64
 ) -> bool8 {
-    match is_address {
+    transition is_address {
         true -> true,
         false -> is_unsigned && (bit_width == 8u64 || bit_width == 16u64 || bit_width == 32u64 || bit_width == 64u64)
     }
@@ -83,10 +83,11 @@ public machine validate_embedded_scalar(
     is_unsigned: bool8,
     bit_width: u64
 ) -> u64 {
-    match is_valid_embedded_scalar(is_address, is_unsigned, bit_width) {
+    let outcome: u64 = match is_valid_embedded_scalar(is_address, is_unsigned, bit_width) {
         true -> PROJ_OK,
         false -> PROJ_BAD_EMBEDDING
-    }
+    };
+    outcome
 }
 
 machine parse_digits_loop(
@@ -100,8 +101,9 @@ machine parse_digits_loop(
     requires start <= bytes.length
     requires byte_length <= bytes.length - start
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset >= byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: DecimalParseOut = match offset >= byte_length {
         true -> DecimalParseOut {
                 valid: true,
                 overflowed_u64: overflowed,
@@ -129,7 +131,8 @@ machine parse_digits_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate and parse a decimal natural numeral in a single ASCII byte pass:
@@ -142,8 +145,9 @@ public machine parse_decimal_natural(
     byte_length: u64
 ) -> DecimalParseOut
     requires start <= bytes.length
-    requires byte_length <= bytes.length - start {
-    match byte_length == 0u64 {
+    requires byte_length <= bytes.length - start
+{
+    transition byte_length == 0u64 {
         true -> DecimalParseOut { valid: false, overflowed_u64: false, value_u64: 0u64 },
         false -> parse_digits_loop(bytes, start, byte_length, 0u64, 0u64, false)
     }
@@ -158,8 +162,9 @@ machine validate_intervals_loop(
 ) -> u64
     requires count <= intervals.length
     requires position <= count
-    terminates by count - position {
-    match position >= count {
+    terminates by count - position
+{
+    let outcome: u64 = match position >= count {
         true -> PROJ_OK,
         false -> {
             let pair: IntervalPair = intervals[position];
@@ -172,13 +177,15 @@ machine validate_intervals_loop(
                 true -> validate_intervals_loop(intervals, count, position + 1u64, true, pair.end)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_interval_set(
     intervals: @[IntervalPair],
     count: u64
 ) -> u64
-    requires count <= intervals.length {
+    requires count <= intervals.length
+{
     validate_intervals_loop(intervals, count, 0u64, false, 0u64)
 }

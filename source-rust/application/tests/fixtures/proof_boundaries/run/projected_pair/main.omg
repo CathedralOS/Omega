@@ -8,7 +8,7 @@ requires packet.right.low < packet.right.high
 { pick(packet.right, 1935827731) }
 machine main() crashes? Trap {
     let packet: Envelope = Envelope { left: Pair { low: 9, high: 2 }, right: Pair { low: 3, high: 7 } };
-    transition forward(packet) == 7 { true -> done(), _ -> bad() }
+    match forward(packet) == 7 { true -> done(), _ -> bad() };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

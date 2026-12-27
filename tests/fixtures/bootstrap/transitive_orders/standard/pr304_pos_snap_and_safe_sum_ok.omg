@@ -25,7 +25,7 @@ machine need_pos_range(end: u64, index: u64) -> u64
 machine safe_sum_step(cur: Span, limit: u64) -> u64 {
     let c_start: u64 = cur.calls_start;
     let c_len: u64 = cur.calls_len;
-    match c_len > MAX_U64 - c_start {
+    let outcome: u64 = match c_len > MAX_U64 - c_start {
         true -> 0u64,
         false -> {
             let c_end: u64 = c_start + c_len;
@@ -40,7 +40,8 @@ machine safe_sum_step(cur: Span, limit: u64) -> u64 {
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

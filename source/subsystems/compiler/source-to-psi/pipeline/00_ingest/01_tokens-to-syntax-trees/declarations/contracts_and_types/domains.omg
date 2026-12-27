@@ -39,13 +39,22 @@ public machine parse_domain_definition(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
-    transition |generics|::parse_generic_parameters_with_stack(source, stream, cursor, generation, |generics|::Syntax::DomainDeclaration, tables, stack) {
+    crashes? Trap
+{
+    let outcome: Result = match |generics|::parse_generic_parameters_with_stack(
+            source,
+            stream,
+            cursor,
+            generation,
+            |generics|::Syntax::DomainDeclaration,
+            tables,
+            stack
+        ) {
         |generics|::Result::Incomplete -> Result::Incomplete,
         |generics|::Result::Refused { error, site } -> Result::Refused { error: |expected|::generic_error(stream, site, error) },
         |generics|::Result::Parsed { binders, after_header } -> {
             let code: u8 = |input|::cursor_code(stream, after_header);
-            transition {
+            match {
                 binders.lifetime_parameters.count > 0u32 ->
                     Result::Refused {
                         error: |expected|::domain_error(stream, after_header, |expected|::DomainError::Lifetimes)
@@ -57,11 +66,11 @@ public machine parse_domain_definition(
                         true -> |refs|::TypePosition::Ordinary,
                         false -> |refs|::TypePosition::DomainTarget
                     };
-                    transition |refs|::parse_type_reference_handle_with_stack(source, stream, after_header, generation, position, tables, stack) {
+                    match |refs|::parse_type_reference_handle_with_stack(source, stream, after_header, generation, position, tables, stack) {
                         |refs|::TypeResult::Incomplete -> Result::Incomplete,
                         |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                         |refs|::TypeResult::Parsed { handle, rest } -> {
-                            transition {
+                            match {
                                 |input|::cursor_code(stream, rest) != |input|::PUNCT_COLON_COLON ->
                                     Result::Refused {
                                         error: |expected|::token(stream, rest, |input|::PUNCT_COLON_COLON)
@@ -98,7 +107,8 @@ public machine parse_domain_definition(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine type_parameter(
@@ -109,20 +119,22 @@ machine type_parameter(
     offset: u32
 ) -> bool8
     terminates by 4294967295u32 - offset
-    crashes? Trap {
+    crashes? Trap
+{
     let first: u64 = parameters.start.arena_index as u64;
-    transition offset < parameters.count && first > 0 && first - 1 + (offset as u64) < page.types.length {
+    let outcome: bool8 = match offset < parameters.count && first > 0 && first - 1 + (offset as u64) < page.types.length {
         false -> false,
         true -> {
             let parameter: |decl|::TypeParameter = |decl|::gen_types_get(page, first - 1 + (offset as u64));
             let name: |spans|::SyntaxSpan = parameter.name.source_span.span;
-            transition {
+            match {
                 parameter.kind in |decl|::TypeParameterKind::Type && target.start <= target.end && target.end <= source.length && name.start <= name.end && name.end <= source.length && |keywords|::lexeme_equals(@source[(target.start as u64)..(target.end as u64)], @source[(name.start as u64)..(name.end as u64)]) ->
                     true,
                 _ -> type_parameter(source, target, page, parameters, offset + 1u32)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine segment(
@@ -136,15 +148,16 @@ machine segment(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    crashes? Trap
+{
+    let outcome: Result = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            transition |refs|::parse_domain_argument_handles_with_stack(source, stream, rest, generation, tables, stack) {
+            match |refs|::parse_domain_argument_handles_with_stack(source, stream, rest, generation, tables, stack) {
                 |refs|::DomainArguments::Incomplete -> Result::Incomplete,
                 |refs|::DomainArguments::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::DomainArguments::Parsed { arguments, rest as tail } -> {
-                    transition |input|::cursor_code(stream, tail) == |input|::PUNCT_COLON_COLON {
+                    match |input|::cursor_code(stream, tail) == |input|::PUNCT_COLON_COLON {
                         true ->
                             refinement(
                                 source,
@@ -169,7 +182,7 @@ machine segment(
                                 member,
                                 @mutable tables.type_references
                             );
-                            transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
+                            match complete.name.kind == |ids|::IDENT_KIND_MISSING {
                                 true -> Result::Incomplete,
                                 false -> classification(source, stream, tail, generation, complete, clauses, tables, stack)
                             }
@@ -178,7 +191,8 @@ machine segment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Each parent contributes at least one byte and a :: to the exposed name.
@@ -198,17 +212,19 @@ machine refinement(
     stack: @mutable |refs|::Stack
 ) -> Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition first_parent < |tokens|::COMPACT_MAX_TOKENS {
+    crashes? Trap
+{
+    let outcome: Result = match first_parent < |tokens|::COMPACT_MAX_TOKENS {
         false -> Result::Incomplete,
         true -> {
             |dyn|::clear::<u32>(@mutable stack.domain_parents);
-            transition |dyn|::push_in_place::<u32>(@mutable stack.domain_parents, first_parent as u32) {
+            match |dyn|::push_in_place::<u32>(@mutable stack.domain_parents, first_parent as u32) {
                 false -> Result::Incomplete,
                 true -> next_segment(source, stream, cursor, generation, declaration, target, 1u64, parent_arguments, clauses, tables, stack)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine next_segment(
@@ -226,20 +242,21 @@ machine next_segment(
 ) -> Result
     reaches |vm|::OsPageMemory
     terminates by |tokens|::COMPACT_MAX_TOKENS -| count
-    crashes? Trap {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    crashes? Trap
+{
+    let outcome: Result = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            transition |refs|::parse_domain_argument_handles_with_stack(source, stream, rest, generation, tables, stack) {
+            match |refs|::parse_domain_argument_handles_with_stack(source, stream, rest, generation, tables, stack) {
                 |refs|::DomainArguments::Incomplete -> Result::Incomplete,
                 |refs|::DomainArguments::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::DomainArguments::Parsed { arguments, rest as tail } -> {
-                    transition {
+                    match {
                         |input|::cursor_code(stream, tail) != |input|::PUNCT_COLON_COLON -> {
                             mutable complete: |decl|::DomainDefinition = declaration;
                             complete.index_arguments = arguments;
                             let parents_view: @[u32] = |dyn|::as_slice::<u32>(@stack.domain_parents);
-                            transition count <= parents_view.length {
+                            match count <= parents_view.length {
                                 false -> Result::Incomplete,
                                 true -> {
                                     let path: |spans|::PageHandleSpan = parent_path(
@@ -256,7 +273,7 @@ machine next_segment(
                         },
                         cursor.pos >= |tokens|::COMPACT_MAX_TOKENS || count >= |tokens|::COMPACT_MAX_TOKENS -> Result::Incomplete,
                         _ -> {
-                            transition |dyn|::push_in_place::<u32>(@mutable stack.domain_parents, cursor.pos as u32) {
+                            match |dyn|::push_in_place::<u32>(@mutable stack.domain_parents, cursor.pos as u32) {
                                 false -> Result::Incomplete,
                                 true ->
                                     next_segment(
@@ -278,7 +295,8 @@ machine next_segment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_refinement(
@@ -295,9 +313,10 @@ machine finish_refinement(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let end: u64 = tables.expressions.path_count as u64;
-    transition {
+    let outcome: Result = match {
         path.start.arena_index == 0u32 || end == 0 || ancestor_count == 0 || ancestor_count > end || end > tables.expressions.path_members.length ->
             Result::Incomplete,
         _ -> {
@@ -311,19 +330,20 @@ machine finish_refinement(
                 member,
                 @mutable tables.type_references
             );
-            transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
+            match complete.name.kind == |ids|::IDENT_KIND_MISSING {
                 true -> Result::Incomplete,
                 false -> {
                     let site: |spans|::SyntaxSourceSpan = |values|::expr_path_members_get(@tables.expressions, end - 1).source_span;
                     complete.requires_facts = parent_membership(generation, path, parent_arguments, site, clauses, @mutable tables.expressions);
-                    transition complete.requires_facts.count == 0u32 {
+                    match complete.requires_facts.count == 0u32 {
                         true -> Result::Incomplete,
                         false -> classification(source, stream, cursor, generation, complete, clauses, tables, stack)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parent_path(
@@ -339,7 +359,7 @@ machine parent_path(
         true -> base as u64,
         false -> (base as u64) + 1
     };
-    transition first <= table.path_members.length && parents.length < table.path_members.length - first {
+    let outcome: |spans|::PageHandleSpan = match first <= table.path_members.length && parents.length < table.path_members.length - first {
         false -> |spans|::PageHandleSpan { .. },
         true -> {
             let end: u64 = first + parents.length;
@@ -350,7 +370,7 @@ machine parent_path(
                 false -> {}
             };
             let pm_dst: @mutable [|ids|::Identifier] = |values|::expr_path_members_mut_slice(table);
-            transition first <= end && end <= pm_dst.length && copy_parents(stream, cursor, generation, parents, @mutable pm_dst[first..end], 0) {
+            match first <= end && end <= pm_dst.length && copy_parents(stream, cursor, generation, parents, @mutable pm_dst[first..end], 0) {
                 false -> |spans|::PageHandleSpan { .. },
                 true -> {
                     table.path_count = end as u32;
@@ -358,7 +378,8 @@ machine parent_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_parents(
@@ -370,14 +391,15 @@ machine copy_parents(
     index: u64
 ) -> bool8
     requires index <= parents.length
-    terminates by parents.length - index {
-    transition {
+    terminates by parents.length - index
+{
+    let outcome: bool8 = match {
         index == parents.length -> true,
         index >= members.length -> false,
         _ -> {
             mutable position: |input|::ParserCursor = cursor;
             position.pos = (parents[index] as u64) as u32;
-            transition |input|::take_identifier(stream, position, generation) {
+            match |input|::take_identifier(stream, position, generation) {
                 |input|::IdentifierResult::Refused { .. } -> false,
                 |input|::IdentifierResult::Taken { member,.. } -> {
                     members[index] = member;
@@ -385,7 +407,8 @@ machine copy_parents(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parent_membership(
@@ -398,13 +421,13 @@ machine parent_membership(
 ) -> |spans|::PageHandleSpan {
     let slot: u64 = clauses.fact_count as u64;
     let subject: u32 = table.path_count;
-    transition {
+    let outcome: |spans|::PageHandleSpan = match {
         slot >= clauses.facts.length || slot >= clauses.fact_spans.length || (subject as u64) >= table.path_members.length || subject == 4294967295u32 || slot >= 4294967295 ->
             |spans|::PageHandleSpan { .. },
         _ -> {
             let generated: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan { .. };
             let name: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.path_text, "self", generated);
-            transition name.kind == |ids|::IDENT_KIND_MISSING {
+            match name.kind == |ids|::IDENT_KIND_MISSING {
                 true -> |spans|::PageHandleSpan { .. },
                 false -> {
                     let members: |spans|::PageHandleSpan = |facts|::row_span(subject, subject + 1u32, generation);
@@ -416,7 +439,7 @@ machine parent_membership(
                         members,
                         |values|::StaticSymbolApplication { .. }
                     );
-                    transition value.arena_index == 0u32 {
+                    match value.arena_index == 0u32 {
                         true -> |spans|::PageHandleSpan { .. },
                         false -> {
                             |values|::expr_path_members_set(table, subject as u64, name);
@@ -435,7 +458,8 @@ machine parent_membership(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exposed_name(
@@ -445,13 +469,14 @@ machine exposed_name(
     member: |ids|::Identifier,
     table: @mutable |types|::TypeReferenceTable
 ) -> |ids|::Identifier
-    crashes? Trap {
+    crashes? Trap
+{
     let carrier: |ids|::Identifier = declaration.carrier;
     let base: u64 = table.generated_names.owned_len;
     let node_count: u64 = table.count;
     let name_count: u64 = table.used;
     let generic: bool8 = carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.generics.type_parameters.count > 0u32;
-    transition {
+    let outcome: |ids|::Identifier = match {
         generic && ancestors.length == 0 -> member,
         base >= table.generated_names.owned_bytes.length || node_count > table.nodes.length || name_count > table.names.length -> |ids|::ident_missing(),
         _ -> {
@@ -468,19 +493,19 @@ machine exposed_name(
                     ),
                 _ -> append_name(source, carrier, @mutable table.generated_names.owned_bytes[base..], 0)
             };
-            transition (generic || prefix > 0) && prefix <= table.generated_names.owned_bytes.length - base {
+            match (generic || prefix > 0) && prefix <= table.generated_names.owned_bytes.length - base {
                 false -> |ids|::ident_missing(),
                 true -> {
                     let preceding: |ids|::PathWrite = match ancestors.length == 0 {
                         true -> |ids|::PathWrite::Written { written: base + prefix },
                         false -> |ids|::write_path_fragment(source, @mutable table.generated_names, ancestors, "::", base + prefix)
                     };
-                    transition preceding {
+                    match preceding {
                         |ids|::PathWrite::Invalid -> |ids|::ident_missing(),
                         |ids|::PathWrite::Written { written as offset } -> {
                             mutable path: [|ids|::Identifier; 1];
                             path[0] = member;
-                            transition |ids|::write_path_fragment(source, @mutable table.generated_names, @path[..], "::", offset) {
+                            match |ids|::write_path_fragment(source, @mutable table.generated_names, @path[..], "::", offset) {
                                 |ids|::PathWrite::Invalid -> |ids|::ident_missing(),
                                 |ids|::PathWrite::Written { written } ->
                                     |ids|::finish_path(@mutable table.generated_names, member.source_span, @path[..], written)
@@ -490,7 +515,8 @@ machine exposed_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_name(
@@ -520,9 +546,10 @@ machine type_reference_target_label(
     bytes: @mutable [u8]
 ) -> u64
     requires depth <= bytes.length
-    terminates by bytes.length - depth {
+    terminates by bytes.length - depth
+{
     let index: u64 = handle.arena_index as u64;
-    transition {
+    let outcome: u64 = match {
         index == 0 || index > nodes.length || depth >= bytes.length -> 0u64,
         _ -> {
             let node: |types|::TypeReferenceNode = nodes[index - 1];
@@ -531,7 +558,7 @@ machine type_reference_target_label(
                 |types|::TypeReferenceNode::FixedArray { element_type,.. } -> element_type,
                 _ -> |spans|::PageHandle { .. }
             };
-            transition {
+            match {
                 child.arena_index != 0u32 -> {
                     bytes[depth] = match node in |types|::TypeReferenceNode::FixedArray {
                         true -> ARRAY_SEMICOLON,
@@ -548,7 +575,8 @@ machine type_reference_target_label(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine close_brackets(
@@ -557,8 +585,9 @@ machine close_brackets(
     offset: u64
 ) -> u64
     requires depth <= bytes.length
-    terminates by depth {
-    transition {
+    terminates by depth
+{
+    let outcome: u64 = match {
         offset == 0 || offset > bytes.length -> 0u64,
         depth == 0 -> offset,
         _ -> {
@@ -566,7 +595,7 @@ machine close_brackets(
                 true -> "; N]",
                 false -> "]"
             };
-            transition suffix.length <= bytes.length - offset {
+            match suffix.length <= bytes.length - offset {
                 false -> 0u64,
                 true -> {
                     bytes[depth - 1] = OPEN_BRACKET;
@@ -575,7 +604,8 @@ machine close_brackets(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine named_label(
@@ -586,13 +616,13 @@ machine named_label(
     offset: u64
 ) -> u64 {
     let start: u64 = name.path.start.arena_index as u64;
-    transition {
+    let outcome: u64 = match {
         start == 0 || start > names.length || name.path.count == 0u32 || offset >= bytes.length -> 0u64,
         name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> members(source, names, start - 1, name.path.count, bytes, offset),
         _ -> {
             bytes[offset] = 124u8;
             let end: u64 = append_name(source, name.qualifier, bytes, offset + 1);
-            transition end > 0 && end <= bytes.length && 3 <= bytes.length - end {
+            match end > 0 && end <= bytes.length && 3 <= bytes.length - end {
                 false -> 0u64,
                 true -> {
                     let head: u64 = |src|::append_bytes(bytes, end, "|::");
@@ -600,7 +630,8 @@ machine named_label(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine members(
         source: @[u8],
@@ -610,12 +641,13 @@ machine named_label(
         bytes: @mutable [u8],
         offset: u64
     ) -> u64
-        terminates by count {
-        transition {
+        terminates by count
+    {
+        let outcome: u64 = match {
             index >= names.length -> 0u64,
             _ -> {
                 let end: u64 = append_name(source, names[index], bytes, offset);
-                transition {
+                match {
                     count <= 1u32 -> end,
                     end == 0 || end > bytes.length || bytes.length - end < 2 -> 0u64,
                     _ -> {
@@ -624,7 +656,8 @@ machine named_label(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -638,21 +671,22 @@ machine classification(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let code: u8 = |input|::cursor_code(stream, cursor);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-    transition {
+    let outcome: Result = match {
         code == |input|::PUNCT_LEFT_PAREN -> Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::SubjectBinder)
             },
         !|keywords|::lexeme_equals(word, "satisfies") -> alias_or_predicate(source, stream, cursor, generation, declaration, clauses, tables, stack),
         _ -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |input|::take_identifier(stream, start, generation) {
+            match |input|::take_identifier(stream, start, generation) {
                 |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let name: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (start.pos as u64)));
-                    transition {
+                    match {
                         |domains|::classify_domain_classification_word(name) != |domains|::DOMAIN_CLASSIFICATION_PROGRESS_PROFILE ->
                             Result::Refused {
                                 error: |expected|::domain_error(stream, rest, |expected|::DomainError::UnknownClassification { name: member.source_span.span })
@@ -670,7 +704,8 @@ machine classification(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine alias_or_predicate(
@@ -683,8 +718,9 @@ machine alias_or_predicate(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
-    transition {
+    crashes? Trap
+{
+    let outcome: Result = match {
         declaration.requires_facts.count > 0u32 && |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL ->
             Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RefinementAlias)
@@ -692,7 +728,8 @@ machine alias_or_predicate(
         |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL ->
             parse_alias_targets(source, stream, |input|::cursor_advance(stream, cursor), generation, declaration, tables, stack, (cursor.end as u64)),
         _ -> predicate(source, stream, cursor, generation, declaration, clauses, tables, stack)
-    }
+    };
+    outcome
 }
 
 public data Selection [copy] {
@@ -713,13 +750,14 @@ public machine parse_data_access_policy(
     stack: @mutable |refs|::Stack
 ) -> Selection {
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-    transition {
+    let outcome: Selection = match {
         !|keywords|::lexeme_equals(word, "access") -> Selection::Parsed { handle: |spans|::PageHandle { .. }, rest: cursor },
         _ -> {
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             selection(source, stream, after, generation, tables, stack, |expected|::DomainError::PolicyApplication)
         }
-    }
+    };
+    outcome
 }
 
 machine selection(
@@ -731,16 +769,17 @@ machine selection(
     stack: @mutable |refs|::Stack,
     invalid: |expected|::DomainError
 ) -> Selection {
-    transition |refs|::parse_static_selection_with_stack(source, stream, cursor, generation, tables, stack) {
+    let outcome: Selection = match |refs|::parse_static_selection_with_stack(source, stream, cursor, generation, tables, stack) {
         |refs|::TypeResult::Incomplete -> Selection::Incomplete,
         |refs|::TypeResult::Refused { error, site } -> {
-            transition error in |refs|::TypeError::Expression {
+            match error in |refs|::TypeError::Expression {
                 false -> Selection::Refused { error: |expected|::type_error(stream, site, error) },
                 true -> Selection::Refused { error: |expected|::domain_error(stream, site, invalid) }
             }
         },
         |refs|::TypeResult::Parsed { handle, rest } -> Selection::Parsed { handle: handle, rest: rest }
-    }
+    };
+    outcome
 }
 
 machine access_policy(
@@ -752,13 +791,13 @@ machine access_policy(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result {
-    transition selection(source, stream, cursor, generation, tables, stack, |expected|::DomainError::PolicyApplication) {
+    let outcome: Result = match selection(source, stream, cursor, generation, tables, stack, |expected|::DomainError::PolicyApplication) {
         Selection::Incomplete -> Result::Incomplete,
         Selection::Refused { error } -> Result::Refused { error: error },
         Selection::Parsed { handle, rest } -> {
             mutable owner: |decl|::DomainDefinition = declaration;
             owner.access_policy = handle;
-            transition {
+            match {
                 |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON ->
                     Result::Parsed {
                         declaration: owner,
@@ -769,7 +808,8 @@ machine access_policy(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine predicate(
@@ -782,8 +822,9 @@ machine predicate(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
-    transition |facts|::starts_requirement(source, stream, cursor) {
+    crashes? Trap
+{
+    let outcome: Result = match |facts|::starts_requirement(source, stream, cursor) {
         false -> finish(source, stream, cursor, generation, declaration, tables, stack),
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
@@ -792,7 +833,7 @@ machine predicate(
                 false -> clauses.fact_count
             };
             let result: |facts|::Result = |facts|::parse_domain_facts(source, stream, start, generation, clauses, tables, stack);
-            transition |expected|::fact_result(stream, start, result) {
+            match |expected|::fact_result(stream, start, result) {
                 |expected|::FactResult::Refused { error } -> Result::Refused { error: error },
                 |expected|::FactResult::Incomplete -> Result::Incomplete,
                 |expected|::FactResult::Parsed { rest } -> {
@@ -802,7 +843,8 @@ machine predicate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish(
@@ -816,14 +858,14 @@ machine finish(
 ) -> Result {
     let first: u64 = (cursor.pos as u64);
     let end: u64 = (cursor.end as u64);
-    transition {
+    let outcome: Result = match {
         !stream.finished || first > end || end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS || end > |tokens|::stream_kinds_len(stream) ->
             Result::Incomplete,
         _ -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, first));
             let has_facts: bool8 = declaration.requires_facts.count > 0u32;
             let named: bool8 = has_facts && first < end && |items|::named_implementation_prefix(source, stream, first, end);
-            transition |rules|::classify_domain_access_policy(|tokens|::stream_kinds_range(stream, first, end), word, has_facts, named) {
+            match |rules|::classify_domain_access_policy(|tokens|::stream_kinds_range(stream, first, end), word, has_facts, named) {
                 |rules|::DomainAccess::Semicolon -> Result::Parsed {
                         declaration: declaration,
                         rest: |input|::cursor_advance(stream, cursor)
@@ -843,7 +885,8 @@ machine finish(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_alias_targets(
@@ -856,17 +899,18 @@ machine parse_alias_targets(
     stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: Result = match remaining == 0 {
         true -> Result::Incomplete,
         false -> {
-            transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables, stack) {
+            match |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables, stack) {
                 |refs|::TypeResult::Incomplete -> Result::Incomplete,
                 |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::TypeResult::Parsed { handle, rest } -> {
                     let next_code: u8 = |input|::cursor_code(stream, rest);
                     let after_sep: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    transition {
+                    match {
                         next_code == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND ->
                             parse_alias_targets(source, stream, after_sep, generation, declaration, tables, stack, remaining - 1),
                         next_code == |input|::PUNCT_SEMICOLON -> Result::Parsed { declaration: declaration, rest: after_sep },
@@ -877,5 +921,6 @@ machine parse_alias_targets(
                 }
             }
         }
-    }
+    };
+    outcome
 }

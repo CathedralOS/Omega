@@ -71,8 +71,9 @@ machine pool_eq(
     byte_length: u64,
     name: @[u8]
 ) -> bool8
-    requires start <= pool.length && byte_length <= pool.length - start {
-    match name.length == byte_length {
+    requires start <= pool.length && byte_length <= pool.length - start
+{
+    transition name.length == byte_length {
         true -> loop_cmp(pool, start, name, 0u64),
         false -> false
     }
@@ -84,14 +85,27 @@ machine pool_eq(
         byte_index: u64
     ) -> bool8
         requires start <= pool.length && name.length <= pool.length - start && byte_index <= name.length
-        terminates by name.length - byte_index {
+        terminates by name.length - byte_index
+    {
         transition byte_index < name.length {
-            true ->
-                match pool[start + byte_index] == name[byte_index] {
-                    true -> loop_cmp(pool, start, name, byte_index + 1u64),
-                    false -> false
-                },
+            true -> loop_cmp_advance(pool, start, name, byte_index),
             false -> true
+        }
+
+        machine loop_cmp_advance(
+            pool: @[u8],
+            start: u64,
+            name: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires start <= pool.length && name.length <= pool.length - start && byte_index <= name.length
+            terminates by name.length - byte_index
+            requires byte_index < name.length
+        {
+            transition pool[start + byte_index] == name[byte_index] {
+                true -> loop_cmp(pool, start, name, byte_index + 1u64),
+                false -> false
+            }
         }
     }
 }
@@ -99,7 +113,7 @@ machine pool_eq(
 public machine product_target_from_code(
     code: u64
 ) -> u8 {
-    match code < (TARGET_COUNT as u64) {
+    transition code < (TARGET_COUNT as u64) {
         true -> code as u8,
         false -> TARGET_NONE
     }
@@ -125,16 +139,30 @@ machine target_index(
     index: u64
 ) -> u8
     requires index <= starts.length
-    terminates by starts.length - index {
+    terminates by starts.length - index
+{
     transition index < starts.length && index < lengths.length && index < 255u64 {
         false -> TARGET_NONE,
-        true -> {
-            let start: u64 = starts[index];
-            let length: u64 = lengths[index];
-            transition {
-                start <= pool.length && length <= pool.length - start && pool_eq(pool, start, length, name) -> index as u8,
-                _ -> target_index(name, pool, starts, lengths, index + 1)
-            }
+        true -> target_index_advance(name, pool, starts, lengths, index)
+    }
+
+    machine target_index_advance(
+        name: @[u8],
+        pool: @[u8],
+        starts: @[u64],
+        lengths: @[u64],
+        index: u64
+    ) -> u8
+        requires index <= starts.length
+        terminates by starts.length - index
+        requires index < starts.length && index < lengths.length && index < 255u64
+    {
+        let start: u64 = starts[index];
+        let length: u64 = lengths[index];
+        let condition_met: bool8 = start <= pool.length && length <= pool.length - start && pool_eq(pool, start, length, name);
+        transition {
+            condition_met -> index as u8,
+            _ -> target_index(name, pool, starts, lengths, index + 1)
         }
     }
 }
@@ -142,11 +170,12 @@ machine target_index(
 public machine composition_mode_from_source_case(
     name: @[u8]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         pool_eq("Fused", 0, 5, name) -> COMP_MODE_FUSED,
         pool_eq("Independent", 0, 11, name) -> COMP_MODE_INDEPENDENT,
         _ -> COMP_MODE_NONE
-    }
+    };
+    outcome
 }
 
 public machine product_target_write_canonical_name(
@@ -154,9 +183,10 @@ public machine product_target_write_canonical_name(
     out: @mutable [u8],
     position: u64
 ) -> |cb|::WriteResult
-    requires position <= out.length {
+    requires position <= out.length
+{
     let target_index: u64 = target as u64;
-    match target_index < (TARGET_COUNT as u64) {
+    transition target_index < (TARGET_COUNT as u64) {
         false -> |cb|::WriteResult { ok: false, next_pos: position },
         true -> write_slice(target_index, out, position)
     }
@@ -166,7 +196,8 @@ public machine product_target_write_canonical_name(
         out: @mutable [u8],
         position: u64
     ) -> |cb|::WriteResult
-        requires target_index < (TARGET_COUNT as u64) && position <= out.length {
+        requires target_index < (TARGET_COUNT as u64) && position <= out.length
+    {
         let start: u64 = TARGET_NAME_START[target_index];
         let byte_length: u64 = TARGET_NAME_LEN[target_index];
         |cb|::write_bytes(out, position, @TARGET_NAME_POOL[start..(start + byte_length)])
@@ -178,9 +209,10 @@ public machine product_target_write_source_case(
     out: @mutable [u8],
     position: u64
 ) -> |cb|::WriteResult
-    requires position <= out.length {
+    requires position <= out.length
+{
     let target_index: u64 = target as u64;
-    match target_index < (TARGET_COUNT as u64) {
+    transition target_index < (TARGET_COUNT as u64) {
         false -> |cb|::WriteResult { ok: false, next_pos: position },
         true -> write_slice(target_index, out, position)
     }
@@ -190,7 +222,8 @@ public machine product_target_write_source_case(
         out: @mutable [u8],
         position: u64
     ) -> |cb|::WriteResult
-        requires target_index < (TARGET_COUNT as u64) && position <= out.length {
+        requires target_index < (TARGET_COUNT as u64) && position <= out.length
+    {
         let start: u64 = TARGET_CASE_START[target_index];
         let byte_length: u64 = TARGET_CASE_LEN[target_index];
         |cb|::write_bytes(out, position, @TARGET_CASE_POOL[start..(start + byte_length)])
@@ -200,7 +233,7 @@ public machine product_target_write_source_case(
 public machine wire_compat_fact_from_name(
     name: @[u8]
 ) -> u8 {
-    match pool_eq(@WF_READABLE[..], 0u64, 8u64, name) {
+    let outcome: u8 = match pool_eq(@WF_READABLE[..], 0u64, 8u64, name) {
         true -> WIRE_FACT_READABLE,
         false ->
             match pool_eq(@WF_WRITABLE[..], 0u64, 8u64, name) {
@@ -219,7 +252,8 @@ public machine wire_compat_fact_from_name(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine selection_purpose_for_declaring_package(
@@ -228,7 +262,7 @@ public machine selection_purpose_for_declaring_package(
     build_root_id: u64,
     declaring_id: u64
 ) -> u8 {
-    match has_build_root && build_root_id == declaring_id {
+    transition has_build_root && build_root_id == declaring_id {
         true -> purpose,
         false -> SEL_PURPOSE_PRODUCT
     }
@@ -240,7 +274,7 @@ public machine selection_purpose_for_declaring_package(
 public machine profile_target_name(
     profile: u8
 ) -> @[u8] {
-    match profile {
+    transition profile {
         1u8 -> "linux_arm64",
         2u8 -> "linux_x86_64",
         3u8 -> "macos_arm64",

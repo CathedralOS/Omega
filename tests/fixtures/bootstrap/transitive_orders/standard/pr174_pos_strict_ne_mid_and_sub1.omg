@@ -3,24 +3,35 @@ machine check_sorted(xs: @[u64], count: u64, idx: u64) -> bool8
     requires count <= xs.length && idx <= count
     terminates by count - idx
 {
-    match idx == count {
+    transition idx == count {
         true -> true,
         false ->
-            match idx + 1u64 == count {
+            check_sorted_advance(xs, count, idx)
+    }
+
+    machine check_sorted_advance(xs: @[u64], count: u64, idx: u64) -> bool8
+    requires count <= xs.length && idx <= count
+    terminates by count - idx
+        requires idx != count { transition idx + 1u64 == count {
                 true -> true,
                 false ->
-                    match xs[idx + 1u64] < xs[idx] {
+                    check_sorted_step_2(xs, count, idx)
+            }
+
+        machine check_sorted_step_2(xs: @[u64], count: u64, idx: u64) -> bool8
+    requires count <= xs.length && idx <= count
+    terminates by count - idx
+        requires idx != count
+            requires idx + 1u64 != count { transition xs[idx + 1u64] < xs[idx] {
                         true -> false,
                         false -> check_sorted(xs, count, idx + 1u64)
-                    }
-            }
-    }
+                    } } }
 }
 
 machine check_pair_sub1(xs: @[u64], count: u64, cursor: u64) -> bool8
     requires count >= 1u64 && count <= xs.length && cursor <= count - 1u64
 {
-    match cursor == count - 1u64 {
+    transition cursor == count - 1u64 {
         true -> true,
         false -> xs[cursor] < xs[cursor + 1u64]
     }
@@ -28,8 +39,9 @@ machine check_pair_sub1(xs: @[u64], count: u64, cursor: u64) -> bool8
 
 public machine main() -> u8 {
     let arr: [u64; 3] = [1u64, 5u64, 9u64];
-    match check_sorted(@arr[..], 3u64, 0u64) && check_pair_sub1(@arr[..], 3u64, 1u64) {
+    let outcome: u8 = match check_sorted(@arr[..], 3u64, 0u64) && check_pair_sub1(@arr[..], 3u64, 1u64) {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

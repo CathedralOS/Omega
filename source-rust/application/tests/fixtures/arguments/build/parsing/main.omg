@@ -46,12 +46,12 @@ machine main()
     check_number(|options|::parse_u64(tokens, "max"), 18446744073709551615u64);
     check_number(|options|::parse_u64(tokens, "workers"), 8);
     check_number(|options|::parse_u64(tokens, "jobs"), 0);
-    transition |options|::lookup(tokens, "name") {
+    match |options|::lookup(tokens, "name") {
         |options|::OptionValue::Value { bytes } -> require(bytes.length == 3 && bytes[1] == 61),
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine check_number(

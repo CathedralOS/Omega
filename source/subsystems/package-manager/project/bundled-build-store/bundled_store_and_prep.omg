@@ -63,8 +63,9 @@ machine targets_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires byte_length <= targets.length, byte_length >= 2u64, index <= byte_length - 1u64
-    terminates by byte_length - index {
-    transition index < byte_length - 1u64 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length - 1u64 {
         true -> {
             match targets[index] < targets[index + 1u64] {
                 true -> targets_strictly_sorted_loop(targets, byte_length, index + 1u64),
@@ -72,14 +73,16 @@ machine targets_strictly_sorted_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine targets_already_canonical(
     targets: @[u32],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= targets.length {
+    requires byte_length <= targets.length
+{
     transition byte_length <= 1u64 {
         true -> true,
         false -> targets_strictly_sorted_loop(targets, byte_length, 0u64)
@@ -109,7 +112,8 @@ machine compare_key(
     bytes: @[u8; 32],
     index: u64
 ) -> i8
-    requires index <= 32u64 {
+    requires index <= 32u64
+{
     |slice_ops|::bytes_compare(@left_slice[index..], @bytes[index..])
 }
 
@@ -122,8 +126,9 @@ machine lower_bound_retained(
     requires lo <= entries.length
     requires span <= entries.length - lo
     ensures result <= entries.length
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -146,7 +151,8 @@ machine lower_bound_retained(
                 false -> lo
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_retained_fast(
@@ -155,8 +161,9 @@ machine lower_bound_retained_fast(
     key: [u8; 32]
 ) -> u64
     requires byte_length <= entries.length
-    ensures result <= entries.length {
-    match byte_length == 0u64 {
+    ensures result <= entries.length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> 0u64,
         false -> {
             let last_index: u64 = byte_length - 1u64;
@@ -187,7 +194,8 @@ machine lower_bound_retained_fast(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_retained_right_slice(
@@ -196,15 +204,16 @@ machine shift_retained_right_slice(
     slot: u64
 )
     requires slot <= destination, destination < entries.length
-    terminates by destination - slot {
-    transition destination > slot {
+    terminates by destination - slot
+{
+    match destination > slot {
         true -> {
             let prev: u64 = destination - 1u64;
             entries[destination] = entries[prev];
             shift_retained_right_slice(entries, prev, slot)
         },
         false -> {}
-    }
+    };
 }
 
 public machine load_retained_revision(
@@ -212,9 +221,10 @@ public machine load_retained_revision(
     byte_length: u64,
     key: [u8; 32]
 ) -> RetainedLookup
-    requires byte_length <= entries.length {
+    requires byte_length <= entries.length
+{
     let slot: u64 = lower_bound_retained_fast(entries, byte_length, key);
-    transition slot < byte_length {
+    let outcome: RetainedLookup = match slot < byte_length {
         true -> {
             match compare_key(@entries[slot].key, @key, 0) == 0i8 {
                 true -> RetainedLookup { found: true, revision: entries[slot].revision },
@@ -222,7 +232,8 @@ public machine load_retained_revision(
             }
         },
         false -> RetainedLookup { found: false, revision: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine retain_in_memory(
@@ -232,10 +243,11 @@ public machine retain_in_memory(
     revision: u64
 ) -> StoreCountResult
     requires byte_length <= entries.length
-    ensures result.len <= entries.length {
+    ensures result.len <= entries.length
+{
     let slot: u64 = lower_bound_retained_fast(@entries[..], byte_length, key);
     let entry: RetainedEntry = RetainedEntry { key: key, revision: revision };
-    transition {
+    let outcome: StoreCountResult = match {
         slot < byte_length && compare_key(@entries[slot].key, @key, 0) == 0i8 -> {
             entries[slot] = entry;
             StoreCountResult { ok: true, len: byte_length }
@@ -246,7 +258,8 @@ public machine retain_in_memory(
             entries[slot] = entry;
             StoreCountResult { ok: true, len: byte_length + 1 }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -267,8 +280,9 @@ machine target_in_lock_with_compiler_loop(
     index: u64
 ) -> bool8
     requires lock_len <= lock_targets.length, lock_len <= lock_compilers.length, index <= lock_len
-    terminates by lock_len - index {
-    transition index < lock_len {
+    terminates by lock_len - index
+{
+    let outcome: bool8 = match index < lock_len {
         true -> {
             match lock_targets[index] == target_id {
                 true -> {
@@ -278,7 +292,8 @@ machine target_in_lock_with_compiler_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine prepare_target_rows_slice_loop(
@@ -291,8 +306,9 @@ machine prepare_target_rows_slice_loop(
     rows_out: @mutable [TargetPrepRow]
 )
     requires req_targets.length <= rows_out.length, lock_targets.length == lock_compilers.length, index <= req_targets.length
-    terminates by req_targets.length - index {
-    transition index < req_targets.length {
+    terminates by req_targets.length - index
+{
+    match index < req_targets.length {
         true -> {
             let tid: u32 = req_targets[index];
             let ok: bool8 = match has_lock {
@@ -303,7 +319,7 @@ machine prepare_target_rows_slice_loop(
             prepare_target_rows_slice_loop(req_targets, has_lock, lock_targets, lock_compilers, current_compiler, index + 1u64, rows_out)
         },
         false -> {}
-    }
+    };
 }
 
 // Single-target request rejects immediately when its accepted section is missing or stale;
@@ -316,22 +332,24 @@ public machine begin_preparation_targets_into(
     current_compiler: u64,
     rows_out: @mutable [TargetPrepRow]
 ) -> u8
-    requires lock_targets.length == lock_compilers.length {
-    transition req_targets.length == 0u64 {
+    requires lock_targets.length == lock_compilers.length
+{
+    let outcome: u8 = match req_targets.length == 0u64 {
         true -> ERR_EMPTY_TARGETS,
         false -> {
-            transition req_targets.length <= rows_out.length {
+            match req_targets.length <= rows_out.length {
                 false -> ERR_CAPACITY,
                 true -> {
                     prepare_target_rows_slice_loop(req_targets, has_lock, lock_targets, lock_compilers, current_compiler, 0u64, rows_out);
-                    transition req_targets.length == 1u64 && !rows_out[0].accepted_ok {
+                    match req_targets.length == 1u64 && !rows_out[0].accepted_ok {
                         true -> ERR_LOCKED_TARGET_REJECTED,
                         false -> PREP_OK
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_row_ok_loop(
@@ -340,8 +358,9 @@ machine any_row_ok_loop(
     index: u64
 ) -> bool8
     requires byte_length <= rows.length, index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             match rows[index].accepted_ok {
                 true -> true,
@@ -349,7 +368,8 @@ machine any_row_ok_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine check_source_acquisitions_policy(
@@ -358,8 +378,9 @@ public machine check_source_acquisitions_policy(
     rows: @[TargetPrepRow],
     row_len: u64
 ) -> u8
-    requires row_len <= rows.length {
-    transition has_lock_source && !lock_root_matches {
+    requires row_len <= rows.length
+{
+    let outcome: u8 = match has_lock_source && !lock_root_matches {
         true -> ERR_ROOT_REQUEST_MISMATCH,
         false -> {
             match !any_row_ok_loop(rows, row_len, 0u64) {
@@ -367,7 +388,8 @@ public machine check_source_acquisitions_policy(
                 false -> PREP_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_complete_preparation(
@@ -376,7 +398,7 @@ public machine check_complete_preparation(
     lock_unchanged: bool8,
     has_root_custody: bool8
 ) -> u8 {
-    transition !closure_root_matches {
+    let outcome: u8 = match !closure_root_matches {
         true -> ERR_ROOT_REQUEST_MISMATCH,
         false -> {
             match !build_unchanged {
@@ -394,7 +416,8 @@ public machine check_complete_preparation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // `PreparedLocalProject::policy_targets`: requested targets followed by non-duplicate accepted lock targets.
@@ -405,8 +428,9 @@ machine target_in_slice_loop(
     index: u64
 ) -> bool8
     requires byte_length <= buffer.length, index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             match buffer[index] == target_id {
                 true -> true,
@@ -414,7 +438,8 @@ machine target_in_slice_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine copy_req_targets_slice_loop(
@@ -423,14 +448,15 @@ machine copy_req_targets_slice_loop(
     out: @mutable [u32]
 )
     requires req_targets.length <= out.length, index <= req_targets.length
-    terminates by req_targets.length - index {
-    transition index < req_targets.length {
+    terminates by req_targets.length - index
+{
+    match index < req_targets.length {
         true -> {
             out[index] = req_targets[index];
             copy_req_targets_slice_loop(req_targets, index + 1u64, out)
         },
         false -> {}
-    }
+    };
 }
 
 machine append_extra_lock_targets_slice_loop(
@@ -441,8 +467,9 @@ machine append_extra_lock_targets_slice_loop(
 ) -> StoreCountResult
     requires index <= lock_targets.length, out_len <= out.length
     ensures result.len <= out.length
-    terminates by lock_targets.length - index {
-    transition index < lock_targets.length {
+    terminates by lock_targets.length - index
+{
+    let outcome: StoreCountResult = match index < lock_targets.length {
         false -> StoreCountResult { ok: true, len: out_len },
         true -> {
             let tid: u32 = lock_targets[index];
@@ -450,7 +477,7 @@ machine append_extra_lock_targets_slice_loop(
             match dup {
                 true -> append_extra_lock_targets_slice_loop(lock_targets, index + 1u64, out_len, out),
                 false -> {
-                    transition out_len < out.length {
+                    match out_len < out.length {
                         true -> {
                             out[out_len] = tid;
                             append_extra_lock_targets_slice_loop(lock_targets, index + 1u64, out_len + 1u64, out)
@@ -460,7 +487,8 @@ machine append_extra_lock_targets_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_policy_targets_into(
@@ -468,14 +496,16 @@ public machine collect_policy_targets_into(
     lock_targets: @[u32],
     out: @mutable [u32]
 ) -> StoreCountResult
-    ensures result.len <= out.length {
-    transition req_targets.length <= out.length {
+    ensures result.len <= out.length
+{
+    let outcome: StoreCountResult = match req_targets.length <= out.length {
         false -> StoreCountResult { ok: false, len: 0u64 },
         true -> {
             copy_req_targets_slice_loop(req_targets, 0u64, out);
             append_extra_lock_targets_slice_loop(lock_targets, 0u64, req_targets.length, out)
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -502,19 +532,21 @@ machine catalog_prefix_conflicts(
 ) -> bool8
     requires prefix_count <= rows.length
     requires probe_index <= prefix_count
-    terminates by prefix_count - probe_index {
-    transition probe_index < prefix_count {
+    terminates by prefix_count - probe_index
+{
+    let outcome: bool8 = match probe_index < prefix_count {
         false -> false,
         true -> {
             let prior: BundledCatalogRow = rows[probe_index];
             let dir_conflict: bool8 = prior.directory_identifier == target.directory_identifier;
             let name_conflict: bool8 = check_name_conflict && prior.name_identifier == target.name_identifier;
-            transition dir_conflict || name_conflict {
+            match dir_conflict || name_conflict {
                 true -> true,
                 false -> catalog_prefix_conflicts(rows, prefix_count, target, check_name_conflict, probe_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_bundled_catalog_rows(
@@ -526,8 +558,9 @@ machine scan_bundled_catalog_rows(
     requires row_count <= rows.length
     requires row_index >= 1u64
     requires row_index <= row_count
-    terminates by row_count - row_index {
-    transition row_index < row_count {
+    terminates by row_count - row_index
+{
+    let outcome: BundledCatalogCheckResult = match row_index < row_count {
         false -> {
             BundledCatalogCheckResult {
                 is_valid: true,
@@ -539,7 +572,7 @@ machine scan_bundled_catalog_rows(
             let previous: BundledCatalogRow = rows[row_index - 1u64];
             let current: BundledCatalogRow = rows[row_index];
             let name_still_ascending: bool8 = names_strictly_ascending && previous.name_identifier < current.name_identifier;
-            transition !name_still_ascending && previous.name_identifier == current.name_identifier {
+            match !name_still_ascending && previous.name_identifier == current.name_identifier {
                 true -> {
                     BundledCatalogCheckResult {
                         is_valid: false,
@@ -548,7 +581,7 @@ machine scan_bundled_catalog_rows(
                     }
                 },
                 false -> {
-                    transition catalog_prefix_conflicts(rows, row_index, current, !name_still_ascending, 0u64) {
+                    match catalog_prefix_conflicts(rows, row_index, current, !name_still_ascending, 0u64) {
                         true -> {
                             BundledCatalogCheckResult {
                                 is_valid: false,
@@ -563,7 +596,8 @@ machine scan_bundled_catalog_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `dependencies/source/bundled.rs::BundledPackages::open`:
@@ -573,8 +607,9 @@ public machine validate_bundled_catalog_rows(
     rows: @[BundledCatalogRow],
     row_count: u64
 ) -> BundledCatalogCheckResult
-    requires row_count <= rows.length {
-    transition row_count <= 1u64 {
+    requires row_count <= rows.length
+{
+    let outcome: BundledCatalogCheckResult = match row_count <= 1u64 {
         true -> {
             BundledCatalogCheckResult {
                 is_valid: true,
@@ -585,7 +620,8 @@ public machine validate_bundled_catalog_rows(
         false -> {
             scan_bundled_catalog_rows(rows, row_count, 1u64, true)
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -641,8 +677,9 @@ public machine hash_capture(
         index: u64
     ) -> u8
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: u8 = match index < entries.length {
             false -> STORE_OK,
             true -> {
                 let entry: CapturedTreeEntry = entries[index];
@@ -650,19 +687,19 @@ public machine hash_capture(
                 let p_len: u64 = entry.path_len;
                 let d_start: u64 = entry.data_start;
                 let d_len: u64 = entry.data_len;
-                transition p_start <= pool.length && p_len <= pool.length - p_start {
+                match p_start <= pool.length && p_len <= pool.length - p_start {
                     false -> ERR_INVALID_CAPTURE_NODE,
                     true -> {
                         |dde|::dde_bytes(enc, @pool[p_start..p_start + p_len]);
-                        transition entry.node_kind == CAPTURE_NODE_DIRECTORY {
+                        match entry.node_kind == CAPTURE_NODE_DIRECTORY {
                             true -> {
                                 |dde|::dde_byte(enc, 0u8);
                                 feed_entries(enc, entries, pool, index + 1u64)
                             },
                             false -> {
-                                transition entry.node_kind == CAPTURE_NODE_FILE {
+                                match entry.node_kind == CAPTURE_NODE_FILE {
                                     true -> {
-                                        transition d_start <= pool.length && d_len <= pool.length - d_start {
+                                        match d_start <= pool.length && d_len <= pool.length - d_start {
                                             false -> ERR_INVALID_CAPTURE_NODE,
                                             true -> {
                                                 |dde|::dde_byte(enc, 1u8);
@@ -673,9 +710,9 @@ public machine hash_capture(
                                         }
                                     },
                                     false -> {
-                                        transition entry.node_kind == CAPTURE_NODE_SYMLINK {
+                                        match entry.node_kind == CAPTURE_NODE_SYMLINK {
                                             true -> {
-                                                transition d_start <= pool.length && d_len <= pool.length - d_start {
+                                                match d_start <= pool.length && d_len <= pool.length - d_start {
                                                     false -> ERR_INVALID_CAPTURE_NODE,
                                                     true -> {
                                                         |dde|::dde_byte(enc, 2u8);
@@ -693,7 +730,8 @@ public machine hash_capture(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -716,11 +754,12 @@ machine bytes_match_at(
 ) -> bool8
     requires hay_idx <= haystack.length
     requires needle_idx <= needle.length
-    terminates by needle.length - needle_idx {
-    transition needle_idx < needle.length {
+    terminates by needle.length - needle_idx
+{
+    let outcome: bool8 = match needle_idx < needle.length {
         false -> true,
         true -> {
-            transition hay_idx < haystack.length {
+            match hay_idx < haystack.length {
                 false -> false,
                 true -> {
                     match haystack[hay_idx] == needle[needle_idx] {
@@ -730,7 +769,8 @@ machine bytes_match_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bytes_contains_loop(
@@ -742,7 +782,8 @@ machine bytes_contains_loop(
 ) -> bool8
     requires needle.length > 0u64 && needle.length <= haystack.length && max_pos <= haystack.length - needle.length
     requires position <= max_pos
-    terminates by max_pos - position {
+    terminates by max_pos - position
+{
     let matched: bool8 = haystack[position] == first_byte && bytes_match_at(haystack, needle, position + 1u64, 1u64);
     transition {
         matched -> true,
@@ -777,12 +818,13 @@ public machine select_package_command_capture_mode(
     declares_full_tree_product: bool8,
     entry_path_is_canonical: bool8
 ) -> u8 {
-    match has_entry_text && declares_full_tree_product {
+    let outcome: u8 = match has_entry_text && declares_full_tree_product {
         true -> CAPTURE_MODE_ENTIRE_TREE,
         false ->
             match entry_path_is_canonical {
                 true -> CAPTURE_MODE_IMPORT_SCOPED,
                 false -> CAPTURE_MODE_ENTIRE_TREE
             }
-    }
+    };
+    outcome
 }

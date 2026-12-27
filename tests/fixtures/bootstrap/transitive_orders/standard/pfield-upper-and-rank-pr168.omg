@@ -7,7 +7,7 @@ data DfsState [copy] {
 machine discover(state: DfsState, inc: bool8) -> DfsState
     ensures result.remaining <= state.remaining
 {
-    match inc {
+    transition inc {
         false -> state,
         true -> DfsState { visited: state.visited +% 1u64, remaining: state.remaining }
     }
@@ -16,7 +16,7 @@ machine discover(state: DfsState, inc: bool8) -> DfsState
 machine visit_edge(state: DfsState, flag: bool8) -> DfsState
     ensures result.remaining <= state.remaining
 {
-    match flag {
+    transition flag {
         true -> discover(state, true),
         false -> state
     }
@@ -27,7 +27,12 @@ machine visit_component(state: DfsState) -> DfsState
 {
     transition state.remaining > 0u64 {
         false -> state,
-        true -> {
+        true -> visit_component_advance(state)
+    }
+
+    machine visit_component_advance(state: DfsState) -> DfsState
+    terminates by state.remaining
+        requires state.remaining > 0u64 {
             let rem: u64 = state.remaining - 1u64;
             let advanced: DfsState = DfsState { visited: state.visited, remaining: rem };
             let next: DfsState = match rem > 20u64 {
@@ -36,13 +41,12 @@ machine visit_component(state: DfsState) -> DfsState
             };
             visit_component(next)
         }
-    }
 }
 
 public machine main() -> u8 {
     let start: DfsState = DfsState { visited: 0u64, remaining: 42u64 };
     let done: DfsState = visit_component(start);
-    match done.visited == 42u64 && done.remaining == 0u64 {
+    transition done.visited == 42u64 && done.remaining == 0u64 {
         true -> 42u8,
         false -> 1u8
     }

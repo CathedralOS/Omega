@@ -387,12 +387,16 @@ fn indexed_record_store_allows_tail_reborrow_after_the_last_use() {
         public machine fill(rows: @mutable [Row], value: Row)
         terminates by rows.length {
             transition rows.length > 0 {
-                true -> {
-                    rows[0] = value;
-                    fill(@mutable rows[1..], value)
-                },
+                true -> fill_advance(rows, move value),
                 false -> {}
             }
+
+            machine fill_advance(rows: @mutable [Row], value: Row)
+        terminates by rows.length
+                requires rows.length > 0 {
+                    rows[0] = value;
+                    fill(@mutable rows[1..], value)
+                }
         }"#;
     let (files, root) = captured(package, source);
     let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
@@ -413,17 +417,44 @@ fn indexed_record_update_checks_all_tail_transfers() {
         terminates by fuel {
             transition {
                 index >= rows.length || fuel == 0 -> {},
-                _ -> {
+                _ -> visit_advance(rows, index, fuel)
+            }
+
+            machine visit_advance(rows: @mutable [Row], index: u64, fuel: u64)
+        terminates by fuel {
                     mutable row: Row = rows[index];
                     row.visited = true;
                     transition {
-                        index == 0 -> { row.mark = 1; rows[index] = row; visit(rows, 1, fuel - 1) },
-                        index == 1 -> { row.mark = 2; rows[index] = row; visit(rows, 2, fuel - 1) },
-                        index == 2 -> { row.mark = 3; rows[index] = row; visit(rows, 3, fuel - 1) },
-                        _ -> { rows[index] = row; visit(rows, 0, fuel - 1) }
+                        index == 0 -> visit_step_2(rows, index, fuel, move row),
+                        index == 1 -> visit_step_3(rows, index, fuel, move row),
+                        index == 2 -> visit_step_4(rows, index, fuel, move row),
+                        _ -> visit_step_5(rows, index, fuel, move row)
                     }
+
+                    machine visit_step_2(rows: @mutable [Row], index: u64, fuel: u64, initial_row: Row)
+        terminates by fuel
+                        requires index == 0 {
+                        mutable row: Row = move initial_row;
+                     row.mark = 1; rows[index] = row; visit(rows, 1, fuel - 1) }
+
+                    machine visit_step_3(rows: @mutable [Row], index: u64, fuel: u64, initial_row: Row)
+        terminates by fuel
+                        requires index == 1 {
+                        mutable row: Row = move initial_row;
+                     row.mark = 2; rows[index] = row; visit(rows, 2, fuel - 1) }
+
+                    machine visit_step_4(rows: @mutable [Row], index: u64, fuel: u64, initial_row: Row)
+        terminates by fuel
+                        requires index == 2 {
+                        mutable row: Row = move initial_row;
+                     row.mark = 3; rows[index] = row; visit(rows, 3, fuel - 1) }
+
+                    machine visit_step_5(rows: @mutable [Row], index: u64, fuel: u64, row: Row)
+        terminates by fuel
+                        requires index != 0
+                        requires index != 1
+                        requires index != 2 { rows[index] = row; visit(rows, 0, fuel - 1) }
                 }
-            }
         }"#;
     let (files, root) = captured(package, source);
     let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
@@ -439,13 +470,16 @@ fn indexed_record_store_cannot_keep_a_competing_mutable_view() {
         public data Row [copy] { kind: u32; }
         public machine walk(rows: @mutable [Row], prior: @mutable [Row]) terminates? {
             transition rows.length > 0 && prior.length > 0 {
-                true -> {
+                true -> walk_advance(rows, prior),
+                false -> {}
+            }
+
+            machine walk_advance(rows: @mutable [Row], prior: @mutable [Row]) terminates?
+                requires rows.length > 0 && prior.length > 0 {
                     let next: @mutable [Row] = @mutable rows[..];
                     prior[0] = Row { kind: 1 };
                     walk(rows, next)
-                },
-                false -> {}
-            }
+                }
         }"#;
     let (files, root) = captured(package, source);
     let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
@@ -821,7 +855,7 @@ fn lifetime_qualified_static_callbacks_check_and_reject_mismatches() {
         }
         public machine entry() crashes? Trap {
             mutable ram: u64 = 42;
-            transition enter(@mutable ram) == 42 { true -> {}, false -> { crash Trap; } }
+            match enter(@mutable ram) == 42 { true -> {}, false -> { crash Trap; } };
         }"#;
     let (files, root) = captured(package, conformance_source);
     compile(product(files, root, package, &[]).unwrap(), None)
@@ -840,7 +874,7 @@ fn lifetime_qualified_static_callbacks_check_and_reject_mismatches() {
         }
         public machine entry() crashes? Trap {
             mutable ram: u64 = 42;
-            transition enter(@mutable ram) == 42 { true -> {}, false -> { crash Trap; } }
+            match enter(@mutable ram) == 42 { true -> {}, false -> { crash Trap; } };
         }"#;
     let (files, root) = captured(package, standalone_source);
     compile(product(files, root, package, &[]).unwrap(), None)
@@ -976,7 +1010,7 @@ fn lifetime_qualified_static_callbacks_check_and_reject_mismatches() {
         }
         public machine entry() crashes? Trap {
             mutable ram: u64 = 42;
-            transition enter(@mutable ram) == 42 { true -> {}, false -> { crash Trap; } }
+            match enter(@mutable ram) == 42 { true -> {}, false -> { crash Trap; } };
         }"#;
     let (files, root) = captured(package, forwarded_source);
     compile(product(files, root, package, &[]).unwrap(), None).expect(

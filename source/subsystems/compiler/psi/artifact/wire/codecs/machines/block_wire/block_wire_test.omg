@@ -11,8 +11,9 @@ machine assert_true(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine assert_true(
 
 public machine test_operation_prefix_and_opcode_catalog()
     satisfies BlockWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 64];
 
     // Assigned vs unassigned opcodes (tags 71 and 72 explicitly rejected).
@@ -66,7 +68,8 @@ public machine test_operation_prefix_and_opcode_catalog()
 // Match the OperationRow fixture in block_wire/operation_row_tests.rs.
 public machine test_operation_prefix_preserves_present_zero_binding()
     satisfies BlockWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable expected: [u8; 23];
     expected[0] = 9; // operation id
     expected[8] = 1; // binding 0 is present
@@ -115,8 +118,9 @@ public machine test_operation_prefix_preserves_present_zero_binding()
         requires expected.length < bytes.length
         requires index <= expected.length
         terminates by expected.length - index
-        crashes? Trap {
-        transition index == expected.length {
+        crashes? Trap
+    {
+        match index == expected.length {
             true -> {},
             false -> {
                 assert_true(bytes[index + 1] == expected[index]);
@@ -124,13 +128,14 @@ public machine test_operation_prefix_preserves_present_zero_binding()
                 assert_true(partial.code == |bw|::ERR_UNEXPECTED_END && partial.offset == 1 && partial.value.operation_id == 0);
                 check_bytes_and_truncations(bytes, expected, index + 1)
             }
-        }
+        };
     }
 }
 
 public machine test_operation_prefix_rejects_bad_fields_in_order()
     satisfies BlockWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 19];
     bytes[8] = 2;
     bytes[9] = 2;
@@ -150,7 +155,8 @@ public machine test_operation_prefix_rejects_bad_fields_in_order()
 
 public machine test_paired_opcodes_transform_payload_and_block_header()
     satisfies BlockWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 64];
 
     // Paired optional-obligation opcodes.
@@ -178,7 +184,8 @@ public machine test_paired_opcodes_transform_payload_and_block_header()
 
 public machine test_block_structural_param_and_operation_result_encoders()
     satisfies BlockWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 256];
     let empty_ids: [u64; 0] = [];
     let empty_pquals: [|bw|::PathQualificationWire; 0] = [];

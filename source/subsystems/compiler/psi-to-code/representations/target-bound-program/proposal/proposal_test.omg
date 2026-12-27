@@ -56,7 +56,8 @@ public trait ProposalTests {
 public data ProposalTestFn = machine(bufs: @mutable ProposalTestBufs) crashes? Trap;
 
 public machine with_proposal_bufs<const Test: ProposalTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ProposalTestBufs;
     Test(@mutable bufs);
 }
@@ -64,7 +65,8 @@ public machine with_proposal_bufs<const Test: ProposalTestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -77,7 +79,8 @@ public machine test_callback_settlement_and_registrar_imports(
     bufs: @mutable ProposalTestBufs
 )
     satisfies ProposalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.cb_apps[0u64] = |cb|::CallbackApplicationSummary {
         application_index: 0u32,
         static_machine_ordinal: 7u32,
@@ -331,7 +334,8 @@ public machine test_component_inputs_and_independent_roster(
     bufs: @mutable ProposalTestBufs
 )
     satisfies ProposalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.ci_rows[0u64] = |ci|::PlanExportRow {
         is_checked_adapter: true,
         candidate_count: 1u64,
@@ -568,7 +572,8 @@ public machine test_boundary_and_comparison_settlement(
     bufs: @mutable ProposalTestBufs
 )
     satisfies ProposalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.bas_demands[0u64] = |bas|::BoundaryDemandRow {
         terminal_operation: 50u64,
         declaration_identity: 0x11u64,
@@ -937,7 +942,8 @@ public machine test_native_proposal_projection_and_suppliers(
     bufs: @mutable ProposalTestBufs
 )
     satisfies ProposalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.np_cands[0u64] = |np|::ProviderCandidateEntry {
         candidate_machine: 88u64,
         boundary_id: 12u64,
@@ -1087,7 +1093,8 @@ public machine test_wired_all_proposal_entrypoints(
     bufs: @mutable ProposalTestBufs
 )
     satisfies ProposalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. boundary_application_settlement (terminal psi mismatch fails closed)
     let empty_dem: [|bas|::BoundaryDemandRow; 0] = [];
     let empty_bnd: [|bas|::NativeBindingCandidate; 0] = [];
@@ -1155,8 +1162,9 @@ machine fill_unbounded_callbacks(
         && count <= occs.length
         && count <= ext_rows.length
         && count <= 24u64
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
             let ordinal: u32 = match index {
@@ -1257,14 +1265,15 @@ machine fill_unbounded_callbacks(
             };
             fill_unbounded_callbacks(index + 1u64, count, apps, ops, sels, calling, occs, ext_rows)
         }
-    }
+    };
 }
 
 public machine test_callback_settlement_unbounded_over_16_entries(
     bufs: @mutable ProposalTestBufs
 )
     satisfies ProposalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch: u64 = bufs.cb_apps.length;
     require_true(_touch == 8u64);
     mutable apps: [|cb|::CallbackApplicationSummary; 24];
@@ -1423,7 +1432,8 @@ public machine test_sorted_and_unsorted_settlement_and_roster(
     bufs: @mutable ProposalTestBufs
 )
     satisfies ProposalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sorted boundary settlement: 3 bindings (0x10, 0x20, 0x30), 3 calling rows, 4 demands.
     bufs.bas_demands[0u64] = |bas|::BoundaryDemandRow {
         terminal_operation: 100u64,
@@ -1775,7 +1785,8 @@ public machine test_sorted_and_unsorted_native_proposal_and_callback_settlement(
     bufs: @mutable ProposalTestBufs
 )
     satisfies ProposalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Native proposal callback projection: sorted vs unsorted checks, placements, adapters, plus duplicate refusals.
     bufs.np_checks[0u64] = |np|::CallbackOccurrenceCheckRow {
         application_index: 1u32,

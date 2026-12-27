@@ -29,7 +29,8 @@ machine find_machine_by_decl_id(
     target_decl_id: u64
 ) -> |imp|::ImportedLookupResult
     reaches none
-    requires range_start <= range_end && range_end <= machines.length {
+    requires range_start <= range_end && range_end <= machines.length
+{
     search_loop(machines, target_decl_id, range_start, range_end)
 
     machine search_loop(
@@ -40,16 +41,17 @@ machine find_machine_by_decl_id(
     ) -> |imp|::ImportedLookupResult
         reaches none
         requires lower_bound <= upper_bound && upper_bound <= machines.length
-        terminates by upper_bound - lower_bound {
-        transition lower_bound < upper_bound {
+        terminates by upper_bound - lower_bound
+    {
+        let outcome: |imp|::ImportedLookupResult = match lower_bound < upper_bound {
             false -> |imp|::ImportedLookupResult { found: false, index: 0u64 },
             true -> {
                 let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
-                transition midpoint >= lower_bound && midpoint < upper_bound && midpoint - lower_bound < upper_bound - lower_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound {
+                match midpoint >= lower_bound && midpoint < upper_bound && midpoint - lower_bound < upper_bound - lower_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound {
                     false -> |imp|::ImportedLookupResult { found: false, index: 0u64 },
                     true -> {
                         let entry_decl_id: u64 = machines[midpoint].decl_id;
-                        transition {
+                        match {
                             entry_decl_id == target_decl_id -> |imp|::ImportedLookupResult { found: true, index: midpoint },
                             entry_decl_id < target_decl_id -> search_loop(machines, target_decl_id, midpoint + 1u64, upper_bound),
                             _ -> search_loop(machines, target_decl_id, lower_bound, midpoint)
@@ -57,7 +59,8 @@ machine find_machine_by_decl_id(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -69,8 +72,9 @@ machine machines_canonical(
 ) -> bool8
     reaches none
     requires cursor <= range_end && range_end <= machines.length
-    terminates by range_end - cursor {
-    transition cursor < range_end {
+    terminates by range_end - cursor
+{
+    let outcome: bool8 = match cursor < range_end {
         false -> true,
         true -> {
             let entry: |imp|::ImportedMachineSummary = machines[cursor];
@@ -80,7 +84,8 @@ machine machines_canonical(
                 true -> machines_canonical(machines, cursor + 1u64, range_end, entry.decl_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine declarations_canonical(
@@ -92,8 +97,9 @@ machine declarations_canonical(
 ) -> bool8
     reaches none
     requires cursor <= range_end && range_end <= declarations.length
-    terminates by range_end - cursor {
-    transition cursor < range_end {
+    terminates by range_end - cursor
+{
+    let outcome: bool8 = match cursor < range_end {
         false -> true,
         true -> {
             let decl: |imp|::ImportedPublicDeclaration = declarations[cursor];
@@ -104,7 +110,8 @@ machine declarations_canonical(
                 true -> declarations_canonical(declarations, name_bytes, cursor + 1u64, range_end, decl.decl_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_bound_flags(
@@ -114,14 +121,15 @@ machine clear_bound_flags(
 )
     reaches none
     requires cursor <= count && count <= bound_flags.length
-    terminates by count - cursor {
-    transition cursor < count {
+    terminates by count - cursor
+{
+    match cursor < count {
         false -> {},
         true -> {
             bound_flags[cursor] = false;
             clear_bound_flags(bound_flags, cursor + 1u64, count)
         }
-    }
+    };
 }
 
 // Indexes pre-verified upstream Section 6 `ImportedInterfaceHeader` records
@@ -201,8 +209,9 @@ public machine resolve_imported_interfaces_into_side_table(
             && machine_end - machine_start <= bound_machine_flags.length
             && bindings_written <= out_bindings.length
             && machines_written <= out_machines.length
-        terminates by decl_end - decl_cursor {
-        transition decl_cursor < decl_end {
+        terminates by decl_end - decl_cursor
+    {
+        let outcome: ImportedInterfaceLoadResult = match decl_cursor < decl_end {
             false ->
                 ImportedInterfaceLoadResult {
                     ok: true,
@@ -214,7 +223,7 @@ public machine resolve_imported_interfaces_into_side_table(
             true -> {
                 let decl: |imp|::ImportedPublicDeclaration = declarations[decl_cursor];
                 let name_bounds_ok: bool8 = decl.name_len > 0u64 && decl.name_start <= name_bytes.length && decl.name_len <= name_bytes.length - decl.name_start;
-                transition {
+                match {
                     !name_bounds_ok -> fail_invalid(resolved, 0u64, bindings_written, machines_written),
                     bindings_written >= out_bindings.length ->
                         fail_capacity(
@@ -235,7 +244,7 @@ public machine resolve_imported_interfaces_into_side_table(
                         };
                         let symbol_kind: u8 = |imp|::imported_decl_kind_to_symbol_kind(decl.kind);
                         let symbol: u32 = |rside|::insert_symbol_raw(resolved, symbol_kind, |rside|::ROOT_SYMBOL, name_id, true, 0u32, 0u64, 0u64);
-                        transition symbol == |rside|::SYMBOL_NONE || name_id == 0u32 {
+                        match symbol == |rside|::SYMBOL_NONE || name_id == 0u32 {
                             true ->
                                 fail_capacity(
                                     resolved,
@@ -280,7 +289,7 @@ public machine resolve_imported_interfaces_into_side_table(
                                             machine_end,
                                             decl.decl_id
                                         );
-                                        transition found_machine.found && found_machine.index >= machine_start && found_machine.index < machine_end {
+                                        match found_machine.found && found_machine.index >= machine_start && found_machine.index < machine_end {
                                             false ->
                                                 bind_declarations(
                                                     resolved,
@@ -300,7 +309,7 @@ public machine resolve_imported_interfaces_into_side_table(
                                                 ),
                                             true -> {
                                                 let local_slot: u64 = found_machine.index - machine_start;
-                                                transition machines_written < out_machines.length && local_slot < bound_machine_flags.length {
+                                                match machines_written < out_machines.length && local_slot < bound_machine_flags.length {
                                                     false ->
                                                         fail_capacity(
                                                             resolved,
@@ -345,7 +354,8 @@ public machine resolve_imported_interfaces_into_side_table(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bind_remaining_machines(
@@ -365,8 +375,9 @@ public machine resolve_imported_interfaces_into_side_table(
             && machine_end <= machines.length
             && machine_end - machine_start <= bound_machine_flags.length
             && machines_written <= out_machines.length
-        terminates by machine_end - machine_cursor {
-        transition machine_cursor < machine_end {
+        terminates by machine_end - machine_cursor
+    {
+        let outcome: ImportedInterfaceLoadResult = match machine_cursor < machine_end {
             false ->
                 ImportedInterfaceLoadResult {
                     ok: true,
@@ -396,7 +407,7 @@ public machine resolve_imported_interfaces_into_side_table(
                             machines_written
                         ),
                     false -> {
-                        transition machines_written < out_machines.length {
+                        match machines_written < out_machines.length {
                             false ->
                                 fail_capacity(
                                     resolved,
@@ -418,7 +429,7 @@ public machine resolve_imported_interfaces_into_side_table(
                                     0u64,
                                     0u64
                                 );
-                                transition symbol == |rside|::SYMBOL_NONE {
+                                match symbol == |rside|::SYMBOL_NONE {
                                     true ->
                                         fail_capacity(
                                             resolved,
@@ -454,7 +465,8 @@ public machine resolve_imported_interfaces_into_side_table(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine process_interfaces(
@@ -475,8 +487,9 @@ public machine resolve_imported_interfaces_into_side_table(
             && loaded_count <= interface_cursor
             && bindings_written <= out_bindings.length
             && machines_written <= out_machines.length
-        terminates by interfaces.length - interface_cursor {
-        transition interface_cursor < interfaces.length {
+        terminates by interfaces.length - interface_cursor
+    {
+        let outcome: ImportedInterfaceLoadResult = match interface_cursor < interfaces.length {
             false ->
                 ImportedInterfaceLoadResult {
                     ok: |rside|::is_ok(resolved),
@@ -491,7 +504,7 @@ public machine resolve_imported_interfaces_into_side_table(
                 let commitments_ok: bool8 = !|imp|::bytes32_is_zero(header.program_fingerprint) && !|imp|::bytes32_is_zero(header.abi_hash) && !|imp|::bytes32_is_zero(header.content_sha256);
                 let decl_span_ok: bool8 = header.decl_start <= declarations.length && header.decl_count <= declarations.length - header.decl_start;
                 let machine_span_ok: bool8 = header.machine_start <= machines.length && header.machine_count <= machines.length - header.machine_start;
-                transition {
+                match {
                     !index_fits_u32 || !commitments_ok || !decl_span_ok || !machine_span_ok ->
                         fail_invalid(resolved, loaded_count, bindings_written, machines_written),
                     header.machine_count > bound_machine_flags.length ->
@@ -509,7 +522,7 @@ public machine resolve_imported_interfaces_into_side_table(
                         let machine_end: u64 = header.machine_start + header.machine_count;
                         let m_ok: bool8 = machines_canonical(machines, header.machine_start, machine_end, 0u64);
                         let d_ok: bool8 = declarations_canonical(declarations, name_bytes, header.decl_start, decl_end, 0u64);
-                        transition !m_ok || !d_ok {
+                        match !m_ok || !d_ok {
                             true -> fail_invalid(resolved, loaded_count, bindings_written, machines_written),
                             false -> {
                                 clear_bound_flags(bound_machine_flags, 0u64, header.machine_count);
@@ -530,7 +543,7 @@ public machine resolve_imported_interfaces_into_side_table(
                                     bindings_written,
                                     machines_written
                                 );
-                                transition !after_decls.ok || after_decls.bindings_written > out_bindings.length || after_decls.machines_written > out_machines.length {
+                                match !after_decls.ok || after_decls.bindings_written > out_bindings.length || after_decls.machines_written > out_machines.length {
                                     true ->
                                         ImportedInterfaceLoadResult {
                                             ok: false,
@@ -552,7 +565,7 @@ public machine resolve_imported_interfaces_into_side_table(
                                             after_decls.bindings_written,
                                             after_decls.machines_written
                                         );
-                                        transition !after_machines.ok || after_machines.bindings_written > out_bindings.length || after_machines.machines_written > out_machines.length {
+                                        match !after_machines.ok || after_machines.bindings_written > out_bindings.length || after_machines.machines_written > out_machines.length {
                                             true ->
                                                 ImportedInterfaceLoadResult {
                                                     ok: false,
@@ -584,6 +597,7 @@ public machine resolve_imported_interfaces_into_side_table(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -5,11 +5,16 @@ machine bad(sp: u64, rem: u64) -> u64
 {
     transition sp == 0u64 {
         true -> 0u64,
-        false -> {
+        false -> bad_advance(sp, rem)
+    }
+
+    machine bad_advance(sp: u64, rem: u64) -> u64
+    requires sp <= 1048576u64 && rem <= 1048576u64
+    terminates by 2u64 * rem + sp
+        requires sp > 0u64 {
             transition 2u64 * rem + sp <= 2u64 * rem + sp {
                 true -> bad(sp, rem),
                 false -> 0u64
             }
         }
-    }
 }

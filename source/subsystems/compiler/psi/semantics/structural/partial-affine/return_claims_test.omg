@@ -10,7 +10,8 @@ public trait ReturnClaimTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -42,7 +43,8 @@ machine binding(
 
 public machine test_ordered_and_reordered_return_claims()
     satisfies ReturnClaimTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: [|partial_core|::PathSeg; 5] = [
         field(9u64),
         field(2u64),
@@ -70,7 +72,8 @@ public machine test_ordered_and_reordered_return_claims()
 
 public machine test_only_paths_through_cases_are_optional()
     satisfies ReturnClaimTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: [|partial_core|::PathSeg; 4] = [
         field(4u64),
         |partial_core|::PathSeg { kind: |partial_core|::SEG_CASE, id: 5u64 },
@@ -87,7 +90,8 @@ public machine test_only_paths_through_cases_are_optional()
 
 public machine test_root_claim_and_invalid_spans()
     satisfies ReturnClaimTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: [|partial_core|::PathSeg; 1] = [|partial_core|::PathSeg { kind: |partial_core|::SEG_OTHER, id: 1u64 }];
     mutable paths: [|partial_core|::PathSlice; 1] = [path(1u64, 0u64)];
     let bindings: [|ctc|::ReturnBinding; 1] = [binding(1u64, 0u64, 0u64)];
@@ -104,7 +108,8 @@ public machine test_root_claim_and_invalid_spans()
 
 public machine test_deep_prefix_and_duplicate_claims()
     satisfies ReturnClaimTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: [|partial_core|::PathSeg; 11] = [
         field(0u64),
         field(1u64),
@@ -136,8 +141,9 @@ machine fill_claims(
 )
     requires pool.length == paths.length && pool.length == bindings.length
     requires index <= pool.length
-    terminates by pool.length - index {
-    transition index < pool.length {
+    terminates by pool.length - index
+{
+    match index < pool.length {
         true -> {
             pool[index] = field(index);
             paths[index] = path(index, 1u64);
@@ -145,12 +151,13 @@ machine fill_claims(
             fill_claims(pool, paths, bindings, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_high_slots_are_distinct_and_required()
     satisfies ReturnClaimTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [|partial_core|::PathSeg; 80];
     mutable paths: [|partial_core|::PathSlice; 80];
     mutable bindings: [|ctc|::ReturnBinding; 80];

@@ -15,8 +15,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -26,7 +27,8 @@ machine require_true(
 
 public machine test_root_binding_resolution_narrowing_and_duplicate_slot_refusal()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let candidates: [|bindings|::MachineBindingCandidate; 3] = [
         |bindings|::MachineBindingCandidate {
             symbol_id: 10u64,
@@ -99,7 +101,8 @@ public machine test_root_binding_resolution_narrowing_and_duplicate_slot_refusal
 
 public machine test_authored_default_checks_the_formed_selection_before_append()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable call: |defaults|::AuthoredDefaultStatement = |defaults|::AuthoredDefaultStatement {
         is_call_statement: true,
         target_is_select_provider: true,
@@ -145,8 +148,9 @@ public machine test_authored_default_checks_the_formed_selection_before_append()
     )
         requires index <= rows.length
         requires rows.length <= 24
-        terminates by rows.length - index {
-        transition index == rows.length {
+        terminates by rows.length - index
+    {
+        match index == rows.length {
             true -> {},
             false -> {
                 rows[index].subject.kind = |choices|::SUBJ_BOUNDARY_REQUIREMENT;
@@ -154,13 +158,14 @@ public machine test_authored_default_checks_the_formed_selection_before_append()
                 rows[index].provider_type.symbol.raw = (index + 100) as u32;
                 fill(rows, index + 1)
             }
-        }
+        };
     }
 }
 
 public machine test_authored_bindings_use_their_own_visibility()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two file aliases expose identically named machines. Each occurrence
     // sees one machine. The last row keeps the hidden name for diagnostics.
     let rows: [|bindings|::MachineBindingCandidate; 3] = [
@@ -222,19 +227,22 @@ public machine test_authored_bindings_use_their_own_visibility()
 
 public machine test_empty_product_and_invalid_binding_mode()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
-        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as product_init } -> {
             mutable product: |symbols|::ResolvedSyntaxSideTable = move product_init;
-    mutable rows: [|bindings|::MachineBindingCandidate; 2];
-    |member|::candidates(@product, |symbols|::ROOT_SYMBOL, 0u64, 0u64, 1u32, @mutable rows[..], 0u64);
-    require_true(!rows[0u64].in_scope);
+            mutable rows: [|bindings|::MachineBindingCandidate; 2];
+            |member|::candidates(@product, |symbols|::ROOT_SYMBOL, 0u64, 0u64, 1u32, @mutable rows[..], 0u64);
+            require_true(!rows[0u64].in_scope);
 
-    mutable req: |bindings|::RootBindingRequest;
-    req.mode = 255u8;
-    let outcome: |bindings|::SingleRootBindingResolution = |bindings|::resolve_authored_root_binding(req, @rows[..]);
-    require_true(outcome.status == |bindings|::ROOT_BIND_INVALID_MODE);
+            mutable req: |bindings|::RootBindingRequest;
+            req.mode = 255u8;
+            let outcome: |bindings|::SingleRootBindingResolution = |bindings|::resolve_authored_root_binding(req, @rows[..]);
+            require_true(outcome.status == |bindings|::ROOT_BIND_INVALID_MODE);
             |symbols|::resolved_syntax_side_table_release(move product);
         }
     };
@@ -242,7 +250,8 @@ public machine test_empty_product_and_invalid_binding_mode()
 
 public machine test_root_binding_capacity_and_late_duplicate()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 24 root binding requests (> MAX_ROOT_BINDINGS = 16).
     mutable binding_reqs: [|bindings|::RootBindingRequest; 24];
     fill_root_binding_requests(@mutable binding_reqs[..], 0u64);
@@ -274,7 +283,8 @@ public machine test_root_binding_capacity_and_late_duplicate()
         reaches none
         requires index <= reqs.length
         requires reqs.length <= 24u64
-        terminates by reqs.length - index {
+        terminates by reqs.length - index
+    {
         match index == reqs.length {
             true -> {},
             false -> {
@@ -293,6 +303,6 @@ public machine test_root_binding_capacity_and_late_duplicate()
                 };
                 fill_root_binding_requests(reqs, index + 1u64)
             }
-        }
+        };
     }
 }

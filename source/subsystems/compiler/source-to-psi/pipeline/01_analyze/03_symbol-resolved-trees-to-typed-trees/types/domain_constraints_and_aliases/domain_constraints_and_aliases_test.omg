@@ -12,8 +12,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -23,7 +24,8 @@ machine require_true(
 
 public machine test_domain_alias_expansion_cycle_and_dedup()
     satisfies DomainConstraintsAndAliasesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0: leaf D0, 1: leaf D1, 2: alias A2 = D0 + D1 (carrier 10), 3: alias A3 = A2 + D1 (dedup D1),
     // 4: cyclic alias A4 -> A5, 5: cyclic alias A5 -> A4, 6: empty alias A6.
     let decls: [|da|::DomainDecl; 7] = [
@@ -121,7 +123,8 @@ public machine test_domain_alias_expansion_cycle_and_dedup()
 
 public machine test_domain_constraint_selection_arity_ambiguity_and_qualifications()
     satisfies DomainConstraintsAndAliasesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Policy-only constraint span triggers fast-path skips.
     let policy_only: [|dcq|::ConstraintEntry; 2] = [
         |dcq|::ConstraintEntry {
@@ -195,7 +198,8 @@ public machine test_domain_constraint_selection_arity_ambiguity_and_qualificatio
 
 public machine test_refinement_ancestor_chain_and_alias_plan()
     satisfies DomainConstraintsAndAliasesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Chain: 100 -> 200 -> 300 -> 100 (cycle terminates cleanly at 3 nodes).
     let rows: [|cq|::RefinementParentRow; 3] = [
         |cq|::RefinementParentRow {
@@ -227,7 +231,8 @@ public machine test_refinement_ancestor_chain_and_alias_plan()
 
 public machine test_in_place_candidate_qualification_filtering()
     satisfies DomainConstraintsAndAliasesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let policies: [u8; 1] = [2u8];
     let avail_domains: [|cq|::QualifiedDomainEntry; 2] = [
         |cq|::QualifiedDomainEntry {
@@ -290,7 +295,8 @@ public machine test_in_place_candidate_qualification_filtering()
 
 public machine test_order_preserving_expanded_member_dedup()
     satisfies DomainConstraintsAndAliasesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let invalid_member: |da|::ExpandedMemberKey = |da|::ExpandedMemberKey {
         symbol_valid: false,
         symbol_index: 0u32,
@@ -390,7 +396,8 @@ public machine test_order_preserving_expanded_member_dedup()
 
 public machine test_undeclared_domain_owner_diagnosis_and_deferral()
     satisfies DomainConstraintsAndAliasesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Single visible domain with undeclared plain owner (`domain Other::Storage` applied to `Workspace`)
     //    diagnoses MISMATCH_UNDECLARED_OWNER with the undeclared owner name ID.
     let undeclared_owner_cand: [|dcq|::ClosedCarrierCandidate; 1] = [|dcq|::ClosedCarrierCandidate { symbol: 10u32, arity_matches: true, index_args_closed: true, target_owner_resolved: false, target_owner_undeclared: true, undeclared_owner_name: 777u32 }];
@@ -497,7 +504,8 @@ public machine test_undeclared_domain_owner_diagnosis_and_deferral()
 
 public machine test_wired_all_domain_constraints_and_aliases_entrypoints()
     satisfies DomainConstraintsAndAliasesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|entry|::domain_constraints_plan_domain_alias_expansion(false, false) == |cq|::ALIAS_PLAN_NON_ALIAS);
 
     mutable members: [|da|::ExpandedMemberKey; 1];
@@ -513,7 +521,8 @@ public machine test_wired_all_domain_constraints_and_aliases_entrypoints()
 // qualification checks, and contract domain-carrier diagnostic prefix twins.
 public machine test_integer_carrier_families_and_fixed_width_queries()
     satisfies DomainConstraintsAndAliasesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Fixed-width and unbounded integer carriers match their families.
     require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_ANY_INTEGER, |cq|::CARRIER_KIND_FIXED_UNSIGNED, 19u64, false, false, false) == |cq|::CARRIER_ELIG_OK);
     require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_SIGNED, |cq|::CARRIER_KIND_FIXED_SIGNED, 257u64, false, false, false) == |cq|::CARRIER_ELIG_OK);

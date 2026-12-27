@@ -42,7 +42,8 @@ public data SideTableProviderSelectionRow [copy] {
 machine orchestration_error(
     message_code: u32
 ) -> |outcome|::DiagnosticRecord
-    reaches none {
+    reaches none
+{
     |outcome|::diagnostic_with_refusal_kind(|outcome|::diagnostic_error(message_code), |outcome|::REFUSAL_KIND_DRIVER_COMPILER_ORCHESTRATION_FAILED)
 }
 
@@ -50,8 +51,9 @@ machine orchestration_error(
 public machine authorize_current_compilation(
     producer_trusted: bool8
 ) -> |outcome|::DiagnosticRecord
-    reaches none {
-    match producer_trusted {
+    reaches none
+{
+    transition producer_trusted {
         true -> |outcome|::diagnostic_note(COMPILER_OK),
         false -> orchestration_error(COMPILER_ERROR_PRODUCER_AUTHORIZATION_FAILED)
     }
@@ -67,8 +69,9 @@ public machine evaluate_source_consent_policy(
     consent_error: |outcome|::DiagnosticRecord,
     unaccepted_assumption_count: u64
 ) -> |outcome|::DiagnosticRecord
-    reaches none {
-    match has_runtime_consent {
+    reaches none
+{
+    let selected_outcome: |outcome|::DiagnosticRecord = match has_runtime_consent {
         true ->
             match consent_check_ok {
                 true -> |outcome|::diagnostic_note(COMPILER_OK),
@@ -79,7 +82,8 @@ public machine evaluate_source_consent_policy(
                 true -> |outcome|::diagnostic_note(COMPILER_OK),
                 false -> orchestration_error(COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION)
             }
-    }
+    };
+    selected_outcome
 }
 
 public const COMPILER_ERROR_BUILD_PLAN_FAILED: u32 = 220u32;
@@ -128,7 +132,8 @@ public data RuntimeConsentDecision [copy] {
 machine outcome_for_single_diagnostic(
     diagnostic: |outcome|::DiagnosticRecord
 ) -> |outcome|::CompilerRequestOutcome
-    reaches none {
+    reaches none
+{
     let diagnostics: [|outcome|::DiagnosticRecord; 1] = [diagnostic];
     |outcome|::outcome_of_refusal(@diagnostics[0u64..1u64])
 }
@@ -136,8 +141,9 @@ machine outcome_for_single_diagnostic(
 machine plan_status_to_diagnostic(
     plan_status: u8
 ) -> |outcome|::DiagnosticRecord
-    reaches none {
-    match {
+    reaches none
+{
+    let selected_outcome: |outcome|::DiagnosticRecord = match {
         plan_status == |manifest_planner|::PLAN_OK -> |outcome|::diagnostic_note(COMPILER_OK),
         plan_status == |manifest_planner|::PLAN_ERR_INVALID_TARGET || plan_status == |manifest_planner|::PLAN_ERR_TARGET_NOT_REALIZABLE ->
             |outcome|::diagnostic_with_refusal_kind(
@@ -146,12 +152,14 @@ machine plan_status_to_diagnostic(
             ),
         plan_status == |manifest_planner|::PLAN_ERR_DEPENDENCY_CYCLE -> orchestration_error(COMPILER_ERROR_BUILD_GRAPH_CYCLE),
         _ -> orchestration_error(COMPILER_ERROR_BUILD_PLAN_FAILED)
-    }
+    };
+    selected_outcome
 }
 
 public machine runtime_consent_unrestricted(
 ) -> RuntimeConsentDecision
-    reaches none {
+    reaches none
+{
     RuntimeConsentDecision {
         has_runtime_consent: false,
         consent_result: |consent|::ConsentComparisonResult {
@@ -167,7 +175,8 @@ public machine runtime_consent_unrestricted(
 public machine runtime_consent_from_comparison(
     comparison: |consent|::ConsentComparisonResult
 ) -> RuntimeConsentDecision
-    reaches none {
+    reaches none
+{
     RuntimeConsentDecision {
         has_runtime_consent: true,
         consent_result: comparison,
@@ -178,7 +187,8 @@ public machine runtime_consent_from_comparison(
 public machine runtime_consent_with_unaccepted_assumptions(
     unaccepted_assumption_count: u64
 ) -> RuntimeConsentDecision
-    reaches none {
+    reaches none
+{
     RuntimeConsentDecision {
         has_runtime_consent: false,
         consent_result: |consent|::ConsentComparisonResult {
@@ -194,7 +204,8 @@ public machine runtime_consent_with_unaccepted_assumptions(
 public machine evaluate_runtime_consent_decision(
     decision: RuntimeConsentDecision
 ) -> |outcome|::DiagnosticRecord
-    reaches none {
+    reaches none
+{
     evaluate_source_consent_policy(
         decision.has_runtime_consent,
         decision.consent_result.ok,
@@ -213,10 +224,11 @@ public machine plan_build_request(
     validated_plan: @mutable |manifest_planner|::ValidatedBuildPlan,
     plan_buffers: @mutable |manifest_planner|::DynamicPlanBuffers
 ) -> FacadeBuildPlanResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |manifest_planner|::plan_build_manifest(manifest, manifest_buffers, manifest_relative_path, requested_target_name, request, validated_plan, plan_buffers);
     let plan_status: u8 = validated_plan.status;
-    match plan_status == |manifest_planner|::PLAN_OK {
+    let selected_outcome: FacadeBuildPlanResult = match plan_status == |manifest_planner|::PLAN_OK {
         true -> {
             let complete_outcome: |outcome|::CompilerRequestOutcome = |outcome|::outcome_complete();
             FacadeBuildPlanResult {
@@ -246,7 +258,8 @@ public machine plan_build_request(
                 can_retain_psi: false
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Canonical multi-package dependency closure and cycle validation via
@@ -258,7 +271,8 @@ public machine validate_package_graph_request(
     graph_edges: @[|manifest_planner|::GraphEdgeInput],
     alias_pool: @[u8]
 ) -> FacadeGraphPlanResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let graph_outcome: |manifest_planner|::GraphPlanOutcome = |manifest_planner|::plan_package_graph(
         root_role,
         package_digests,
@@ -266,7 +280,7 @@ public machine validate_package_graph_request(
         graph_edges,
         alias_pool
     );
-    match graph_outcome.status == |manifest_planner|::PLAN_OK {
+    let selected_outcome: FacadeGraphPlanResult = match graph_outcome.status == |manifest_planner|::PLAN_OK {
         true -> {
             let complete_outcome: |outcome|::CompilerRequestOutcome = |outcome|::outcome_complete();
             FacadeGraphPlanResult {
@@ -288,7 +302,8 @@ public machine validate_package_graph_request(
                 graph_outcome: graph_outcome
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine profile_supports_hosted_native_executable(
@@ -309,7 +324,7 @@ public machine admit_target_profile_id(
         true -> profile_supports_hosted_native_executable(selected_target_profile),
         false -> true
     };
-    match valid_profile && executable_ok {
+    let selected_outcome: TargetAdmissionResult = match valid_profile && executable_ok {
         false -> {
             let refusal_diagnostic: |outcome|::DiagnosticRecord = |outcome|::diagnostic_with_refusal_kind(
                 |outcome|::diagnostic_error(COMPILER_ERROR_UNSUPPORTED_TARGET),
@@ -342,7 +357,8 @@ public machine admit_target_profile_id(
                 architecture: realized_target.architecture
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Resolve and validate a target profile name through `{backend_target}`.
@@ -381,7 +397,7 @@ public machine admit_facade_psi_publication(
     operations: @[|psi_sync|::SyncOperationRow]
 ) -> FacadeSyncAdmissionResult {
     let sync_review: |psi_sync|::SyncReviewResult = |psi_sync|::admit_psi_publication(summary, boundaries, machines, blocks, operations);
-    match sync_review.admitted {
+    let selected_outcome: FacadeSyncAdmissionResult = match sync_review.admitted {
         true -> {
             let complete_outcome: |outcome|::CompilerRequestOutcome = |outcome|::outcome_complete();
             FacadeSyncAdmissionResult {
@@ -403,7 +419,8 @@ public machine admit_facade_psi_publication(
                 sync_review: sync_review
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Declared calling-policy admission before provider selection (`#19349`) via
@@ -436,7 +453,7 @@ public machine admit_facade_published_calling_policy(
                 queue_scratch
             )
     };
-    match admitted {
+    let selected_outcome: FacadeSyncAdmissionResult = match admitted {
         true -> {
             let complete_outcome: |outcome|::CompilerRequestOutcome = |outcome|::outcome_complete();
             FacadeSyncAdmissionResult {
@@ -466,7 +483,8 @@ public machine admit_facade_published_calling_policy(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Entryless package calling-policy inventory and direct-call closure review
@@ -491,7 +509,7 @@ public machine review_facade_package_policies(
             },
         true -> |psi_sync|::package_policies(summary, boundaries, machines, blocks, operations, declared_policies, roots_out, seen_scratch, queue_scratch)
     };
-    match policy_review.status == |psi_sync|::POLICY_OK {
+    let selected_outcome: FacadePolicyReviewResult = match policy_review.status == |psi_sync|::POLICY_OK {
         true -> {
             let complete_outcome: |outcome|::CompilerRequestOutcome = |outcome|::outcome_complete();
             FacadePolicyReviewResult {
@@ -513,7 +531,8 @@ public machine review_facade_package_policies(
                 policy_review: policy_review
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Live CLI stage selection routed through target profile admission and
@@ -525,14 +544,15 @@ public machine select_target_stage(
     request: |manifest_planner|::BuildPlanRequest
 ) -> |manifest_planner|::SelectedStage {
     let target_admission: TargetAdmissionResult = admit_target_profile_id(target_profile, false);
-    match target_admission.ok {
+    let outcome: |manifest_planner|::SelectedStage = match target_admission.ok {
         false -> |manifest_planner|::SelectedStage {
                 status: |manifest_planner|::PLAN_ERR_INVALID_TARGET,
                 selected_target_profile: target_profile,
                 ..
             },
         true -> |manifest_planner|::select_stage(roots, logical_path, |backend_target_profile|::profile_target_name(target_profile), request)
-    }
+    };
+    outcome
 }
 
 // Target and producer admission gate for saved Psi native compilation.
@@ -591,7 +611,8 @@ public machine search_imported_package(
     target: |consent|::Digest32
 ) -> PackageSearchResult
     reaches none
-    ensures result.slot_index <= entries.length {
+    ensures result.slot_index <= entries.length
+{
     bsearch(entries, entries.length, target, 0u64, entries.length)
 
     machine bsearch(
@@ -604,8 +625,9 @@ public machine search_imported_package(
         requires total <= table.length && low <= total && span <= total - low
         reaches none
         ensures result.slot_index <= total
-        terminates by span {
-        match span == 0u64 {
+        terminates by span
+    {
+        let outcome: PackageSearchResult = match span == 0u64 {
             true -> PackageSearchResult { found: false, slot_index: low },
             false -> {
                 let half: u64 = span / 2u64;
@@ -625,7 +647,8 @@ public machine search_imported_package(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -634,9 +657,10 @@ machine digest_heap_less(
     right: |consent|::Digest32,
     descending: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let ord: u8 = |consent|::compare_digest32(left, right);
-    match descending {
+    transition descending {
         false -> ord == |consent|::ORDERING_LESS,
         true -> ord == |consent|::ORDERING_GREATER
     }
@@ -650,9 +674,10 @@ machine sift_down_digests(
 )
     requires root_index < heap_size && heap_size <= values.length
     reaches none
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -667,7 +692,7 @@ machine sift_down_digests(
                     }
                 }
             };
-            transition heap_size - best_child < heap_size - root_index && digest_heap_less(values[root_index], values[best_child], descending) {
+            match heap_size - best_child < heap_size - root_index && digest_heap_less(values[root_index], values[best_child], descending) {
                 false -> {},
                 true -> {
                     let saved_digest: |consent|::Digest32 = values[root_index];
@@ -677,7 +702,7 @@ machine sift_down_digests(
                 }
             }
         }
-    }
+    };
 }
 
 machine digests_ordered_slice(
@@ -688,15 +713,17 @@ machine digests_ordered_slice(
 ) -> bool8
     requires index >= 1u64 && index <= count && count <= values.length
     reaches none
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match digest_heap_less(values[index], values[index - 1u64], descending) {
                 true -> false,
                 false -> digests_ordered_slice(values, index + 1u64, count, descending)
             }
-    }
+    };
+    outcome
 }
 
 machine sort_digests_heapsort(
@@ -705,7 +732,8 @@ machine sort_digests_heapsort(
     descending: bool8
 )
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     match count > 1u64 {
         false -> {},
         true ->
@@ -716,7 +744,7 @@ machine sort_digests_heapsort(
                     drain_heap(values, count, descending);
                 }
             }
-    }
+    };
 
     machine build_heap(
         values: @mutable [|consent|::Digest32],
@@ -726,14 +754,15 @@ machine sort_digests_heapsort(
     )
         requires value_count <= values.length && remaining_roots <= value_count
         reaches none
-        terminates by remaining_roots {
+        terminates by remaining_roots
+    {
         match remaining_roots > 0u64 {
             false -> {},
             true -> {
                 sift_down_digests(values, remaining_roots - 1u64, value_count, descending);
                 build_heap(values, value_count, remaining_roots - 1u64, descending)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -743,7 +772,8 @@ machine sort_digests_heapsort(
     )
         requires heap_size <= values.length
         reaches none
-        terminates by heap_size {
+        terminates by heap_size
+    {
         match heap_size > 1u64 {
             false -> {},
             true -> {
@@ -754,7 +784,7 @@ machine sort_digests_heapsort(
                 sift_down_digests(values, 0u64, last_index, descending);
                 drain_heap(values, last_index, descending)
             }
-        }
+        };
     }
 }
 
@@ -764,8 +794,9 @@ machine dedup_sorted_digests_slice(
 ) -> u64
     requires total_count <= values.length
     reaches none
-    ensures result <= total_count {
-    match total_count <= 1u64 {
+    ensures result <= total_count
+{
+    transition total_count <= 1u64 {
         true -> total_count,
         false -> dedup_loop(values, 1u64, 1u64, total_count)
     }
@@ -779,8 +810,9 @@ machine dedup_sorted_digests_slice(
         requires total <= array.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= total
         reaches none
         ensures result <= total
-        terminates by total - read_idx {
-        match read_idx < total {
+        terminates by total - read_idx
+    {
+        let outcome: u64 = match read_idx < total {
             false -> write_idx,
             true -> {
                 let prev: |consent|::Digest32 = array[write_idx - 1u64];
@@ -793,7 +825,8 @@ machine dedup_sorted_digests_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -801,7 +834,8 @@ machine failed_reviewed_providers_summary(
     diag: |outcome|::DiagnosticRecord
 ) -> ReviewedPackageProviders
     reaches none
-    ensures result.direct_imported_count == 0u64 && result.component_assumption_count == 0u64 {
+    ensures result.direct_imported_count == 0u64 && result.component_assumption_count == 0u64
+{
     ReviewedPackageProviders {
         ok: false,
         provider_selection_id: 0u64,
@@ -830,8 +864,9 @@ public machine review_package_providers(
 ) -> ReviewedPackageProviders
     reaches none
     ensures result.direct_imported_count <= direct_imported_out.length
-    ensures result.component_assumption_count <= component_assumptions_out.length {
-    match checked.has_subject && |consent|::digest32_equals(checked.subject, root_package) {
+    ensures result.component_assumption_count <= component_assumptions_out.length
+{
+    let selected_outcome: ReviewedPackageProviders = match checked.has_subject && |consent|::digest32_equals(checked.subject, root_package) {
         false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH)),
         true ->
             match checked.independent_packages_valid {
@@ -929,7 +964,8 @@ public machine review_package_providers(
                         }
                     }
             }
-    }
+    };
+    selected_outcome
 
     machine seed_reverse_pending_slice(
         suppliers: @[|consent|::Digest32],
@@ -940,7 +976,8 @@ public machine review_package_providers(
     )
         requires remaining <= suppliers.length && suppliers.length <= stack.length
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining > 0u64 {
             false -> {},
             true -> {
@@ -967,14 +1004,15 @@ public machine review_package_providers(
                     }
                 }
             }
-        }
+        };
     }
 
     machine catalog_is_strictly_ascending_csr(
         catalog: @[ExportedComponentDescription]
     ) -> bool8
-        reaches none {
-        match catalog.length <= 1u64 {
+        reaches none
+    {
+        transition catalog.length <= 1u64 {
             true -> true,
             false -> scan_sorted(catalog, 1u64)
         }
@@ -985,15 +1023,17 @@ public machine review_package_providers(
         ) -> bool8
             requires index >= 1u64 && index <= entries.length
             reaches none
-            terminates by entries.length - index {
-            match index < entries.length {
+            terminates by entries.length - index
+        {
+            let outcome: bool8 = match index < entries.length {
                 false -> true,
                 true ->
                     match |consent|::compare_digest32(entries[index - 1u64].package_identity, entries[index].package_identity) == |consent|::ORDERING_LESS {
                         false -> false,
                         true -> scan_sorted(entries, index + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1002,7 +1042,8 @@ public machine review_package_providers(
         target_package: |consent|::Digest32
     ) -> u64
         reaches none
-        ensures result <= catalog.length {
+        ensures result <= catalog.length
+    {
         bsearch_loop(catalog, target_package, 0u64, catalog.length)
 
         machine bsearch_loop(
@@ -1014,12 +1055,13 @@ public machine review_package_providers(
             requires low_index <= high_index && high_index <= entries.length
             reaches none
             ensures result <= entries.length
-            terminates by high_index - low_index {
-            transition low_index < high_index {
+            terminates by high_index - low_index
+        {
+            let outcome: u64 = match low_index < high_index {
                 false -> entries.length,
                 true -> {
                     let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-                    transition mid_index >= low_index && mid_index < high_index {
+                    match mid_index >= low_index && mid_index < high_index {
                         false -> entries.length,
                         true -> {
                             let order: u8 = |consent|::compare_digest32(entries[mid_index].package_identity, key);
@@ -1034,7 +1076,8 @@ public machine review_package_providers(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1045,15 +1088,17 @@ public machine review_package_providers(
     ) -> u64
         requires desc_idx <= catalog.length
         reaches none
-        terminates by catalog.length - desc_idx {
-        match desc_idx < catalog.length {
+        terminates by catalog.length - desc_idx
+    {
+        let outcome: u64 = match desc_idx < catalog.length {
             false -> catalog.length,
             true ->
                 match |consent|::digest32_equals(catalog[desc_idx].package_identity, target_package) {
                     true -> desc_idx,
                     false -> find_description_csr(catalog, target_package, desc_idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine insert_imported_entry_slice(
@@ -1062,9 +1107,10 @@ public machine review_package_providers(
         insert_slot: u64,
         entry: ImportedPackageEntry
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let current: u64 = $table_count;
-        match current < table.length && insert_slot <= current {
+        let outcome: bool8 = match current < table.length && insert_slot <= current {
             false -> false,
             true -> {
                 shift_right_slice(table, current, insert_slot);
@@ -1072,7 +1118,8 @@ public machine review_package_providers(
                 $table_count = current + 1u64;
                 true
             }
-        }
+        };
+        outcome
 
         machine shift_right_slice(
             array: @mutable [ImportedPackageEntry],
@@ -1081,7 +1128,8 @@ public machine review_package_providers(
         )
             requires stop_idx <= cursor && cursor < array.length
             reaches none
-            terminates by cursor - stop_idx {
+            terminates by cursor - stop_idx
+        {
             match cursor > stop_idx {
                 false -> {},
                 true -> {
@@ -1089,7 +1137,7 @@ public machine review_package_providers(
                     array[cursor] = array[prev];
                     shift_right_slice(array, prev, stop_idx)
                 }
-            }
+            };
         }
     }
 
@@ -1108,8 +1156,9 @@ public machine review_package_providers(
         requires sup_start <= sup_pool.length && sup_count <= sup_pool.length - sup_start
         requires sup_idx <= sup_count && imported_len <= imported_table.length
         reaches none
-        terminates by sup_count - sup_idx {
-        match sup_idx < sup_count {
+        terminates by sup_count - sup_idx
+    {
+        let outcome: u32 = match sup_idx < sup_count {
             false -> {
                 let slen: u64 = $stack_count;
                 match added_any && slen > 1u64 && slen <= stack.length && !$stack_strictly_desc {
@@ -1180,7 +1229,8 @@ public machine review_package_providers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Each step consumes a new import slot or discards one pending duplicate.
@@ -1197,16 +1247,17 @@ public machine review_package_providers(
         pending_count: u64
     ) -> u32
         reaches none
-        terminates by (remaining_imports, pending_count) {
+        terminates by (remaining_imports, pending_count)
+    {
         let count: u64 = $imported_count;
-        transition {
+        let outcome: u32 = match {
             pending_count == 0 -> COMPILER_OK,
             pending_count > pending.length || count > imported.length -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
             _ -> {
                 let next: u64 = pending_count - 1;
                 let package_identity: |consent|::Digest32 = pending[next];
                 let lookup: PackageSearchResult = search_imported_package(@imported[..count], package_identity);
-                transition {
+                match {
                     lookup.found ->
                         expand_closure_csr(catalog, catalog_sorted, supplier_pool, pending, sorted, imported, imported_count, remaining_imports, next),
                     remaining_imports == 0 -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
@@ -1215,14 +1266,14 @@ public machine review_package_providers(
                             true -> bsearch_description_csr(catalog, package_identity),
                             false -> find_description_csr(catalog, package_identity, 0u64)
                         };
-                        transition slot < catalog.length {
+                        match slot < catalog.length {
                             false -> COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION,
                             true -> {
                                 let description: ExportedComponentDescription = catalog[slot];
                                 let start: u64 = description.independent_supplier_start;
                                 let length: u64 = description.independent_supplier_count;
                                 let entry: ImportedPackageEntry = ImportedPackageEntry { package_identity: package_identity, description_index: slot };
-                                transition {
+                                match {
                                     description.schema_version != COMPONENT_DESCRIPTION_SCHEMA_V3 || !description.verification_valid || !|consent|::digest32_equals(description.expected_subject, description.actual_subject) ->
                                         COMPILER_ERROR_COMPONENT_VERIFICATION_FAILED,
                                     start > supplier_pool.length || length > supplier_pool.length - start -> COMPILER_ERROR_COMPONENT_VERIFICATION_FAILED,
@@ -1247,7 +1298,7 @@ public machine review_package_providers(
                                                 ),
                                             false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED
                                         };
-                                        transition status == COMPILER_OK {
+                                        match status == COMPILER_OK {
                                             false -> status,
                                             true ->
                                                 expand_closure_csr(
@@ -1269,7 +1320,8 @@ public machine review_package_providers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine gather_from_imported_csr(
@@ -1283,8 +1335,9 @@ public machine review_package_providers(
     ) -> bool8
         requires entry_idx <= entry_count && entry_count <= imported_table.length
         reaches none
-        terminates by entry_count - entry_idx {
-        match entry_idx < entry_count {
+        terminates by entry_count - entry_idx
+    {
+        let outcome: bool8 = match entry_idx < entry_count {
             false -> true,
             true -> {
                 let entry: ImportedPackageEntry = imported_table[entry_idx];
@@ -1307,7 +1360,8 @@ public machine review_package_providers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_component_slice_csr(
@@ -1320,8 +1374,9 @@ public machine review_package_providers(
     ) -> bool8
         requires row_offset <= slice_count
         reaches none
-        terminates by slice_count - row_offset {
-        match row_offset < slice_count {
+        terminates by slice_count - row_offset
+    {
+        let outcome: bool8 = match row_offset < slice_count {
             false -> true,
             true ->
                 match base_offset <= pool.length && row_offset < pool.length - base_offset {
@@ -1338,7 +1393,8 @@ public machine review_package_providers(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     // Direct inputs may repeat or arrive out of catalog order. Retain exactly
@@ -1352,22 +1408,24 @@ public machine review_package_providers(
     ) -> bool8
         requires index <= roots.length
         reaches none
-        terminates by roots.length - index {
+        terminates by roots.length - index
+    {
         let count: u64 = $written;
-        transition {
+        let outcome: bool8 = match {
             index == roots.length -> true,
             count > output.length -> false,
             _ -> {
                 let key: |consent|::Digest32 = roots[index];
                 let slot: PackageSearchResult = search_imported_package(@output[..count], key);
                 let source: PackageSearchResult = search_imported_package(imported, key);
-                transition {
+                match {
                     !source.found || source.slot_index >= imported.length -> false,
                     !slot.found && !insert_imported_entry_slice(output, written, slot.slot_index, imported[source.slot_index]) -> false,
                     _ -> retain_direct_suppliers_csr(imported, roots, index + 1, output, written)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1389,8 +1447,9 @@ public machine review_package_providers_via_side_tables(
 ) -> ReviewedPackageProviders
     reaches none
     ensures result.direct_imported_count <= direct_imported_out.length
-    ensures result.component_assumption_count <= component_assumptions_out.length {
-    match checked.has_subject && |consent|::digest32_equals(checked.subject, root_package) {
+    ensures result.component_assumption_count <= component_assumptions_out.length
+{
+    let outcome: ReviewedPackageProviders = match checked.has_subject && |consent|::digest32_equals(checked.subject, root_package) {
         false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH)),
         true -> {
             mutable direct_count: u64 = 0u64;
@@ -1436,7 +1495,8 @@ public machine review_package_providers_via_side_tables(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_direct_suppliers_slice(
         selections: @[SideTableProviderSelectionRow],
@@ -1447,8 +1507,9 @@ public machine review_package_providers_via_side_tables(
     ) -> u32
         requires sel_idx <= selections.length
         reaches none
-        terminates by selections.length - sel_idx {
-        match sel_idx < selections.length {
+        terminates by selections.length - sel_idx
+    {
+        let outcome: u32 = match sel_idx < selections.length {
             false -> COMPILER_OK,
             true -> {
                 let sel: SideTableProviderSelectionRow = selections[sel_idx];
@@ -1471,7 +1532,8 @@ public machine review_package_providers_via_side_tables(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1501,14 +1563,15 @@ public machine verify_runtime_consent_slices(
     realized_scratch: @mutable [|consent|::RealizedPermissionRow],
     collected_permissions_scratch: @mutable [|consent|::RuntimeServicePermission]
 ) -> |consent|::ConsentComparisonResult
-    reaches none {
+    reaches none
+{
     mutable collected_assumption_count: u64 = 0u64;
     let assumption_diagnostic: |outcome|::DiagnosticRecord = |consent|::collect_component_assumptions_slice(
         component_inputs,
         collected_assumptions_scratch,
         @mutable collected_assumption_count
     );
-    match |outcome|::diagnostic_is_error(assumption_diagnostic) {
+    let selected_outcome: |consent|::ConsentComparisonResult = match |outcome|::diagnostic_is_error(assumption_diagnostic) {
         true ->
             |consent|::ConsentComparisonResult {
                 ok: false,
@@ -1552,5 +1615,6 @@ public machine verify_runtime_consent_slices(
                         collected_permissions_scratch
                     )
             }
-    }
+    };
+    selected_outcome
 }

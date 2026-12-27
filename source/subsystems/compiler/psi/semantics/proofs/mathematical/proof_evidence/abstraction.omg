@@ -59,8 +59,9 @@ machine init_global_bindings(
     binding_index: u64
 )
     requires count <= 4294967295u64 && count <= bindings.length && binding_index <= count
-    terminates by count - binding_index {
-    transition binding_index < count {
+    terminates by count - binding_index
+{
+    match binding_index < count {
         true -> {
             bindings[binding_index] = AbsBinding {
                 kind: BINDING_GLOBAL,
@@ -70,7 +71,7 @@ machine init_global_bindings(
             init_global_bindings(bindings, count, binding_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine mark_param_bindings(
@@ -80,8 +81,9 @@ machine mark_param_bindings(
     selected_index: u64
 ) -> BindingPlanResult
     requires decls.length <= bindings.length && selected.length <= 4294967295u64 && selected_index <= selected.length
-    terminates by selected.length - selected_index {
-    transition selected_index < selected.length {
+    terminates by selected.length - selected_index
+{
+    let outcome: BindingPlanResult = match selected_index < selected.length {
         true -> {
             let depth: u32 = selected[selected_index];
             let di: u64 = depth as u64;
@@ -128,7 +130,8 @@ machine mark_param_bindings(
             }
         },
         _ -> BindingPlanResult { status: ABS_OK, offending_decl: 0u32, global_count: 0u32 }
-    }
+    };
+    outcome
 }
 
 // Classify dependencies against the already planned declaration prefix.
@@ -145,7 +148,7 @@ public machine plan_abstraction_bindings(
     max_steps: u64
 ) -> BindingPlanResult {
     let count: u64 = node_len as u64;
-    transition {
+    let outcome: BindingPlanResult = match {
         decls.length > 4294967295 || selected.length > 4294967295 || decls.length > out_bindings.length ->
             BindingPlanResult { status: ABS_ERR_DEPTH_OVERFLOW, .. },
         count > nodes.length -> BindingPlanResult { status: ABS_ERR_DUMMY_TERM, .. },
@@ -153,7 +156,7 @@ public machine plan_abstraction_bindings(
         _ -> {
             init_global_bindings(out_bindings, decls.length, 0);
             let parameters: BindingPlanResult = mark_param_bindings(decls, selected, out_bindings, 0);
-            transition parameters.status == ABS_OK {
+            match parameters.status == ABS_OK {
                 false -> parameters,
                 true -> {
                     |postorder|::clear(marks, count);
@@ -161,7 +164,8 @@ public machine plan_abstraction_bindings(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine classify(
         nodes: @[|tw|::TermNode],
@@ -177,8 +181,9 @@ public machine plan_abstraction_bindings(
         globals: u32
     ) -> BindingPlanResult
         requires declarations.length <= 4294967295 && declarations.length <= bindings.length && position <= declarations.length
-        terminates by declarations.length - position {
-        transition position < declarations.length {
+        terminates by declarations.length - position
+    {
+        let outcome: BindingPlanResult = match position < declarations.length {
             false -> BindingPlanResult { status: ABS_OK, global_count: globals, .. },
             true -> {
                 let declaration: |tw|::Declaration = declarations[position];
@@ -190,7 +195,7 @@ public machine plan_abstraction_bindings(
                 let bound: bool8 = bindings[position].kind == BINDING_BOUND;
                 let dependent: bool8 = status == ABS_OK && (((declaration.ty as u64) < dependencies.length && dependencies[declaration.ty as u64])
                     || (declaration.has_body && (declaration.body as u64) < dependencies.length && dependencies[declaration.body as u64]));
-                transition {
+                match {
                     status != ABS_OK -> BindingPlanResult {
                             status: status,
                             offending_decl: position as u32,
@@ -232,7 +237,8 @@ public machine plan_abstraction_bindings(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // A shared subterm is classified once. Constants can only refer to
@@ -264,14 +270,15 @@ public machine plan_abstraction_bindings(
         position: u64
     ) -> u8
         requires position <= order.length
-        terminates by order.length - position {
-        transition position < order.length {
+        terminates by order.length - position
+    {
+        let outcome: u8 = match position < order.length {
             false -> ABS_OK,
             true -> {
                 let entry: |postorder|::Ordered = order[position];
                 let slot: u64 = entry.term as u64;
                 let declaration: u64 = entry.node.payload as u64;
-                transition {
+                match {
                     slot >= dependencies.length -> ABS_ERR_DUMMY_TERM,
                     entry.node.tag == |tw|::TERM_CONSTANT && declaration >= bindings.length -> ABS_ERR_UNKNOWN_DECL,
                     _ -> {
@@ -284,7 +291,8 @@ public machine plan_abstraction_bindings(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine child_depends(
@@ -292,17 +300,19 @@ public machine plan_abstraction_bindings(
         dependencies: @[bool8],
         count: u64
     ) -> bool8
-        terminates by count {
-        transition count > 0 {
+        terminates by count
+    {
+        let outcome: bool8 = match count > 0 {
             false -> false,
             true -> {
                 let child: u64 = |tw|::term_child_at(node, count - 1) as u64;
-                transition child < dependencies.length && dependencies[child] {
+                match child < dependencies.length && dependencies[child] {
                     true -> true,
                     false -> child_depends(node, dependencies, count - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -382,7 +392,7 @@ public machine rewrite_abstracted_term(
         true -> byte_length as u64,
         _ -> nodes.length
     };
-    match {
+    let outcome: RewriteResult = match {
         (root as u64) >= eff -> RewriteResult {
                 status: ABS_ERR_DUMMY_TERM,
                 handle: 0u32,
@@ -402,7 +412,8 @@ public machine rewrite_abstracted_term(
             work[0] = RewriteWork { term: root, scope: scope, action: RewriteAction::Visit };
             run(nodes, byte_length, bindings, work, values, 1u64, 0u64, budget.remaining_steps)
         }
-    }
+    };
+    outcome
 
     machine push_children_rev(
         node: |tw|::TermNode,
@@ -415,8 +426,9 @@ public machine rewrite_abstracted_term(
         requires cc <= 4u64 && remaining <= cc
         requires top <= work.length
         ensures result.top <= work.length
-        terminates by remaining {
-        transition remaining > 0u64 && top < work.length {
+        terminates by remaining
+    {
+        let outcome: PushRevResult = match remaining > 0u64 && top < work.length {
             true -> {
                 let key: u64 = remaining - 1u64;
                 let bind_add: u32 = |tw|::term_child_binders(node.tag, key);
@@ -437,7 +449,8 @@ public machine rewrite_abstracted_term(
                 }
             },
             _ -> PushRevResult { ok: true, top: top }
-        }
+        };
+        outcome
     }
 
     machine visit_constant_binding(
@@ -454,9 +467,10 @@ public machine rewrite_abstracted_term(
         next_budget: |tw|::Budget
     ) -> RewriteStep
         requires frame_index < work.length
-        requires vlen <= values.length {
+        requires vlen <= values.length
+    {
         let decl_index: u64 = node.payload as u64;
-        match decl_index >= bindings.length {
+        let outcome: RewriteStep = match decl_index >= bindings.length {
             true -> rewrite_error_step(ABS_ERR_UNKNOWN_DECL, cur_len, node.payload, next_budget),
             _ -> {
                 let binding: AbsBinding = bindings[decl_index];
@@ -527,7 +541,8 @@ public machine rewrite_abstracted_term(
                     _ -> rewrite_error_step(ABS_ERR_DUMMY_TERM, cur_len, node.payload, next_budget)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine visit_non_constant(
@@ -542,9 +557,10 @@ public machine rewrite_abstracted_term(
         next_budget: |tw|::Budget
     ) -> RewriteStep
         requires frame_index < work.length
-        requires vlen <= values.length {
+        requires vlen <= values.length
+    {
         let child_count: u64 = |tw|::term_child_count(node.tag);
-        match {
+        let outcome: RewriteStep = match {
             child_count == 0u64 && vlen >= values.length -> rewrite_error_step(ABS_ERR_STACK_OVERFLOW, cur_len, 0u32, next_budget),
             child_count == 0u64 -> {
                 values[vlen] = term_handle;
@@ -560,7 +576,8 @@ public machine rewrite_abstracted_term(
                     _ -> rewrite_continue_step(cur_len, pushed.top, vlen, next_budget)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_node(
@@ -575,7 +592,7 @@ public machine rewrite_abstracted_term(
         next_budget: |tw|::Budget
     ) -> RewriteStep {
         let child_count: u64 = |tw|::term_child_count(node.tag);
-        match first >= values.length || child_count > values.length - first || first + child_count != vlen {
+        let outcome: RewriteStep = match first >= values.length || child_count > values.length - first || first + child_count != vlen {
             true -> rewrite_error_step(ABS_ERR_STACK_OVERFLOW, cur_len, 0u32, next_budget),
             _ -> {
                 let c0: u32 = match child_count > 0u64 {
@@ -619,7 +636,8 @@ public machine rewrite_abstracted_term(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_rewrite_frame(
@@ -633,11 +651,12 @@ public machine rewrite_abstracted_term(
         next_budget: |tw|::Budget
     ) -> RewriteStep
         requires frame_index < work.length
-        requires vlen <= values.length {
+        requires vlen <= values.length
+    {
         let frame: RewriteWork = work[frame_index];
         let term_handle: u32 = frame.term;
         let slot: u64 = term_handle as u64;
-        match slot >= (cur_len as u64) || slot >= nodes.length {
+        let outcome: RewriteStep = match slot >= (cur_len as u64) || slot >= nodes.length {
             true -> rewrite_error_step(ABS_ERR_DUMMY_TERM, cur_len, 0u32, next_budget),
             _ -> {
                 let node: |tw|::TermNode = nodes[slot];
@@ -667,7 +686,8 @@ public machine rewrite_abstracted_term(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run(
@@ -683,8 +703,9 @@ public machine rewrite_abstracted_term(
         requires work.length >= 1
         requires values.length >= 1u64
         requires top <= work.length && vlen <= values.length
-        terminates by remaining_steps {
-        transition top > 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: RewriteResult = match top > 0u64 {
             true ->
                 match remaining_steps == 0u32 {
                     true ->
@@ -733,7 +754,8 @@ public machine rewrite_abstracted_term(
                             budget: |tw|::Budget { remaining_steps: remaining_steps }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -749,7 +771,7 @@ public machine quantify_declaration_parameters(
     work: @mutable [RewriteWork],
     values: @mutable [u32]
 ) -> RewriteResult {
-    match decls.length > 4294967295u64 || selected.length > 4294967295u64 || bindings.length < decls.length {
+    let outcome: RewriteResult = match decls.length > 4294967295u64 || selected.length > 4294967295u64 || bindings.length < decls.length {
         true -> RewriteResult {
                 status: ABS_ERR_DEPTH_OVERFLOW,
                 handle: 0u32,
@@ -803,7 +825,8 @@ public machine quantify_declaration_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine wrap_pi_telescope(
         nodes: @mutable [|tw|::TermNode],
@@ -818,8 +841,9 @@ public machine quantify_declaration_parameters(
         values: @mutable [u32]
     ) -> RewriteResult
         requires remaining <= selected.length && selected.length <= 4294967295u64
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: RewriteResult = match remaining > 0u64 {
             true -> {
                 let ord: u64 = remaining - 1u64;
                 let di: u64 = selected[ord] as u64;
@@ -869,6 +893,7 @@ public machine quantify_declaration_parameters(
                     offending_decl: 0u32,
                     budget: budget
                 }
-        }
+        };
+        outcome
     }
 }

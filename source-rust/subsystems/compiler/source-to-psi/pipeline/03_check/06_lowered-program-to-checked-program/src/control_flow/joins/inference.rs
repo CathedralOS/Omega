@@ -888,15 +888,21 @@ ensures result >= lo, result <= hi
 terminates?
 {
     transition lo < hi {
-        true -> {
+        true -> entry_advance(arr, lo, hi, target),
+        _ -> lo
+    }
+
+    machine entry_advance(arr: @[u64; 16], lo: u64, hi: u64, target: u64) -> u64
+requires lo <= hi && hi <= 16u64
+ensures result >= lo, result <= hi
+terminates?
+        requires lo < hi {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             transition arr[mid] < target {
                 true -> entry(arr, mid + 1u64, hi, target),
                 _ -> entry(arr, lo, mid, target)
             }
-        },
-        _ -> lo
-    }
+        }
 }
 "#;
         let accepted_div =
@@ -932,15 +938,27 @@ ensures result >= lo, result <= hi
 terminates?
 {
     transition lo < hi {
-        true -> {
+        true -> entry_advance(arr, lo, hi, target),
+        _ -> entry_finish(lo, hi)
+    }
+
+    machine entry_advance(arr: @[u64; 16], lo: u64, hi: u64, target: u64) -> u64
+requires lo <= hi && hi < 16u64
+ensures result >= lo, result <= hi
+terminates?
+        requires lo < hi {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             transition arr[mid] < target {
                 true -> entry(arr, mid + 1u64, hi, target),
                 _ -> entry(arr, lo, mid, target)
             }
-        },
-        _ -> { lo + 1u64 }
-    }
+        }
+
+    machine entry_finish(lo: u64, hi: u64) -> u64
+requires lo <= hi && hi < 16u64
+ensures result >= lo, result <= hi
+terminates?
+        requires lo >= hi { lo + 1u64 }
 }
 "#;
         let rejected =

@@ -68,7 +68,7 @@ machine sort_sample_inventory(
     crashes? Trap
     crashes? Abort {
     let total: u64 = inventory.sample_count;
-    transition total <= 1u64 {
+    let outcome: SampleDiscoveryOutcome = match total <= 1u64 {
         true -> SampleDiscoveryOutcome::Ready { inventory: move inventory },
         false -> {
             let order_bytes: u64 = match total <= 1152921504606846975u64 {
@@ -115,7 +115,8 @@ machine sort_sample_inventory(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine close_open_list(
         outcome: |page_arena|::TextListOpenOutcome
@@ -141,7 +142,7 @@ machine sort_sample_inventory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition directory_list {
+        let outcome: SampleDiscoveryOutcome = match directory_list {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 close_open_list(move relative_list);
                 close_open_list(move role_list);
@@ -193,7 +194,8 @@ machine sort_sample_inventory(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine select_min_sample(
@@ -208,7 +210,7 @@ machine sort_sample_inventory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition emitted_count >= total {
+        let outcome: SampleDiscoveryOutcome = match emitted_count >= total {
             true -> {
                 |page_arena|::arena_close(move sorted_order);
                 sample_inventory_close(move source);
@@ -241,7 +243,8 @@ machine sort_sample_inventory(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_sample_at(
@@ -285,7 +288,7 @@ machine sort_sample_inventory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match directory_outcome {
+        let outcome: SampleDiscoveryOutcome = match directory_outcome {
             |page_arena|::TextListOutcome::Failed { list as kept_directories } -> {
                 |page_arena|::text_list_close(move kept_directories);
                 close_list_outcome(move relative_outcome);
@@ -333,7 +336,8 @@ machine sort_sample_inventory(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine close_list_outcome(
@@ -354,24 +358,26 @@ public machine paths_overlap_ancestor_descendant(
     second_relative_path: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_text|::bytes_equal(first_relative_path, second_relative_path) {
+    let outcome: bool8 = match |byte_text|::bytes_equal(first_relative_path, second_relative_path) {
         true -> true,
         false -> is_path_prefix(first_relative_path, second_relative_path) || is_path_prefix(second_relative_path, first_relative_path)
-    }
+    };
+    outcome
 
     machine is_path_prefix(
         parent_relative_path: @[u8],
         child_relative_path: @[u8]
     ) -> bool8
         reaches none {
-        transition parent_relative_path.length == 0u64 {
+        let outcome: bool8 = match parent_relative_path.length == 0u64 {
             true -> true,
             false ->
                 match child_relative_path.length > parent_relative_path.length && |byte_text|::starts_with(child_relative_path, parent_relative_path) {
                     true -> child_relative_path[parent_relative_path.length] == 47u8,
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -394,7 +400,7 @@ public machine strip_omega_comments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= bytes.length {
+        let outcome: |page_arena|::ArenaGrowOutcome = match position >= bytes.length {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
             false ->
                 match position + 1u64 < bytes.length && bytes[position] == 47u8 && bytes[position + 1u64] == 47u8 {
@@ -415,7 +421,8 @@ public machine strip_omega_comments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine skip_block_comment(
@@ -426,14 +433,15 @@ public machine strip_omega_comments(
         ensures position <= result, result <= bytes.length
         terminates by bytes.length - position
         reaches none {
-        transition bytes.length >= 2u64 && position <= bytes.length - 2u64 {
+        let outcome: u64 = match bytes.length >= 2u64 && position <= bytes.length - 2u64 {
             false -> bytes.length,
             true ->
                 match bytes[position] == 42u8 && bytes[position + 1u64] == 47u8 {
                     true -> position + 2u64,
                     false -> skip_block_comment(bytes, position + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -470,7 +478,7 @@ public machine parse_header_oracle(
         requires offset <= bytes.length
         terminates by bytes.length - offset
         reaches none {
-        transition offset >= bytes.length {
+        let outcome: HeaderOracle = match offset >= bytes.length {
             true ->
                 HeaderOracle {
                     has_exit: has_exit,
@@ -568,7 +576,8 @@ public machine parse_header_oracle(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine trim_trailing_dots(
@@ -579,14 +588,15 @@ public machine parse_header_oracle(
         ensures result <= bytes.length
         terminates by end_position
         reaches none {
-        transition end_position == 0u64 {
+        let outcome: u64 = match end_position == 0u64 {
             true -> 0u64,
             false ->
                 match bytes[end_position - 1u64] == 46u8 {
                     true -> trim_trailing_dots(bytes, end_position - 1u64),
                     false -> end_position
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -602,7 +612,7 @@ public machine infer_sample_role(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition explicit_role.length > 0u64 {
+    let outcome: |page_arena|::ArenaGrowOutcome = match explicit_role.length > 0u64 {
         true ->
             match |byte_text|::bytes_equal(explicit_role, "invalid-control") {
                 true -> |page_arena|::arena_push_slice(move output_arena, "intended-invalid"),
@@ -632,7 +642,8 @@ public machine infer_sample_role(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine path_has_segment(
         path: @[u8],
@@ -649,7 +660,7 @@ public machine infer_sample_role(
             requires offset <= path.length
             terminates by path.length - offset
             reaches none {
-            transition offset >= path.length {
+            let outcome: bool8 = match offset >= path.length {
                 true -> false,
                 false -> {
                     let slash_position: u64 = |byte_text|::find_byte(path, 47u8, offset);
@@ -662,7 +673,8 @@ public machine infer_sample_role(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -677,11 +689,12 @@ public machine format_unmatched_exact_paths(
     crashes? Abort {
     let filter_total: u64 = |page_arena|::text_list_count(filters);
     let discovered_total: u64 = |page_arena|::text_list_count(discovered_paths);
-    transition |page_arena|::text_list_open() {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::TextListOpenOutcome::Ready { list as missing_list } ->
             collect_unmatched_filters(filters, discovered_paths, 0u64, filter_total, discovered_total, move missing_list)
-    }
+    };
+    outcome
 
     machine path_list_contains(
         paths: @|page_arena|::TextList,
@@ -692,14 +705,15 @@ public machine format_unmatched_exact_paths(
         requires position <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> false,
             false ->
                 match |page_arena|::text_list_item_equals(paths, position, needle) {
                     true -> true,
                     false -> path_list_contains(paths, needle, position + 1u64, total)
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_unmatched_filters(
@@ -715,7 +729,7 @@ public machine format_unmatched_exact_paths(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= filter_total {
+        let outcome: |page_arena|::ArenaOpenOutcome = match position >= filter_total {
             true -> join_sorted_unique(move missing_list),
             false -> {
                 let backing: @[u8] = |pages|::as_slice::<u8>(@filters.payload.run);
@@ -739,7 +753,8 @@ public machine format_unmatched_exact_paths(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine join_sorted_unique(
@@ -754,7 +769,7 @@ public machine format_unmatched_exact_paths(
             true -> 64u64,
             false -> count
         };
-        transition |page_arena|::open_arena(flag_bytes) {
+        let selected_outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(flag_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move missing_owned);
                 |page_arena|::ArenaOpenOutcome::Failed
@@ -780,7 +795,8 @@ public machine format_unmatched_exact_paths(
                             }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine zero_selection_flags(
@@ -793,14 +809,15 @@ public machine format_unmatched_exact_paths(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: |page_arena|::ArenaGrowOutcome = match position >= total {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move flags },
             false ->
                 match |page_arena|::arena_push_byte(move flags, 0u8) {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as next_flags } -> zero_selection_flags(move next_flags, position + 1u64, total)
                 }
-        }
+        };
+        outcome
     }
 
     machine append_sorted_items(
@@ -815,7 +832,7 @@ public machine format_unmatched_exact_paths(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition emitted_count >= total {
+        let outcome: |page_arena|::ArenaOpenOutcome = match emitted_count >= total {
             true -> {
                 |page_arena|::arena_close(move used_flags);
                 |page_arena|::ArenaOpenOutcome::Ready { arena: move joined }
@@ -851,7 +868,8 @@ public machine format_unmatched_exact_paths(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_comma_and_slice(
@@ -861,10 +879,11 @@ public machine format_unmatched_exact_paths(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::arena_push_slice(move target_arena, ", ") {
+        let outcome: |page_arena|::ArenaGrowOutcome = match |page_arena|::arena_push_slice(move target_arena, ", ") {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
             |page_arena|::ArenaGrowOutcome::Ready { arena as with_comma } -> |page_arena|::arena_push_slice(move with_comma, item_slice)
-        }
+        };
+        outcome
     }
 
     machine mark_selection_flag(
@@ -891,7 +910,7 @@ public machine format_unmatched_exact_paths(
         requires position <= total, best_index <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: u64 = match position >= total {
             true -> best_index,
             false -> {
                 let flag_slice: @[u8] = |pages|::as_slice::<u8>(@used_flags.run);
@@ -918,7 +937,8 @@ public machine format_unmatched_exact_paths(
                 };
                 find_smallest_unmatched(missing_view, used_flags, position + 1u64, total, next_best)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -937,7 +957,7 @@ public machine discover_sample_inventory(
     let relative_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
     let role_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
     let entry_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-    match exact_match && |page_arena|::text_list_count(filters) == 0u64 {
+    let outcome: SampleDiscoveryOutcome = match exact_match && |page_arena|::text_list_count(filters) == 0u64 {
         true -> {
             close_open_outcome(move directory_list);
             close_open_outcome(move relative_list);
@@ -1006,7 +1026,8 @@ public machine discover_sample_inventory(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine close_open_outcome(
         outcome: |page_arena|::TextListOpenOutcome
@@ -1036,7 +1057,7 @@ public machine discover_sample_inventory(
             true -> 256u64,
             false -> slice.length
         };
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |page_arena|::arena_push_slice(move arena, slice) {
@@ -1046,7 +1067,8 @@ public machine discover_sample_inventory(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine process_worklist(
@@ -1063,7 +1085,7 @@ public machine discover_sample_inventory(
         crashes? Trap
         crashes? Abort {
         let total: u64 = |page_arena|::text_list_count(@queue);
-        transition cursor >= total {
+        let outcome: SampleDiscoveryOutcome = match cursor >= total {
             true -> {
                 |page_arena|::text_list_close(move queue);
                 match exact_match && !all_exact_filters_matched(filters, @inventory.rel_paths) {
@@ -1124,7 +1146,8 @@ public machine discover_sample_inventory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine has_child_entry(
@@ -1137,7 +1160,7 @@ public machine discover_sample_inventory(
         crashes? Trap
         crashes? Abort {
         let reserve: u64 = |page_arena|::checked_add_u64(|page_arena|::checked_add_u64(directory_path.length, 2u64), child_name.length);
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: ChildCheckOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> ChildCheckOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, directory_path, child_name) {
@@ -1156,7 +1179,8 @@ public machine discover_sample_inventory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine has_child_file(
@@ -1169,7 +1193,7 @@ public machine discover_sample_inventory(
         crashes? Trap
         crashes? Abort {
         let reserve: u64 = |page_arena|::checked_add_u64(|page_arena|::checked_add_u64(directory_path.length, 2u64), child_name.length);
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: ChildCheckOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> ChildCheckOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, directory_path, child_name) {
@@ -1188,7 +1212,8 @@ public machine discover_sample_inventory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine inspect_and_enqueue(
@@ -1206,7 +1231,7 @@ public machine discover_sample_inventory(
         crashes? Abort {
         let build_check: ChildCheckOutcome = blocks? has_child_file(current_directory, "build.omg");
         let manifest_check: ChildCheckOutcome = blocks? has_child_file(current_directory, "sample.json");
-        match build_check {
+        let outcome: WorkStepOutcome = match build_check {
             ChildCheckOutcome::Failed -> {
                 |page_arena|::text_list_close(move queue);
                 sample_inventory_close(move inventory);
@@ -1236,7 +1261,8 @@ public machine discover_sample_inventory(
                     ChildCheckOutcome::Missing ->
                         blocks? record_with_descriptor_flags(current_directory, repo_root, filters, exact_match, move queue, move inventory, false, false)
                 }
-        }
+        };
+        outcome
 
         machine record_with_descriptor_flags(
             current_directory: @[u8],
@@ -1254,7 +1280,7 @@ public machine discover_sample_inventory(
             crashes? Trap
             crashes? Abort {
             let has_descriptor: bool8 = has_build || has_manifest;
-            transition has_descriptor {
+            let outcome: WorkStepOutcome = match has_descriptor {
                 false -> blocks? continue_with_ready_inventory(current_directory, false, move queue, move inventory),
                 true ->
                     match blocks? maybe_record_project(current_directory, repo_root, filters, exact_match, move inventory, has_build, has_manifest) {
@@ -1270,7 +1296,8 @@ public machine discover_sample_inventory(
                         SampleDiscoveryOutcome::Ready { inventory as current_inventory } ->
                             blocks? continue_with_ready_inventory(current_directory, true, move queue, move current_inventory)
                     }
-            }
+            };
+            outcome
 
             machine continue_with_ready_inventory(
                 current_directory: @[u8],
@@ -1283,7 +1310,7 @@ public machine discover_sample_inventory(
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition |page_arena|::text_list_open() {
+                let outcome: WorkStepOutcome = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> {
                         |page_arena|::text_list_close(move queue);
                         sample_inventory_close(move current_inventory);
@@ -1318,7 +1345,8 @@ public machine discover_sample_inventory(
                                 }
                             }
                         }
-                }
+                };
+                outcome
             }
         }
     }
@@ -1337,7 +1365,7 @@ public machine discover_sample_inventory(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: |page_arena|::TextListOutcome = match position >= total {
             true -> |page_arena|::TextListOutcome::Ready { list: move queue },
             false -> {
                 let backing: @[u8] = |pages|::as_slice::<u8>(@names.payload.run);
@@ -1377,7 +1405,8 @@ public machine discover_sample_inventory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_exact_filters_matched(
@@ -1399,7 +1428,7 @@ public machine discover_sample_inventory(
             requires position <= filter_total
             terminates by filter_total - position
             reaches none {
-            transition position >= filter_total {
+            let outcome: bool8 = match position >= filter_total {
                 true -> true,
                 false -> {
                     let filter_backing: @[u8] = |pages|::as_slice::<u8>(@filters.payload.run);
@@ -1411,7 +1440,8 @@ public machine discover_sample_inventory(
                         true -> check_filter_at(filters, relative_paths, position + 1u64, filter_total, relative_total)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine relative_paths_contain_exact(
@@ -1423,14 +1453,15 @@ public machine discover_sample_inventory(
             requires position <= relative_total
             terminates by relative_total - position
             reaches none {
-            transition position >= relative_total {
+            let outcome: bool8 = match position >= relative_total {
                 true -> false,
                 false ->
                     match |page_arena|::text_list_item_equals(relative_paths, position, needle) {
                         true -> true,
                         false -> relative_paths_contain_exact(relative_paths, needle, position + 1u64, relative_total)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1442,7 +1473,7 @@ public machine discover_sample_inventory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition stat {
+        let outcome: |page_arena|::TextListOutcome = match stat {
             |host_io|::FileStatInfo::Missing -> |page_arena|::TextListOutcome::Ready { list: move queue },
             |host_io|::FileStatInfo::Error { kind as stat_error } -> {
                 let _unused_stat_error: |filesystem|::ErrorKind = stat_error;
@@ -1461,7 +1492,8 @@ public machine discover_sample_inventory(
                     |filesystem|::FileKind::Socket -> |page_arena|::TextListOutcome::Ready { list: move queue }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine maybe_record_project(
@@ -1478,7 +1510,7 @@ public machine discover_sample_inventory(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition compute_relative_posix_path(current_directory, repo_root) {
+        let selected_outcome: SampleDiscoveryOutcome = match compute_relative_posix_path(current_directory, repo_root) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 sample_inventory_close(move inventory);
                 SampleDiscoveryOutcome::Failed
@@ -1510,7 +1542,8 @@ public machine discover_sample_inventory(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine matches_any_filter(
@@ -1523,7 +1556,7 @@ public machine discover_sample_inventory(
         requires position <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> false,
             false -> {
                 let backing: @[u8] = |pages|::as_slice::<u8>(@filters.payload.run);
@@ -1540,7 +1573,8 @@ public machine discover_sample_inventory(
                     false -> matches_any_filter(relative_path, filters, position + 1u64, total, exact_match)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_evaluated_project(
@@ -1575,7 +1609,7 @@ public machine discover_sample_inventory(
             true -> blocks? has_child_file(@current_directory[0..slash_offset], "build.omg"),
             false -> ChildCheckOutcome::Missing
         };
-        match diagnostic_check {
+        let outcome: SampleDiscoveryOutcome = match diagnostic_check {
             ChildCheckOutcome::Failed -> {
                 sample_inventory_close(move inventory);
                 SampleDiscoveryOutcome::Failed
@@ -1611,7 +1645,8 @@ public machine discover_sample_inventory(
                             false
                         )
                 }
-        }
+        };
+        outcome
 
         machine evaluate_checked_project(
             current_directory: @[u8],
@@ -1638,7 +1673,7 @@ public machine discover_sample_inventory(
                 has_manifest,
                 move stripped_outcome
             );
-            match role_outcome {
+            let outcome: SampleDiscoveryOutcome = match role_outcome {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     sample_inventory_close(move inventory);
                     SampleDiscoveryOutcome::Failed
@@ -1671,7 +1706,8 @@ public machine discover_sample_inventory(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1695,7 +1731,7 @@ public machine discover_sample_inventory(
         let entry_used: u64 = |page_arena|::minimum_u64(entry_arena.used_bytes, entry_full.length);
         let entry_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move inventory.entries, @entry_full[0..entry_used]);
         |page_arena|::arena_close(move entry_arena);
-        match directory_outcome {
+        let outcome: SampleDiscoveryOutcome = match directory_outcome {
             |page_arena|::TextListOutcome::Failed { list as kept_directories } -> {
                 |page_arena|::text_list_close(move kept_directories);
                 close_text_list_outcome(move relative_outcome);
@@ -1743,7 +1779,8 @@ public machine discover_sample_inventory(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine close_text_list_outcome(
@@ -1767,7 +1804,7 @@ public machine discover_sample_inventory(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition !has_build {
+        let outcome: |page_arena|::ArenaOpenOutcome = match !has_build {
             true -> |page_arena|::open_arena(4096u64),
             false ->
                 match |page_arena|::open_arena(4096u64) {
@@ -1799,7 +1836,8 @@ public machine discover_sample_inventory(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine open_explicit_role_outcome(
@@ -1811,7 +1849,7 @@ public machine discover_sample_inventory(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match has_manifest {
+        transition has_manifest {
             false -> |page_arena|::open_arena(4096u64),
             true -> blocks? load_manifest_role(current_directory)
         }
@@ -1829,7 +1867,7 @@ public machine discover_sample_inventory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match explicit_role_outcome {
+        let outcome: |page_arena|::ArenaOpenOutcome = match explicit_role_outcome {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::arena_close(move stripped);
                 |page_arena|::ArenaOpenOutcome::Failed
@@ -1851,7 +1889,8 @@ public machine discover_sample_inventory(
                 |page_arena|::arena_close(move stripped);
                 inferred_outcome
             }
-        }
+        };
+        outcome
     }
 
     machine resolve_role_arena(
@@ -1869,14 +1908,15 @@ public machine discover_sample_inventory(
         crashes? Trap
         crashes? Abort {
         let explicit_role_outcome: |page_arena|::ArenaOpenOutcome = blocks? open_explicit_role_outcome(has_manifest, current_directory);
-        match stripped_outcome {
+        let outcome: |page_arena|::ArenaOpenOutcome = match stripped_outcome {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_if_open(move explicit_role_outcome);
                 |page_arena|::ArenaOpenOutcome::Failed
             },
             |page_arena|::ArenaOpenOutcome::Ready { arena as stripped } ->
                 resolve_role_with_stripped(relative_path, directory_name, has_parent_descriptor, has_diagnostic, move stripped, move explicit_role_outcome)
-        }
+        };
+        outcome
     }
 
     machine resolve_project_entry_name(
@@ -1890,7 +1930,7 @@ public machine discover_sample_inventory(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition has_manifest {
+        let outcome: |page_arena|::ArenaOpenOutcome = match has_manifest {
             false -> blocks? resolve_without_manifest(sample_directory, role_slice, has_build, false),
             true ->
                 match blocks? load_manifest_entry_and_workflow(sample_directory) {
@@ -1904,7 +1944,8 @@ public machine discover_sample_inventory(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine resolve_without_manifest(
             sample_directory: @[u8],
@@ -1921,7 +1962,7 @@ public machine discover_sample_inventory(
                 role_slice,
                 "expected-incomplete"
             );
-            transition is_negative_or_incomplete && has_build {
+            let outcome: |page_arena|::ArenaOpenOutcome = match is_negative_or_incomplete && has_build {
                 true -> copy_literal_to_arena("build.omg"),
                 false ->
                     match blocks? has_child_file(sample_directory, "main.omg") {
@@ -1929,7 +1970,8 @@ public machine discover_sample_inventory(
                         ChildCheckOutcome::Found -> copy_literal_to_arena("main.omg"),
                         ChildCheckOutcome::Missing -> blocks? find_unique_omg_entry(sample_directory, role_slice, has_build, is_staged_workflow)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1943,7 +1985,7 @@ public machine discover_sample_inventory(
             true -> 64u64,
             false -> text.length
         };
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |page_arena|::arena_push_slice(move arena, text) {
@@ -1953,7 +1995,8 @@ public machine discover_sample_inventory(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_manifest_entry_and_workflow(
@@ -1965,7 +2008,7 @@ public machine discover_sample_inventory(
         crashes? Trap
         crashes? Abort {
         let needed: u64 = |page_arena|::checked_add_u64(sample_directory.length, 16u64);
-        match |page_arena|::open_arena(needed) {
+        let outcome: ManifestEntryInfo = match |page_arena|::open_arena(needed) {
             |page_arena|::ArenaOpenOutcome::Failed -> ManifestEntryInfo::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } ->
                 match |host_io|::path_join_into(move path_arena, sample_directory, "sample.json") {
@@ -2014,7 +2057,8 @@ public machine discover_sample_inventory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine find_unique_omg_entry(
@@ -2028,7 +2072,7 @@ public machine discover_sample_inventory(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::TextListOpenOutcome::Ready { list as names } ->
                 match blocks? |host_io|::list_dir_sorted(sample_directory, move names) {
@@ -2042,7 +2086,8 @@ public machine discover_sample_inventory(
                         picked_outcome
                     }
                 }
-        }
+        };
+        outcome
 
         machine pick_single_non_build_omg(
             names: @|page_arena|::TextList,
@@ -2072,7 +2117,7 @@ public machine discover_sample_inventory(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition position >= total {
+            let outcome: |page_arena|::ArenaOpenOutcome = match position >= total {
                 true ->
                     match hit_count == 1u64 {
                         true -> {
@@ -2106,7 +2151,8 @@ public machine discover_sample_inventory(
                         false -> scan_names(names, position + 1u64, total, hit_count, hit_slot, role_slice, has_build, is_staged_workflow)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2130,7 +2176,7 @@ public machine discover_sample_inventory(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::open_arena(4096u64) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(4096u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } ->
                 match |host_io|::path_join_into(move path_arena, current_directory, "sample.json") {
@@ -2172,7 +2218,8 @@ public machine discover_sample_inventory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine strip_to_open_arena(
@@ -2181,7 +2228,7 @@ public machine discover_sample_inventory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(4096u64) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(4096u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as strip_destination } ->
                 match strip_omega_comments(build_bytes, move strip_destination) {
@@ -2191,7 +2238,8 @@ public machine discover_sample_inventory(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine infer_role_open(
@@ -2205,7 +2253,7 @@ public machine discover_sample_inventory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(64u64) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(64u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as role_outcome } ->
                 match infer_sample_role(relative_path, directory_name, has_parent_descriptor, has_diagnostic, stripped, explicit_role, move role_outcome) {
@@ -2215,7 +2263,8 @@ public machine discover_sample_inventory(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_json_node_open(
@@ -2225,7 +2274,7 @@ public machine discover_sample_inventory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(4096u64) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(4096u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as destination } ->
                 match |json_codec|::json_node_push_text(document, node_index, move destination) {
@@ -2235,7 +2284,8 @@ public machine discover_sample_inventory(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine rfind_slash(
@@ -2246,14 +2296,15 @@ public machine discover_sample_inventory(
         ensures result <= bytes.length
         terminates by limit
         reaches none {
-        transition limit == 0u64 {
+        let outcome: u64 = match limit == 0u64 {
             true -> bytes.length,
             false ->
                 match bytes[limit - 1u64] == 47u8 || bytes[limit - 1u64] == 92u8 {
                     true -> limit - 1u64,
                     false -> rfind_slash(bytes, limit - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2267,7 +2318,7 @@ public machine bound_targets_allows(
     crashes? Trap
     crashes? Abort {
     let needed: u64 = |page_arena|::checked_add_u64(sample_directory.length, 16u64);
-    transition |page_arena|::open_arena(needed) {
+    let outcome: bool8 = match |page_arena|::open_arena(needed) {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } ->
             match |host_io|::path_join_into(move path_arena, sample_directory, "build.omg") {
@@ -2295,7 +2346,8 @@ public machine bound_targets_allows(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine evaluate_stripped(
         source_bytes: |page_arena|::PageArena,
@@ -2310,7 +2362,7 @@ public machine bound_targets_allows(
             true -> 64u64,
             false -> source_used
         };
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: bool8 = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::arena_close(move source_bytes);
                 false
@@ -2331,7 +2383,8 @@ public machine bound_targets_allows(
                         allowed
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_comma_slots(
@@ -2344,7 +2397,7 @@ public machine bound_targets_allows(
         requires offset <= bytes.length
         terminates by bytes.length - offset
         reaches none {
-        transition offset >= bytes.length {
+        let outcome: bool8 = match offset >= bytes.length {
             true -> !saw_any_target || matched_target,
             false -> {
                 let comma_offset: u64 = |byte_text|::find_byte(bytes, 44u8, offset);
@@ -2366,7 +2419,8 @@ public machine bound_targets_allows(
                 let next_matched: bool8 = matched_target || (is_binding && matches_bound_target(trimmed_slot, separator_offset, target_name));
                 scan_comma_slots(bytes, next_offset, target_name, next_saw, next_matched)
             }
-        }
+        };
+        outcome
     }
 
     machine check_target_slot(
@@ -2410,7 +2464,7 @@ public machine bound_targets_allows(
         requires position <= bytes.length
         terminates by bytes.length - position
         reaches none {
-        transition position >= bytes.length {
+        let outcome: bool8 = match position >= bytes.length {
             true -> true,
             false -> {
                 let current_byte: u8 = bytes[position];
@@ -2421,7 +2475,8 @@ public machine bound_targets_allows(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2452,7 +2507,7 @@ public machine collect_project_source_inputs(
     crashes? Abort {
     let queue_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
     let files_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-    transition queue_open {
+    let outcome: |page_arena|::TextListOpenOutcome = match queue_open {
         |page_arena|::TextListOpenOutcome::Failed -> {
             close_list_open(move files_open);
             |page_arena|::TextListOpenOutcome::Failed
@@ -2473,7 +2528,8 @@ public machine collect_project_source_inputs(
                         |page_arena|::TextListOutcome::Ready { list as seeded } -> blocks? walk_input_queue(sample_directory, 0u64, move seeded, move files)
                     }
             }
-    }
+    };
+    outcome
 
     machine close_list_open(
         outcome: |page_arena|::TextListOpenOutcome
@@ -2499,7 +2555,7 @@ public machine collect_project_source_inputs(
         crashes? Trap
         crashes? Abort {
         let total: u64 = |page_arena|::text_list_count(@queue);
-        transition cursor >= total {
+        let outcome: |page_arena|::TextListOpenOutcome = match cursor >= total {
             true -> {
                 |page_arena|::text_list_close(move queue);
                 sort_collected_inputs(move files)
@@ -2528,7 +2584,8 @@ public machine collect_project_source_inputs(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_relative_item(
@@ -2547,7 +2604,7 @@ public machine collect_project_source_inputs(
             true -> 64u64,
             false -> slice.length
         };
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |page_arena|::arena_push_slice(move arena, slice) {
@@ -2557,7 +2614,8 @@ public machine collect_project_source_inputs(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine visit_input_directory(
@@ -2572,7 +2630,7 @@ public machine collect_project_source_inputs(
         crashes? Trap
         crashes? Abort {
         let absolute_needed: u64 = |page_arena|::checked_add_u64(sample_directory.length, |page_arena|::checked_add_u64(relative_subdirectory.length, 2u64));
-        match |page_arena|::open_arena(absolute_needed) {
+        let outcome: InputWalkOutcome = match |page_arena|::open_arena(absolute_needed) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move queue);
                 |page_arena|::text_list_close(move files);
@@ -2599,7 +2657,8 @@ public machine collect_project_source_inputs(
                         walk_outcome
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine read_and_collect_entries(
@@ -2613,7 +2672,7 @@ public machine collect_project_source_inputs(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: InputWalkOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move queue);
                 |page_arena|::text_list_close(move files);
@@ -2658,7 +2717,8 @@ public machine collect_project_source_inputs(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine has_subdirectory_file(
@@ -2671,7 +2731,7 @@ public machine collect_project_source_inputs(
         crashes? Trap
         crashes? Abort {
         let needed: u64 = |page_arena|::checked_add_u64(parent_directory.length, |page_arena|::checked_add_u64(child_name.length, 2u64));
-        transition |page_arena|::open_arena(needed) {
+        let outcome: bool8 = match |page_arena|::open_arena(needed) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, parent_directory, child_name) {
@@ -2687,7 +2747,8 @@ public machine collect_project_source_inputs(
                         is_file
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_sorted_inputs(
@@ -2705,7 +2766,7 @@ public machine collect_project_source_inputs(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: InputWalkOutcome = match position >= total {
             true -> InputWalkOutcome::Continue { queue: move queue, files: move files },
             false -> {
                 let backing: @[u8] = |pages|::as_slice::<u8>(@names.payload.run);
@@ -2722,7 +2783,8 @@ public machine collect_project_source_inputs(
                     false -> blocks? inspect_input_entry(absolute_directory, relative_subdirectory, entry_name, names, position, total, move queue, move files)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine inspect_input_entry(
@@ -2748,7 +2810,7 @@ public machine collect_project_source_inputs(
             true -> copy_relative_literal(entry_name, relative_needed),
             false -> join_posix_relative(relative_subdirectory, entry_name, relative_needed)
         };
-        match absolute_join {
+        let outcome: InputWalkOutcome = match absolute_join {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_relative_open(move relative_join);
                 |page_arena|::text_list_close(move queue);
@@ -2788,7 +2850,8 @@ public machine collect_project_source_inputs(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine step_stat_entry(
             absolute_slice: @[u8],
@@ -2802,7 +2865,7 @@ public machine collect_project_source_inputs(
             crashes? Trap
             crashes? Abort {
             let stat_info: |host_io|::FileStatInfo = blocks? |host_io|::symlink_stat(absolute_slice);
-            transition stat_info {
+            let outcome: InputWalkOutcome = match stat_info {
                 |host_io|::FileStatInfo::Missing -> InputWalkOutcome::Continue { queue: move queue, files: move files },
                 |host_io|::FileStatInfo::Error { kind as _unused_stat_error } -> {
                     |page_arena|::text_list_close(move queue);
@@ -2874,7 +2937,8 @@ public machine collect_project_source_inputs(
                         |filesystem|::FileKind::Fifo -> InputWalkOutcome::Continue { queue: move queue, files: move files },
                         |filesystem|::FileKind::Socket -> InputWalkOutcome::Continue { queue: move queue, files: move files }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -2886,7 +2950,7 @@ public machine collect_project_source_inputs(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: SubtreeBoundaryOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> SubtreeBoundaryOutcome::Failed,
             |page_arena|::TextListOpenOutcome::Ready { list as queue } ->
                 match |page_arena|::text_list_push(move queue, subtree_root) {
@@ -2896,7 +2960,8 @@ public machine collect_project_source_inputs(
                     },
                     |page_arena|::TextListOutcome::Ready { list as seeded } -> blocks? walk_subtree_queue(0u64, move seeded)
                 }
-        }
+        };
+        outcome
 
         machine walk_subtree_queue(
             cursor: u64,
@@ -2908,7 +2973,7 @@ public machine collect_project_source_inputs(
             crashes? Trap
             crashes? Abort {
             let total: u64 = |page_arena|::text_list_count(@queue);
-            transition cursor >= total {
+            let outcome: SubtreeBoundaryOutcome = match cursor >= total {
                 true -> {
                     |page_arena|::text_list_close(move queue);
                     SubtreeBoundaryOutcome::Clean
@@ -2931,7 +2996,8 @@ public machine collect_project_source_inputs(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine scan_subtree_directory(
@@ -2943,7 +3009,7 @@ public machine collect_project_source_inputs(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::text_list_open() {
+            let outcome: SubtreeScanStep = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> {
                     |page_arena|::text_list_close(move queue);
                     SubtreeScanStep::Failed
@@ -2962,7 +3028,8 @@ public machine collect_project_source_inputs(
                             scan_result
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine scan_subtree_entries(
@@ -2978,7 +3045,7 @@ public machine collect_project_source_inputs(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition position >= total {
+            let outcome: SubtreeScanStep = match position >= total {
                 true -> SubtreeScanStep::Continue { queue: move queue },
                 false -> {
                     let backing: @[u8] = |pages|::as_slice::<u8>(@names.payload.run);
@@ -3015,7 +3082,8 @@ public machine collect_project_source_inputs(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine classify_subtree_child(
@@ -3027,7 +3095,7 @@ public machine collect_project_source_inputs(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition blocks? |host_io|::symlink_stat(child_path) {
+            let outcome: SubtreeScanStep = match blocks? |host_io|::symlink_stat(child_path) {
                 |host_io|::FileStatInfo::Missing -> SubtreeScanStep::Continue { queue: move queue },
                 |host_io|::FileStatInfo::Error { kind as _stat_error } -> {
                     |page_arena|::text_list_close(move queue);
@@ -3063,7 +3131,8 @@ public machine collect_project_source_inputs(
                         |filesystem|::FileKind::Fifo -> SubtreeScanStep::Continue { queue: move queue },
                         |filesystem|::FileKind::Socket -> SubtreeScanStep::Continue { queue: move queue }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -3086,7 +3155,7 @@ public machine collect_project_source_inputs(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(needed) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(needed) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |page_arena|::arena_push_slice(move arena, slice) {
@@ -3096,7 +3165,8 @@ public machine collect_project_source_inputs(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine join_posix_relative(
@@ -3107,7 +3177,7 @@ public machine collect_project_source_inputs(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(needed) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(needed) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |page_arena|::arena_push_slice(move arena, parent_relative_path) {
@@ -3131,7 +3201,8 @@ public machine collect_project_source_inputs(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine join_with_separator(
@@ -3142,7 +3213,7 @@ public machine collect_project_source_inputs(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(needed) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(needed) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, parent_directory, child_name) {
@@ -3152,7 +3223,8 @@ public machine collect_project_source_inputs(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine sort_collected_inputs(
@@ -3162,7 +3234,7 @@ public machine collect_project_source_inputs(
         crashes? Trap
         crashes? Abort {
         let total: u64 = |page_arena|::text_list_count(@source);
-        transition total <= 1u64 {
+        let outcome: |page_arena|::TextListOpenOutcome = match total <= 1u64 {
             true -> |page_arena|::TextListOpenOutcome::Ready { list: move source },
             false ->
                 match |page_arena|::open_arena(total) {
@@ -3189,7 +3261,8 @@ public machine collect_project_source_inputs(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine zero_input_flags(
             arena: |page_arena|::PageArena,
@@ -3201,14 +3274,15 @@ public machine collect_project_source_inputs(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition position >= total {
+            let outcome: |page_arena|::ArenaGrowOutcome = match position >= total {
                 true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
                 false ->
                     match |page_arena|::arena_push_byte(move arena, 0u8) {
                         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
                         |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> zero_input_flags(move next_arena, position + 1u64, total)
                     }
-            }
+            };
+            outcome
         }
 
         machine select_min_input(
@@ -3223,7 +3297,7 @@ public machine collect_project_source_inputs(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition emitted_count >= total {
+            let outcome: |page_arena|::TextListOpenOutcome = match emitted_count >= total {
                 true -> {
                     |page_arena|::arena_close(move used_flags);
                     |page_arena|::text_list_close(move source);
@@ -3258,7 +3332,8 @@ public machine collect_project_source_inputs(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine mark_input_flag(
@@ -3267,12 +3342,12 @@ public machine collect_project_source_inputs(
         )
             reaches none {
             let mutable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable flags.run);
-            transition slot < mutable_slice.length {
+            match slot < mutable_slice.length {
                 true -> {
                     mutable_slice[slot] = 1u8;
                 },
                 false -> {}
-            }
+            };
         }
 
         machine find_smallest_input(
@@ -3285,7 +3360,7 @@ public machine collect_project_source_inputs(
             requires position <= total, best_index <= total
             terminates by total - position
             reaches none {
-            transition position >= total {
+            let outcome: u64 = match position >= total {
                 true -> best_index,
                 false -> {
                     let flag_slice: @[u8] = |pages|::as_slice::<u8>(@used_flags.run);
@@ -3312,7 +3387,8 @@ public machine collect_project_source_inputs(
                     };
                     find_smallest_input(source, used_flags, position + 1u64, total, next_best)
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -3329,7 +3405,7 @@ public machine compute_relative_posix_path(
         true -> 64u64,
         false -> relative_slice.length
     };
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match push_normalized_posix(move arena, relative_slice, 0u64) {
@@ -3339,7 +3415,8 @@ public machine compute_relative_posix_path(
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
             }
-    }
+    };
+    outcome
 
     machine is_separator(
         byte_value: u8
@@ -3356,7 +3433,7 @@ public machine compute_relative_posix_path(
         requires position <= repo_root.length, repo_root.length <= directory_path.length
         terminates by repo_root.length - position
         reaches none {
-        transition position >= repo_root.length {
+        let outcome: bool8 = match position >= repo_root.length {
             true -> true,
             false -> {
                 let left_byte: u8 = directory_path[position];
@@ -3367,7 +3444,8 @@ public machine compute_relative_posix_path(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine select_relative_slice(
@@ -3375,7 +3453,7 @@ public machine compute_relative_posix_path(
         repo_root: @[u8]
     ) -> @[u8]
         reaches none {
-        transition repo_root.length > 0u64 && directory_path.length >= repo_root.length && prefix_matches_path(directory_path, repo_root, 0u64) {
+        let outcome: @[u8] = match repo_root.length > 0u64 && directory_path.length >= repo_root.length && prefix_matches_path(directory_path, repo_root, 0u64) {
             false -> directory_path,
             true -> {
                 let tail: @[u8] = @directory_path[repo_root.length..directory_path.length];
@@ -3395,7 +3473,8 @@ public machine compute_relative_posix_path(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_normalized_posix(
@@ -3408,7 +3487,7 @@ public machine compute_relative_posix_path(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= source.length {
+        let outcome: |page_arena|::ArenaGrowOutcome = match position >= source.length {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
             false -> {
                 let current_byte: u8 = source[position];
@@ -3421,7 +3500,8 @@ public machine compute_relative_posix_path(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> push_normalized_posix(move next_arena, source, position + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3443,7 +3523,7 @@ public machine equals_ascii_case_insensitive(
         requires left.length == right.length, position <= left.length
         terminates by left.length - position
         reaches none {
-        transition position >= left.length {
+        let outcome: bool8 = match position >= left.length {
             true -> true,
             false -> {
                 let left_lower: u8 = lower_ascii(left[position]);
@@ -3453,7 +3533,8 @@ public machine equals_ascii_case_insensitive(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lower_ascii(

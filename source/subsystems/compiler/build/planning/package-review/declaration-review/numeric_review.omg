@@ -86,7 +86,7 @@ public machine classify_numeric_execution(
     payload_b: u8,
     payload_c: u8
 ) -> NumericExecutionClassification {
-    match source_kind {
+    transition source_kind {
         1u8 ->
             NumericExecutionClassification {
                 admitted: true,
@@ -147,8 +147,9 @@ public machine bytes_cmp(
         limit: u64
     ) -> i8
         requires index <= limit && limit <= first_value.length && limit <= second_value.length
-        terminates by limit - index {
-        transition {
+        terminates by limit - index
+    {
+        let outcome: i8 = match {
             limit >= 8u64 && index <= limit - 8u64 && |byte_obs|::load_u64_le(first_value, index) == |byte_obs|::load_u64_le(second_value, index) ->
                 walk(first_value, second_value, index + 8u64, limit),
             index < limit ->
@@ -169,7 +170,8 @@ public machine bytes_cmp(
                             false -> 0i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -208,7 +210,7 @@ machine plan_matches_query(
     plan: NumericProviderPlanRow,
     query: NumericApplicationQuery
 ) -> bool8 {
-    match !plan.has_realizing_package && plan.target_profile == query.target_profile && plan.has_provider_type_decl == query.has_provider_type_decl
+    let outcome: bool8 = match !plan.has_realizing_package && plan.target_profile == query.target_profile && plan.has_provider_type_decl == query.has_provider_type_decl
             && |ar|::bytes_eq(@plan.schema_decl[..], @query.schema_decl[..]) {
         true ->
             match query.has_provider_type_decl {
@@ -216,7 +218,8 @@ machine plan_matches_query(
                 false -> true
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Binary search for `begin` (`strict = true`: `plan_name < query_name`) or
@@ -231,8 +234,9 @@ machine partition_point_plans(
     span: u64
 ) -> u64
     requires lo <= plans.length && span <= plans.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
             match half < span {
@@ -264,7 +268,8 @@ machine partition_point_plans(
             }
         },
         false -> lo
-    }
+    };
+    outcome
 }
 
 machine scan_plan_range(
@@ -276,8 +281,9 @@ machine scan_plan_range(
     first_idx: u64
 ) -> PlanRangeScan
     requires index <= end && end <= plans.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: PlanRangeScan = match index < end {
         true ->
             match plan_matches_query(plans[index], query) {
                 true ->
@@ -288,7 +294,8 @@ machine scan_plan_range(
                 false -> scan_plan_range(plans, query, index + 1u64, end, found_count, first_idx)
             },
         false -> PlanRangeScan { match_count: found_count, first_index: first_idx }
-    }
+    };
+    outcome
 }
 
 machine plan_precedes_query(
@@ -298,7 +305,7 @@ machine plan_precedes_query(
     strict: bool8
 ) -> bool8 {
     let sp: NameSpan = plan.plan_name;
-    match sp.start <= plan_pool.length && sp.len <= plan_pool.length - sp.start {
+    let outcome: bool8 = match sp.start <= plan_pool.length && sp.len <= plan_pool.length - sp.start {
         true -> {
             let cmp: i8 = bytes_cmp(@plan_pool[sp.start..sp.start + sp.len], query_name);
             match strict {
@@ -307,7 +314,8 @@ machine plan_precedes_query(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine partition_point_plans_fast(
@@ -317,8 +325,9 @@ machine partition_point_plans_fast(
     strict: bool8,
     start: u64
 ) -> u64
-    requires start <= plans.length {
-    match start == plans.length {
+    requires start <= plans.length
+{
+    let outcome: u64 = match start == plans.length {
         true -> start,
         false ->
             match plan_precedes_query(plans[start], plan_pool, query_name, strict) {
@@ -345,7 +354,8 @@ machine partition_point_plans_fast(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine all_plan_spans_valid(
@@ -354,8 +364,9 @@ machine all_plan_spans_valid(
     index: u64
 ) -> bool8
     requires index <= plans.length
-    terminates by plans.length - index {
-    transition index < plans.length {
+    terminates by plans.length - index
+{
+    let outcome: bool8 = match index < plans.length {
         true -> {
             let sp: NameSpan = plans[index].plan_name;
             match sp.start <= plan_pool_len && sp.len <= plan_pool_len - sp.start {
@@ -364,7 +375,8 @@ machine all_plan_spans_valid(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Mirrors `numeric.rs::Application::finish`.
@@ -375,7 +387,11 @@ public machine finish_numeric_application(
     query_pool: @[u8]
 ) -> NumericApplicationResult {
     let qsp: NameSpan = query.plan_name;
-    match qsp.start <= query_pool.length && qsp.len <= query_pool.length - qsp.start && all_plan_spans_valid(plans, plan_pool.length, 0u64) {
+    let outcome: NumericApplicationResult = match qsp.start <= query_pool.length && qsp.len <= query_pool.length - qsp.start && all_plan_spans_valid(
+            plans,
+            plan_pool.length,
+            0u64
+        ) {
         true -> {
             let qname: @[u8] = @query_pool[qsp.start..qsp.start + qsp.len];
             let begin: u64 = partition_point_plans_fast(plans, plan_pool, qname, true, 0u64);
@@ -409,7 +425,8 @@ public machine finish_numeric_application(
             }
         },
         false -> NumericApplicationResult { status: NUMERIC_ERR_INVALID_SPAN, selected_plan_index: 0u32 }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -446,7 +463,7 @@ machine contains_sorted_u32_fast(
     sorted: @[u32],
     target: u32
 ) -> bool8 {
-    match sorted.length == 0u64 {
+    let outcome: bool8 = match sorted.length == 0u64 {
         true -> false,
         false -> {
             let first: u32 = sorted[0u64];
@@ -475,7 +492,8 @@ machine contains_sorted_u32_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_u32(
@@ -485,8 +503,9 @@ machine binary_search_u32(
     span: u64
 ) -> bool8
     requires lo <= sorted.length && span <= sorted.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
             match half < span {
@@ -512,13 +531,14 @@ machine binary_search_u32(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine validate_numeric_boundary(
     row: NumericBoundaryInput
 ) -> u8 {
-    match !row.has_original_decl {
+    let outcome: u8 = match !row.has_original_decl {
         true -> NUMERIC_ERR_MISSING_ORIGINAL,
         false ->
             match !row.has_complete_source_signature {
@@ -541,7 +561,8 @@ machine validate_numeric_boundary(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine u32_strictly_increasing(
@@ -549,15 +570,17 @@ machine u32_strictly_increasing(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    transition values.length > 1u64 && index < values.length - 1u64 {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match values.length > 1u64 && index < values.length - 1u64 {
         true ->
             match values[index] < values[index + 1u64] {
                 true -> u32_strictly_increasing(values, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine prepared_contains_boundary(
@@ -567,15 +590,17 @@ machine prepared_contains_boundary(
     index: u64
 ) -> bool8
     requires byte_length <= rows.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true ->
             match rows[index].boundary_id == boundary_id {
                 true -> true,
                 false -> prepared_contains_boundary(rows, byte_length, boundary_id, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors `numeric.rs::prepare`: filters `NumericPrimitive` boundaries,
@@ -588,7 +613,7 @@ public machine prepare_numeric_declarations(
     target_profile: u8,
     out: @mutable [PreparedNumericRow]
 ) -> PrepareNumericOutcome {
-    match u32_strictly_increasing(demanded_boundaries, 0u64) {
+    let outcome: PrepareNumericOutcome = match u32_strictly_increasing(demanded_boundaries, 0u64) {
         false -> PrepareNumericOutcome {
                 status: NUMERIC_ERR_UNSORTED_INPUT,
                 declaration_count: 0u64,
@@ -596,7 +621,8 @@ public machine prepare_numeric_declarations(
                 target_profile: target_profile
             },
         true -> walk(boundaries, demanded_boundaries, target_profile, out, 0u64, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine walk(
         bs: @[NumericBoundaryInput],
@@ -608,8 +634,9 @@ public machine prepare_numeric_declarations(
         demanded_matched: u64
     ) -> PrepareNumericOutcome
         requires index <= bs.length && out_len <= destination.length && demanded_matched <= out_len
-        terminates by bs.length - index {
-        transition index < bs.length {
+        terminates by bs.length - index
+    {
+        let outcome: PrepareNumericOutcome = match index < bs.length {
             true -> {
                 let row: NumericBoundaryInput = bs[index];
                 match !row.is_numeric_primitive {
@@ -676,7 +703,8 @@ public machine prepare_numeric_declarations(
                             target_profile: target
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -730,7 +758,7 @@ machine lookup_sorted_leaf_fast(
     leaf_pool: @[u8],
     needle: @[u8]
 ) -> LeafLookup {
-    match leaves.length == 0u64 {
+    let outcome: LeafLookup = match leaves.length == 0u64 {
         true -> LeafLookup { found: false, index: 0u64 },
         false -> {
             let first_sp: NameSpan = leaves[0u64].callable_identity_span;
@@ -775,7 +803,8 @@ machine lookup_sorted_leaf_fast(
                 false -> LeafLookup { found: false, index: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_leaf(
@@ -786,8 +815,9 @@ machine binary_search_leaf(
     span: u64
 ) -> LeafLookup
     requires lo <= leaves.length && span <= leaves.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: LeafLookup = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
             match half < span {
@@ -819,14 +849,15 @@ machine binary_search_leaf(
             }
         },
         false -> LeafLookup { found: false, index: lo }
-    }
+    };
+    outcome
 }
 
 // Mirrors `numeric.rs::NumericMethod::realize`.
 public machine realize_numeric_leaf(
     leaf: NumericLeafRow
 ) -> RealizeLeafOutcome {
-    match leaf.method_count != 1u32 {
+    let outcome: RealizeLeafOutcome = match leaf.method_count != 1u32 {
         true ->
             RealizeLeafOutcome {
                 status: NUMERIC_ERR_METHOD_SCHEMA_COUNT,
@@ -924,7 +955,8 @@ public machine realize_numeric_leaf(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `numeric.rs::PreparedNumeric::finish`.
@@ -941,7 +973,7 @@ public machine finish_prepared_numeric(
     target: u8,
     out: @mutable [NumericProjectionRow]
 ) -> FinishNumericOutcome {
-    match target != prepared_target || !has_checked_target || checked_target != target {
+    let outcome: FinishNumericOutcome = match target != prepared_target || !has_checked_target || checked_target != target {
         true -> FinishNumericOutcome { status: NUMERIC_ERR_TARGET_MISMATCH, projection_count: 0u64 },
         false ->
             match !has_reviewed_numeric && demanded_count > 0u64 {
@@ -964,7 +996,8 @@ public machine finish_prepared_numeric(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine project_rows(
         rows: @[PreparedNumericRow],
@@ -976,8 +1009,9 @@ public machine finish_prepared_numeric(
         entry_index: u64
     ) -> FinishNumericOutcome
         requires entry_index <= rows.length && rows.length <= destination.length
-        terminates by rows.length - entry_index {
-        transition entry_index < rows.length {
+        terminates by rows.length - entry_index
+    {
+        let outcome: FinishNumericOutcome = match entry_index < rows.length {
             true -> {
                 let row: PreparedNumericRow = rows[entry_index];
                 match !row.is_demanded {
@@ -1045,6 +1079,7 @@ public machine finish_prepared_numeric(
                 }
             },
             false -> FinishNumericOutcome { status: NUMERIC_OK, projection_count: rows.length }
-        }
+        };
+        outcome
     }
 }

@@ -4,7 +4,7 @@ machine bad(init: u64, idx: u64) -> u64
     requires init <= 10u64 && idx <= 10u64
 {
     mutable kept: u64 = init;
-    match kept <= 10u64 {
+    let outcome: u64 = match kept <= 10u64 {
         true -> {
             let s: u64 = kept + 1u64;
             kept = 0u64;
@@ -14,5 +14,6 @@ machine bad(init: u64, idx: u64) -> u64
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }

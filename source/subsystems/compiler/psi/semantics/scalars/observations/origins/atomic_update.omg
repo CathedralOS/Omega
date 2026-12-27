@@ -28,16 +28,16 @@ public data AtomicUpdateResult [copy] {
 public machine width_mask(
     bit_width: u8
 ) -> u64 {
-    transition (bit_width == 8u8) {
+    let outcome: u64 = match (bit_width == 8u8) {
         true -> 255u64,
         false -> {
-            transition (bit_width == 16u8) {
+            match (bit_width == 16u8) {
                 true -> 65535u64,
                 false -> {
-                    transition (bit_width == 32u8) {
+                    match (bit_width == 32u8) {
                         true -> 4294967295u64,
                         false -> {
-                            transition (bit_width == 64u8) {
+                            match (bit_width == 64u8) {
                                 true -> 18446744073709551615u64,
                                 false -> 0u64
                             }
@@ -46,7 +46,8 @@ public machine width_mask(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine wrapping_add_masked(
@@ -55,23 +56,25 @@ public machine wrapping_add_masked(
     mask: u64
 ) -> u64
     requires left <= mask
-    requires right <= mask {
+    requires right <= mask
+{
     let space: u64 = mask - left;
-    transition (right <= space) {
+    let outcome: u64 = match (right <= space) {
         true -> {
             let remaining: u64 = space - right;
             mask - remaining
         },
         false -> {
             let over: u64 = right - space;
-            transition (over >= 1u64) {
+            match (over >= 1u64) {
                 true -> {
                     over - 1u64
                 },
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine wrapping_sub_masked(
@@ -80,8 +83,9 @@ public machine wrapping_sub_masked(
     mask: u64
 ) -> u64
     requires left <= mask
-    requires right <= mask {
-    transition (left >= right) {
+    requires right <= mask
+{
+    let outcome: u64 = match (left >= right) {
         true -> {
             left - right
         },
@@ -90,7 +94,8 @@ public machine wrapping_sub_masked(
             let d1: u64 = diff - 1u64;
             mask - d1
         }
-    }
+    };
+    outcome
 }
 
 public machine atomic_read_modify_write(
@@ -102,12 +107,12 @@ public machine atomic_read_modify_write(
     let both_int: bool8 = prior.carrier_kind == CARRIER_INTEGER && operand.carrier_kind == CARRIER_INTEGER;
     let same_type: bool8 = prior.is_signed == operand.is_signed && prior.is_address == operand.is_address && prior.bit_width == operand.bit_width;
     let mask: u64 = width_mask(prior.bit_width);
-    transition (!both_int || !same_type || prior.is_address || mask == 0u64) {
+    let outcome: AtomicUpdateResult = match (!both_int || !same_type || prior.is_address || mask == 0u64) {
         true -> invalid,
         false -> {
             let lhs: u64 = prior.bits & mask;
             let rhs: u64 = operand.bits & mask;
-            transition {
+            match {
                 operation == RMW_FETCH_ADD ->
                     AtomicUpdateResult {
                         ok: true,
@@ -166,5 +171,6 @@ public machine atomic_read_modify_write(
                 _ -> invalid
             }
         }
-    }
+    };
+    outcome
 }

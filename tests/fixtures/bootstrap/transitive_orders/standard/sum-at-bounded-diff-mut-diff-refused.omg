@@ -2,7 +2,7 @@
 machine bad(s: @[u8], split: u64, idx: u64) -> u8 {
     mutable total: u64;
     total = 10u64;
-    match split <= total {
+    let outcome: u8 = match split <= total {
         false -> 0u8,
         true -> {
             let d: u64 = total - split;
@@ -12,6 +12,7 @@ machine bad(s: @[u8], split: u64, idx: u64) -> u8 {
                 true -> match idx < d { true -> s[split + idx], false -> 0u8 }
             }
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 { mutable arr: [u8; 2]; bad(@arr[0..2], 1u64, 5u64) }

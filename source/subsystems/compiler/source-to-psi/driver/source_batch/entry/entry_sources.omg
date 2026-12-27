@@ -43,14 +43,14 @@ public machine retain_source(
     let start: u64 = file.source.offset;
     let size: u64 = file.source.length;
     let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
-    transition {
+    let outcome: |provenance|::DigestResult = match {
         !selected(file) || length == 0 || length > 1048576 -> failed,
         route > input.length || length > input.length - route || start > input.length || size > input.length - start -> failed,
         _ -> {
             let path: @[u8] = @input[route..route + length];
             let owner: |provenance|::DigestResult = revision(path, @input[start..start + size]);
             let name: u32 = |symbols|::intern_name(@mutable workspace.symbols.names, path);
-            transition owner.ok && |symbols|::retain_file(
+            match owner.ok && |symbols|::retain_file(
                     @mutable workspace.symbols,
                     |symbols|::ModuleFile {
                         scope: scope,
@@ -62,7 +62,8 @@ public machine retain_source(
                 false -> failed
             }
         }
-    }
+    };
+    outcome
 }
 
 // The selected inventory already carries a root-relative path. Use the
@@ -72,14 +73,15 @@ machine revision(
     source: @[u8]
 ) -> |provenance|::DigestResult
     requires relative.length <= 1048576
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable starts: [u64; 16];
     mutable lengths: [u64; 16];
     mutable entry: [u8; 512];
     mutable encoder: |digest|::DomainDigestEncoder;
     let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
     let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(relative, 0, @mutable starts[..], @mutable lengths[..]);
-    transition {
+    let outcome: |provenance|::DigestResult = match {
         parts.status == |custody|::CUSTODY_ERR_CAPACITY -> revision_wide(relative, source, 64u64, 1024u64, 16u64),
         parts.status != |custody|::CUSTODY_OK || parts.count > starts.length || parts.count > lengths.length -> failed,
         _ -> {
@@ -98,7 +100,7 @@ machine revision(
                 source.length,
                 content
             );
-            transition {
+            match {
                 encoded.status == |provenance|::UNIT_ERR_BUFFER_TOO_SMALL -> revision_wide(relative, source, 64u64, 1024u64, 16u64),
                 encoded.status != |provenance|::UNIT_OK || encoded.written > entry.length -> failed,
                 _ ->
@@ -108,7 +110,8 @@ machine revision(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine revision_wide(
         relative: @[u8],
@@ -119,9 +122,10 @@ machine revision(
     ) -> |provenance|::DigestResult
         requires relative.length <= 1048576
         reaches |vm|::OsPageMemory
-        terminates by attempts_left {
+        terminates by attempts_left
+    {
         let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
-        transition |dyn|::allocate_zeroed::<u64>(comp_cap) {
+        let outcome: |provenance|::DigestResult = match |dyn|::allocate_zeroed::<u64>(comp_cap) {
             |dyn|::CreateOutcome::Failed -> failed,
             |dyn|::CreateOutcome::Ok { buffer as starts_raw } ->
                 match |dyn|::allocate_zeroed::<u64>(comp_cap) {
@@ -157,7 +161,8 @@ machine revision(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine revision_wide_try(
@@ -167,7 +172,8 @@ machine revision(
         lengths_mut: @mutable [u64],
         entry_mut: @mutable [u8]
     ) -> |provenance|::DigestResult
-        requires relative.length <= 1048576 {
+        requires relative.length <= 1048576
+    {
         let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
         transition starts_mut.length != lengths_mut.length {
             true -> failed,
@@ -182,11 +188,12 @@ machine revision(
         lengths_mut: @mutable [u64],
         entry_mut: @mutable [u8]
     ) -> |provenance|::DigestResult
-        requires relative.length <= 1048576 && starts_mut.length == lengths_mut.length {
+        requires relative.length <= 1048576 && starts_mut.length == lengths_mut.length
+    {
         mutable encoder: |digest|::DomainDigestEncoder;
         let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
         let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(relative, 0, starts_mut, lengths_mut);
-        transition parts.status != |custody|::CUSTODY_OK || parts.count > starts_mut.length || parts.count > lengths_mut.length {
+        let outcome: |provenance|::DigestResult = match parts.status != |custody|::CUSTODY_OK || parts.count > starts_mut.length || parts.count > lengths_mut.length {
             true -> failed,
             false -> {
                 let content: [u8; 32] = |provenance|::source_content_digest(@mutable encoder, source);
@@ -213,6 +220,7 @@ machine revision(
                     false -> failed
                 }
             }
-        }
+        };
+        outcome
     }
 }

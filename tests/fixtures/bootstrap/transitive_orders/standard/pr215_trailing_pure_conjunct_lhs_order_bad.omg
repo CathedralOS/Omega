@@ -13,10 +13,11 @@ machine recurse(counts: @mutable Scratch, folded: @[u64]) -> u64
 machine bad_order(counts: @mutable Scratch, folded: @[u64]) -> u64
     requires counts.folded_count <= folded.length {
     let fc_saved: u64 = counts.folded_count;
-    match counts.folded_count == fc_saved && clobber_folded(counts) {
+    let outcome: u64 = match counts.folded_count == fc_saved && clobber_folded(counts) {
         true -> recurse(counts, folded),
         false -> 0u64
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable c: Scratch = Scratch { joined_q_count: 0u64, folded_count: 2u64 };

@@ -79,9 +79,14 @@ machine next_token(
         blocks?
         terminates? {
         transition byte >= 48 && byte <= 57 && digits < 19 {
-            true -> blocks? bounded(value, digits, (|numeric_conversion|::widen_i32_to_i64(byte) as i64 + |numeric_policy|::Wrapping) - 48),
+            true -> blocks? digit_finish(value, digits, byte),
             false -> (Token::Invalid)
         }
+
+        machine digit_finish(value: i64 in |numeric_policy|::Wrapping, digits: i64 in |numeric_policy|::Wrapping, byte: i32) -> Token
+        blocks?
+        terminates?
+            requires byte >= 48 && byte <= 57 && digits < 19 { blocks? bounded(value, digits, (|numeric_conversion|::widen_i32_to_i64(byte) as i64 + |numeric_policy|::Wrapping) - 48) }
     }
 
     machine bounded(
@@ -117,7 +122,8 @@ public machine read_acquisition(
         blocks?
         terminates?
         crashes? Trap {
-        transition blocks? next_token() {
+        let selected_branch: Token = blocks? next_token();
+        transition selected_branch {
             Token::End -> done(),
             Token::Invalid -> invalid(acquisition),
             Token::Number { value } -> blocks? store(acquisition, value)

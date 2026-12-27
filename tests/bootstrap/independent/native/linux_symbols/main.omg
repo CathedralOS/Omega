@@ -13,10 +13,11 @@ machine empty() -> |buf|::ByteBuffer
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |buf|::buffer_open(4096u64) {
+    let outcome: |buf|::ByteBuffer = match |buf|::buffer_open(4096u64) {
         |buf|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |buf|::BufferOpenOutcome::Failed -> { crash Trap; }
-    }
+    };
+    outcome
 }
 
 machine load(
@@ -27,7 +28,7 @@ machine load(
     reaches |vm|::OsPageMemory + |proc|::ProcessArguments + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |process|::read_argument_dynamic(index, empty()) {
+    let outcome: |sources|::ReadFileOutcome = match |process|::read_argument_dynamic(index, empty()) {
         // Only an omitted third argument selects raw Gamma names. A file
         // supplied in any position must have contents.
         |process|::DynamicArgumentOutcome::End { buffer } -> match index == 3u64 {
@@ -37,7 +38,7 @@ machine load(
         |process|::DynamicArgumentOutcome::Error { buffer } -> |sources|::ReadFileOutcome::Failed { buffer: move buffer },
         |process|::DynamicArgumentOutcome::Ok { buffer } -> {
             let path: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
-            transition buffer.length <= path.length {
+            match buffer.length <= path.length {
                 true -> {
                     let result: |sources|::ReadFileOutcome = blocks? |sources|::read_host_file(@path[0..buffer.length], empty());
                     |buf|::buffer_close(move buffer);
@@ -52,7 +53,8 @@ machine load(
                 false -> |sources|::ReadFileOutcome::Failed { buffer: move buffer }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine render(
@@ -63,7 +65,7 @@ machine render(
     reaches |vm|::OsPageMemory + |proc|::ProcessArguments + |proc|::StandardOutput + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match blocks? load(3u64) {
+    let outcome: bool8 = match blocks? load(3u64) {
         |sources|::ReadFileOutcome::Failed { buffer } -> {
             |buf|::buffer_close(move buffer);
             false
@@ -74,7 +76,8 @@ machine render(
             |buf|::buffer_close(move buffer);
             ok
         }
-    }
+    };
+    outcome
 }
 
 public machine main()
@@ -109,11 +112,11 @@ public machine main()
             mapped
         }
     };
-    transition !ok {
+    match !ok {
         true -> {
             |stderr|::ErrorConsole::write_line("Expected matching deployment.gamma, Linux x86-64 subject.elf and optional subject.epsilon from one native route");
             |process_exit|::ProcessExit::exit_process(1i32);
         },
         false -> {}
-    }
+    };
 }

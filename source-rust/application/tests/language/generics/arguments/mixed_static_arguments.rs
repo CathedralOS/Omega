@@ -32,10 +32,10 @@ fn boolean_static_arguments_keep_their_values_through_forwarding() {
         machine forward<const Flag: bool8>() -> u8 { choose::<Flag>() }
         machine read<Flag: bool8>() -> bool8 { Flag }
         machine main() crashes? Trap {
-            transition read::<true>() && forward::<true>() == 9u8 && forward::<false>() == 3u8
+            match read::<true>() && forward::<true>() == 9u8 && forward::<false>() == 3u8
                 && choose::<true>() == choose::<(true)>() {
                 true -> done(), false -> bad()
-            }
+            };
             machine done() {}
             machine bad() crashes Trap { crash Trap; }
         }
@@ -90,9 +90,9 @@ fn a_static_record_is_indexed_by_the_exact_selected_requirement() {
         TimerSlot satisfies Slot<|reflect|::callable(Timer::tick)> { machine read() -> u8 { 5u8 } }
         machine take<const C: Slot<|reflect|::callable(Timer::tick)>>() -> u8 { C::read() }
         machine main() crashes? Trap {
-            transition take::<TimerSlot>() == 5u8 {
+            match take::<TimerSlot>() == 5u8 {
                 true -> done(), false -> bad()
-            }
+            };
             machine done() {}
             machine bad() crashes Trap { crash Trap; }
         }
@@ -151,7 +151,7 @@ use {omega}/language/core/concurrency/task.omg;
 const split_plan: |task|::ActivationStorage = |task|::ActivationStorage::Split;
 
 machine choose<const Plan: |task|::ActivationStorage>() -> u32 {
-    match Plan {
+    transition Plan {
         |task|::ActivationStorage::Fixed -> 1u32,
         |task|::ActivationStorage::Split -> 2u32
     }
@@ -359,7 +359,7 @@ fn checking_one_structural_instance_does_not_discharge_the_generic_body() {
     let source = r#"
 data Storage [copy] { case Fixed; case Split; }
 machine choose<const Plan: Storage>() -> u32 ensures result == 1u32 {
-    match Plan { Storage::Fixed -> 1u32, Storage::Split -> 2u32 }
+    transition Plan { Storage::Fixed -> 1u32, Storage::Split -> 2u32 }
 }
 machine main() { let fixed: u32 = choose::<Storage::Fixed>(); }
 "#;
@@ -635,17 +635,19 @@ machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
 machine step_ready<'storage>(
     ready: |activation|::ReadyActivation<'storage, u32, u32, worker, |task|::ActivationStorage::Fixed>
 ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<u32, u32, worker>(move ready) {
+    let outcome: u32 = match blocks? |activation|::step_fixed::<u32, u32, worker>(move ready) {
         |activation|::ActivationStep::Returned { value, retained } -> value,
         |activation|::ActivationStep::Parked { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine run_forwarded<'storage>(backing: @'storage mutable [u8]) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
-    match prepare_for::<|task|::ActivationStorage::Fixed>(7u32, backing) {
+    let outcome: u32 = match prepare_for::<|task|::ActivationStorage::Fixed>(7u32, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> blocks? step_ready(move owner),
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine main() blocks? crashes? Trap crashes? Abort terminates? {
@@ -706,7 +708,7 @@ blocks? suspends? crashes? Trap crashes? Abort {
         blocks? |task|::TaskRuntime::start::<u32, u32, worker, |task|::ActivationStorage::Split>(auth, 1u32);
     let outcome: |task|::TaskOutcome<u32> =
         suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t);
-    match outcome {
+    transition outcome {
         |task|::TaskOutcome::Returned { value } -> done(),
         |task|::TaskOutcome::Cancelled -> done(),
         |task|::TaskOutcome::Failed { receipt } -> done()
@@ -781,18 +783,20 @@ machine child_fixed_worker(input: u32) -> u32 reaches none {
 machine step_child_ready<'storage>(
     ready: |activation|::ReadyActivation<'storage, u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>
 ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<u32, u32, child_fixed_worker>(move ready) {
+    let outcome: u32 = match blocks? |activation|::step_fixed::<u32, u32, child_fixed_worker>(move ready) {
         |activation|::ActivationStep::Returned { value, retained } -> value,
         |activation|::ActivationStep::Parked { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine run_fixed_child<'storage>(input: u32, backing: @'storage mutable [u8]) -> u32
 blocks? crashes? Trap crashes? Abort terminates? {
-    match |activation|::prepare::<u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>(input, backing) {
+    let outcome: u32 = match |activation|::prepare::<u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>(input, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> blocks? step_child_ready(move owner),
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 // One entry machine started under BOTH Fixed and Split in the same program,
@@ -807,29 +811,32 @@ blocks? crashes? Trap crashes? Abort terminates? {
 machine step_dual_fixed_ready<'storage>(
     ready: |activation|::ReadyActivation<'storage, u32, u32, dual_worker, |task|::ActivationStorage::Fixed>
 ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<u32, u32, dual_worker>(move ready) {
+    let outcome: u32 = match blocks? |activation|::step_fixed::<u32, u32, dual_worker>(move ready) {
         |activation|::ActivationStep::Returned { value, retained } -> value,
         |activation|::ActivationStep::Parked { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_dual_fixed<'storage>(backing: @'storage mutable [u8]) -> u32
 blocks? crashes? Trap crashes? Abort terminates? {
-    match |activation|::prepare::<u32, u32, dual_worker, |task|::ActivationStorage::Fixed>(2u32, backing) {
+    let outcome: u32 = match |activation|::prepare::<u32, u32, dual_worker, |task|::ActivationStorage::Fixed>(2u32, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> blocks? step_dual_fixed_ready(move owner),
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_dual_split_full<'storage, 'exec>(
     ready: |activation|::ReadyActivation<'storage, u32, u32, dual_worker, |task|::ActivationStorage::Split>,
     exec: @'exec mutable [u8]
 ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_split::<u32, u32, dual_worker>(move ready, exec) {
+    let outcome: u32 = match blocks? |activation|::step_split::<u32, u32, dual_worker>(move ready, exec) {
         |activation|::SplitActivationStep::Returned { value, retained } -> value,
         |activation|::SplitActivationStep::Parked { owner } -> failed(),
         |activation|::SplitActivationStep::Rejected { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_dual_split_retry<'storage, 'exec>(
@@ -838,11 +845,12 @@ machine step_dual_split_retry<'storage, 'exec>(
     exec: @'exec mutable [u8]
 ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
     // Undersized execution backing must reject without losing the ready owner.
-    match blocks? |activation|::step_split::<u32, u32, dual_worker>(move ready, too_small_exec) {
+    let outcome: u32 = match blocks? |activation|::step_split::<u32, u32, dual_worker>(move ready, too_small_exec) {
         |activation|::SplitActivationStep::Rejected { owner } -> blocks? step_dual_split_full(move owner, exec),
         |activation|::SplitActivationStep::Returned { value, retained } -> failed(),
         |activation|::SplitActivationStep::Parked { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_dual_split<'storage, 'exec>(
@@ -851,18 +859,20 @@ machine step_dual_split<'storage, 'exec>(
     exec: @'exec mutable [u8]
 ) -> u32
 blocks? crashes? Trap crashes? Abort terminates? {
-    match |activation|::prepare::<u32, u32, dual_worker, |task|::ActivationStorage::Split>(2u32, backing) {
+    let outcome: u32 = match |activation|::prepare::<u32, u32, dual_worker, |task|::ActivationStorage::Split>(2u32, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> blocks? step_dual_split_retry(move owner, too_small_exec, exec),
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine check_fixed_rejects_small_retained<'storage>(small: @'storage mutable [u8]) -> bool8
 reaches none crashes? Trap {
-    match |activation|::prepare::<u32, u32, dual_worker, |task|::ActivationStorage::Fixed>(2u32, small) {
+    let outcome: bool8 = match |activation|::prepare::<u32, u32, dual_worker, |task|::ActivationStorage::Fixed>(2u32, small) {
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> true,
         |activation|::ActivationPreparation::Ready { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine main() blocks? crashes? Trap crashes? Abort terminates? {
@@ -899,13 +909,14 @@ machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
 
 machine mismatch<'storage>(backing: @'storage mutable [u8]) -> u32
 blocks? crashes? Trap crashes? Abort terminates? {
-    match |activation|::prepare::<u32, u32, worker, |task|::ActivationStorage::Split>(1u32, backing) {
+    let outcome: u32 = match |activation|::prepare::<u32, u32, worker, |task|::ActivationStorage::Split>(1u32, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> match blocks? |activation|::step_fixed::<u32, u32, worker>(move owner) {
             |activation|::ActivationStep::Returned { value, retained } -> value,
             |activation|::ActivationStep::Parked { owner } -> failed()
         },
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 machine main() {}
 "#;
@@ -951,13 +962,14 @@ reaches none suspends? {
         suspends? |activation|::park_shared::<Packet, |generator|::Decision>(move work.shared_req, @local);
     let second: |generator|::Decision =
         suspends? |activation|::park_mutable::<Packet, |generator|::Decision>(move work.mut_req, @mutable local);
-    match first {
+    let outcome: u32 = match first {
         |generator|::Decision::Continue -> match second {
             |generator|::Decision::Stop -> local.a +% local.b,
             |generator|::Decision::Continue -> 1u32
         },
         |generator|::Decision::Stop -> 2u32
-    }
+    };
+    outcome
 }
 
 data Ready<'back, 'slot> =
@@ -976,46 +988,51 @@ machine expect(ok: bool8) reaches none crashes? Trap {
 }
 
 machine prepare_split<'back, 'slot>(work: LeaseWork<'slot>, backing: @'back mutable [u8]) -> Ready<'back, 'slot> crashes? Trap {
-    match |activation|::prepare::<LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Split>(move work, backing) {
+    let outcome: Ready<'back, 'slot> = match |activation|::prepare::<LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Split>(move work, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> move owner,
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_until_park<'back, 'exec, 'slot>(ready: Ready<'back, 'slot>, exec: @'exec mutable [u8]) -> Parked<'back, 'slot>
 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
+    let outcome: Parked<'back, 'slot> = match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
         |activation|::SplitActivationStep::Parked { owner } -> move owner,
         |activation|::SplitActivationStep::Returned { value, retained } -> failed(),
         |activation|::SplitActivationStep::Rejected { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_until_return<'back, 'exec, 'slot>(ready: Ready<'back, 'slot>, exec: @'exec mutable [u8]) -> u32
 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
+    let outcome: u32 = match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
         |activation|::SplitActivationStep::Returned { value, retained } -> value,
         |activation|::SplitActivationStep::Parked { owner } -> failed(),
         |activation|::SplitActivationStep::Rejected { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine open_shared<'back, 'slot>(parked: Parked<'back, 'slot>, allowed: SharedPermit<'slot>) -> SharedLease<'back, 'slot> crashes? Trap {
-    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
+    let outcome: SharedLease<'back, 'slot> = match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
         move parked, move allowed
     ) {
         |activation|::LeaseAttempt::Leased { lease } -> move lease,
         |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
-    }
+    };
+    outcome
 }
 
 machine open_mut<'back, 'slot>(parked: Parked<'back, 'slot>, allowed: MutPermit<'slot>) -> MutLease<'back, 'slot> crashes? Trap {
-    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
+    let outcome: MutLease<'back, 'slot> = match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
         move parked, move allowed
     ) {
         |activation|::LeaseAttempt::Leased { lease } -> move lease,
         |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
-    }
+    };
+    outcome
 }
 
 machine drive<'back, 'exec, 'slot>(
@@ -1257,18 +1274,20 @@ machine child_fixed_worker(input: u32) -> u32 reaches none {
 machine step_child_ready<'storage>(
     ready: |activation|::ReadyActivation<'storage, u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>
 ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<u32, u32, child_fixed_worker>(move ready) {
+    let outcome: u32 = match blocks? |activation|::step_fixed::<u32, u32, child_fixed_worker>(move ready) {
         |activation|::ActivationStep::Returned { value, retained } -> value,
         |activation|::ActivationStep::Parked { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine run_fixed_child<'storage>(input: u32, backing: @'storage mutable [u8]) -> u32
 blocks? crashes? Trap crashes? Abort terminates? {
-    match |activation|::prepare::<u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>(input, backing) {
+    let outcome: u32 = match |activation|::prepare::<u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>(input, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> blocks? step_child_ready(move owner),
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 // Suspending worker that calls a non-parking helper (triggering a native Split
@@ -1284,13 +1303,14 @@ reaches none blocks? suspends? crashes? Trap crashes? Abort terminates? {
         suspends? |activation|::park_mutable::<Packet, |generator|::Decision>(move work.mut_req, @mutable local);
     mutable child_stack: [u8; 16384];
     let nested: u32 = blocks? run_fixed_child(local.a +% local.b, @mutable child_stack[..]);
-    match first {
+    let outcome: u32 = match first {
         |generator|::Decision::Continue -> match second {
             |generator|::Decision::Stop -> nested,
             |generator|::Decision::Continue -> 1u32
         },
         |generator|::Decision::Stop -> 2u32
-    }
+    };
+    outcome
 }
 
 data Ready<'back, 'slot> =
@@ -1309,10 +1329,11 @@ machine expect(ok: bool8) reaches none crashes? Trap {
 }
 
 machine prepare_split<'back, 'slot>(work: LeaseWork<'slot>, backing: @'back mutable [u8]) -> Ready<'back, 'slot> crashes? Trap {
-    match |activation|::prepare::<LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Split>(move work, backing) {
+    let outcome: Ready<'back, 'slot> = match |activation|::prepare::<LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Split>(move work, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> move owner,
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_reject_then_park<'back, 'exec, 'slot>(
@@ -1320,47 +1341,52 @@ machine step_reject_then_park<'back, 'exec, 'slot>(
     tiny_exec: @'exec mutable [u8],
     exec: @'exec mutable [u8]
 ) -> Parked<'back, 'slot> blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, tiny_exec) {
+    let outcome: Parked<'back, 'slot> = match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, tiny_exec) {
         |activation|::SplitActivationStep::Rejected { owner } -> blocks? step_until_park(move owner, exec),
         |activation|::SplitActivationStep::Parked { owner } -> failed(),
         |activation|::SplitActivationStep::Returned { value, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_until_park<'back, 'exec, 'slot>(ready: Ready<'back, 'slot>, exec: @'exec mutable [u8]) -> Parked<'back, 'slot>
 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
+    let outcome: Parked<'back, 'slot> = match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
         |activation|::SplitActivationStep::Parked { owner } -> move owner,
         |activation|::SplitActivationStep::Returned { value, retained } -> failed(),
         |activation|::SplitActivationStep::Rejected { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_until_return<'back, 'exec, 'slot>(ready: Ready<'back, 'slot>, exec: @'exec mutable [u8]) -> u32
 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
+    let outcome: u32 = match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
         |activation|::SplitActivationStep::Returned { value, retained } -> value,
         |activation|::SplitActivationStep::Parked { owner } -> failed(),
         |activation|::SplitActivationStep::Rejected { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine open_shared<'back, 'slot>(parked: Parked<'back, 'slot>, allowed: SharedPermit<'slot>) -> SharedLease<'back, 'slot> crashes? Trap {
-    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
+    let outcome: SharedLease<'back, 'slot> = match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
         move parked, move allowed
     ) {
         |activation|::LeaseAttempt::Leased { lease } -> move lease,
         |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
-    }
+    };
+    outcome
 }
 
 machine open_mut<'back, 'slot>(parked: Parked<'back, 'slot>, allowed: MutPermit<'slot>) -> MutLease<'back, 'slot> crashes? Trap {
-    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
+    let outcome: MutLease<'back, 'slot> = match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
         move parked, move allowed
     ) {
         |activation|::LeaseAttempt::Leased { lease } -> move lease,
         |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
-    }
+    };
+    outcome
 }
 
 machine drive<'back, 'exec, 'slot>(
@@ -1410,44 +1436,49 @@ data MutLeaseFixed<'back, 'slot> =
     |activation|::SuspensionLease<'back, 'slot, LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>;
 
 machine prepare_fixed<'back, 'slot>(work: LeaseWork<'slot>, backing: @'back mutable [u8]) -> ReadyFixed<'back, 'slot> crashes? Trap {
-    match |activation|::prepare::<LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Fixed>(move work, backing) {
+    let outcome: ReadyFixed<'back, 'slot> = match |activation|::prepare::<LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Fixed>(move work, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> move owner,
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_fixed_until_park<'back, 'slot>(ready: ReadyFixed<'back, 'slot>) -> ParkedFixed<'back, 'slot>
 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<LeaseWork<'slot>, u32, lend_local_split>(move ready) {
+    let outcome: ParkedFixed<'back, 'slot> = match blocks? |activation|::step_fixed::<LeaseWork<'slot>, u32, lend_local_split>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> move owner,
         |activation|::ActivationStep::Returned { value, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_fixed_until_return<'back, 'slot>(ready: ReadyFixed<'back, 'slot>) -> u32
 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<LeaseWork<'slot>, u32, lend_local_split>(move ready) {
+    let outcome: u32 = match blocks? |activation|::step_fixed::<LeaseWork<'slot>, u32, lend_local_split>(move ready) {
         |activation|::ActivationStep::Returned { value, retained } -> value,
         |activation|::ActivationStep::Parked { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 machine open_shared_fixed<'back, 'slot>(parked: ParkedFixed<'back, 'slot>, allowed: SharedPermit<'slot>) -> SharedLeaseFixed<'back, 'slot> crashes? Trap {
-    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(
+    let outcome: SharedLeaseFixed<'back, 'slot> = match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(
         move parked, move allowed
     ) {
         |activation|::LeaseAttempt::Leased { lease } -> move lease,
         |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
-    }
+    };
+    outcome
 }
 
 machine open_mut_fixed<'back, 'slot>(parked: ParkedFixed<'back, 'slot>, allowed: MutPermit<'slot>) -> MutLeaseFixed<'back, 'slot> crashes? Trap {
-    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(
+    let outcome: MutLeaseFixed<'back, 'slot> = match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(
         move parked, move allowed
     ) {
         |activation|::LeaseAttempt::Leased { lease } -> move lease,
         |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
-    }
+    };
+    outcome
 }
 
 machine drive_fixed<'back, 'slot>(

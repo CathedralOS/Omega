@@ -43,7 +43,7 @@ public machine classify_top_level_item_word(
     code: u8,
     word: @[u8]
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC -> ITEM_WORD_PUBLIC,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_LET -> ITEM_WORD_LET,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA -> ITEM_WORD_DATA,
@@ -58,42 +58,42 @@ public machine classify_top_level_item_word(
         _ -> {
             match word.length {
                 3u64 -> {
-                    transition {
+                    match {
                         |keywords|::lexeme_equals(word, "asm") -> ITEM_WORD_ASM,
                         |keywords|::lexeme_equals(word, "abi") -> ITEM_WORD_RETIRED_ABI,
                         _ -> ITEM_WORD_OTHER
                     }
                 },
                 5u64 -> {
-                    transition {
+                    match {
                         |keywords|::lexeme_equals(word, "const") -> ITEM_WORD_CONST,
                         |keywords|::lexeme_equals(word, "trait") -> ITEM_WORD_TRAIT,
                         _ -> ITEM_WORD_OTHER
                     }
                 },
                 6u64 -> {
-                    transition {
+                    match {
                         |keywords|::lexeme_equals(word, "domain") -> ITEM_WORD_DOMAIN,
                         |keywords|::lexeme_equals(word, "module") -> ITEM_WORD_RETIRED_MODULE,
                         _ -> ITEM_WORD_OTHER
                     }
                 },
                 7u64 -> {
-                    transition {
+                    match {
                         |keywords|::lexeme_equals(word, "package") -> ITEM_WORD_PACKAGE,
                         |keywords|::lexeme_equals(word, "measure") -> ITEM_WORD_MEASURE,
                         _ -> ITEM_WORD_OTHER
                     }
                 },
                 8u64 -> {
-                    transition {
+                    match {
                         |keywords|::lexeme_equals(word, "boundary") -> ITEM_WORD_BOUNDARY,
                         |keywords|::lexeme_equals(word, "operator") -> ITEM_WORD_RETIRED_OPERATOR,
                         _ -> ITEM_WORD_OTHER
                     }
                 },
                 9u64 -> {
-                    transition {
+                    match {
                         |keywords|::lexeme_equals(word, "invariant") -> ITEM_WORD_RETIRED_INVARIANT,
                         |keywords|::lexeme_equals(word, "satisfies") -> ITEM_WORD_RETIRED_SATISFIES,
                         _ -> ITEM_WORD_OTHER
@@ -102,7 +102,8 @@ public machine classify_top_level_item_word(
                 _ -> ITEM_WORD_OTHER
             }
         }
-    }
+    };
+    outcome
 }
 
 // As in parse_boundary_item, the trait parser diagnoses an unknown head.
@@ -110,14 +111,15 @@ public machine classify_boundary_item_word(
     code: u8,
     word: @[u8]
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_LET -> BOUNDARY_ITEM_LET,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA -> BOUNDARY_ITEM_DATA,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> BOUNDARY_ITEM_MACHINE,
         code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "requirement") -> BOUNDARY_ITEM_RETIRED_REQUIREMENT,
         code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "operator") -> BOUNDARY_ITEM_RETIRED_OPERATOR,
         _ -> BOUNDARY_ITEM_TRAIT
-    }
+    };
+    outcome
 }
 
 // Like declarations/items.rs, look through generic parameters only at a
@@ -132,11 +134,12 @@ public machine named_implementation_prefix(
         && start <= end
         && end <= stream.token_len
         && end <= |tokens|::stream_kinds_len(stream)
-        && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+        && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
+{
     let all_kinds: @[u8] = |tokens|::stream_kinds(stream);
     let kinds: @[u8] = @all_kinds[0u64..end];
     let name: u64 = |tokens|::next_semantic(kinds, start);
-    transition |tokens|::code_at(kinds, name) == |tokens|::KIND_IDENTIFIER {
+    let outcome: bool8 = match |tokens|::code_at(kinds, name) == |tokens|::KIND_IDENTIFIER {
         false -> false,
         true -> {
             let rest: u64 = |tokens|::following(kinds, name);
@@ -147,10 +150,11 @@ public machine named_implementation_prefix(
                 },
                 false -> rest
             };
-            transition |tokens|::code_at(kinds, clause) == |tokens|::KIND_IDENTIFIER {
+            match |tokens|::code_at(kinds, clause) == |tokens|::KIND_IDENTIFIER {
                 false -> false,
                 true -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, clause)), "satisfies")
             }
         }
-    }
+    };
+    outcome
 }

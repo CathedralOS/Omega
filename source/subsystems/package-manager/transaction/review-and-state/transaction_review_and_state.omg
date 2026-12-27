@@ -97,8 +97,9 @@ machine prepare_decisions_slice_loop(
     requires total_bytes <= byte_limit
     requires resolutions <= index
     requires reads <= index
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    let outcome: DecisionsOutcome = match (index >= count) {
         true -> DecisionsOutcome {
                 status: STATUS_OK,
                 blocked: blocked,
@@ -110,7 +111,7 @@ machine prepare_decisions_slice_loop(
             let row: TargetReviewRow = rows[index];
             let add_bytes: u64 = select_u64(resume, row.disk_bytes, row.rendered_bytes);
             let exceeds_budget: bool8 = add_bytes > byte_limit - total_bytes;
-            transition (!resume && exceeds_budget) {
+            match (!resume && exceeds_budget) {
                 true ->
                     DecisionsOutcome {
                         status: ERR_BYTE_LIMIT_EXCEEDED,
@@ -120,7 +121,7 @@ machine prepare_decisions_slice_loop(
                         reads_count: reads
                     },
                 false -> {
-                    transition (!row.disk_present) {
+                    match (!row.disk_present) {
                         true ->
                             DecisionsOutcome {
                                 status: ERR_MISSING_REVIEW_DOC,
@@ -130,7 +131,7 @@ machine prepare_decisions_slice_loop(
                                 reads_count: reads
                             },
                         false -> {
-                            transition (exceeds_budget) {
+                            match (exceeds_budget) {
                                 true ->
                                     DecisionsOutcome {
                                         status: ERR_BYTE_LIMIT_EXCEEDED,
@@ -141,7 +142,7 @@ machine prepare_decisions_slice_loop(
                                     },
                                 false -> {
                                     let next_bytes: u64 = total_bytes + add_bytes;
-                                    transition (row.recovery_outcome >= RECOVER_PARSE_ERROR) {
+                                    match (row.recovery_outcome >= RECOVER_PARSE_ERROR) {
                                         true ->
                                             DecisionsOutcome {
                                                 status: ERR_CORRUPT_REVIEW_DOC,
@@ -177,7 +178,8 @@ machine prepare_decisions_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `change_decisions.rs::prepare`.
@@ -212,8 +214,9 @@ machine source_diff_budget_slice_loop(
     requires index <= count
     requires appended <= index
     requires fallbacks <= index
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    let outcome: SourceDiffBudgetOutcome = match (index >= count) {
         true -> SourceDiffBudgetOutcome {
                 status: STATUS_OK,
                 document_bytes: doc_bytes,
@@ -222,7 +225,7 @@ machine source_diff_budget_slice_loop(
             },
         false -> {
             let row: SourceDiffPatchRow = rows[index];
-            transition (row.patch_ok && doc_bytes <= byte_limit && row.patch_bytes <= byte_limit - doc_bytes) {
+            match (row.patch_ok && doc_bytes <= byte_limit && row.patch_bytes <= byte_limit - doc_bytes) {
                 true -> source_diff_budget_slice_loop(rows, count, index + 1u64, byte_limit, doc_bytes + row.patch_bytes, appended + 1u64, fallbacks),
                 false -> {
                     let next_doc: u64 = match (doc_bytes <= byte_limit && row.fallback_bytes <= byte_limit - doc_bytes) {
@@ -233,7 +236,8 @@ machine source_diff_budget_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `source_review.rs::prepare` bounded `source-diff.txt` assembly.
@@ -259,23 +263,23 @@ public machine plan_old_source_recovery(
     input: OldSourceRecoveryInput
 ) -> OldSourceRecoveryResult {
     let valid_kind: bool8 = input.resolution_kind == RES_LOCAL || input.resolution_kind == RES_GIT || input.resolution_kind == RES_OTHER;
-    transition (!valid_kind) {
+    let outcome: OldSourceRecoveryResult = match (!valid_kind) {
         true -> OldSourceRecoveryResult { status: ERR_INVALID_INPUT, source_path: 0u64 },
         false -> {
-            transition (input.candidate_matches_resolution && input.candidate_matches_navigation) {
+            match (input.candidate_matches_resolution && input.candidate_matches_navigation) {
                 true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_REUSE_CANDIDATE },
                 false -> {
-                    transition (input.resolution_kind == RES_LOCAL && input.local_cache_hit) {
+                    match (input.resolution_kind == RES_LOCAL && input.local_cache_hit) {
                         true -> {
-                            transition (input.recovered_matches_expected) {
+                            match (input.recovered_matches_expected) {
                                 true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_LOCAL_CACHE },
                                 false -> OldSourceRecoveryResult { status: ERR_RECOVERY_MISMATCH, source_path: 0u64 }
                             }
                         },
                         false -> {
-                            transition (input.resolution_kind == RES_GIT && input.has_git_edge) {
+                            match (input.resolution_kind == RES_GIT && input.has_git_edge) {
                                 true -> {
-                                    transition (input.recovered_matches_expected) {
+                                    match (input.recovered_matches_expected) {
                                         true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_GIT_PIN },
                                         false -> OldSourceRecoveryResult { status: ERR_RECOVERY_MISMATCH, source_path: 0u64 }
                                     }
@@ -287,5 +291,6 @@ public machine plan_old_source_recovery(
                 }
             }
         }
-    }
+    };
+    outcome
 }

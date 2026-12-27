@@ -287,7 +287,8 @@ public machine reset(
 public machine permissions(
     input: @Fixture
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     |refusals|::pillar_refusal_code(|verifier|::verifier_verify_affine_fences_and_permissions_slices(
         @input.permissions,
         @input.perm_types[..],
@@ -298,8 +299,9 @@ public machine permissions(
 public machine moves(
     input: @Fixture
 ) -> u8
-    crashes? Trap {
-    transition input.move_count > input.moves.length {
+    crashes? Trap
+{
+    let outcome: u8 = match input.move_count > input.moves.length {
         true -> {
             crash Trap;
         },
@@ -312,13 +314,15 @@ public machine moves(
                 @input.move_paths[..]
             ))
         }
-    }
+    };
+    outcome
 }
 
 public machine shapes(
     input: @Fixture
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable shape_state: [u8; 4];
     mutable shape_stack_idx: [u64; 4];
     mutable shape_stack_cur: [u64; 4];
@@ -347,7 +351,8 @@ public machine shapes(
 public machine catalogue(
     input: @Fixture
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable catalog_seen: [u8; 2];
     mutable spans: [|partial_core|::PathSlice; 2] = [
         |partial_core|::PathSlice { start: 0u64, len: 1u64 },
@@ -366,8 +371,9 @@ public machine catalogue(
 public machine cleanup(
     input: @Fixture
 ) -> u8
-    crashes? Trap {
-    transition input.schedule_action_count > input.schedule_actions.length {
+    crashes? Trap
+{
+    let outcome: u8 = match input.schedule_action_count > input.schedule_actions.length {
         true -> {
             crash Trap;
         },
@@ -378,5 +384,6 @@ public machine cleanup(
                 @input.schedule_expected[..]
             ))
         }
-    }
+    };
+    outcome
 }

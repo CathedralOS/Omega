@@ -26,26 +26,52 @@ machine collect_loop(c: @Constr, eff: @mutable Eff, idx: u64) -> u8
     requires eff.write_count <= idx
     terminates by c.operand_count - idx
 {
-    match idx < c.operand_count {
+    transition idx < c.operand_count {
         false -> 0u8,
-        true -> {
+        true -> collect_loop_advance(c, eff, idx)
+    }
+
+    machine collect_loop_advance(c: @Constr, eff: @mutable Eff, idx: u64) -> u8
+    requires c.operand_count <= 8u64
+    requires idx <= c.operand_count
+    requires eff.read_count <= idx
+    requires eff.write_count <= idx
+    terminates by c.operand_count - idx
+        requires idx < c.operand_count {
             let op: Op = c.operands[idx];
-            match op.access == 1u8 {
-                true -> {
+            transition op.access == 1u8 {
+                true -> collect_loop_step_2(c, eff, idx, op),
+                false -> collect_loop_step_3(c, eff, idx, op)
+            }
+
+            machine collect_loop_step_2(c: @Constr, eff: @mutable Eff, idx: u64, op: Op) -> u8
+    requires c.operand_count <= 8u64
+    requires idx <= c.operand_count
+    requires eff.read_count <= idx
+    requires eff.write_count <= idx
+    terminates by c.operand_count - idx
+        requires idx < c.operand_count
+                requires op.access == 1u8 {
                     let rc: u64 = eff.read_count;
                     eff.reads[rc] = op.operand;
                     eff.read_count = rc + 1u64;
                     collect_loop(c, eff, idx + 1u64)
-                },
-                false -> {
+                }
+
+            machine collect_loop_step_3(c: @Constr, eff: @mutable Eff, idx: u64, op: Op) -> u8
+    requires c.operand_count <= 8u64
+    requires idx <= c.operand_count
+    requires eff.read_count <= idx
+    requires eff.write_count <= idx
+    terminates by c.operand_count - idx
+        requires idx < c.operand_count
+                requires op.access != 1u8 {
                     let wc: u64 = eff.write_count;
                     eff.writes[wc] = op.operand;
                     eff.write_count = wc + 1u64;
                     collect_loop(c, eff, idx + 1u64)
                 }
-            }
         }
-    }
 }
 
 machine probe_step(header: @mutable Hdr, entries: @mutable [u64], flag: u32, rem: u64) -> u64
@@ -54,23 +80,35 @@ machine probe_step(header: @mutable Hdr, entries: @mutable [u64], flag: u32, rem
 {
     transition rem == 0u64 {
         true -> header.entry_count,
-        false -> {
+        false -> probe_step_advance(header, entries, flag, rem)
+    }
+
+    machine probe_step_advance(header: @mutable Hdr, entries: @mutable [u64], flag: u32, rem: u64) -> u64
+    requires header.entry_count <= entries.length
+    terminates by rem
+        requires rem > 0u64 {
             transition flag == 0u32 {
-                true -> {
+                true -> probe_step_2(header, entries, flag, rem),
+                false -> probe_step(header, entries, 0u32, rem - 1u64)
+            }
+
+            machine probe_step_2(header: @mutable Hdr, entries: @mutable [u64], flag: u32, rem: u64) -> u64
+    requires header.entry_count <= entries.length
+    terminates by rem
+        requires rem > 0u64
+                requires flag == 0u32 {
                     let ni: u64 = header.entry_count;
-                    transition ni < entries.length {
+                    let outcome: u64 = match ni < entries.length {
                         false -> ni,
                         true -> {
                             entries[ni] = 42u64;
                             header.entry_count = ni + 1u64;
                             ni + 1u64
                         }
-                    }
-                },
-                false -> probe_step(header, entries, 0u32, rem - 1u64)
-            }
+                    };
+                    outcome
+                }
         }
-    }
 }
 
 machine collect_wrapper(c: @Constr, eff: @mutable Eff) {
@@ -79,7 +117,7 @@ machine collect_wrapper(c: @Constr, eff: @mutable Eff) {
     match c.operand_count <= 8u64 {
         true -> { _ = collect_loop(c, eff, 0u64); },
         _ -> {}
-    }
+    };
 }
 
 public machine main() -> u8 {
@@ -98,7 +136,7 @@ public machine main() -> u8 {
     let wc_out: u64 = eff.write_count;
     let r0: u64 = eff.reads[0u64];
     let w0: u64 = eff.writes[0u64];
-    match rc_out == 1u64 && wc_out == 1u64 && r0 == 20u64 && w0 == 22u64 && cnt == 1u64 {
+    transition rc_out == 1u64 && wc_out == 1u64 && r0 == 20u64 && w0 == 22u64 && cnt == 1u64 {
         true -> 42u8,
         _ -> 1u8
     }

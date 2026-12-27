@@ -57,8 +57,9 @@ machine peel_constrained_type(
     steps: u64
 ) -> u32
     requires steps <= types.length
-    terminates by types.length - steps {
-    transition steps >= types.length || current == DEST_ABSENT || (current as u64) >= types.length {
+    terminates by types.length - steps
+{
+    let outcome: u32 = match steps >= types.length || current == DEST_ABSENT || (current as u64) >= types.length {
         true -> DEST_ABSENT,
         false -> {
             let node: DestTypeNode = types[current as u64];
@@ -71,7 +72,8 @@ machine peel_constrained_type(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Whole bindings write through one reference except for slice descriptors.
@@ -82,7 +84,7 @@ public machine classify_assigned_place_receiving_type(
     is_single_segment_binding: bool8
 ) -> u32 {
     let carrier: u32 = peel_constrained_type(types, declared_type_index, 0u64);
-    transition carrier == DEST_ABSENT || (carrier as u64) >= types.length {
+    let outcome: u32 = match carrier == DEST_ABSENT || (carrier as u64) >= types.length {
         true -> DEST_ABSENT,
         false -> {
             let node: DestTypeNode = types[carrier as u64];
@@ -90,7 +92,7 @@ public machine classify_assigned_place_receiving_type(
                 false -> declared_type_index,
                 true -> {
                     let referent: u32 = peel_constrained_type(types, node.inner_type_index, 0u64);
-                    transition referent == DEST_ABSENT || (referent as u64) >= types.length {
+                    match referent == DEST_ABSENT || (referent as u64) >= types.length {
                         true -> DEST_ABSENT,
                         false ->
                             match types[referent as u64].node_kind == DEST_TYPE_SLICE {
@@ -101,7 +103,8 @@ public machine classify_assigned_place_receiving_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `array_literal_destination` for a fixed array or slice.
@@ -115,13 +118,13 @@ public machine resolve_array_literal_destination(
         element_type_index: DEST_ABSENT
     };
     let carrier: u32 = peel_constrained_type(types, destination_index, 0u64);
-    transition carrier == DEST_ABSENT || (carrier as u64) >= types.length {
+    let outcome: ArrayDestinationResult = match carrier == DEST_ABSENT || (carrier as u64) >= types.length {
         true -> absent,
         false -> {
             let node: DestTypeNode = types[carrier as u64];
             let element_type: u32 = node.inner_type_index;
             let is_array_or_slice: bool8 = node.node_kind == DEST_TYPE_FIXED_ARRAY || node.node_kind == DEST_TYPE_SLICE;
-            transition !is_array_or_slice || element_type == DEST_ABSENT || (element_type as u64) >= types.length {
+            match !is_array_or_slice || element_type == DEST_ABSENT || (element_type as u64) >= types.length {
                 true -> absent,
                 false ->
                     match types[element_type as u64].valid {
@@ -134,7 +137,8 @@ public machine resolve_array_literal_destination(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // As in MathematicalBindings::collect_call, written arguments match the
@@ -143,13 +147,14 @@ public machine check_mathematical_binder_elision(
     binder_kinds: @[u32],
     written_argument_count: u64
 ) -> BinderElisionResult {
-    match written_argument_count > binder_kinds.length {
+    let outcome: BinderElisionResult = match written_argument_count > binder_kinds.length {
         true -> BinderElisionResult { valid: false, elided_count: 0u64 },
         false -> {
             let elided: u64 = binder_kinds.length - written_argument_count;
             check_leading_levels(binder_kinds, elided, 0u64)
         }
-    }
+    };
+    outcome
 
     machine check_leading_levels(
         kinds: @[u32],
@@ -158,15 +163,17 @@ public machine check_mathematical_binder_elision(
     ) -> BinderElisionResult
         requires elided <= kinds.length
         requires cursor <= elided
-        terminates by elided - cursor {
-        transition cursor >= elided {
+        terminates by elided - cursor
+    {
+        let outcome: BinderElisionResult = match cursor >= elided {
             true -> BinderElisionResult { valid: true, elided_count: elided },
             false ->
                 match kinds[cursor] == BINDER_KIND_LEVEL {
                     true -> check_leading_levels(kinds, elided, cursor + 1u64),
                     false -> BinderElisionResult { valid: false, elided_count: 0u64 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -184,8 +191,9 @@ public machine classify_expression_needs_destination(
         steps: u64
     ) -> bool8
         requires steps <= expressions.length
-        terminates by expressions.length - steps {
-        transition steps >= expressions.length || current == DEST_ABSENT || (current as u64) >= expressions.length {
+        terminates by expressions.length - steps
+    {
+        let outcome: bool8 = match steps >= expressions.length || current == DEST_ABSENT || (current as u64) >= expressions.length {
             true -> false,
             false -> {
                 let node: DestExprNode = expressions[current as u64];
@@ -199,7 +207,8 @@ public machine classify_expression_needs_destination(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -209,12 +218,13 @@ public machine classify_unreceived_constructor_landing(
     has_known_application: bool8,
     is_monomorphic: bool8
 ) -> u32 {
-    match has_known_context {
+    let outcome: u32 = match has_known_context {
         true -> CTOR_LAND_SKIP_KNOWN_CONTEXT,
         false ->
             match has_known_application || is_monomorphic {
                 true -> CTOR_LAND_FIELDS,
                 false -> CTOR_LAND_SKIP_UNRESOLVED_GENERIC
             }
-    }
+    };
+    outcome
 }

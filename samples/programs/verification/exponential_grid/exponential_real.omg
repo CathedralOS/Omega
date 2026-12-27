@@ -31,9 +31,7 @@ machine project_series(
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero) {
     |series|::packed_positive(argument, first);
     regular_at(argument, first, second);
-    transition {
-        _ -> (|real|::project(|series|::exponential_samples(argument)))
-    }
+    (|real|::project(|series|::exponential_samples(argument)))
 }
 
 // The square of the Taylor limit at factor / (factor + gap).

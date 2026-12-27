@@ -12,7 +12,8 @@ public trait Stage05ClausesStratumAndContentTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         false -> {
@@ -23,7 +24,8 @@ machine assert_true(
 
 public machine test_proof_stratum_reachability_and_mathematical_data()
     satisfies Stage05ClausesStratumAndContentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Declarations:
     // 0: Nat (self-recursive edge -> 0)
     // 1: Wrapper holding Nat non-erased -> mathematical!
@@ -132,7 +134,8 @@ public machine test_proof_stratum_reachability_and_mathematical_data()
 
 public machine test_template_fields_and_proof_machines()
     satisfies Stage05ClausesStratumAndContentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let tf_rec: |ps|::TemplateFieldResult = |ps|::classify_template_field(|ps|::TemplateFieldSpec {
         is_erased: false,
         is_param_ref: false,
@@ -215,7 +218,8 @@ public machine test_template_fields_and_proof_machines()
 
 public machine test_content_equation_residuals_and_terms()
     satisfies Stage05ClausesStratumAndContentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let nodes: [|cc|::ResidualNode; 5] = [
         |cc|::ResidualNode {
             is_residual: false,
@@ -329,7 +333,8 @@ public machine test_content_equation_residuals_and_terms()
 
 public machine test_content_path_resolution()
     satisfies Stage05ClausesStratumAndContentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Carrier 0: Record with field 10 -> carrier 1 (FixedArray len 4 of carrier 2).
     // Carrier 2: Leaf record.
     let children: [|cc|::PathChildRow; 1] = [|cc|::PathChildRow { selector_id: 10u64, name_id: 100u64, is_record_value: true, child_carrier: 1u64 }];
@@ -379,7 +384,8 @@ public machine test_content_path_resolution()
 
 public machine test_clauses_stratum_and_content_entrypoints_wiring()
     satisfies Stage05ClausesStratumAndContentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let nodes: [|cc|::ResidualNode; 1] = [|cc|::ResidualNode { is_residual: false, call_valid: true, arg_count: 0u64, whole_expr: 0u64, kept_expr: 0u64 }];
     mutable parts: [u64; 2];
     let norm: |cc|::ResidualUnwrapResult = |entry|::normalize_content_equation(@nodes[..], 0u64, 0u64, @mutable parts[..]);
@@ -397,8 +403,9 @@ machine fill_chain_decls_and_edges(
     count: u64
 )
     requires count <= decls.length && count <= edges.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             decls[index] = |ps|::DataDeclRow {
@@ -419,7 +426,7 @@ machine fill_chain_decls_and_edges(
             };
             fill_chain_decls_and_edges(decls, edges, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine fill_proof_machine_chain(
@@ -429,8 +436,9 @@ machine fill_proof_machine_chain(
     root_is_proof: bool8
 )
     requires count <= machines.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let is_root: bool8 = index == 0u64;
@@ -452,7 +460,7 @@ machine fill_proof_machine_chain(
             };
             fill_proof_machine_chain(machines, index + 1u64, count, root_is_proof)
         }
-    }
+    };
 }
 
 machine fill_bool_slice(
@@ -461,14 +469,15 @@ machine fill_bool_slice(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = value;
             fill_bool_slice(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_u64_slice(
@@ -477,19 +486,21 @@ machine fill_u64_slice(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = value;
             fill_u64_slice(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_cycle_and_mathematical_data_indexed()
     satisfies Stage05ClausesStratumAndContentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 40-decl mutual cycle (exceeds legacy 16-visited / 32-stack caps).
     mutable decls: [|ps|::DataDeclRow; 40];
     mutable edges: [|ps|::FieldEdgeRow; 40];
@@ -605,7 +616,8 @@ public machine test_unbounded_cycle_and_mathematical_data_indexed()
 
 public machine test_measure_project_generic_carrier_and_algebra_param_twins()
     satisfies Stage05ClausesStratumAndContentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twins: matching base names or matching lowered carrier types succeed.
     assert_true(|entry|::generic_carrier_base_matches(|cc|::GenericCarrierMatchInput {
         has_subject_name: true,

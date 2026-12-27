@@ -1,4 +1,4 @@
 machine wait_ready() blocks {}
 machine main() -> u8 {
-    transition true { true -> { wait_ready(); 42 }, _ -> 7 }
+    let outcome: u8 = match true { true -> { wait_ready(); 42 }, _ -> 7 }; outcome
 }

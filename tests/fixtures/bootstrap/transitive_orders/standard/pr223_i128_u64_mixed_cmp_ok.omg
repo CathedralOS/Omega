@@ -33,7 +33,7 @@ public machine main() -> u8 {
     let neg_above: i128 = 0i128 - above_u64;
     let neg1: i128 = -1i128;
     let zero128: i128 = 0i128;
-    match check_fwd(neg_above, 0u64) == 35u8
+    let outcome: u8 = match check_fwd(neg_above, 0u64) == 35u8
         && check_fwd(neg1, 0u64) == 35u8
         && check_fwd(zero128, 0u64) == 26u8
         && check_fwd(zero128, max_u64) == 35u8
@@ -51,5 +51,6 @@ public machine main() -> u8 {
         && !check_u8_rev(0u8, neg1) {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

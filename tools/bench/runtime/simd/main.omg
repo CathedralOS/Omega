@@ -225,13 +225,13 @@ public machine main()
 
     let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 50000);
     let p_seed: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 2, 9001);
-    transition p_iters.ok && p_seed.ok && p_iters.value > 0 {
+    match p_iters.ok && p_seed.ok && p_iters.value > 0 {
         true -> run_it(p_iters.value, p_seed.value),
         false -> {
             |console|::Console::write_line("usage: bench_runtime_simd <iters> [seed]");
             |proc_exit|::ProcessExit::exit_process(2);
         }
-    }
+    };
 
     machine run_it(
         iters: u64,

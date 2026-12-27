@@ -32,7 +32,8 @@ OutputAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(open_output)] });
         |access|::allow_writers(@mutable plan, schema, []);
         |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(write), |reflect|::callable(close_output), |reflect|::callable(drain)]);
@@ -93,8 +94,9 @@ public machine open_output(
     format: Format
 ) -> OutputResult
     blocks?
-    reaches |sound|::AudioOutput {
-    transition blocks? NativeOutput::open(device, format, false) {
+    reaches |sound|::AudioOutput
+{
+    let outcome: OutputResult = match blocks? NativeOutput::open(device, format, false) {
         Opened::Ok { handle, completion } ->
             OutputResult::Ok {
                 stream: Output {
@@ -106,7 +108,8 @@ public machine open_output(
                 }
             },
         Opened::Error { status } -> OutputResult::Error { status: status }
-    }
+    };
+    outcome
 }
 
 public machine write(
@@ -114,9 +117,10 @@ public machine write(
     source: @[i16]
 ) -> i64
     blocks?
-    reaches |sound|::AudioOutput {
+    reaches |sound|::AudioOutput
+{
     let channels: u64 = stream.state.channels as u64;
-    transition {
+    let outcome: i64 = match {
         source.length == 0 -> 0,
         channels > 0 && stream.state.channels <= 2 && source.length > 0 && source.length % channels == 0 ->
             blocks? NativeOutput::write(
@@ -127,14 +131,16 @@ public machine write(
                 source.length / channels
             ),
         _ -> -22
-    }
+    };
+    outcome
 }
 
 public machine drain(
     stream: @mutable Output
 ) -> i32
     blocks?
-    reaches |sound|::AudioOutput {
+    reaches |sound|::AudioOutput
+{
     blocks? NativeOutput::drain(stream.state.handle, stream.state.completion, stream.state.channels)
 }
 
@@ -142,7 +148,8 @@ public machine close_output(
     stream: Output
 ) -> i32
     blocks?
-    reaches |sound|::AudioOutput {
+    reaches |sound|::AudioOutput
+{
     let closed: i32 = blocks? NativeOutput::close(stream.state.handle, stream.state.completion, stream.state.channels);
     let { state } = stream;
     closed
@@ -159,7 +166,8 @@ InputAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(open_input)] });
         |access|::allow_writers(@mutable plan, schema, []);
         |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(read), |reflect|::callable(close_input)]);
@@ -209,8 +217,9 @@ public machine open_input(
     format: Format
 ) -> InputResult
     blocks?
-    reaches |sound|::AudioInput {
-    transition blocks? NativeInput::open(device, format) {
+    reaches |sound|::AudioInput
+{
+    let outcome: InputResult = match blocks? NativeInput::open(device, format) {
         Opened::Ok { handle, completion } ->
             InputResult::Ok {
                 stream: Input {
@@ -222,7 +231,8 @@ public machine open_input(
                 }
             },
         Opened::Error { status } -> InputResult::Error { status: status }
-    }
+    };
+    outcome
 }
 
 public machine read(
@@ -230,7 +240,8 @@ public machine read(
     destination: @mutable [i16]
 ) -> i64
     blocks?
-    reaches |sound|::AudioInput {
+    reaches |sound|::AudioInput
+{
     let channels: u64 = stream.state.channels as u64;
     transition {
         destination.length == 0 -> 0,
@@ -244,7 +255,8 @@ public machine close_input(
     stream: Input
 ) -> i32
     blocks?
-    reaches |sound|::AudioInput {
+    reaches |sound|::AudioInput
+{
     let closed: i32 = blocks? NativeInput::close(stream.state.handle, stream.state.completion, stream.state.channels);
     let { state } = stream;
     closed

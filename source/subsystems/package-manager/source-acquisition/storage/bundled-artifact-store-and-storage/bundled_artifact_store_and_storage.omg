@@ -31,24 +31,26 @@ public machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    transition (left > U64_MAX_VALUE - right) {
+    let outcome: u64 = match (left > U64_MAX_VALUE - right) {
         true -> U64_MAX_VALUE,
         false -> {
             left + right
         }
-    }
+    };
+    outcome
 }
 
 public machine saturating_sub_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    transition (left <= right) {
+    let outcome: u64 = match (left <= right) {
         true -> 0u64,
         false -> {
             left - right
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_user_storage_base(
@@ -58,25 +60,26 @@ public machine resolve_user_storage_base(
     has_fallback: bool8,
     fallback_absolute: bool8
 ) -> StorageBaseOutcome {
-    transition (has_override && override_len > 0u64) {
+    let outcome: StorageBaseOutcome = match (has_override && override_len > 0u64) {
         true -> {
-            transition (override_absolute) {
+            match (override_absolute) {
                 true -> StorageBaseOutcome { kind: STORAGE_BASE_USE_OVERRIDE },
                 false -> StorageBaseOutcome { kind: STORAGE_BASE_REJECT_RELATIVE_OVERRIDE }
             }
         },
         false -> {
-            transition (has_fallback) {
+            match (has_fallback) {
                 false -> StorageBaseOutcome { kind: STORAGE_BASE_MISSING_FALLBACK },
                 true -> {
-                    transition (fallback_absolute) {
+                    match (fallback_absolute) {
                         true -> StorageBaseOutcome { kind: STORAGE_BASE_USE_FALLBACK },
                         false -> StorageBaseOutcome { kind: STORAGE_BASE_REJECT_RELATIVE_FALLBACK }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_platform_default_cache_base(
@@ -88,12 +91,12 @@ public machine resolve_platform_default_cache_base(
     has_home: bool8,
     home_abs: bool8
 ) -> u64 {
-    transition (platform) {
+    let outcome: u64 = match (platform) {
         0u64 -> {
-            transition (has_home) {
+            match (has_home) {
                 false -> PLATFORM_BASE_UNAVAILABLE,
                 true -> {
-                    transition (home_abs) {
+                    match (home_abs) {
                         true -> PLATFORM_BASE_MACOS_LIBRARY_CACHES,
                         false -> PLATFORM_BASE_REJECT_RELATIVE
                     }
@@ -101,18 +104,18 @@ public machine resolve_platform_default_cache_base(
             }
         },
         1u64 -> {
-            transition (has_xdg_cache_home) {
+            match (has_xdg_cache_home) {
                 true -> {
-                    transition (xdg_abs) {
+                    match (xdg_abs) {
                         true -> PLATFORM_BASE_XDG_CACHE_HOME,
                         false -> PLATFORM_BASE_REJECT_RELATIVE
                     }
                 },
                 false -> {
-                    transition (has_home) {
+                    match (has_home) {
                         false -> PLATFORM_BASE_UNAVAILABLE,
                         true -> {
-                            transition (home_abs) {
+                            match (home_abs) {
                                 true -> PLATFORM_BASE_UNIX_DOT_CACHE,
                                 false -> PLATFORM_BASE_REJECT_RELATIVE
                             }
@@ -122,10 +125,10 @@ public machine resolve_platform_default_cache_base(
             }
         },
         2u64 -> {
-            transition (has_local_app_data) {
+            match (has_local_app_data) {
                 false -> PLATFORM_BASE_UNAVAILABLE,
                 true -> {
-                    transition (local_app_data_abs) {
+                    match (local_app_data_abs) {
                         true -> PLATFORM_BASE_LOCAL_APP_DATA,
                         false -> PLATFORM_BASE_REJECT_RELATIVE
                     }
@@ -133,7 +136,8 @@ public machine resolve_platform_default_cache_base(
             }
         },
         _ -> PLATFORM_BASE_UNAVAILABLE
-    }
+    };
+    outcome
 }
 
 // Newly created source-acquisition base directories always use

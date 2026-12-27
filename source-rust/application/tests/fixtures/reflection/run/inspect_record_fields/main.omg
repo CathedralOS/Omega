@@ -24,7 +24,7 @@ machine described() -> bool8 {
     notes.first_seen && notes.last == 1u64
 }
 machine main() crashes? Trap {
-    transition described() { true -> done(), false -> wrong() }
+    match described() { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

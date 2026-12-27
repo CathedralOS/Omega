@@ -54,7 +54,7 @@ public machine project(
         Description::Case { .. } -> |queries|::DESCRIPTION_ROLE_CASE
     };
     mutable layout: [|queries|::RecordFieldExpectation; 11];
-    transition {
+    let outcome: bool8 = match {
         result_type == 0 || !|queries|::answer_role_matches(operation, role) -> false,
         fields.length != |queries|::expected_record_field_count(role) || fields.length > layout.length -> false,
         !identify(answer, payload.length, names, fields, @mutable layout[..], @mutable output.fields[..], 0) -> false,
@@ -64,7 +64,8 @@ public machine project(
             output.count = fields.length;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine identify(
@@ -77,17 +78,18 @@ machine identify(
     index: u64
 ) -> bool8
     requires index <= fields.length
-    terminates by fields.length - index {
-    transition {
+    terminates by fields.length - index
+{
+    let outcome: bool8 = match {
         index == fields.length -> true,
         index >= layout.length || index >= output.length -> false,
         _ -> {
             let field: Field = fields[index];
-            transition {
+            match {
                 field.id == 0 || repeated(@fields[..index], field.id, 0) -> false,
                 field.name.offset > names.length || field.name.length > names.length - field.name.offset -> false,
                 _ -> {
-                    transition select(answer, names, field.name) {
+                    match select(answer, names, field.name) {
                         Projection::Absent -> false,
                         Projection::Member { slot, contents } -> {
                             let valid: bool8 = match contents {
@@ -95,7 +97,7 @@ machine identify(
                                 Contents::Word { value as _ } -> true,
                                 Contents::Boolean { value as _ } -> true
                             };
-                            transition valid {
+                            match valid {
                                 false -> false,
                                 true -> {
                                     layout[index] = |queries|::RecordFieldExpectation { field_slot_index: slot, field_shape: field.shape };
@@ -108,7 +110,8 @@ machine identify(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine repeated(
         fields: @[Field],
@@ -116,7 +119,8 @@ machine identify(
         index: u64
     ) -> bool8
         requires index <= fields.length
-        terminates by fields.length - index {
+        terminates by fields.length - index
+    {
         transition {
             index == fields.length -> false,
             fields[index].id == id -> true,
@@ -135,7 +139,7 @@ machine select(
     names: @[u8],
     name: |views|::FieldSpan
 ) -> Projection {
-    match answer {
+    let outcome: Projection = match answer {
         Description::Parameter { record } ->
             match {
                 |views|::view_bytes_equal(names, name, "requirement_identity") ->
@@ -259,5 +263,6 @@ machine select(
                     },
                 _ -> Projection::Absent
             }
-    }
+    };
+    outcome
 }

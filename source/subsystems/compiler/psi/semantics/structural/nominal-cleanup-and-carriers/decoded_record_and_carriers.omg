@@ -32,7 +32,8 @@ public machine row_at(
     rows: DecodedRows,
     index: u64
 ) -> DecodedRow
-    requires index < 4u64 {
+    requires index < 4u64
+{
     transition (index) {
         0u64 -> rows.r0,
         1u64 -> rows.r1,
@@ -47,7 +48,8 @@ machine set_row(
     row: DecodedRow
 ) -> DecodedRows
     requires index < 4u64
-    ensures result.len == rows.len {
+    ensures result.len == rows.len
+{
     transition (index) {
         0u64 -> DecodedRows {
                 len: rows.len,
@@ -87,7 +89,8 @@ machine swap_rows(
 ) -> DecodedRows
     requires left < 4u64
     requires right < 4u64
-    ensures result.len == rows.len {
+    ensures result.len == rows.len
+{
     let ra: DecodedRow = row_at(rows, left);
     let rb: DecodedRow = row_at(rows, right);
     let second_value: DecodedRows = set_row(rows, left, rb);
@@ -100,24 +103,27 @@ machine rows_strictly_sorted_loop(
 ) -> bool8
     requires rows.len <= 4u64
     requires index <= rows.len
-    terminates by rows.len - index {
-    transition (index + 1u64 >= rows.len) {
+    terminates by rows.len - index
+{
+    let outcome: bool8 = match (index + 1u64 >= rows.len) {
         true -> true,
         false -> {
             let prev: DecodedRow = row_at(rows, index);
             let next: DecodedRow = row_at(rows, index + 1u64);
-            transition (prev.field_id < next.field_id) {
+            match (prev.field_id < next.field_id) {
                 true -> rows_strictly_sorted_loop(rows, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rows_strictly_sorted(
     rows: DecodedRows
 ) -> bool8
-    requires rows.len <= 4u64 {
+    requires rows.len <= 4u64
+{
     rows_strictly_sorted_loop(rows, 0u64)
 }
 
@@ -129,18 +135,20 @@ machine sort_pair_if_needed(
     requires rows.len <= 4u64
     requires left < 4u64
     requires right < 4u64
-    ensures result.len == rows.len {
-    transition (right >= rows.len) {
+    ensures result.len == rows.len
+{
+    let outcome: DecodedRows = match (right >= rows.len) {
         true -> rows,
         false -> {
             let ra: DecodedRow = row_at(rows, left);
             let rb: DecodedRow = row_at(rows, right);
-            transition (rb.field_id < ra.field_id) {
+            match (rb.field_id < ra.field_id) {
                 true -> swap_rows(rows, left, right),
                 false -> rows
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fixed 4-element sorting network for DecodedRows (zero dynamic allocation).
@@ -148,7 +156,8 @@ machine sort_rows_small(
     rows: DecodedRows
 ) -> DecodedRows
     requires rows.len <= 4u64
-    ensures result.len == rows.len {
+    ensures result.len == rows.len
+{
     let s1: DecodedRows = sort_pair_if_needed(rows, 0u64, 1u64);
     let s2: DecodedRows = sort_pair_if_needed(s1, 2u64, 3u64);
     let s3: DecodedRows = sort_pair_if_needed(s2, 0u64, 2u64);
@@ -162,26 +171,29 @@ machine has_adjacent_duplicate_loop(
 ) -> bool8
     requires rows.len <= 4u64
     requires index <= rows.len
-    terminates by rows.len - index {
-    transition (index + 1u64 >= rows.len) {
+    terminates by rows.len - index
+{
+    let outcome: bool8 = match (index + 1u64 >= rows.len) {
         true -> false,
         false -> {
             let prev: DecodedRow = row_at(rows, index);
             let next: DecodedRow = row_at(rows, index + 1u64);
-            transition (prev.field_id == next.field_id) {
+            match (prev.field_id == next.field_id) {
                 true -> true,
                 false -> has_adjacent_duplicate_loop(rows, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_decoded_rows(
     rows: DecodedRows
 ) -> PreparedRowsResult
     requires rows.len <= 4u64
-    ensures result.rows.len == rows.len {
-    transition (rows.len <= 1u64 || rows_strictly_sorted(rows)) {
+    ensures result.rows.len == rows.len
+{
+    let outcome: PreparedRowsResult = match (rows.len <= 1u64 || rows_strictly_sorted(rows)) {
         true -> PreparedRowsResult { has_duplicate: false, was_already_sorted: true, rows: rows },
         false -> {
             let sorted: DecodedRows = sort_rows_small(rows);
@@ -191,7 +203,8 @@ public machine prepare_decoded_rows(
                 rows: sorted
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_row_loop(
@@ -203,21 +216,22 @@ machine bsearch_row_loop(
     requires rows.len <= 4u64
     requires lo <= rows.len
     requires span <= rows.len - lo
-    terminates by span {
-    transition (span == 0u64) {
+    terminates by span
+{
+    let outcome: u64 = match (span == 0u64) {
         true -> 999u64,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition (half <= span_m1 && half < rows.len - lo) {
+            match (half <= span_m1 && half < rows.len - lo) {
                 false -> 999u64,
                 true -> {
                     let mid: u64 = lo + half;
                     let row: DecodedRow = row_at(rows, mid);
-                    transition (row.field_id == field_id) {
+                    match (row.field_id == field_id) {
                         true -> mid,
                         false -> {
-                            transition (row.field_id < field_id) {
+                            match (row.field_id < field_id) {
                                 true -> bsearch_row_loop(rows, mid + 1u64, span_m1 - half, field_id),
                                 false -> bsearch_row_loop(rows, lo, half, field_id)
                             }
@@ -226,7 +240,8 @@ machine bsearch_row_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Evaluates a single direct-field `<` requirement against decoded rows,
@@ -245,27 +260,28 @@ public machine check_less_than_requirement(
     right_field_id: u64,
     right_scalar_type: u64
 ) -> DecodedCheckResult
-    requires rows.len <= 4u64 {
+    requires rows.len <= 4u64
+{
     let prep: PreparedRowsResult = prepare_decoded_rows(rows);
-    transition (prep.has_duplicate) {
+    let outcome: DecodedCheckResult = match (prep.has_duplicate) {
         true -> DecodedCheckResult { status: 2u64, was_already_sorted: prep.was_already_sorted },
         false -> {
             let valid_subjects: bool8 = left_version_is_current && left_root == 1u64 && left_path_len == 1u64 && right_version_is_current && right_root == 1u64
                 && right_path_len == 1u64;
-            transition (!valid_subjects) {
+            match (!valid_subjects) {
                 true -> DecodedCheckResult { status: 2u64, was_already_sorted: prep.was_already_sorted },
                 false -> {
                     let li: u64 = bsearch_row_loop(prep.rows, 0u64, prep.rows.len, left_field_id);
                     let ri: u64 = bsearch_row_loop(prep.rows, 0u64, prep.rows.len, right_field_id);
-                    transition (li >= prep.rows.len || ri >= prep.rows.len) {
+                    match (li >= prep.rows.len || ri >= prep.rows.len) {
                         true -> DecodedCheckResult { status: 2u64, was_already_sorted: prep.was_already_sorted },
                         false -> {
                             let lr: DecodedRow = row_at(prep.rows, li);
                             let rr: DecodedRow = row_at(prep.rows, ri);
-                            transition (lr.scalar_type != left_scalar_type || rr.scalar_type != right_scalar_type) {
+                            match (lr.scalar_type != left_scalar_type || rr.scalar_type != right_scalar_type) {
                                 true -> DecodedCheckResult { status: 2u64, was_already_sorted: prep.was_already_sorted },
                                 false -> {
-                                    transition (lr.value < rr.value) {
+                                    match (lr.value < rr.value) {
                                         true -> DecodedCheckResult { status: 0u64, was_already_sorted: prep.was_already_sorted },
                                         false -> DecodedCheckResult { status: 1u64, was_already_sorted: prep.was_already_sorted }
                                     }
@@ -276,7 +292,8 @@ public machine check_less_than_requirement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Inline carriers ---
@@ -319,7 +336,8 @@ machine carrier_at(
     table: CarrierTypeTable,
     index: u64
 ) -> CarrierTypeSpec
-    requires index < 4u64 {
+    requires index < 4u64
+{
     transition (index) {
         0u64 -> table.t0,
         1u64 -> table.t1,
@@ -337,17 +355,19 @@ machine count_matching_carriers_loop(
     requires table.len <= 4u64
     requires index <= table.len
     requires accumulator <= index
-    terminates by table.len - index {
-    transition (index >= table.len) {
+    terminates by table.len - index
+{
+    let outcome: u64 = match (index >= table.len) {
         true -> accumulator,
         false -> {
             let item: CarrierTypeSpec = carrier_at(table, index);
-            transition (item.id == target_id) {
+            match (item.id == target_id) {
                 true -> count_matching_carriers_loop(table, index + 1u64, target_id, accumulator + 1u64),
                 false -> count_matching_carriers_loop(table, index + 1u64, target_id, accumulator)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_carrier_slot_loop(
@@ -357,17 +377,19 @@ machine find_carrier_slot_loop(
 ) -> u64
     requires table.len <= 4u64
     requires index <= table.len
-    terminates by table.len - index {
-    transition (index >= table.len) {
+    terminates by table.len - index
+{
+    let outcome: u64 = match (index >= table.len) {
         true -> 999u64,
         false -> {
             let item: CarrierTypeSpec = carrier_at(table, index);
-            transition (item.id == target_id) {
+            match (item.id == target_id) {
                 true -> index,
                 false -> find_carrier_slot_loop(table, index + 1u64, target_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors exactly_one: returns slot index only when count == 1, else 999.
@@ -375,23 +397,26 @@ public machine find_unique_carrier(
     table: CarrierTypeTable,
     target_id: u64
 ) -> u64
-    requires table.len <= 4u64 {
-    transition (count_matching_carriers_loop(table, 0u64, target_id, 0u64) == 1u64) {
+    requires table.len <= 4u64
+{
+    let outcome: u64 = match (count_matching_carriers_loop(table, 0u64, target_id, 0u64) == 1u64) {
         true -> find_carrier_slot_loop(table, 0u64, target_id),
         false -> 999u64
-    }
+    };
+    outcome
 }
 
 public machine inline_carrier_declaration(
     table: CarrierTypeTable,
     field: InlineFieldSpec
 ) -> u64
-    requires table.len <= 4u64 {
-    transition (field.is_erased || field.inline_carrier_id == 0u64) {
+    requires table.len <= 4u64
+{
+    let outcome: u64 = match (field.is_erased || field.inline_carrier_id == 0u64) {
         true -> 0u64,
         false -> {
             let slot: u64 = find_unique_carrier(table, field.inline_carrier_id);
-            transition (slot >= table.len) {
+            match (slot >= table.len) {
                 true -> 0u64,
                 false -> {
                     let carrier: CarrierTypeSpec = carrier_at(table, slot);
@@ -399,14 +424,15 @@ public machine inline_carrier_declaration(
                     let atomic_ok: bool8 = field.field_kind == 2u64 && carrier.shape_kind == 2u64 && field.scalar_or_cell_type == carrier.scalar_or_cell_type
                         && !carrier.has_scalar_restriction;
                     let bytes_ok: bool8 = field.field_kind == 3u64 && carrier.shape_kind == 3u64 && field.byte_len == carrier.byte_len && field.byte_align == carrier.byte_align;
-                    transition (scalar_ok || atomic_ok || bytes_ok) {
+                    match (scalar_ok || atomic_ok || bytes_ok) {
                         true -> carrier.id,
                         false -> 0u64
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Status: 0 = Ok, 1 = Missing/DuplicateCarrier, 2 = ErasedOrStructural, 3 = IncompatibleContract
@@ -414,15 +440,16 @@ public machine validate_inline_carrier(
     table: CarrierTypeTable,
     field: InlineFieldSpec
 ) -> u64
-    requires table.len <= 4u64 {
-    transition (field.inline_carrier_id == 0u64) {
+    requires table.len <= 4u64
+{
+    let outcome: u64 = match (field.inline_carrier_id == 0u64) {
         true -> 0u64,
         false -> {
             let slot: u64 = find_unique_carrier(table, field.inline_carrier_id);
-            transition (slot >= table.len) {
+            match (slot >= table.len) {
                 true -> 1u64,
                 false -> {
-                    transition (field.is_erased || field.is_structural) {
+                    match (field.is_erased || field.is_structural) {
                         true -> 2u64,
                         false -> {
                             let carrier: CarrierTypeSpec = carrier_at(table, slot);
@@ -432,7 +459,7 @@ public machine validate_inline_carrier(
                                 && !carrier.has_scalar_restriction;
                             let bytes_ok: bool8 = field.field_kind == 3u64 && carrier.shape_kind == 3u64 && field.byte_len == carrier.byte_len
                                 && field.byte_align == carrier.byte_align;
-                            transition (scalar_entails || atomic_ok || bytes_ok) {
+                            match (scalar_entails || atomic_ok || bytes_ok) {
                                 true -> 0u64,
                                 false -> 3u64
                             }
@@ -441,7 +468,8 @@ public machine validate_inline_carrier(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine inline_field_presentation(
@@ -452,16 +480,17 @@ public machine inline_field_presentation(
     contract_declares_leaf: bool8,
     borrowed_referent_matches: bool8
 ) -> u64
-    requires table.len <= 4u64 {
+    requires table.len <= 4u64
+{
     let declared_id: u64 = inline_carrier_declaration(table, field);
-    transition (declared_id == 0u64) {
+    let outcome: u64 = match (declared_id == 0u64) {
         true -> 0u64,
         false -> {
-            transition (expected_id == 0u64) {
+            match (expected_id == 0u64) {
                 true -> declared_id,
                 false -> {
                     let expected_slot: u64 = find_unique_carrier(table, expected_id);
-                    transition (expected_slot >= table.len) {
+                    match (expected_slot >= table.len) {
                         true -> 0u64,
                         false -> {
                             let compatible: bool8 = presentation_compatible(
@@ -470,7 +499,7 @@ public machine inline_field_presentation(
                                 field.field_kind == 3u64,
                                 borrowed_referent_matches
                             );
-                            transition (compatible) {
+                            match (compatible) {
                                 true -> expected_id,
                                 false -> 0u64
                             }
@@ -479,7 +508,8 @@ public machine inline_field_presentation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine presentation_compatible(
@@ -488,13 +518,14 @@ machine presentation_compatible(
     is_byte_sequence: bool8,
     borrowed_referent_matches: bool8
 ) -> bool8 {
-    transition (has_contract) {
+    let outcome: bool8 = match (has_contract) {
         true -> contract_declares_leaf,
         false -> {
-            transition (is_byte_sequence) {
+            match (is_byte_sequence) {
                 true -> borrowed_referent_matches,
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }

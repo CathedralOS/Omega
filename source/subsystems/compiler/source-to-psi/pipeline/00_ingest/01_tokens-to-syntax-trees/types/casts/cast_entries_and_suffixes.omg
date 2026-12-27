@@ -28,7 +28,7 @@ public const CAST_TRAILING_DOMAIN_ENTRIES_ON_RECAST: u32 = 2u32;
 public machine cast_entry_kind(
     code: u8
 ) -> CastEntryMatch {
-    match {
+    transition {
         code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS -> CastEntryMatch { found: true, kind: |semantics|::CAST_ENTRY_ADD },
         code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS -> CastEntryMatch { found: true, kind: |semantics|::CAST_ENTRY_REMOVE },
         code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL -> CastEntryMatch { found: true, kind: |semantics|::CAST_ENTRY_KEEP },
@@ -42,7 +42,7 @@ public machine classify_cast_suffix_head(
 ) -> CastSuffixHead {
     let start: u64 = |tokens|::next_semantic(kinds, 0u64);
     let head: u8 = |tokens|::code_at(kinds, start);
-    match head == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT {
+    let outcome: CastSuffixHead = match head == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT {
         true -> CastSuffixHead::Recast,
         false -> {
             let bracketed: bool8 = head == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET;
@@ -56,7 +56,8 @@ public machine classify_cast_suffix_head(
                 false -> CastSuffixHead::ValueType
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate a cast domain entry (`+D`, `-D`, `=D`) after a carrier type or standalone.
@@ -65,15 +66,16 @@ public machine validate_cast_entry(
     after_carrier: bool8,
     followed_by_path_head: bool8
 ) -> u32 {
-    transition after_carrier && entry_kind != |semantics|::CAST_ENTRY_ADD {
+    let outcome: u32 = match after_carrier && entry_kind != |semantics|::CAST_ENTRY_ADD {
         true -> CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD,
         false -> {
-            transition !followed_by_path_head {
+            match !followed_by_path_head {
                 true -> CAST_ENTRY_CHECK_MISSING_DOMAIN_PATH,
                 false -> CAST_ENTRY_CHECK_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate trailing `in Domain` or `+D` domain entries after a value cast or `@` recast.
@@ -82,13 +84,14 @@ public machine validate_cast_trailing_modifiers(
     has_trailing_in_clause: bool8,
     has_trailing_domain_entries: bool8
 ) -> u32 {
-    transition has_trailing_in_clause && !is_recast {
+    let outcome: u32 = match has_trailing_in_clause && !is_recast {
         true -> CAST_TRAILING_RETIRED_IN_ON_VALUE_CAST,
         false -> {
-            transition has_trailing_domain_entries && is_recast {
+            match has_trailing_domain_entries && is_recast {
                 true -> CAST_TRAILING_DOMAIN_ENTRIES_ON_RECAST,
                 false -> CAST_TRAILING_OK
             }
         }
-    }
+    };
+    outcome
 }

@@ -111,14 +111,15 @@ machine copy_to_slab(
 )
     requires src_i <= source.length
     requires dst_i <= destination.length
-    terminates by source.length - src_i {
-    transition src_i < source.length && dst_i < destination.length {
+    terminates by source.length - src_i
+{
+    match src_i < source.length && dst_i < destination.length {
         true -> {
             destination[dst_i] = source[src_i];
             copy_to_slab(source, destination, src_i + 1u64, dst_i + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Interns `value` into a caller-owned byte slab. Empty slices share `(0, 0)`.
@@ -127,10 +128,11 @@ public machine intern_text(
     text_len: u64,
     value: @[u8]
 ) -> InternTextOutcome
-    ensures result.next_text_len <= text.length || !result.ok {
+    ensures result.next_text_len <= text.length || !result.ok
+{
     let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
     let count: u64 = value.length;
-    transition text_len > text.length {
+    let outcome: InternTextOutcome = match text_len > text.length {
         true -> InternTextOutcome { ok: false, span: empty, next_text_len: text_len },
         _ ->
             match count == 0u64 {
@@ -148,7 +150,8 @@ public machine intern_text(
                         _ -> InternTextOutcome { ok: false, span: empty, next_text_len: text_len }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine push_name(
@@ -158,9 +161,10 @@ public machine push_name(
     count: u64,
     name: @[u8]
 ) -> PushTextEntryOutcome
-    ensures result.next_count <= spans.length || !result.ok {
+    ensures result.next_count <= spans.length || !result.ok
+{
     let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
-    transition count < spans.length {
+    let outcome: PushTextEntryOutcome = match count < spans.length {
         false -> PushTextEntryOutcome {
                 ok: false,
                 next_text_len: text_len,
@@ -187,7 +191,8 @@ public machine push_name(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine push_formal_source(
@@ -195,14 +200,16 @@ public machine push_formal_source(
     formal_source_count: u64,
     authored_pos: u32
 ) -> PushCountOutcome
-    ensures result.next_count <= formal_sources.length || !result.ok {
-    match formal_source_count < formal_sources.length {
+    ensures result.next_count <= formal_sources.length || !result.ok
+{
+    let outcome: PushCountOutcome = match formal_source_count < formal_sources.length {
         true -> {
             formal_sources[formal_source_count] = authored_pos;
             PushCountOutcome { ok: true, next_count: formal_source_count + 1u64 }
         },
         _ -> PushCountOutcome { ok: false, next_count: formal_source_count }
-    }
+    };
+    outcome
 }
 
 public machine formal_name(
@@ -213,7 +220,7 @@ public machine formal_name(
     checked_position: u64
 ) -> LookupNameResult {
     let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
-    match formal_source_count > formal_sources.length || formal_count > formals.length {
+    let outcome: LookupNameResult = match formal_source_count > formal_sources.length || formal_count > formals.length {
         true -> LookupNameResult { found: false, span: empty },
         _ ->
             match formal_source_count == 0u64 {
@@ -234,7 +241,8 @@ public machine formal_name(
                         _ -> LookupNameResult { found: false, span: empty }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine push_binding(
@@ -243,14 +251,16 @@ public machine push_binding(
     site: SourceSpanKey,
     binder: BinderRef
 ) -> PushCountOutcome
-    ensures result.next_count <= bindings.length || !result.ok {
-    match binding_count < bindings.length {
+    ensures result.next_count <= bindings.length || !result.ok
+{
+    let outcome: PushCountOutcome = match binding_count < bindings.length {
         true -> {
             bindings[binding_count] = BindingEntry { site: site, binder: binder };
             PushCountOutcome { ok: true, next_count: binding_count + 1u64 }
         },
         _ -> PushCountOutcome { ok: false, next_count: binding_count }
-    }
+    };
+    outcome
 }
 
 public machine lookup_binder(
@@ -270,17 +280,19 @@ public machine lookup_binder(
         count: u64
     ) -> BinderRef
         requires index <= count && count <= entries.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: BinderRef = match index < count {
             true -> {
                 let entry: BindingEntry = entries[index];
-                transition span_key_equals(entry.site, site) {
+                match span_key_equals(entry.site, site) {
                     true -> entry.binder,
                     _ -> find_binding(entries, site, index + 1u64, count)
                 }
             },
             _ -> BinderRef::Missing
-        }
+        };
+        outcome
     }
 }
 
@@ -291,17 +303,19 @@ machine find_span_name(
     count: u64
 ) -> LookupNameResult
     requires index <= count && count <= entries.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: LookupNameResult = match index < count {
         true -> {
             let entry: SpanNameEntry = entries[index];
-            transition span_key_equals(entry.site, site) {
+            match span_key_equals(entry.site, site) {
                 true -> LookupNameResult { found: true, span: entry.name },
                 _ -> find_span_name(entries, site, index + 1u64, count)
             }
         },
         _ -> LookupNameResult { found: false, span: NameSpan { start: 0u32, len: 0u32 } }
-    }
+    };
+    outcome
 }
 
 public machine push_span_name(
@@ -312,9 +326,10 @@ public machine push_span_name(
     site: SourceSpanKey,
     name: @[u8]
 ) -> PushTextEntryOutcome
-    ensures result.next_count <= entries.length || !result.ok {
+    ensures result.next_count <= entries.length || !result.ok
+{
     let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
-    transition count < entries.length {
+    let outcome: PushTextEntryOutcome = match count < entries.length {
         false -> PushTextEntryOutcome {
                 ok: false,
                 next_text_len: text_len,
@@ -341,7 +356,8 @@ public machine push_span_name(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_span_name(
@@ -364,9 +380,10 @@ public machine push_loan(
     position: u32,
     lender: @[u8]
 ) -> PushTextEntryOutcome
-    ensures result.next_count <= loans.length || !result.ok {
+    ensures result.next_count <= loans.length || !result.ok
+{
     let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
-    transition loan_count < loans.length {
+    let outcome: PushTextEntryOutcome = match loan_count < loans.length {
         false -> PushTextEntryOutcome {
                 ok: false,
                 next_text_len: text_len,
@@ -393,7 +410,8 @@ public machine push_loan(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_lender(
@@ -415,17 +433,19 @@ public machine lookup_lender(
         count: u64
     ) -> LookupNameResult
         requires index <= count && count <= entries.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: LookupNameResult = match index < count {
             true -> {
                 let entry: LoanEntry = entries[index];
-                transition span_key_equals(entry.site, site) && entry.position == position {
+                match span_key_equals(entry.site, site) && entry.position == position {
                     true -> LookupNameResult { found: true, span: entry.lender },
                     _ -> find_loan(entries, site, position, index + 1u64, count)
                 }
             },
             _ -> LookupNameResult { found: false, span: NameSpan { start: 0u32, len: 0u32 } }
-        }
+        };
+        outcome
     }
 }
 
@@ -435,14 +455,16 @@ public machine push_exit(
     site: SourceSpanKey,
     statement_index: u32
 ) -> PushCountOutcome
-    ensures result.next_count <= exits.length || !result.ok {
-    match exit_count < exits.length {
+    ensures result.next_count <= exits.length || !result.ok
+{
+    let outcome: PushCountOutcome = match exit_count < exits.length {
         true -> {
             exits[exit_count] = ExitEntry { site: site, statement_index: statement_index };
             PushCountOutcome { ok: true, next_count: exit_count + 1u64 }
         },
         _ -> PushCountOutcome { ok: false, next_count: exit_count }
-    }
+    };
+    outcome
 }
 
 public machine exit_statement(
@@ -452,20 +474,21 @@ public machine exit_statement(
     origin_kind: u8,
     site: SourceSpanKey
 ) -> LookupU32Result {
-    transition origin_kind == EXIT_ORIGIN_IMPLICIT_RETURN {
+    let outcome: LookupU32Result = match origin_kind == EXIT_ORIGIN_IMPLICIT_RETURN {
         true -> LookupU32Result { found: true, value: fall_off },
         _ -> {
-            transition origin_kind != EXIT_ORIGIN_AUTHORED {
+            match origin_kind != EXIT_ORIGIN_AUTHORED {
                 true -> LookupU32Result { found: false, value: 0u32 },
                 _ -> {
-                    transition exit_count <= exits.length {
+                    match exit_count <= exits.length {
                         true -> find_exit(exits, site, 0u64, exit_count),
                         _ -> LookupU32Result { found: false, value: 0u32 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_exit(
         entries: @[ExitEntry],
@@ -474,17 +497,19 @@ public machine exit_statement(
         count: u64
     ) -> LookupU32Result
         requires index <= count && count <= entries.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: LookupU32Result = match index < count {
             true -> {
                 let entry: ExitEntry = entries[index];
-                transition span_key_equals(entry.site, site) {
+                match span_key_equals(entry.site, site) {
                     true -> LookupU32Result { found: true, value: entry.statement_index },
                     _ -> find_exit(entries, site, index + 1u64, count)
                 }
             },
             _ -> LookupU32Result { found: false, value: 0u32 }
-        }
+        };
+        outcome
     }
 }
 
@@ -497,7 +522,7 @@ public machine push_call(
     arguments: @[NameSpan]
 ) -> PushCountOutcome {
     let full: PushCountOutcome = PushCountOutcome { next_count: count, .. };
-    transition count >= calls.length || arguments.length > 4294967295u64 {
+    let outcome: PushCountOutcome = match count >= calls.length || arguments.length > 4294967295u64 {
         true -> full,
         false -> {
             let start: u64 = match count > 0 {
@@ -507,7 +532,7 @@ public machine push_call(
                     (prev.arg_start as u64) + (prev.arg_len as u64)
                 }
             };
-            transition start <= arguments.length {
+            match start <= arguments.length {
                 false -> full,
                 true -> {
                     calls[count] = CallEntry {
@@ -519,7 +544,8 @@ public machine push_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_call(
@@ -527,8 +553,9 @@ public machine lookup_call(
     arguments: @[NameSpan],
     site: SourceSpanKey
 ) -> LookupCallResult
-    terminates by calls.length {
-    transition {
+    terminates by calls.length
+{
+    let outcome: LookupCallResult = match {
         calls.length == 0 -> LookupCallResult { .. },
         !span_key_equals(calls[0].site, site) -> lookup_call(@calls[1..], arguments, site),
         _ -> {
@@ -538,7 +565,8 @@ public machine lookup_call(
                 false -> LookupCallResult { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine clause_push_text(
@@ -548,9 +576,10 @@ public machine clause_push_text(
     piece_count: u64,
     value: @[u8]
 ) -> PushTextEntryOutcome
-    ensures result.next_count <= pieces.length || !result.ok {
+    ensures result.next_count <= pieces.length || !result.ok
+{
     let refused: PushTextEntryOutcome = PushTextEntryOutcome { next_text_len: text_len, next_count: piece_count, .. };
-    transition {
+    let outcome: PushTextEntryOutcome = match {
         piece_count > pieces.length || text_len > text.length -> refused,
         _ -> {
             let previous: LookupNameResult = match piece_count > 0 {
@@ -565,11 +594,11 @@ public machine clause_push_text(
             };
             let prior: u64 = previous.span.len as u64;
             let merge: bool8 = previous.found && ((previous.span.start as u64) + prior == text_len || prior == 0 || value.length == 0) && value.length <= 4294967295u64 - prior;
-            transition {
+            match {
                 !merge && piece_count == pieces.length -> refused,
                 _ -> {
                     let added: InternTextOutcome = intern_text(text, text_len, value);
-                    transition {
+                    match {
                         !added.ok -> refused,
                         merge && piece_count > 0 -> {
                             let span: NameSpan = match prior == 0 {
@@ -601,7 +630,8 @@ public machine clause_push_text(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine clause_push_formal(
@@ -609,14 +639,16 @@ public machine clause_push_formal(
     piece_count: u64,
     formal_index: u32
 ) -> PushCountOutcome
-    ensures result.next_count <= pieces.length || !result.ok {
-    match piece_count < pieces.length {
+    ensures result.next_count <= pieces.length || !result.ok
+{
+    let outcome: PushCountOutcome = match piece_count < pieces.length {
         true -> {
             pieces[piece_count] = ClausePiece::Formal { position: formal_index };
             PushCountOutcome { ok: true, next_count: piece_count + 1u64 }
         },
         _ -> PushCountOutcome { ok: false, next_count: piece_count }
-    }
+    };
+    outcome
 }
 
 // Renders `pieces[0..piece_count]` over caller-owned `text` and `formals` into `out_bytes`
@@ -630,7 +662,8 @@ public machine render_authored(
     piece_count: u64,
     out_bytes: @mutable [u8]
 ) -> RenderClauseOutcome
-    ensures result.len <= out_bytes.length {
+    ensures result.len <= out_bytes.length
+{
     transition text_len > text.length || formal_count > formals.length || piece_count > pieces.length {
         true -> RenderClauseOutcome { ok: false, len: 0u64 },
         _ -> walk(text, text_len, formals, formal_count, pieces, 0u64, piece_count, out_bytes, RenderClauseOutcome { ok: true, len: 0u64 })
@@ -642,14 +675,16 @@ public machine render_authored(
         byte: u8
     ) -> RenderClauseOutcome
         requires state.len <= out_bytes.length
-        ensures result.len <= out_bytes.length {
-        match state.len < out_bytes.length {
+        ensures result.len <= out_bytes.length
+    {
+        let outcome: RenderClauseOutcome = match state.len < out_bytes.length {
             true -> {
                 out_bytes[state.len] = byte;
                 RenderClauseOutcome { ok: state.ok, len: state.len + 1u64 }
             },
             _ -> RenderClauseOutcome { ok: false, len: state.len }
-        }
+        };
+        outcome
     }
 
     machine push_span(
@@ -660,7 +695,8 @@ public machine render_authored(
         state: RenderClauseOutcome
     ) -> RenderClauseOutcome
         requires text_len <= text.length && state.len <= out_bytes.length
-        ensures result.len <= out_bytes.length {
+        ensures result.len <= out_bytes.length
+    {
         let start: u64 = span.start as u64;
         let byte_length: u64 = span.len as u64;
         transition start <= text_len && byte_length <= text_len - start {
@@ -678,14 +714,16 @@ public machine render_authored(
         ) -> RenderClauseOutcome
             requires index <= byte_length && start <= text.length && byte_length <= text.length - start && state.len <= out_bytes.length
             ensures result.len <= out_bytes.length
-            terminates by byte_length - index {
-            transition index < byte_length {
+            terminates by byte_length - index
+        {
+            let outcome: RenderClauseOutcome = match index < byte_length {
                 true -> {
                     let next_state: RenderClauseOutcome = push_byte(out_bytes, state, text[start + index]);
                     emit(text, start, byte_length, index + 1u64, out_bytes, next_state)
                 },
                 _ -> state
-            }
+            };
+            outcome
         }
     }
 
@@ -702,8 +740,9 @@ public machine render_authored(
     ) -> RenderClauseOutcome
         requires text_len <= text.length && formal_count <= formals.length && index <= count && count <= pieces.length && state.len <= out_bytes.length
         ensures result.len <= out_bytes.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: RenderClauseOutcome = match index < count {
             true -> {
                 let pointer: ClausePiece = pieces[index];
                 let next_state: RenderClauseOutcome = match pointer {
@@ -719,6 +758,7 @@ public machine render_authored(
                 walk(text, text_len, formals, formal_count, pieces, index + 1u64, count, out_bytes, next_state)
             },
             _ -> state
-        }
+        };
+        outcome
     }
 }

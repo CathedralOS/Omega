@@ -75,9 +75,14 @@ machine main(
         let first: i32 in |numeric_policy|::Wrapping = symbol(main.input[1]);
         let second: i32 in |numeric_policy|::Wrapping = symbol(main.input[2]);
         transition first < 5 && second < 5 {
-            true -> blocks? encoded(main, records, |field|::encode(first, second)),
+            true -> blocks? encoding_finish(main, records, second, first),
             false -> blocks? malformed(main, records)
         }
+
+        machine encoding_finish(main: @mutable Main, records: i32, second: i32 in |numeric_policy|::Wrapping, first: i32 in |numeric_policy|::Wrapping)
+        blocks?
+        terminates?
+            requires first < 5 && second < 5 { blocks? encoded(main, records, |field|::encode(first, second)) }
     }
 
     machine encoded(
@@ -226,11 +231,12 @@ machine main(
 machine symbol(
     byte: u8
 ) -> i32 in |numeric_policy|::Wrapping {
-    transition {
+    let outcome: i32 in |numeric_policy|::Wrapping = match {
         byte >= 48 && byte <= 52 -> ((|numeric_conversion|::widen_u8_to_i32(byte) as i32 + |numeric_policy|::Wrapping) - 48),
         byte == 95 -> 5 as + |numeric_policy|::Wrapping,
         _ -> 6 as + |numeric_policy|::Wrapping
-    }
+    };
+    outcome
 }
 
 machine digit(

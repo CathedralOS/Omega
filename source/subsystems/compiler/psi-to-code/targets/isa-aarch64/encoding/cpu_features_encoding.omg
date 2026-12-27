@@ -32,7 +32,8 @@ machine encode_pair_instruction(
     second_register: u32,
     scaled_offset: u32
 ) -> u32
-    requires first_register < 32u32 && second_register < 32u32 && scaled_offset < 64u32 {
+    requires first_register < 32u32 && second_register < 32u32 && scaled_offset < 64u32
+{
     base_opcode | (scaled_offset << 15u32) | (second_register << 10u32) | (31u32 << 5u32) | first_register
 }
 
@@ -41,7 +42,8 @@ machine write_word_at_index(
     word_index: u64,
     instruction_word: u32
 )
-    requires output.length >= 352u64 && word_index < 88u64 {
+    requires output.length >= 352u64 && word_index < 88u64
+{
     let byte_offset: u64 = word_index * 4u64;
     let encoded: [u8; 4] = |codec|::u32_to_le_bytes(instruction_word);
     output[byte_offset] = encoded[0u64];
@@ -57,8 +59,9 @@ machine emit_gpr_pair_loop(
     pair_index: u64
 )
     requires output.length >= 352u64 && base_word_index <= 79u64 && pair_index <= 9u64
-    terminates by 9u64 - pair_index {
-    transition pair_index < 9u64 {
+    terminates by 9u64 - pair_index
+{
+    match pair_index < 9u64 {
         true -> {
             let first_register: u32 = (pair_index * 2u64) as u32;
             write_word_at_index(
@@ -69,7 +72,7 @@ machine emit_gpr_pair_loop(
             emit_gpr_pair_loop(output, base_opcode, base_word_index, pair_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_vector_pair_loop(
@@ -79,8 +82,9 @@ machine emit_vector_pair_loop(
     pair_index: u64
 )
     requires output.length >= 352u64 && base_word_index <= 72u64 && pair_index <= 16u64
-    terminates by 16u64 - pair_index {
-    transition pair_index < 16u64 {
+    terminates by 16u64 - pair_index
+{
+    match pair_index < 16u64 {
         true -> {
             let first_register: u32 = (pair_index * 2u64) as u32;
             write_word_at_index(
@@ -91,7 +95,7 @@ machine emit_vector_pair_loop(
             emit_vector_pair_loop(output, base_opcode, base_word_index, pair_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_nops_until(
@@ -100,14 +104,15 @@ machine fill_nops_until(
     target_word_index: u64
 )
     requires output.length >= 352u64 && current_word_index <= target_word_index && target_word_index <= 88u64
-    terminates by target_word_index - current_word_index {
-    transition current_word_index < target_word_index {
+    terminates by target_word_index - current_word_index
+{
+    match current_word_index < target_word_index {
         true -> {
             write_word_at_index(output, current_word_index, NOP_WORD);
             fill_nops_until(output, current_word_index + 1u64, target_word_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine zero_bytes_range(
@@ -116,14 +121,15 @@ machine zero_bytes_range(
     end_byte: u64
 )
     requires output.length >= 352u64 && byte_index <= end_byte && end_byte <= 352u64
-    terminates by end_byte - byte_index {
-    transition byte_index < end_byte {
+    terminates by end_byte - byte_index
+{
+    match byte_index < end_byte {
         true -> {
             output[byte_index] = 0u8;
             zero_bytes_range(output, byte_index + 1u64, end_byte)
         },
         false -> {}
-    }
+    };
 }
 
 machine copy_sysctl_name(
@@ -132,20 +138,21 @@ machine copy_sysctl_name(
     byte_index: u64
 )
     requires output.length >= 352u64 && name.length <= 31u64 && byte_index <= name.length
-    terminates by name.length - byte_index {
-    transition byte_index < name.length {
+    terminates by name.length - byte_index
+{
+    match byte_index < name.length {
         true -> {
             output[PROBE_NAME_OFFSET + byte_index] = name[byte_index];
             copy_sysctl_name(output, name, byte_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine macho_sysctl_name_for_feature(
     feature: u8
 ) -> @[u8] {
-    match feature {
+    transition feature {
         1u8 -> "hw.optional.neon",
         2u8 -> "hw.optional.arm.FEAT_DotProd",
         3u8 -> "hw.optional.arm.FEAT_PMULL",
@@ -158,8 +165,9 @@ public machine macho_sysctl_name_for_feature(
 machine windows_processor_feature_id(
     feature: u8
 ) -> u32
-    ensures result <= 64u32 {
-    match feature {
+    ensures result <= 64u32
+{
+    transition feature {
         1u8 -> 19u32,
         2u8 -> 43u32,
         3u8 -> 30u32,
@@ -171,8 +179,9 @@ machine windows_processor_feature_id(
 machine elf_hwcap_bit(
     feature: u8
 ) -> u32
-    ensures result <= 31u32 {
-    match feature {
+    ensures result <= 31u32
+{
+    transition feature {
         1u8 -> 1u32,
         2u8 -> 20u32,
         3u8 -> 4u32,
@@ -192,12 +201,13 @@ public machine encode_aarch64_cpu_probe(
     destination: u8,
     output: @mutable [u8]
 ) -> CpuProbeEncodeResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let valid_feature: bool8 = feature == |aarch64_features|::AARCH64_FEAT_NEON || feature == |aarch64_features|::AARCH64_FEAT_DOT_PROD || feature == |aarch64_features|::AARCH64_FEAT_PMULL
         || feature == |aarch64_features|::AARCH64_FEAT_SHA3 || feature == |aarch64_features|::AARCH64_FEAT_SVE;
     let supported_format: bool8 = target.object_format == |target_profile|::FMT_ELF || target.object_format == |target_profile|::FMT_COFF || target.object_format == |target_profile|::FMT_MACHO;
 
-    transition {
+    let outcome: CpuProbeEncodeResult = match {
         target.architecture != |target_profile|::ARCH_AARCH64 || alternative_variant != 0u32 || !valid_feature || !supported_format ->
             CpuProbeEncodeResult {
                 ok: false,
@@ -312,5 +322,6 @@ public machine encode_aarch64_cpu_probe(
 
             CpuProbeEncodeResult { ok: true, status: PROBE_ENCODE_OK, next_len: 352u64 }
         }
-    }
+    };
+    outcome
 }

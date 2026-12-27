@@ -34,7 +34,8 @@ public machine resolve_frame_types(
     image: |loader|::LoadedProviderImage
 ) -> NativeFrameTypes
     reaches |authority|::ForeignCodeExecution
-    terminates? {
+    terminates?
+{
     NativeFrameTypes {
         pointer_type: |loader|::provider_symbol(image, "ffi_type_pointer", "LIBFFI_BASE_8.0"),
         void_type: |loader|::provider_symbol(image, "ffi_type_void", "LIBFFI_BASE_8.0")
@@ -56,7 +57,8 @@ public machine resolve_integer_types(
     image: |loader|::LoadedProviderImage
 ) -> NativeIntegerTypes
     reaches |authority|::ForeignCodeExecution
-    terminates? {
+    terminates?
+{
     NativeIntegerTypes {
         uint8_type: |loader|::provider_symbol(image, "ffi_type_uint8", "LIBFFI_BASE_8.0"),
         uint16_type: |loader|::provider_symbol(image, "ffi_type_uint16", "LIBFFI_BASE_8.0"),
@@ -79,8 +81,9 @@ public machine initialize_struct_type(
     field_types: @[u64; 17],
     field_count: u64
 ) -> bool8
-    terminates? {
-    transition field_count > 0 && field_count < 17 && field_types[field_count] == 0 && populated_fields(field_types, field_count, 0) {
+    terminates?
+{
+    let outcome: bool8 = match field_count > 0 && field_count < 17 && field_types[field_count] == 0 && populated_fields(field_types, field_count, 0) {
         true -> {
             descriptor[0] = 0;
             descriptor[1] = FFI_TYPE_STRUCT_WORD;
@@ -88,14 +91,16 @@ public machine initialize_struct_type(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 
     machine populated_fields(
         field_types: @[u64; 17],
         field_count: u64,
         field_index: u64
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         transition {
             field_index == field_count -> true,
             field_index < field_count && field_index < 17 && field_types[field_index] != 0 -> populated_fields(field_types, field_count, field_index + 1),
@@ -116,17 +121,19 @@ public machine invoke_provider_abi(
     argument_values: @[u64; 16]
 ) -> bool8
     reaches |authority|::ForeignCodeExecution
-    terminates? {
+    terminates?
+{
     mutable call_interface: [u64; 8];
-    transition {
+    let outcome: bool8 = match {
         entry_address == 0 || result_type == 0 || argument_count > 16 -> false,
         !populated_arguments(argument_types, argument_values, argument_count as u64, 0) -> false,
         NativeFrameCall::prepare(@mutable call_interface, SYSV_X86_64_ABI, argument_count, result_type, argument_types) != 0 -> false,
         _ -> {
-            NativeFrameCall::invoke(@call_interface, entry_address, result_home, argument_values);
+            NativeFrameCall::invoke (@call_interface, entry_address, result_home, argument_values);
             true
         }
-    }
+    };
+    outcome
 
     machine populated_arguments(
         argument_types: @[u64; 16],
@@ -134,7 +141,8 @@ public machine invoke_provider_abi(
         argument_count: u64,
         argument_index: u64
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         transition {
             argument_index == argument_count -> true,
             argument_index < argument_count && argument_index < 16 && argument_types[argument_index] != 0 && argument_values[argument_index] != 0 ->
@@ -151,7 +159,8 @@ public machine invoke_provider_frame(
     result_home_address: u64
 ) -> bool8
     reaches |authority|::ForeignCodeExecution
-    terminates? {
+    terminates?
+{
     mutable frame: [u64; 2] = [argument_roster_address, result_home_address];
     let frame_pointer: u64 = address_of(@mutable frame) as u64;
     mutable argument_types: [u64; 16];

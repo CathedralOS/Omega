@@ -107,8 +107,9 @@ public machine admit_hosted_entry_schema(
     entry_schema: u8,
     recipe_count: u64
 ) -> u8
-    reaches none {
-    match entry_schema == ENTRY_SCHEMA_LINUX_CLI_APPLICATION {
+    reaches none
+{
+    let outcome: u8 = match entry_schema == ENTRY_SCHEMA_LINUX_CLI_APPLICATION {
         true ->
             match recipe_count != 0u64 {
                 true -> ENTRY_STATUS_ERR_UNEXPECTED_RECIPES,
@@ -119,7 +120,8 @@ public machine admit_hosted_entry_schema(
                 true -> ENTRY_STATUS_OK_HOSTED_RAM,
                 false -> ENTRY_STATUS_ERR_UNSUPPORTED_SCHEMA
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `entry.rs::establish_linux_cli` signature admission:
@@ -133,10 +135,11 @@ public machine validate_linux_cli_signature(
     element_view_is_shared_readable: bool8,
     element_is_shared_readable_bytes: bool8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let valid_signature: bool8 = scalar_parameter_count == 0u64 && structural_parameter_count == 1u64 && access_view_input_count == 0u64 && parameter_is_shared_borrow
         && element_view_is_shared_readable && element_is_shared_readable_bytes;
-    match valid_signature {
+    transition valid_signature {
         true -> ENTRY_STATUS_OK_LINUX_CLI,
         false -> ENTRY_STATUS_ERR_INVALID_CLI_SIGNATURE
     }
@@ -148,7 +151,8 @@ public machine compute_linux_cli_staging_bytes(
     argument_lengths: @[u64],
     row_bytes: u64
 ) -> LinuxCliStagingResult
-    reaches none {
+    reaches none
+{
     accumulate_staging_bytes(argument_lengths, row_bytes, 0u64, 0u64)
 
     machine accumulate_staging_bytes(
@@ -158,8 +162,9 @@ public machine compute_linux_cli_staging_bytes(
         running_total: u64
     ) -> LinuxCliStagingResult
         requires argument_index <= lengths.length
-        terminates by lengths.length - argument_index {
-        transition argument_index < lengths.length {
+        terminates by lengths.length - argument_index
+    {
+        let outcome: LinuxCliStagingResult = match argument_index < lengths.length {
             false -> LinuxCliStagingResult {
                     status: ENTRY_STATUS_OK_LINUX_CLI,
                     total_bytes: running_total
@@ -176,7 +181,8 @@ public machine compute_linux_cli_staging_bytes(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -192,8 +198,9 @@ public machine match_private_entry_ram_recipes(
     recipes: @[PrivateEntryRamRecipeSummary],
     recipe_index_by_ordinal: @mutable [u64]
 ) -> PrivateEntryRamMatchResult
-    reaches none {
-    match scalar_parameter_count != 0u64 || access_view_input_count != recipes.length {
+    reaches none
+{
+    let outcome: PrivateEntryRamMatchResult = match scalar_parameter_count != 0u64 || access_view_input_count != recipes.length {
         true -> PrivateEntryRamMatchResult { status: ENTRY_STATUS_ERR_UNSUPPORTED_ARRIVAL_PARAMS, .. },
         false ->
             match recipe_index_by_ordinal.length < parameter_carrier_type_ids.length {
@@ -211,7 +218,8 @@ public machine match_private_entry_ram_recipes(
                     )
                 }
             }
-    }
+    };
+    outcome
 
     machine clear_ordinal_table(
         table: @mutable [u64],
@@ -219,14 +227,15 @@ public machine match_private_entry_ram_recipes(
         ordinal_index: u64
     )
         requires parameter_count <= table.length && ordinal_index <= parameter_count
-        terminates by parameter_count - ordinal_index {
-        transition ordinal_index < parameter_count {
+        terminates by parameter_count - ordinal_index
+    {
+        match ordinal_index < parameter_count {
             false -> {},
             true -> {
                 table[ordinal_index] = RECIPE_INDEX_ABSENT;
                 clear_ordinal_table(table, parameter_count, ordinal_index + 1u64)
             }
-        }
+        };
     }
 
     machine index_recipes_by_ordinal(
@@ -236,8 +245,9 @@ public machine match_private_entry_ram_recipes(
         recipe_index: u64
     )
         requires parameter_count <= table.length && recipe_index <= recipe_list.length
-        terminates by recipe_list.length - recipe_index {
-        transition recipe_index < recipe_list.length {
+        terminates by recipe_list.length - recipe_index
+    {
+        match recipe_index < recipe_list.length {
             false -> {},
             true -> {
                 let runtime_ordinal: u64 = recipe_list[recipe_index].runtime_position as u64;
@@ -253,7 +263,7 @@ public machine match_private_entry_ram_recipes(
                     false -> index_recipes_by_ordinal(recipe_list, parameter_count, table, recipe_index + 1u64)
                 }
             }
-        }
+        };
     }
 
     machine verify_parameter_recipes(
@@ -265,8 +275,9 @@ public machine match_private_entry_ram_recipes(
         parameter_index: u64
     ) -> PrivateEntryRamMatchResult
         requires carriers.length <= table.length && parameter_index <= carriers.length
-        terminates by carriers.length - parameter_index {
-        transition parameter_index < carriers.length {
+        terminates by carriers.length - parameter_index
+    {
+        let outcome: PrivateEntryRamMatchResult = match parameter_index < carriers.length {
             false -> PrivateEntryRamMatchResult {
                     status: ENTRY_STATUS_OK_HOSTED_RAM,
                     matched_count: carriers.length
@@ -291,7 +302,8 @@ public machine match_private_entry_ram_recipes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -301,7 +313,8 @@ public machine classify_runtime_error_unavailability(
     is_native_provider_retirement: bool8,
     is_unsupported_interpret_error: bool8
 ) -> UnavailabilityClassification
-    reaches none {
+    reaches none
+{
     let comparison_unavailable: bool8 = match error_class == ERROR_CLASS_MISSING_PROVISION {
         true -> true,
         false ->
@@ -330,8 +343,9 @@ public machine classify_runtime_error_unavailability(
 public machine validate_containment_request(
     summary: ContainmentRequestSummary
 ) -> u8
-    reaches none {
-    match !summary.artifact_matches_admission {
+    reaches none
+{
+    let outcome: u8 = match !summary.artifact_matches_admission {
         true -> CONTAINMENT_ERR_ARTIFACT_MISMATCH,
         false ->
             match summary.has_native_provider || summary.has_native_services {
@@ -349,7 +363,8 @@ public machine validate_containment_request(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `retained_image.rs::PreparedCohortSession::execute_entry` request
@@ -357,17 +372,19 @@ public machine validate_containment_request(
 public machine validate_cohort_session_request(
     summary: CohortSessionRequestSummary
 ) -> u8
-    reaches none {
+    reaches none
+{
     let request_disagrees: bool8 = summary.has_containment || summary.has_explicit_entry || !summary.artifact_matches || !summary.target_matches
         || !summary.x86_flags_match || !summary.memory_ordering_matches || !summary.provisions_match || summary.has_provider_proposal;
-    match request_disagrees {
+    let outcome: u8 = match request_disagrees {
         true -> COHORT_ERR_REQUEST_DISAGREES,
         false ->
             match !summary.cohort_terminal_matches || summary.has_private_entry_ram {
                 true -> COHORT_ERR_ENTRY_OR_RAM_MISMATCH,
                 false -> COHORT_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `execution.rs:450-469` work-quantum slicing & suspension count bound.
@@ -376,7 +393,8 @@ public machine compute_work_quantum_schedule(
     quantum_size: u64
 ) -> WorkQuantumScheduleSummary
     requires quantum_size >= 1u64
-    reaches none {
+    reaches none
+{
     let first_quantum: u64 = match total_work_budget < quantum_size {
         true -> total_work_budget,
         false -> quantum_size

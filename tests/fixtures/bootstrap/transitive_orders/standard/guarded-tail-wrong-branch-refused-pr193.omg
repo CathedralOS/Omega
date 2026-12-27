@@ -9,13 +9,14 @@ machine bad_write(page: @mutable [u64], prefix: u64, items: @[u64]) -> bool8
     requires prefix <= page.length
 {
     let available: u64 = page.length - prefix;
-    match items.length <= available {
+    let outcome: bool8 = match items.length <= available {
         true -> true,
         false -> {
             copy_tail(items, @mutable page[prefix..]);
             false
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 { 42u8 }

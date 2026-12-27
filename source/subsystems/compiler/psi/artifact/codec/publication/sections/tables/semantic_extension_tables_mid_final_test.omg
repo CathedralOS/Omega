@@ -23,7 +23,8 @@ public trait SemanticExtensionMidFinalTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -46,14 +47,15 @@ machine make_digest(
     )
         requires dst.length == 32u64
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index >= 32u64 {
+        terminates by 32u64 - index
+    {
+        match index >= 32u64 {
             true -> {},
             false -> {
                 dst[index] = seed;
                 fill(dst, seed, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -606,18 +608,21 @@ machine test_slot17_contracts_and_tail_copy(
 
 machine run_mid_final_suspensions_test()
     satisfies SemanticExtensionMidFinalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(test_slots12_14_suspensions());
 }
 
 machine run_mid_final_invariants_crashes_test()
     satisfies SemanticExtensionMidFinalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(test_slots15_16_invariants_and_crashes());
 }
 
 machine run_mid_final_contracts_test()
     satisfies SemanticExtensionMidFinalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(test_slot17_contracts_and_tail_copy());
 }

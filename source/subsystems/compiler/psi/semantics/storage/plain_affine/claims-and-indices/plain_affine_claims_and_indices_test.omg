@@ -11,7 +11,8 @@ public trait PlainAffineClaimsAndIndicesTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine assert_true(
 
 public machine test_claims_bindings_and_transport_state()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable expected: [u64; 2];
     expected[0u64] = 10u64;
     expected[1u64] = 20u64;
@@ -107,7 +109,8 @@ machine test_add_equal(
     first_value: |irt|::Atom,
     second_value: |irt|::Atom
 )
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|irt|::add_equal_into(@mutable right.eqs[..], @mutable right.counts, first_value, second_value));
 }
 
@@ -116,7 +119,8 @@ machine test_add_weak(
     first_value: |irt|::Atom,
     second_value: |irt|::Atom
 )
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|irt|::add_weak_into(@mutable right.eqs[..], @mutable right.weak[..], @mutable right.counts, first_value, second_value));
 }
 
@@ -125,7 +129,8 @@ machine test_add_strict(
     first_value: |irt|::Atom,
     second_value: |irt|::Atom
 )
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|irt|::add_strict_into(
         @mutable right.eqs[..],
         @mutable right.weak[..],
@@ -140,7 +145,8 @@ machine test_add_strict(
 machine test_close_bounds(
     right: @mutable TestBoundsTable
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable unique_atoms: [|irt|::Atom; 64] = zero_value::<[|irt|::Atom; 64]>();
     mutable weak_pairs: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
     mutable strict_pairs: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
@@ -248,7 +254,8 @@ machine test_site_rows_at(
 
 public machine test_index_bounds_closure_and_comparison()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let first_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
     let second_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
     let third_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 3u64 };
@@ -279,7 +286,8 @@ public machine test_index_bounds_closure_and_comparison()
 
 public machine test_transferred_input_second_move_detection()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let p_whole: |csb|::InlinePath = |csb|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
     let p_f1: |csb|::InlinePath = |csb|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 };
 
@@ -335,7 +343,8 @@ public machine test_transferred_input_second_move_detection()
 
 public machine test_claims_plan_sorted_tables_and_assigned_roster()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable plan: TestClaimsPlanSiteTables;
     test_plan_reset(@mutable plan);
 
@@ -461,7 +470,8 @@ public machine test_claims_plan_sorted_tables_and_assigned_roster()
 
 public machine test_fast_binding_validation_and_sorted_vacancy_windows()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Single-binding fast path and sorted binary-search binding validation.
     let expected_sorted: [u64; 3] = [10u64, 20u64, 30u64];
     let single_ok: [|csb|::BindingRow; 1] = [|csb|::BindingRow { claim: 5u64, path_tag: 20u64 }];
@@ -509,7 +519,8 @@ public machine test_fast_binding_validation_and_sorted_vacancy_windows()
 
 public machine test_csr_block_edge_facts_bucketing()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let raw_facts: [|irt|::RawBlockEdgeFact; 4] = [
         |irt|::RawBlockEdgeFact { block_slot: 2u32, fact_id: 10u32, truth: true },
         |irt|::RawBlockEdgeFact { block_slot: 0u32, fact_id: 11u32, truth: false },
@@ -567,7 +578,8 @@ public machine test_csr_block_edge_facts_bucketing()
 
 public machine test_flat_sorted_place_claims_index()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_slot: |csb|::PlaceClaimSlot = |csb|::PlaceClaimSlot { place_slot: 0u32, claim_slot: 0u32 };
     mutable place_claims: [|csb|::PlaceClaimSlot; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
     let live_count1: u64 = |csb|::insert_place_claim_sorted(@mutable place_claims[..], 0u64, |csb|::PlaceClaimSlot { place_slot: 2u32, claim_slot: 5u32 });
@@ -607,7 +619,8 @@ public machine test_flat_sorted_place_claims_index()
 
 public machine test_close_bounds_csr_multihop_transitivity_and_weak_cycle()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirror Rust `close_propagates_multihop_weak_and_strict_transitivity_and_antisymmetry`:
     // Chain: v1 <= v2 <= v3 < v4 <= v5 <= v6
     let second_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
@@ -660,8 +673,9 @@ machine insert_claims_sites_reverse_step(
 )
     requires remaining <= 24u64
     terminates by remaining
-    crashes? Trap {
-    transition remaining == 0u64 {
+    crashes? Trap
+{
+    match remaining == 0u64 {
         true -> {},
         false -> {
             let site: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
@@ -674,7 +688,7 @@ machine insert_claims_sites_reverse_step(
             assert_true(test_site_rows_record(transfers, site, remaining, remaining * 10u64, remaining as u32));
             insert_claims_sites_reverse_step(plan, transfers, remaining - 1u64)
         }
-    }
+    };
 }
 
 machine verify_claims_sites_step(
@@ -686,8 +700,9 @@ machine verify_claims_sites_step(
     requires limit <= 24u64
     requires site_id <= limit + 1u64
     terminates by ((limit + 1u64) - site_id)
-    crashes? Trap {
-    transition site_id > limit {
+    crashes? Trap
+{
+    match site_id > limit {
         true -> {},
         false -> {
             let site: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
@@ -702,12 +717,13 @@ machine verify_claims_sites_step(
             assert_true(row_hit.found && row_hit.row_count == site_id && row_hit.first_arg_index == site_id as u32);
             verify_claims_sites_step(plan, transfers, site_id + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine test_claims_plan_site_tables_open_promotion()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable plan: TestClaimsPlanSiteTables;
     mutable transfers: TestClaimsPlanSiteRows;
     test_plan_reset(@mutable plan);
@@ -736,8 +752,9 @@ machine fill_value_index_map_loop(
 )
     requires step <= limit && limit <= 64u64
     terminates by limit - step
-    crashes? Trap {
-    transition step == limit {
+    crashes? Trap
+{
+    match step == limit {
         true -> {},
         false -> {
             let value_id: u64 = step + 1u64;
@@ -745,7 +762,7 @@ machine fill_value_index_map_loop(
             assert_true(|irt|::value_index_map_put(map, value_id, 999999u64, false));
             fill_value_index_map_loop(map, step + 1u64, limit)
         }
-    }
+    };
 }
 
 machine fill_atom_rep_map_loop(
@@ -755,8 +772,9 @@ machine fill_atom_rep_map_loop(
 )
     requires step <= limit && limit <= 64u64
     terminates by limit - step
-    crashes? Trap {
-    transition step == limit {
+    crashes? Trap
+{
+    match step == limit {
         true -> {},
         false -> {
             let var_atom: |irt|::Atom = |irt|::Atom { is_literal: false, val: step + 1u64 };
@@ -764,12 +782,13 @@ machine fill_atom_rep_map_loop(
             assert_true(|irt|::atom_rep_map_record_equal(map, var_atom, lit_zero));
             fill_atom_rep_map_loop(map, step + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine test_index_relations_value_and_atom_rep_tables()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable values: |irt|::ValueIndexMap = |irt|::value_index_map_new();
     fill_value_index_map_loop(@mutable values, 0u64, 16u64);
     assert_true(!values.promoted && values.entry_count == 16u64);
@@ -798,8 +817,9 @@ machine fill_released_claims_loop(
 )
     requires step <= limit && limit <= 32u64
     crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
+    terminates by limit - step
+{
+    match step == limit {
         true -> {},
         false -> {
             let operation_id: u64 = 32u64 - step;
@@ -812,7 +832,7 @@ machine fill_released_claims_loop(
             ));
             fill_released_claims_loop(table, step + 1u64, limit)
         }
-    }
+    };
 }
 
 machine verify_released_claims_loop(
@@ -822,8 +842,9 @@ machine verify_released_claims_loop(
 )
     requires step <= limit && limit <= 32u64
     crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
+    terminates by limit - step
+{
+    match step == limit {
         true -> {},
         false -> {
             let operation_id: u64 = step + 1u64;
@@ -831,12 +852,13 @@ machine verify_released_claims_loop(
             assert_true(hit.found && hit.claim_id == operation_id * 10u64);
             verify_released_claims_loop(table, step + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine test_claims_plan_released_claims_rehash()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable released: TestClaimsPlanSiteRows = zero_value::<TestClaimsPlanSiteRows>();
     test_site_rows_reset(@mutable released);
     fill_released_claims_loop(@mutable released, 0u64, 24u64);
@@ -850,7 +872,8 @@ public machine test_claims_plan_released_claims_rehash()
 
 public machine test_atom_pair_open_set_promotes_past_inline_limit()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pair_set: |irt|::AtomPairOpenSet = |irt|::empty_atom_pair_open_set();
     insert_pairs(@mutable pair_set, 0u64, 24u64);
     assert_true(pair_set.promoted && pair_set.entry_count == 24u64);
@@ -866,8 +889,9 @@ public machine test_atom_pair_open_set_promotes_past_inline_limit()
     )
         requires step <= limit && limit <= 24u64
         crashes? Trap
-        terminates by limit - step {
-        transition step == limit {
+        terminates by limit - step
+    {
+        match step == limit {
             true -> {},
             false -> {
                 let left_id: u64 = 24u64 - step;
@@ -877,7 +901,7 @@ public machine test_atom_pair_open_set_promotes_past_inline_limit()
                 assert_true(!|irt|::atom_pair_set_insert(set, left, right));
                 insert_pairs(set, step + 1u64, limit)
             }
-        }
+        };
     }
 
     machine verify_pairs(
@@ -887,8 +911,9 @@ public machine test_atom_pair_open_set_promotes_past_inline_limit()
     )
         requires step <= limit && limit <= 24u64
         crashes? Trap
-        terminates by limit - step {
-        transition step == limit {
+        terminates by limit - step
+    {
+        match step == limit {
             true -> {},
             false -> {
                 let left_id: u64 = step + 1u64;
@@ -897,13 +922,14 @@ public machine test_atom_pair_open_set_promotes_past_inline_limit()
                 assert_true(|irt|::atom_pair_set_contains(set, left, right));
                 verify_pairs(set, step + 1u64, limit)
             }
-        }
+        };
     }
 }
 
 public machine test_wired_all_claims_and_indices_entrypoints()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable sk: |cpt|::InvocationSiteKey;
     assert_true(|entry|::claims_and_indices_site_cmp(sk, sk) == 0i8);
 
@@ -916,7 +942,8 @@ public machine test_wired_all_claims_and_indices_entrypoints()
 
 public machine test_bounds_table_and_csr_closure_unbounded_slices()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 70-edge equality chain (exceeding old 16-entry cap & 64-bit visited_mask):
     // v_70 == v_69 == ... == v_1 == literal(7) -> representative(v_70) == literal(7) and compare(v_70, v_0) == 0.
     mutable eqs: [|irt|::AtomPair; 80] = zero_value::<[|irt|::AtomPair; 80]>();
@@ -1032,8 +1059,9 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
     )
         requires current <= limit && limit <= 70u64
         crashes? Trap
-        terminates by limit - current {
-        transition current == limit {
+        terminates by limit - current
+    {
+        match current == limit {
             true -> {},
             false -> {
                 let left: |irt|::Atom = |irt|::Atom { is_literal: false, val: current + 1u64 };
@@ -1041,7 +1069,7 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
                 assert_true(|entry|::claims_and_indices_add_equal_into(eqs, counts, left, right));
                 add_eq_chain(eqs, counts, current + 1u64, limit)
             }
-        }
+        };
     }
 
     machine add_triples(
@@ -1055,8 +1083,9 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
     )
         requires key <= limit && limit <= 24u64
         crashes? Trap
-        terminates by limit - key {
-        transition key == limit {
+        terminates by limit - key
+    {
+        match key == limit {
             true -> {},
             false -> {
                 let base: u64 = 100u64 + (key * 3u64);
@@ -1067,13 +1096,14 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
                 assert_true(|entry|::claims_and_indices_add_weak_into(eqs, weak, counts, bk, ck));
                 add_triples(eqs, weak, strict, ne, counts, key + 1u64, limit)
             }
-        }
+        };
     }
 }
 
 public machine test_claims_plan_tables_unbounded_slices()
     satisfies PlainAffineClaimsAndIndicesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Frontiers beyond PLAN_MAX_SITES=32 (50 rows) with non-power-of-two slots (97).
     mutable f_state: |cpt|::PlanTableSliceState = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
     mutable frontiers: [|cpt|::FrontierRow; 50] = zero_value::<[|cpt|::FrontierRow; 50]>();
@@ -1220,14 +1250,15 @@ public machine test_claims_plan_tables_unbounded_slices()
     )
         requires current <= limit && limit <= 50u64
         crashes? Trap
-        terminates by limit - current {
+        terminates by limit - current
+    {
         match current == limit {
             true -> {},
             false -> {
                 assert_true(|entry|::claims_and_indices_plan_record_frontier_slice(state, rows, slots, make_site(current), current + 1u64, 1000u64 + current));
                 insert_50_frontiers(state, rows, slots, current + 1u64, limit)
             }
-        }
+        };
     }
 
     machine insert_50_unreachable(
@@ -1239,14 +1270,15 @@ public machine test_claims_plan_tables_unbounded_slices()
     )
         requires current <= limit && limit <= 50u64
         crashes? Trap
-        terminates by limit - current {
+        terminates by limit - current
+    {
         match current == limit {
             true -> {},
             false -> {
                 assert_true(|entry|::claims_and_indices_plan_mark_unreachable_slice(state, rows, slots, make_site(current)));
                 insert_50_unreachable(state, rows, slots, current + 1u64, limit)
             }
-        }
+        };
     }
 
     machine insert_60_sparse_ids(
@@ -1258,14 +1290,15 @@ public machine test_claims_plan_tables_unbounded_slices()
     )
         requires current <= limit && limit <= 60u64
         crashes? Trap
-        terminates by limit - current {
+        terminates by limit - current
+    {
         match current == limit {
             true -> {},
             false -> {
                 assert_true(|entry|::claims_and_indices_roster_check_and_insert_slice(state, dense, sparse, 70u64, 100000u64 + current) == |cpt|::ROSTER_OK);
                 insert_60_sparse_ids(state, dense, sparse, current + 1u64, limit)
             }
-        }
+        };
     }
 
     machine insert_48_released_claims(
@@ -1277,13 +1310,14 @@ public machine test_claims_plan_tables_unbounded_slices()
     )
         requires current <= limit && limit <= 48u64
         crashes? Trap
-        terminates by limit - current {
+        terminates by limit - current
+    {
         match current == limit {
             true -> {},
             false -> {
                 assert_true(|entry|::claims_and_indices_released_claim_record_slice(state, rows, slots, current, 5000u64 + current));
                 insert_48_released_claims(state, rows, slots, current + 1u64, limit)
             }
-        }
+        };
     }
 }

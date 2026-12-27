@@ -32,7 +32,8 @@ public machine lookup_sorted_update(
     updates: @[SymbolUpdateRow],
     symbol: u32
 ) -> u64
-    ensures result <= updates.length {
+    ensures result <= updates.length
+{
     search(updates, symbol, 0u64, updates.length)
 
     machine search(
@@ -43,12 +44,13 @@ public machine lookup_sorted_update(
     ) -> u64
         requires low_index <= updates.length && remaining_span <= updates.length - low_index
         ensures result <= updates.length
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> updates.length,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= updates.length - low_index {
+                match half_span < remaining_span && half_span <= updates.length - low_index {
                     true -> {
                         let mid_index: u64 = low_index + half_span;
                         let sym: u32 = updates[mid_index].symbol;
@@ -64,7 +66,8 @@ public machine lookup_sorted_update(
                     false -> updates.length
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -75,7 +78,8 @@ public machine apply_sorted_machine_progress_updates(
     machines: @mutable [MachineProgressRow],
     frontier: u64
 ) -> ProgressApplyResult
-    requires frontier <= machines.length {
+    requires frontier <= machines.length
+{
     walk(updates, machines, frontier, 0u64, 0u64)
 
     machine walk(
@@ -86,8 +90,9 @@ public machine apply_sorted_machine_progress_updates(
         skipped: u64
     ) -> ProgressApplyResult
         requires position <= machines.length
-        terminates by machines.length - position {
-        transition position < machines.length {
+        terminates by machines.length - position
+    {
+        let outcome: ProgressApplyResult = match position < machines.length {
             true -> {
                 let machine_entry: MachineProgressRow = machines[position];
                 let hit: u64 = lookup_sorted_update(updates, machine_entry.symbol);
@@ -121,7 +126,8 @@ public machine apply_sorted_machine_progress_updates(
                 }
             },
             _ -> ProgressApplyResult { updated_count: updated, unchanged_skipped: skipped }
-        }
+        };
+        outcome
     }
 }
 
@@ -137,15 +143,17 @@ machine find_param_pos(
 ) -> u64
     requires index <= params.length
     ensures result <= params.length
-    terminates by params.length - index {
-    transition index < params.length {
+    terminates by params.length - index
+{
+    let outcome: u64 = match index < params.length {
         true ->
             match params[index] == needle {
                 true -> index,
                 _ -> find_param_pos(params, needle, index + 1u64)
             },
         _ -> params.length
-    }
+    };
+    outcome
 }
 
 // Rebinds inherited requirement progress premises from `req_params` ordinals to
@@ -164,8 +172,9 @@ public machine rebind_inherited_premises(
         index: u64
     ) -> u8
         requires index <= premises.length
-        terminates by premises.length - index {
-        transition index < premises.length {
+        terminates by premises.length - index
+    {
+        let outcome: u8 = match index < premises.length {
             true -> {
                 let position: ProgressPremiseRow = premises[index];
                 let param_idx: u64 = find_param_pos(req_params, position.subject_root, 0u64);
@@ -185,7 +194,8 @@ public machine rebind_inherited_premises(
                 }
             },
             false -> PREM_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -249,15 +259,16 @@ public machine resolve_subject_root_parameter(
     path_symbol: u32,
     path_name: u32
 ) -> u32
-    requires param_symbols.length == param_names.length {
-    transition path_symbol != 0u32 {
+    requires param_symbols.length == param_names.length
+{
+    let outcome: u32 = match path_symbol != 0u32 {
         true -> {
             let by_sym: u64 = find_param_pos(param_symbols, path_symbol, 0u64);
-            transition by_sym < param_symbols.length {
+            match by_sym < param_symbols.length {
                 true -> param_symbols[by_sym],
                 false -> {
                     let by_name: u64 = find_param_pos(param_names, path_name, 0u64);
-                    transition by_name < param_symbols.length {
+                    match by_name < param_symbols.length {
                         true -> param_symbols[by_name],
                         false -> 0u32
                     }
@@ -266,10 +277,11 @@ public machine resolve_subject_root_parameter(
         },
         false -> {
             let by_name: u64 = find_param_pos(param_names, path_name, 0u64);
-            transition by_name < param_symbols.length {
+            match by_name < param_symbols.length {
                 true -> param_symbols[by_name],
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }

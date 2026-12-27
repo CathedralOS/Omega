@@ -42,7 +42,8 @@ machine assert_ok(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         _ -> {
@@ -54,7 +55,8 @@ machine assert_ok(
 machine setup_valid_module(
     module_entry: @mutable TestMpModule
 )
-    reaches none {
+    reaches none
+{
     module_entry.identities[0] = 0u64;
     module_entry.identities[1] = 101u64;
     module_entry.identities[2] = 202u64;
@@ -140,7 +142,8 @@ machine bind_test_modules(
     expected: @TestMpModule,
     scratch: @mutable TestMpScratch
 ) -> |mp|::MpBindModulesResult
-    reaches none {
+    reaches none
+{
     transition actual.identities_len > 8u64 || actual.carriers_len > 8u64 || actual.machines_len > 4u64 || actual.blocks_len > 8u64 || actual.ops_len > 8u64
             || expected.identities_len > 8u64 || expected.carriers_len > 8u64 || expected.machines_len > 4u64 || expected.blocks_len > 8u64 || expected.ops_len > 8u64 {
         true -> |mp|::MpBindModulesResult {
@@ -172,7 +175,8 @@ machine bind_test_modules(
 
 public machine test_identity_table_and_term_row_interner()
     satisfies MathProofSlotsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ids: [u64; 5] = [0u64, 10u64, 20u64, 30u64, 40u64];
     mutable id_scratch: [u64; 8] = zero_value::<[u64; 8]>();
     // Positive identity table: [0, 10, 20, 30, 40].
@@ -253,8 +257,9 @@ machine fill_term_rows(
     row_index: u64
 ) -> bool8
     requires row_index <= 31u64
-    terminates by 31u64 - row_index {
-    transition row_index < 31u64 {
+    terminates by 31u64 - row_index
+{
+    let outcome: bool8 = match row_index < 31u64 {
         true -> {
             let row: [u8; 8] = [1u8, row_index as u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
             let inserted: u32 = |mp|::mp_intern_term_row_slice(
@@ -266,18 +271,20 @@ machine fill_term_rows(
                 @mutable interner.buckets[..],
                 @row[..]
             );
-            transition inserted == row_index as u32 {
+            match inserted == row_index as u32 {
                 true -> fill_term_rows(interner, row_index + 1u64),
                 _ -> false
             }
         },
         _ -> true
-    }
+    };
+    outcome
 }
 
 public machine test_term_row_collision_at_capacity_and_reset()
     satisfies MathProofSlotsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable interner: TestMpInterner = zero_value::<TestMpInterner>();
     |mp|::mp_interner_reset_slice(@mutable interner.state, @mutable interner.row_offsets[..], @mutable interner.buckets[..]);
     let row_a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
@@ -345,7 +352,8 @@ public machine test_term_row_collision_at_capacity_and_reset()
 
 public machine test_math_proof_slot_collection_and_binding()
     satisfies MathProofSlotsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable actual: TestMpModule = zero_value::<TestMpModule>();
     mutable expected: TestMpModule = zero_value::<TestMpModule>();
     mutable scratch: TestMpScratch = zero_value::<TestMpScratch>();
@@ -384,7 +392,8 @@ public machine test_math_proof_slot_collection_and_binding()
 
 public machine test_indexed_theorem_roots_carriers_and_grants()
     satisfies MathProofSlotsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Carrier indexing & O(log C) binary search on unsorted carriers.
     mutable carriers: [|mp|::MpCarrierRow; 3] = [
         |mp|::MpCarrierRow { type_identity: 30u32, carrier_key_hash: 3000u64 },
@@ -448,7 +457,8 @@ public machine test_indexed_theorem_roots_carriers_and_grants()
 
 public machine test_math_proof_slots_unbounded_slices()
     satisfies MathProofSlotsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Term-row interner slice API: 50 distinct 8-byte rows (400 bytes > 256 byte / > 32 row caps)
     //    with a non-power-of-two 71-bucket table.
     mutable istate: |mp|::MpTermRowInternerSliceState = |mp|::MpTermRowInternerSliceState { row_bytes_len: 0u64, count: 0u64 };
@@ -645,8 +655,9 @@ public machine test_math_proof_slots_unbounded_slices()
         index: u64
     ) -> bool8
         requires index <= 50u64
-        terminates by 50u64 - index {
-        match index >= 50u64 {
+        terminates by 50u64 - index
+    {
+        let outcome: bool8 = match index >= 50u64 {
             true -> true,
             false -> {
                 let row: [u8; 8] = [2u8, index as u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
@@ -656,7 +667,8 @@ public machine test_math_proof_slots_unbounded_slices()
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine init_ids48(
@@ -664,14 +676,15 @@ public machine test_math_proof_slots_unbounded_slices()
         index: u64
     )
         requires index <= 48u64 && ids.length == 48u64
-        terminates by 48u64 - index {
+        terminates by 48u64 - index
+    {
         match index >= 48u64 {
             true -> {},
             false -> {
                 ids[index] = 2000u64 - index;
                 init_ids48(ids, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_40_carriers(
@@ -679,7 +692,8 @@ public machine test_math_proof_slots_unbounded_slices()
         index: u64
     )
         requires index <= 40u64 && carriers.length == 40u64
-        terminates by 40u64 - index {
+        terminates by 40u64 - index
+    {
         match index >= 40u64 {
             true -> {},
             false -> {
@@ -689,7 +703,7 @@ public machine test_math_proof_slots_unbounded_slices()
                 };
                 init_40_carriers(carriers, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_20_machines(
@@ -697,7 +711,8 @@ public machine test_math_proof_slots_unbounded_slices()
         index: u64
     )
         requires index <= 20u64 && machines.length == 20u64
-        terminates by 20u64 - index {
+        terminates by 20u64 - index
+    {
         match index >= 20u64 {
             true -> {},
             false -> {
@@ -710,7 +725,7 @@ public machine test_math_proof_slots_unbounded_slices()
                 };
                 init_20_machines(machines, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_40_blocks_and_ops(
@@ -721,7 +736,8 @@ public machine test_math_proof_slots_unbounded_slices()
     )
         requires index <= 40u64 &&
         blocks.length == 40u64 && actual_ops.length == 40u64 && expected_ops.length == 40u64
-        terminates by 40u64 - index {
+        terminates by 40u64 - index
+    {
         match index >= 40u64 {
             true -> {},
             false -> {
@@ -756,6 +772,6 @@ public machine test_math_proof_slots_unbounded_slices()
                 expected_ops[index] = operation;
                 init_40_blocks_and_ops(blocks, actual_ops, expected_ops, index + 1u64)
             }
-        }
+        };
     }
 }

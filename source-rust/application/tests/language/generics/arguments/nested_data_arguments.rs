@@ -97,7 +97,7 @@ machine exercise<'a>(item: @'a Item) -> bool8 {
 }
 machine main() crashes? Trap {
     let item: Item = Item { flag: true };
-    transition exercise(@item) { true -> done(), false -> wrong() }
+    match exercise(@item) { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }
@@ -163,7 +163,7 @@ machine exercise<'a>(item: @'a Item) -> bool8 {
 }
 machine main() crashes? Trap {
     let item: Item = Item { flag: true };
-    transition exercise(@item) { true -> done(), false -> wrong() }
+    match exercise(@item) { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }
@@ -228,7 +228,7 @@ data Frame<T, Limit: u32> {
 machine read(h: Frame<u32>::Holder<10u32>) -> u32 { h.item }
 machine main() crashes? Trap {
     let h: Frame<u32>::Holder<10u32> = Frame::<u32>::Holder::<10u32> { item: 5u32 };
-    transition read(h) == 5u32 { true -> done(), false -> wrong() }
+    match read(h) == 5u32 { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

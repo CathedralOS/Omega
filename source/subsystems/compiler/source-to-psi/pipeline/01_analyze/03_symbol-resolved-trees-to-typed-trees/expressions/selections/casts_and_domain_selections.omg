@@ -45,8 +45,9 @@ public machine select_unique_domain_occurrence(
         first_occ: u32
     ) -> SingleDomainOccurrenceResult
         requires index <= occurrences.length
-        terminates by occurrences.length - index {
-        transition index < occurrences.length {
+        terminates by occurrences.length - index
+    {
+        let outcome: SingleDomainOccurrenceResult = match index < occurrences.length {
             true -> {
                 let occ: u32 = occurrences[index];
                 let oidx: u64 = occ as u64;
@@ -87,7 +88,8 @@ public machine select_unique_domain_occurrence(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -119,8 +121,9 @@ public machine finalize_domain_selections_in_place(
         existing: u64
     ) -> FinalizeDomainsResult
         requires index <= updates.length
-        terminates by updates.length - index {
-        transition index < updates.length {
+        terminates by updates.length - index
+    {
+        let outcome: FinalizeDomainsResult = match index < updates.length {
             true -> {
                 let unit_value: DomainSelectionUpdate = updates[index];
                 match !unit_value.domain_valid {
@@ -180,7 +183,8 @@ public machine finalize_domain_selections_in_place(
                     finalized_count: fin,
                     verified_existing_count: existing
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -208,8 +212,9 @@ public machine check_membership_holder_carriers(
         missing: bool8
     ) -> u8
         requires index <= holders.length
-        terminates by holders.length - index {
-        transition index < holders.length {
+        terminates by holders.length - index
+    {
+        let outcome: u8 = match index < holders.length {
             true -> {
                 let handle: HolderCarrierRow = holders[index];
                 match !handle.has_carrier {
@@ -230,6 +235,7 @@ public machine check_membership_holder_carriers(
                     true -> CARRIER_CHECK_MISSING,
                     false -> CARRIER_CHECK_OK
                 }
-        }
+        };
+        outcome
     }
 }

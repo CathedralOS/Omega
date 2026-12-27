@@ -10,7 +10,8 @@ public data ReviewContextTestFn = machine() crashes? Trap reaches none;
 
 public machine run_review_context_test<const Test: ReviewContextTestFn>()
     crashes? Trap
-    reaches none {
+    reaches none
+{
     Test();
 }
 
@@ -18,19 +19,22 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -65,7 +69,8 @@ data TestContext [copy] {
 machine test_build_review_context(
     input: @TestContextInput
 ) -> TestContext
-    reaches none {
+    reaches none
+{
     mutable context: TestContext;
     context.target_profile = input.target_profile;
     mutable identity_scratch: [u64; 16];
@@ -99,7 +104,8 @@ machine test_lookup_boundary(
     context: @TestContext,
     boundary_id: u64
 ) -> |rc|::LookupResult
-    reaches none {
+    reaches none
+{
     |rc|::lookup_boundary_slice(context.status, @context.boundaries[..], context.boundary_count, boundary_id)
 }
 
@@ -107,7 +113,8 @@ machine test_lookup_mechanism(
     context: @TestContext,
     boundary_id: u64
 ) -> |rc|::LookupResult
-    reaches none {
+    reaches none
+{
     |rc|::lookup_mechanism_slice(context.status, @context.mechanisms[..], context.mechanism_count, boundary_id)
 }
 
@@ -115,7 +122,8 @@ machine test_lookup_native_binding(
     context: @TestContext,
     boundary_id: u64
 ) -> |rc|::LookupResult
-    reaches none {
+    reaches none
+{
     |rc|::lookup_native_binding_slice(context.status, @context.mechanisms[..], context.mechanism_count, boundary_id)
 }
 
@@ -123,7 +131,8 @@ machine test_component_authority(
     context: @TestContext,
     boundary_id: u64
 ) -> |rc|::StatusValueResult
-    reaches none {
+    reaches none
+{
     |rc|::component_authority_indexed(context.status, @context.components[..], context.component_count, boundary_id)
 }
 
@@ -132,7 +141,8 @@ machine test_checked_adapter(
     requirement_id: u64,
     spec: @|rc|::SelectedAdapterSpec
 ) -> |rc|::StatusValueResult
-    reaches none {
+    reaches none
+{
     |rc|::checked_adapter_indexed(context.status, context.target_profile, @context.candidates[..], context.candidate_count, requirement_id, spec)
 }
 
@@ -142,7 +152,8 @@ machine test_exact_mechanism(
     binding_kind: u64,
     syscall_number: u64
 ) -> |rc|::StatusValueResult
-    reaches none {
+    reaches none
+{
     |rc|::exact_mechanism_slice(
         context.status,
         context.target_profile,
@@ -156,7 +167,8 @@ machine test_exact_mechanism(
 
 machine make_valid_context_input(
 ) -> TestContextInput
-    reaches none {
+    reaches none
+{
     mutable inp: TestContextInput;
     inp.target_profile = 1;
 
@@ -237,7 +249,8 @@ machine make_valid_context_input(
 public machine test_build_and_settlements()
     satisfies ReviewContextTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. Valid construction + lookups (unsorted inputs sorted & indexed)
     let valid: TestContextInput = make_valid_context_input();
     let context: TestContext = test_build_review_context(@valid);
@@ -310,7 +323,8 @@ public machine test_build_and_settlements()
 public machine test_queries_and_roles()
     satisfies ReviewContextTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     let valid: TestContextInput = make_valid_context_input();
     let context: TestContext = test_build_review_context(@valid);
     require_true(context.status == |rc|::RC_OK);
@@ -454,8 +468,9 @@ machine fill_unbounded_review_tables(
     index: u64
 )
     requires index <= 24 && bounds.length >= 24 && mechs.length >= 24 && settlements.length >= 24 && comps.length >= 20 && cands.length >= 20
-    terminates by 24 - index {
-    transition index < 24 {
+    terminates by 24 - index
+{
+    match index < 24 {
         true -> {
             // Insert in reverse boundary_id order (124..101) to exercise heapsort past 16.
             let bid: u64 = 124u64 - index;
@@ -494,13 +509,14 @@ machine fill_unbounded_review_tables(
             fill_unbounded_review_tables(bounds, mechs, settlements, comps, cands, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_review_context_slices()
     satisfies ReviewContextTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable bounds_in: [|rc|::BoundaryRow; 24];
     mutable mechs_in: [|rc|::MechanismInputRow; 24];
     mutable settlements: [|rc|::SettlementInputRow; 24];
@@ -622,8 +638,9 @@ machine fill_strict_and_unsorted_indexed_tables(
     index: u64
 )
     requires index <= 32 && bounds.length >= 32 && mechs.length >= 32 && settlements.length >= 24 && comps.length >= 32 && cands.length >= 32
-    terminates by 32 - index {
-    transition index < 32 {
+    terminates by 32 - index
+{
+    match index < 32 {
         true -> {
             // Strictly ascending boundaries (id and identity) -> zero-scratch fast path.
             let bid: u64 = 200u64 + index;
@@ -677,7 +694,7 @@ machine fill_strict_and_unsorted_indexed_tables(
             fill_strict_and_unsorted_indexed_tables(bounds, mechs, settlements, comps, cands, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_primitive_lifecycle_plans(
@@ -685,8 +702,9 @@ machine fill_primitive_lifecycle_plans(
     index: u64
 )
     requires index <= 36 && plans.length >= 36
-    terminates by 36 - index {
-    transition index < 36 {
+    terminates by 36 - index
+{
+    match index < 36 {
         true -> {
             // Every 3rd row is non-primitive (12 skipped -> 24 active primitives),
             // inserted in reverse boundary_id order.
@@ -700,13 +718,14 @@ machine fill_primitive_lifecycle_plans(
             fill_primitive_lifecycle_plans(plans, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_indexed_queries_zero_scratch_and_primitive_lifecycles()
     satisfies ReviewContextTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable bounds_in: [|rc|::BoundaryRow; 32];
     mutable mechs_in: [|rc|::MechanismInputRow; 32];
     mutable settlements: [|rc|::SettlementInputRow; 24];

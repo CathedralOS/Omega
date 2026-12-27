@@ -14,7 +14,8 @@ public trait AtomicsAndCallArgsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -25,7 +26,8 @@ machine assert_true(
 
 public machine test_atomic_operations()
     satisfies AtomicsAndCallArgsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // WriteOnlyBorrow or illegal ordering is malformed.
     let wo: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(|atom|::ACCESS_WRITE_ONLY, true, |atom|::ATOMIC_LOAD, 10u64, 0u64, 0u64, 0u64, 0u64);
     assert_true(wo.status == |atom|::ATOMIC_MALFORMED);
@@ -68,7 +70,8 @@ public machine test_atomic_operations()
 
 public machine test_call_argument_partitioning()
     satisfies AtomicsAndCallArgsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let arr0: |args|::CallParamSpec = |args|::CallParamSpec {
         place_id: 1u64,
         structural_type: 10u64,
@@ -129,7 +132,8 @@ public machine test_call_argument_partitioning()
 
 public machine test_component_reference_reanchoring()
     satisfies AtomicsAndCallArgsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let owned_arg: |cref|::CallerBorrowArg = |cref|::CallerBorrowArg {
         place_id: 1u64,
         access: |cref|::ACCESS_OWNED,
@@ -172,7 +176,8 @@ public machine test_component_reference_reanchoring()
 
 public machine test_unified_atomics_and_call_args_entrypoints()
     satisfies AtomicsAndCallArgsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // atomic_operations: legal atomic load vs illegal ordering refusal.
     let ok_load: |atom|::AtomicOutcome = |entry|::execute_atomic_u64(|atom|::ACCESS_SHARED, true, |atom|::ATOMIC_LOAD, 42u64, 0u64, 0u64, 0u64, 0u64);
     let bad_ord: |atom|::AtomicOutcome = |entry|::execute_atomic_u64(|atom|::ACCESS_SHARED, false, |atom|::ATOMIC_LOAD, 42u64, 0u64, 0u64, 0u64, 0u64);
@@ -226,8 +231,9 @@ machine populate_call_params_14(
     requires param_index <= param_count
     requires param_count == 14u64
     requires params.length >= 14u64
-    terminates by param_count - param_index {
-    transition param_index < param_count {
+    terminates by param_count - param_index
+{
+    match param_index < param_count {
         false -> {},
         true -> {
             let is_owned_array: bool8 = (param_index % 3u64) == 0u64;
@@ -239,7 +245,7 @@ machine populate_call_params_14(
             };
             populate_call_params_14(params, param_index + 1u64, param_count)
         }
-    }
+    };
 }
 
 machine populate_borrow_args_12(
@@ -250,8 +256,9 @@ machine populate_borrow_args_12(
     requires arg_index <= arg_count
     requires arg_count == 12u64
     requires args_list.length >= 12u64
-    terminates by arg_count - arg_index {
-    transition arg_index < arg_count {
+    terminates by arg_count - arg_index
+{
+    match arg_index < arg_count {
         false -> {},
         true -> {
             let is_match: bool8 = arg_index == 11u64;
@@ -271,12 +278,13 @@ machine populate_borrow_args_12(
             };
             populate_borrow_args_12(args_list, arg_index + 1u64, arg_count)
         }
-    }
+    };
 }
 
 public machine test_atomics_and_call_args_unbounded_slices()
     satisfies AtomicsAndCallArgsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Call-argument partitioning over 14 parameters (> legacy MAX_CALL_PARAMS = 8):
     //    5 owned scalar arrays (indices 0,3,6,9,12) and 9 opaque descriptors.
     mutable params_14: [|args|::CallParamSpec; 14];
@@ -337,7 +345,8 @@ public machine test_atomics_and_call_args_unbounded_slices()
 
 public machine test_atomics_and_call_args_hardening_tags_atomicity_and_bounds()
     satisfies AtomicsAndCallArgsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. atomic_operations: reject unknown access and unknown CompareExchangeOnce payload selectors.
     let bad_access: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(99u64, true, |atom|::ATOMIC_LOAD, 42u64, 0u64, 0u64, 0u64, 0u64);
     assert_true(bad_access.status == |atom|::ATOMIC_MALFORMED && !bad_access.wrote_cell);

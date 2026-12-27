@@ -9,14 +9,16 @@ public trait CallbackTests {
 public data TestFn = machine() crashes? Trap;
 
 public machine run_test<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine check(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         false -> {
@@ -64,7 +66,8 @@ machine function(
     bytes: u64,
     count: u64
 ) -> |ps|::PhysicalStackFunction
-    requires count <= 4294967295u64 {
+    requires count <= 4294967295u64
+{
     |ps|::PhysicalStackFunction {
         machine_id: id,
         local: |ps|::local_finite(bytes),
@@ -117,7 +120,8 @@ machine body(
 
 public machine test_diamond_uses_live_bytes_at_each_call()
     satisfies CallbackTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bodies: [|cb|::Body; 4] = [
         body(1, 0, 900, span(0, 2), span(0, 3)),
         body(10, 1, 8, span(2, 3), span(3, 4)),
@@ -144,7 +148,8 @@ public machine test_diamond_uses_live_bytes_at_each_call()
 
 public machine test_first_failure_and_duplicate_identity()
     satisfies CallbackTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |dm|::StackEntry = |dm|::StackEntry::Primary { primary: 1 };
     mutable bodies: [|cb|::Body; 3] = [
         body(1, 0, 99, span(0, 1), span(0, 2)),
@@ -201,7 +206,8 @@ public machine test_first_failure_and_duplicate_identity()
 
 public machine test_cohort_redirects_only_root_and_retains_host_demand()
     satisfies CallbackTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bodies: [|cb|::Body; 2] = [
         |cb|::Body {
             primary: 1,
@@ -244,8 +250,9 @@ machine fill_chain(
     index: u64
 )
     requires bodies.length == 97 && edges.length == 96 && index <= 96
-    terminates by 96 - index {
-    transition {
+    terminates by 96 - index
+{
+    match {
         index == 96 -> {
             bodies[index] = |cb|::Body {
                 identity: 97,
@@ -270,7 +277,7 @@ machine fill_chain(
             edges[index] = index + 2;
             fill_chain(bodies, edges, index + 1)
         }
-    }
+    };
 }
 
 machine chain(
@@ -308,7 +315,8 @@ machine chain(
 
 public machine test_chain_reuses_physical_scratch_for_sorted_and_indexed_bodies()
     satisfies CallbackTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bodies: [|cb|::Body; 97];
     mutable edges: [u64; 96];
     mutable visits: [|cb|::Visit; 97];

@@ -26,7 +26,7 @@ machine pick(
 }
 
 {
-    match gate.threshold >= 5 {
+    transition gate.threshold >= 5 {
         true -> Outcome::Success,
         false -> Outcome::Failure
     }
@@ -35,18 +35,19 @@ machine pick(
 machine probe(
     gate: Gate
 ) -> bool8 {
-    transition pick(gate) {
+    let outcome: bool8 = match pick(gate) {
         Outcome::Success -> accept(gate),
         _ -> (false)
-    }
+    };
+    outcome
 }
 
 machine main()
     crashes? Trap {
-    transition probe(Gate { threshold: 5 }) {
+    match probe(Gate { threshold: 5 }) {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

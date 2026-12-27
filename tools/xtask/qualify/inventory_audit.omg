@@ -61,7 +61,7 @@ public machine phase_code_from_name(
     phase_name: @[u8]
 ) -> u8
     reaches none {
-    transition |byte_text|::bytes_equal(phase_name, "Psi") {
+    let outcome: u8 = match |byte_text|::bytes_equal(phase_name, "Psi") {
         true -> 0u8,
         false ->
             match |byte_text|::bytes_equal(phase_name, "TargetOperations") {
@@ -88,7 +88,8 @@ public machine phase_code_from_name(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine strip_omega_comments(
@@ -102,10 +103,11 @@ public machine strip_omega_comments(
         true -> 1u64,
         false -> source_bytes.length
     };
-    transition |page_arena|::open_arena(reserve_bytes) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve_bytes) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> strip_loop(source_bytes, 0u64, false, false, false, move arena)
-    }
+    };
+    outcome
 
     machine strip_loop(
         bytes: @[u8],
@@ -120,7 +122,7 @@ public machine strip_omega_comments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= bytes.length {
+        let outcome: |page_arena|::ArenaOpenOutcome = match position >= bytes.length {
             true ->
                 match in_block_comment || in_string {
                     true -> {
@@ -204,7 +206,8 @@ public machine strip_omega_comments(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -216,13 +219,14 @@ public machine validate_catalog_and_rules_strict(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition run_inventory_audit(rules_bytes, catalog_bytes, @rules_bytes[0..0], false, false) {
+    let outcome: bool8 = match run_inventory_audit(rules_bytes, catalog_bytes, @rules_bytes[0..0], false, false) {
         InventoryAuditOutcome::Failed -> false,
         InventoryAuditOutcome::Ready { json_arena } -> {
             |page_arena|::arena_close(move json_arena);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_catalog_rules_and_rust_strict(
@@ -234,13 +238,14 @@ public machine validate_catalog_rules_and_rust_strict(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition run_inventory_audit(rules_bytes, catalog_bytes, rust_selections_bytes, true, false) {
+    let outcome: bool8 = match run_inventory_audit(rules_bytes, catalog_bytes, rust_selections_bytes, true, false) {
         InventoryAuditOutcome::Failed -> false,
         InventoryAuditOutcome::Ready { json_arena } -> {
             |page_arena|::arena_close(move json_arena);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_and_emit_optimization_inventory(
@@ -252,10 +257,11 @@ public machine validate_and_emit_optimization_inventory(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition run_inventory_audit(rules_bytes, catalog_bytes, rust_selections_bytes, true, true) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match run_inventory_audit(rules_bytes, catalog_bytes, rust_selections_bytes, true, true) {
         InventoryAuditOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         InventoryAuditOutcome::Ready { json_arena } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move json_arena }
-    }
+    };
+    outcome
 }
 
 machine run_inventory_audit(
@@ -273,7 +279,7 @@ machine run_inventory_audit(
         true -> 1u64,
         false -> rules_bytes.length
     };
-    transition |page_arena|::text_list_open() {
+    let outcome: InventoryAuditOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> InventoryAuditOutcome::Failed,
         |page_arena|::TextListOpenOutcome::Ready { list as rule_names } ->
             match |page_arena|::open_arena(EXPECTED_CATALOG_RULES) {
@@ -324,7 +330,8 @@ machine run_inventory_audit(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine close_parsed_rules(
         parsed: ParsedRules
@@ -351,7 +358,7 @@ machine run_inventory_audit(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition parse_rules_table(rules_bytes, 0u64, 0u64, move initial_rules) {
+        let outcome: InventoryAuditOutcome = match parse_rules_table(rules_bytes, 0u64, 0u64, move initial_rules) {
             ParsedRulesOutcome::Failed -> InventoryAuditOutcome::Failed,
             ParsedRulesOutcome::Ready { parsed } -> {
                 let parsed_count: u64 = |page_arena|::text_list_count(@parsed.names);
@@ -394,7 +401,8 @@ machine run_inventory_audit(
                 close_parsed_rules(move parsed);
                 audit_outcome
             }
-        }
+        };
+        outcome
 
         machine finalize_audit_outcome(
             rust_valid: bool8,
@@ -407,7 +415,7 @@ machine run_inventory_audit(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition !rust_valid {
+            let outcome: InventoryAuditOutcome = match !rust_valid {
                 true -> InventoryAuditOutcome::Failed,
                 false ->
                     match emit_inventory_json {
@@ -424,7 +432,8 @@ machine run_inventory_audit(
                                     InventoryAuditOutcome::Ready { json_arena: move ready_json_arena }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -439,7 +448,7 @@ machine run_inventory_audit(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition offset >= bytes.length {
+        let outcome: ParsedRulesOutcome = match offset >= bytes.length {
             true ->
                 match stage == 2u64 {
                     true -> ParsedRulesOutcome::Ready { parsed: move state },
@@ -463,7 +472,8 @@ machine run_inventory_audit(
                     StepRulesLineOutcome::Next { next_stage, state as next_state } -> parse_rules_table(bytes, next_offset, next_stage, move next_state)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_rules_table_line(
@@ -478,7 +488,7 @@ machine run_inventory_audit(
         let trim_end: u64 = |page_arena|::minimum_u64(trimmed_span.end, line_bytes.length);
         let trim_start: u64 = |page_arena|::minimum_u64(trimmed_span.start, trim_end);
         let line: @[u8] = @line_bytes[trim_start..trim_end];
-        transition line.length == 0u64 || line[0] != 124u8 {
+        let outcome: StepRulesLineOutcome = match line.length == 0u64 || line[0] != 124u8 {
             true -> StepRulesLineOutcome::Next { next_stage: stage, state: move state },
             false ->
                 match stage {
@@ -504,7 +514,8 @@ machine run_inventory_audit(
                             ParsedRulesOutcome::Ready { parsed as next_state } -> StepRulesLineOutcome::Next { next_stage: 2u64, state: move next_state }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_single_rule_row(
@@ -515,7 +526,7 @@ machine run_inventory_audit(
         crashes? Trap
         crashes? Abort {
         // Expect exact: | `<name>` | <Phase> | <Applicability> | <Default|Experimental> | `--disable-optimization <name>` | Required |
-        transition !|byte_text|::starts_with(line, "| `") || line.length < 3u64 {
+        let outcome: ParsedRulesOutcome = match !|byte_text|::starts_with(line, "| `") || line.length < 3u64 {
             true -> {
                 close_parsed_rules(move state);
                 ParsedRulesOutcome::Failed
@@ -590,7 +601,8 @@ machine run_inventory_audit(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_parsed_rule(
@@ -607,7 +619,7 @@ machine run_inventory_audit(
             true -> 1u8,
             false -> 0u8
         };
-        transition |page_arena|::text_list_push(move state.names, rule_name) {
+        let outcome: ParsedRulesOutcome = match |page_arena|::text_list_push(move state.names, rule_name) {
             |page_arena|::TextListOutcome::Failed { list as kept_names } -> {
                 |page_arena|::text_list_close(move kept_names);
                 |page_arena|::arena_close(move state.phases);
@@ -670,7 +682,8 @@ machine run_inventory_audit(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_catalog_declarations(
@@ -739,13 +752,14 @@ machine run_inventory_audit(
         ) -> bool8
             requires position <= bytes.length
             reaches none {
-            transition position == 0u64 {
+            let outcome: bool8 = match position == 0u64 {
                 true -> true,
                 false -> {
                     let prev_byte: u8 = bytes[position - 1u64];
                     prev_byte == 32u8 || prev_byte == 9u8 || prev_byte == 10u8 || prev_byte == 13u8 || prev_byte == 59u8 || prev_byte == 125u8
                 }
-            }
+            };
+            outcome
         }
 
         machine search_const_at(
@@ -757,7 +771,7 @@ machine run_inventory_audit(
             requires offset <= bytes.length
             terminates by bytes.length - offset
             reaches none {
-            transition offset >= bytes.length {
+            let outcome: @[u8] = match offset >= bytes.length {
                 true -> @bytes[0..0],
                 false -> {
                     let byte_value: u8 = bytes[offset];
@@ -809,7 +823,8 @@ machine run_inventory_audit(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine find_semicolon_after_assign(
@@ -821,7 +836,7 @@ machine run_inventory_audit(
             requires position <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: u64 = match position >= bytes.length {
                 true -> bytes.length,
                 false -> {
                     let byte_value: u8 = bytes[position];
@@ -841,7 +856,8 @@ machine run_inventory_audit(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -860,20 +876,21 @@ machine run_inventory_audit(
         ) -> bool8
             requires position <= bytes.length
             reaches none {
-            transition position == 0u64 {
+            let outcome: bool8 = match position == 0u64 {
                 true -> true,
                 false -> {
                     let prev_byte: u8 = bytes[position - 1u64];
                     prev_byte == 32u8 || prev_byte == 9u8 || prev_byte == 10u8 || prev_byte == 13u8 || prev_byte == 59u8 || prev_byte == 125u8
                 }
-            }
+            };
+            outcome
         }
 
         machine fixed_const_slot(
             const_name: @[u8]
         ) -> u64
             reaches none {
-            match |byte_text|::bytes_equal(const_name, "OPT_COUNT") {
+            let outcome: u64 = match |byte_text|::bytes_equal(const_name, "OPT_COUNT") {
                 true -> 0u64,
                 false ->
                     match |byte_text|::bytes_equal(const_name, "OPT_ALL_MASK") {
@@ -922,13 +939,14 @@ machine run_inventory_audit(
                                     }
                             }
                     }
-            }
+            };
+            outcome
 
             machine fixed_const_slot_masks(
                 const_name: @[u8]
             ) -> u64
                 reaches none {
-                match |byte_text|::bytes_equal(const_name, "OPT_PHASE_MASK_PSI") {
+                let outcome: u64 = match |byte_text|::bytes_equal(const_name, "OPT_PHASE_MASK_PSI") {
                     true -> 11u64,
                     false ->
                         match |byte_text|::bytes_equal(const_name, "OPT_PHASE_MASK_TARGET_OPERATIONS") {
@@ -959,14 +977,15 @@ machine run_inventory_audit(
                                         }
                                 }
                         }
-                }
+                };
+                outcome
             }
 
             machine fixed_const_slot_tables(
                 const_name: @[u8]
             ) -> u64
                 reaches none {
-                match |byte_text|::bytes_equal(const_name, "OPT_NAME_POOL_LEN") {
+                let outcome: u64 = match |byte_text|::bytes_equal(const_name, "OPT_NAME_POOL_LEN") {
                     true -> 19u64,
                     false ->
                         match |byte_text|::bytes_equal(const_name, "OPT_NAME_POOL") {
@@ -993,7 +1012,8 @@ machine run_inventory_audit(
                                         }
                                 }
                         }
-                }
+                };
+                outcome
             }
         }
 
@@ -1008,7 +1028,7 @@ machine run_inventory_audit(
             crashes? Trap
             crashes? Abort {
             let count: u64 = |page_arena|::text_list_count(rule_names);
-            transition rule_index >= count || rule_index >= EXPECTED_CATALOG_RULES {
+            let outcome: u64 = match rule_index >= count || rule_index >= EXPECTED_CATALOG_RULES {
                 true -> 255u64,
                 false -> {
                     let rule_name: @[u8] = list_item(rule_names, rule_index);
@@ -1032,7 +1052,8 @@ machine run_inventory_audit(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine find_const_end(
@@ -1045,7 +1066,7 @@ machine run_inventory_audit(
             ensures position <= result, result <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: u64 = match position >= bytes.length {
                 true -> bytes.length,
                 false -> {
                     let byte_value: u8 = bytes[position];
@@ -1065,7 +1086,8 @@ machine run_inventory_audit(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine scan_decl_consts(
@@ -1081,7 +1103,7 @@ machine run_inventory_audit(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition offset >= bytes.length {
+            let outcome: bool8 = match offset >= bytes.length {
                 true -> seen_count == 103u64,
                 false -> {
                     let byte_value: u8 = bytes[offset];
@@ -1143,7 +1165,8 @@ machine run_inventory_audit(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1204,7 +1227,7 @@ machine run_inventory_audit(
             requires index <= phases.length
             terminates by phases.length - index
             reaches none {
-            transition index >= phases.length || index >= defaults.length {
+            let outcome: u128 = match index >= phases.length || index >= defaults.length {
                 true -> accumulator,
                 false -> {
                     let phase_match: bool8 = wanted_phase == 255u8 || phases[index] == wanted_phase;
@@ -1216,7 +1239,8 @@ machine run_inventory_audit(
                     };
                     compute_phase_mask(phases, defaults, wanted_phase, require_default, index + 1u64, next_accumulator)
                 }
-            }
+            };
+            outcome
         }
 
         machine check_u128_decl(
@@ -1226,13 +1250,14 @@ machine run_inventory_audit(
         ) -> bool8
             reaches none {
             let initializer_text: @[u8] = find_const_decl(stripped, const_name);
-            transition !|byte_text|::starts_with(initializer_text, "u128 = ") || !|byte_text|::ends_with(initializer_text, "u128") || initializer_text.length < 11u64 {
+            let outcome: bool8 = match !|byte_text|::starts_with(initializer_text, "u128 = ") || !|byte_text|::ends_with(initializer_text, "u128") || initializer_text.length < 11u64 {
                 true -> false,
                 false -> {
                     let digits: @[u8] = @initializer_text[7..(initializer_text.length - 4u64)];
                     parse_u128_checked_eq(digits, 0u64, 0u128, expected_mask)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1247,7 +1272,7 @@ machine run_inventory_audit(
         reaches none {
         let max_u128_div_10: u128 = 34028236692093846346337460743176821145u128;
         let max_u128_mod_10: u128 = 5u128;
-        transition position >= digits.length {
+        let outcome: bool8 = match position >= digits.length {
             true -> position > 0u64 && accumulator == expected_mask,
             false -> {
                 let digit_byte: u8 = digits[position];
@@ -1263,7 +1288,8 @@ machine run_inventory_audit(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_name_pool_decl(
@@ -1275,7 +1301,7 @@ machine run_inventory_audit(
         crashes? Abort {
         let pool_length_rhs: @[u8] = find_const_decl(stripped, "OPT_NAME_POOL_LEN");
         let pool_rhs: @[u8] = find_const_decl(stripped, "OPT_NAME_POOL");
-        transition |page_arena|::open_arena(64u64) {
+        let outcome: bool8 = match |page_arena|::open_arena(64u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let expected_pool_length: |page_arena|::ArenaGrowOutcome = push_u64_suffix(
@@ -1299,7 +1325,8 @@ machine run_inventory_audit(
                     false -> verify_pool_type_and_contents(pool_rhs, pool_slice)
                 }
             }
-        }
+        };
+        outcome
 
         machine verify_pool_type_and_contents(
             pool_rhs: @[u8],
@@ -1308,7 +1335,7 @@ machine run_inventory_audit(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::open_arena(64u64) {
+            let outcome: bool8 = match |page_arena|::open_arena(64u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                     let expected_prefix_grow: |page_arena|::ArenaGrowOutcome = push_u64_suffix(
@@ -1337,7 +1364,8 @@ machine run_inventory_audit(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1349,14 +1377,15 @@ machine run_inventory_audit(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition outcome {
+        let selected_outcome: |page_arena|::ArenaGrowOutcome = match outcome {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
             |page_arena|::ArenaGrowOutcome::Ready { arena as ready } ->
                 match |page_arena|::arena_push_u64_decimal(move ready, number_value) {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as numbered } -> |page_arena|::arena_push_slice(move numbered, suffix)
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine check_all_rule_consts(
@@ -1370,7 +1399,7 @@ machine run_inventory_audit(
         crashes? Trap
         crashes? Abort {
         let count: u64 = |page_arena|::text_list_count(rule_names);
-        transition rule_index >= count || rule_index >= EXPECTED_CATALOG_RULES {
+        let outcome: bool8 = match rule_index >= count || rule_index >= EXPECTED_CATALOG_RULES {
             true -> rule_index == EXPECTED_CATALOG_RULES && count == EXPECTED_CATALOG_RULES,
             false -> {
                 let rule_name: @[u8] = list_item(rule_names, rule_index);
@@ -1379,7 +1408,8 @@ machine run_inventory_audit(
                     true -> check_all_rule_consts(stripped, rule_names, rule_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_single_rule_const(
@@ -1391,7 +1421,7 @@ machine run_inventory_audit(
         crashes? Trap
         crashes? Abort {
         let name_reserve: u64 = |page_arena|::checked_add_u64(|page_arena|::checked_add_u64(rule_name.length, rule_name.length), 16u64);
-        transition |page_arena|::open_arena(name_reserve) {
+        let outcome: bool8 = match |page_arena|::open_arena(name_reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as const_name_arena } ->
                 match build_rule_const_name(move const_name_arena, rule_name, 0u64) {
@@ -1419,7 +1449,8 @@ machine run_inventory_audit(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_rule_const_name(
@@ -1432,14 +1463,15 @@ machine run_inventory_audit(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match position == 0u64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match position == 0u64 {
             true ->
                 match |page_arena|::arena_push_slice(move arena, "OPT") {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as seeded } -> step_const_letters(move seeded, rule_name, 0u64)
                 },
             false -> step_const_letters(move arena, rule_name, position)
-        }
+        };
+        outcome
 
         machine step_const_letters(
             arena: |page_arena|::PageArena,
@@ -1451,7 +1483,7 @@ machine run_inventory_audit(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition position >= rule_name.length {
+            let outcome: |page_arena|::ArenaGrowOutcome = match position >= rule_name.length {
                 true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
                 false -> {
                     let letter: u8 = rule_name[position];
@@ -1477,7 +1509,8 @@ machine run_inventory_audit(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1512,11 +1545,12 @@ machine run_inventory_audit(
     ) -> @[u8]
         reaches none {
         let declaration_value: @[u8] = find_const_decl(stripped, array_name);
-        transition declaration_value.length > expected_type_header.length && |byte_text|::starts_with(declaration_value, expected_type_header)
+        let outcome: @[u8] = match declaration_value.length > expected_type_header.length && |byte_text|::starts_with(declaration_value, expected_type_header)
                 && |byte_text|::ends_with(declaration_value, "]") {
             false -> @declaration_value[0..0],
             true -> @declaration_value[expected_type_header.length..(declaration_value.length - 1u64)]
-        }
+        };
+        outcome
     }
 
     machine compare_built_array(
@@ -1526,7 +1560,7 @@ machine run_inventory_audit(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition built {
+        let outcome: bool8 = match built {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
                 |page_arena|::arena_close(move kept);
                 false
@@ -1536,7 +1570,8 @@ machine run_inventory_audit(
                 |page_arena|::arena_close(move ready);
                 table_matches
             }
-        }
+        };
+        outcome
     }
 
     machine build_indexed_table(
@@ -1549,11 +1584,12 @@ machine run_inventory_audit(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(capacity) {
+        let outcome: bool8 = match |page_arena|::open_arena(capacity) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 compare_built_array(body, build_body(move arena, table_kind, rule_names, phases_slice, 0u64, 0u64))
-        }
+        };
+        outcome
 
         machine build_body(
             arena: |page_arena|::PageArena,
@@ -1568,7 +1604,7 @@ machine run_inventory_audit(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition index >= 78u64 {
+            let outcome: |page_arena|::ArenaGrowOutcome = match index >= 78u64 {
                 true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
                 false -> {
                     let prefix_done: |page_arena|::ArenaGrowOutcome = maybe_push_comma(move arena, index > 0u64);
@@ -1602,7 +1638,8 @@ machine run_inventory_audit(
                             build_body(move next_arena, table_kind, rule_names, phases_slice, index + 1u64, next_offset)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1615,7 +1652,7 @@ machine run_inventory_audit(
         crashes? Abort {
         let psi_body: @[u8] = extract_array_body(stripped, "OPT_PSI_TAG_TABLE", "[u8; 78] = [");
         let reverse_table_body: @[u8] = extract_array_body(stripped, "PSI_TO_OPT_TABLE", "[u8; 10] = [");
-        transition |page_arena|::open_arena(1024u64) {
+        let outcome: bool8 = match |page_arena|::open_arena(1024u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as psi_arena } ->
                 match |page_arena|::open_arena(256u64) {
@@ -1638,7 +1675,8 @@ machine run_inventory_audit(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine build_psi_tables(
             psi_arena: |page_arena|::PageArena,
@@ -1652,7 +1690,7 @@ machine run_inventory_audit(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition index >= 78u64 {
+            let outcome: PsiTablesOutcome = match index >= 78u64 {
                 true -> PsiTablesOutcome::Ready {
                         psi_arena: move psi_arena,
                         reverse_table_arena: move reverse_table_arena
@@ -1696,7 +1734,8 @@ machine run_inventory_audit(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1736,14 +1775,15 @@ machine run_inventory_audit(
             ensures position <= result, result <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: u64 = match position >= bytes.length {
                 true -> bytes.length,
                 false ->
                     match is_ascii_whitespace(bytes[position]) {
                         true -> skip_ascii_whitespace(bytes, position + 1u64),
                         false -> position
                     }
-            }
+            };
+            outcome
         }
 
         machine find_opt_bit_decl(
@@ -1754,7 +1794,7 @@ machine run_inventory_audit(
             requires offset <= bytes.length
             terminates by bytes.length - offset
             reaches none {
-            transition offset >= bytes.length {
+            let outcome: bool8 = match offset >= bytes.length {
                 true -> false,
                 false -> {
                     let byte_value: u8 = bytes[offset];
@@ -1805,7 +1845,8 @@ machine run_inventory_audit(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine has_another_opt_bit(
@@ -1816,7 +1857,7 @@ machine run_inventory_audit(
             requires offset <= bytes.length
             terminates by bytes.length - offset
             reaches none {
-            transition offset >= bytes.length {
+            let outcome: bool8 = match offset >= bytes.length {
                 true -> false,
                 false -> {
                     let byte_value: u8 = bytes[offset];
@@ -1850,7 +1891,8 @@ machine run_inventory_audit(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine match_exact_literal(
@@ -1870,7 +1912,7 @@ machine run_inventory_audit(
             requires position <= bytes.length
             reaches none {
             let after_ws_one: u64 = skip_ascii_whitespace(bytes, position);
-            transition bytes.length < 10u64 || after_ws_one > bytes.length - 10u64 || !match_exact_literal(bytes, after_ws_one, "transition") {
+            let outcome: bool8 = match bytes.length < 10u64 || after_ws_one > bytes.length - 10u64 || !match_exact_literal(bytes, after_ws_one, "transition") {
                 true -> false,
                 false -> {
                     let after_transition: u64 = after_ws_one + 10u64;
@@ -1891,7 +1933,8 @@ machine run_inventory_audit(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine parse_decimal_u64_exact(
@@ -1903,7 +1946,7 @@ machine run_inventory_audit(
             requires position <= digits.length
             terminates by digits.length - position
             reaches none {
-            transition position >= digits.length {
+            let outcome: bool8 = match position >= digits.length {
                 true -> position > 0u64 && accumulator == expected,
                 false -> {
                     let digit_byte: u8 = digits[position];
@@ -1919,7 +1962,8 @@ machine run_inventory_audit(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine scan_digits_end(
@@ -1930,7 +1974,7 @@ machine run_inventory_audit(
             ensures position <= result, result <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: u64 = match position >= bytes.length {
                 true -> bytes.length,
                 false -> {
                     let byte_value: u8 = bytes[position];
@@ -1939,7 +1983,8 @@ machine run_inventory_audit(
                         false -> position
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine validate_opt_bit_arms(
@@ -1951,7 +1996,7 @@ machine run_inventory_audit(
             terminates by 78u64 - expected_tag
             reaches none {
             let start: u64 = skip_ascii_whitespace(bytes, position);
-            transition expected_tag > 77u64 {
+            let outcome: bool8 = match expected_tag > 77u64 {
                 true -> {
                     let after_wildcard: u64 = match start < bytes.length && bytes[start] == 95u8 {
                         true -> skip_ascii_whitespace(bytes, start + 1u64),
@@ -2018,7 +2063,8 @@ machine run_inventory_audit(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2037,7 +2083,7 @@ machine run_inventory_audit(
             ensures position <= result, result <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: u64 = match position >= bytes.length {
                 true -> bytes.length,
                 false -> {
                     let current_byte: u8 = bytes[position];
@@ -2046,7 +2092,8 @@ machine run_inventory_audit(
                         false -> position
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine compare_ignoring_whitespace(
@@ -2060,14 +2107,15 @@ machine run_inventory_audit(
             reaches none {
             let next_left: u64 = skip_whitespace(left, left_offset);
             let next_right: u64 = skip_whitespace(right, right_offset);
-            transition next_left >= left.length || next_right >= right.length {
+            let outcome: bool8 = match next_left >= left.length || next_right >= right.length {
                 true -> next_left >= left.length && next_right >= right.length,
                 false ->
                     match left[next_left] == right[next_right] {
                         true -> compare_ignoring_whitespace(left, next_left + 1u64, right, next_right + 1u64),
                         false -> false
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -2081,7 +2129,7 @@ machine run_inventory_audit(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition strip_omega_comments(rust_selections_bytes) {
+        let outcome: bool8 = match strip_omega_comments(rust_selections_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as stripped_rust_arena } -> {
                 let rust_stripped: @[u8] = arena_slice(@stripped_rust_arena);
@@ -2091,7 +2139,8 @@ machine run_inventory_audit(
                 |page_arena|::arena_close(move stripped_rust_arena);
                 defaults_ok
             }
-        }
+        };
+        outcome
 
         machine is_ident_byte(
             byte_value: u8
@@ -2109,7 +2158,7 @@ machine run_inventory_audit(
             ensures position <= result, result <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: u64 = match position >= bytes.length {
                 true -> bytes.length,
                 false -> {
                     let current_byte: u8 = bytes[position];
@@ -2118,7 +2167,8 @@ machine run_inventory_audit(
                         false -> position
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine scan_rust_ident(
@@ -2129,14 +2179,15 @@ machine run_inventory_audit(
             ensures position <= result, result <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: u64 = match position >= bytes.length {
                 true -> bytes.length,
                 false ->
                     match is_ident_byte(bytes[position]) {
                         true -> scan_rust_ident(bytes, position + 1u64),
                         false -> position
                     }
-            }
+            };
+            outcome
         }
 
         machine parse_decimal_u64_strict(
@@ -2148,7 +2199,7 @@ machine run_inventory_audit(
             requires position <= digits.length
             terminates by digits.length - position
             reaches none {
-            transition position >= digits.length {
+            let outcome: bool8 = match position >= digits.length {
                 true -> position > 0u64 && accumulator == expected,
                 false -> {
                     let digit_byte: u8 = digits[position];
@@ -2164,7 +2215,8 @@ machine run_inventory_audit(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine check_rust_execution_phases(
@@ -2190,7 +2242,7 @@ machine run_inventory_audit(
                 terminates by bytes.length - position
                 reaches none {
                 let start: u64 = skip_rust_ws(bytes, position);
-                transition start >= bytes.length {
+                let outcome: bool8 = match start >= bytes.length {
                     true -> false,
                     false ->
                         match bytes[start] == 125u8 {
@@ -2221,7 +2273,8 @@ machine run_inventory_audit(
                                 }
                             }
                         }
-                }
+                };
+                outcome
             }
         }
 
@@ -2236,7 +2289,7 @@ machine run_inventory_audit(
                 true -> skip_rust_ws(bytes, macro_pos + 24u64),
                 false -> bytes.length
             };
-            transition open_brace >= bytes.length || bytes[open_brace] != 123u8 {
+            let outcome: bool8 = match open_brace >= bytes.length || bytes[open_brace] != 123u8 {
                 true -> false,
                 false -> {
                     let count_start: u64 = skip_rust_ws(bytes, open_brace + 1u64);
@@ -2249,7 +2302,8 @@ machine run_inventory_audit(
                         false -> step_vocab_entries(bytes, semi_pos + 1u64, rule_names, phases_slice, 0u64)
                     }
                 }
-            }
+            };
+            outcome
 
             machine step_vocab_entries(
                 bytes: @[u8],
@@ -2262,7 +2316,7 @@ machine run_inventory_audit(
                 terminates by EXPECTED_CATALOG_RULES - rule_index
                 reaches none {
                 let start: u64 = skip_rust_ws(bytes, position);
-                transition rule_index >= EXPECTED_CATALOG_RULES {
+                let outcome: bool8 = match rule_index >= EXPECTED_CATALOG_RULES {
                     true -> start < bytes.length && bytes[start] == 125u8,
                     false -> {
                         let name_end: u64 = scan_rust_ident(bytes, start);
@@ -2305,7 +2359,8 @@ machine run_inventory_audit(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -2334,7 +2389,7 @@ machine run_inventory_audit(
                 requires index <= defaults.length
                 terminates by defaults.length - index
                 reaches none {
-                transition index >= defaults.length {
+                let outcome: u128 = match index >= defaults.length {
                     true -> accumulator,
                     false -> {
                         let next_mask: u128 = match defaults[index] == 1u8 {
@@ -2343,7 +2398,8 @@ machine run_inventory_audit(
                         };
                         compute_expected_default_mask(defaults, index + 1u64, next_mask)
                     }
-                }
+                };
+                outcome
             }
 
             machine find_rule_tag(
@@ -2355,14 +2411,15 @@ machine run_inventory_audit(
                 terminates by EXPECTED_CATALOG_RULES - index
                 reaches none {
                 let count: u64 = |page_arena|::text_list_count(rule_names);
-                transition index >= count || index >= EXPECTED_CATALOG_RULES {
+                let outcome: u64 = match index >= count || index >= EXPECTED_CATALOG_RULES {
                     true -> 0u64,
                     false ->
                         match |byte_text|::bytes_equal(rule_name, list_item(rule_names, index)) {
                             true -> index + 1u64,
                             false -> find_rule_tag(rule_name, rule_names, index + 1u64)
                         }
-                }
+                };
+                outcome
             }
 
             machine step_default_items(
@@ -2376,7 +2433,7 @@ machine run_inventory_audit(
                 terminates by bytes.length - position
                 reaches none {
                 let start: u64 = skip_rust_ws(bytes, position);
-                transition start >= bytes.length {
+                let outcome: bool8 = match start >= bytes.length {
                     true -> false,
                     false ->
                         match bytes[start] == 93u8 {
@@ -2412,7 +2469,8 @@ machine run_inventory_audit(
                                     }
                                 }
                         }
-                }
+                };
+                outcome
             }
         }
     }
@@ -2428,7 +2486,7 @@ machine run_inventory_audit(
         crashes? Abort {
         let phases_slice: @[u8] = arena_slice(rule_phases);
         let defaults_slice: @[u8] = arena_slice(rule_defaults);
-        transition |page_arena|::open_arena(8192u64) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(8192u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as initial_arena } -> {
                 let header_done: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(
@@ -2452,7 +2510,8 @@ machine run_inventory_audit(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
             }
-        }
+        };
+        outcome
 
         machine push_slice_outcome(
             outcome: |page_arena|::ArenaGrowOutcome,
@@ -2481,7 +2540,7 @@ machine run_inventory_audit(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition index >= EXPECTED_CATALOG_RULES {
+            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= EXPECTED_CATALOG_RULES {
                 true -> move outcome,
                 false -> {
                     let phase_code: u8 = match index < phases_slice.length {
@@ -2515,7 +2574,8 @@ machine run_inventory_audit(
                     let entry_done: |page_arena|::ArenaGrowOutcome = push_u64_suffix(push_slice_outcome(move with_status, ",\"psi_tag\":"), psi_tag, "}");
                     append_inventory_entries(move entry_done, rule_names, phases_slice, defaults_slice, rule_applicabilities, index + 1u64, updated_psi_tag)
                 }
-            }
+            };
+            selected_outcome
         }
 
         machine push_json_string_part(

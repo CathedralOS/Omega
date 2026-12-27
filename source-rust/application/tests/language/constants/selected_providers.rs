@@ -26,7 +26,7 @@ fn fixture(windows: Option<&str>, alternate_value: u64) -> TemporaryDirectory {
          Alternate satisfies Answer {{ machine get() -> u64 {{ {alternate_value}u64 }} }}
          const CHOICE: u64 = Answer::get();
          machine main() crashes? Trap {{
-             match CHOICE == 4u64 {{ true -> {{}}, false -> {{ crash Trap; }}, }}
+             transition CHOICE == 4u64 {{ true -> {{}}, false -> {{ crash Trap; }}, }}
          }}"
     );
     let build = format!(
@@ -164,9 +164,12 @@ fn a_provider_computed_array_extent_uses_the_same_realization_rows() {
                  machine last(bytes: @[u8; 4]) -> u8 { bytes[3u64] }",
             )
             .replace(
-                "match CHOICE == 4u64",
-                "let bytes: [u8; width()] = [0u8,1u8,2u8,3u8]; match last(@bytes) == 3u8",
+                "transition CHOICE == 4u64",
+                "let bytes: [u8; width()] = [0u8,1u8,2u8,3u8];
+                 let last_byte: u8 = last(@bytes);
+                 transition last_byte == 3u8",
             );
+        assert!(source.contains("let bytes: [u8; width()]"));
         std::fs::write(file, source).unwrap();
         check_agreement(&project, agrees);
     }

@@ -169,7 +169,8 @@ terminates? {
     requires n <= MAX_TEXT && i < n
     terminates? {
         let c: u8 = src.bytes[i];
-        transition is_ws(c) {
+        let selected_branch: bool8 = is_ws(c);
+        transition selected_branch {
             true -> walk(src, n, i + 1, out.len > 0, out),
             _ -> emit(src, n, i, pending_sp, c, out)
         }
@@ -267,7 +268,8 @@ terminates? {
     machine check(tasks: @[Task; 8], tcount: u64, id: @Text, i: u64) -> u64
     requires i < MAX_ANSWERS
     terminates? {
-        transition text_eq(@tasks[i].id, id) {
+        let selected_branch: bool8 = text_eq(@tasks[i].id, id);
+        transition selected_branch {
             true -> i,
             _ -> walk(tasks, tcount, id, i + 1)
         }
@@ -288,7 +290,8 @@ terminates? {
     machine check(task: @Task, path: @Text, i: u64) -> u64
     requires i < MAX_DOCS
     terminates? {
-        transition text_eq(@task.docs[i].path, path) {
+        let selected_branch: bool8 = text_eq(@task.docs[i].path, path);
+        transition selected_branch {
             true -> i,
             _ -> walk(task, path, i + 1)
         }
@@ -356,10 +359,10 @@ terminates? {
     out.ok = false;
     out.case_count = 0;
     out.warning_count = 0;
-    transition acount == tcount && acount <= MAX_ANSWERS && !has_dup_answers(answers, acount) {
+    match acount == tcount && acount <= MAX_ANSWERS && !has_dup_answers(answers, acount) {
         true -> walk_answers(answers, acount, tasks, tcount, 0, out),
         _ -> {}
-    }
+    };
 
     machine has_dup_answers(answers: @[Answer; 8], acount: u64) -> bool8
     terminates? {
@@ -382,7 +385,8 @@ terminates? {
         machine cmp(answers: @[Answer; 8], acount: u64, i: u64, j: u64) -> bool8
         requires i < MAX_ANSWERS && j < MAX_ANSWERS
         terminates? {
-            transition text_eq(@answers[i].id, @answers[j].id) {
+            let selected_branch: bool8 = text_eq(@answers[i].id, @answers[j].id);
+            transition selected_branch {
                 true -> true,
                 _ -> inner(answers, acount, i, j + 1)
             }
@@ -404,8 +408,12 @@ terminates? {
     terminates? {
         transition ai < acount && ai < MAX_ANSWERS {
             true -> check_answer(answers, acount, tasks, tcount, ai, out),
-            _ -> { out.ok = true; }
+            _ -> walk_answers_finish(acount, ai, out)
         }
+
+        machine walk_answers_finish(acount: u64, ai: u64, out: @mutable CasesResult)
+    terminates?
+            requires !(ai < acount && ai < MAX_ANSWERS) { out.ok = true; }
     }
 
     machine check_answer(answers: @[Answer; 8], acount: u64, tasks: @[Task; 8], tcount: u64, ai: u64, out: @mutable CasesResult)
@@ -533,10 +541,10 @@ reaches none
 terminates? {
     out.ok = false;
     out.count = 0;
-    transition ccount == jcount && ccount <= MAX_CASES && !has_dup_judgments(judgments, jcount) {
+    match ccount == jcount && ccount <= MAX_CASES && !has_dup_judgments(judgments, jcount) {
         true -> walk(cases, ccount, judgments, jcount, 0, out),
         _ -> {}
-    }
+    };
 
     machine has_dup_judgments(judgments: @[Judgment; 16], jcount: u64) -> bool8
     terminates? {
@@ -559,7 +567,8 @@ terminates? {
         machine cmp(judgments: @[Judgment; 16], jcount: u64, i: u64, j: u64) -> bool8
         requires i < MAX_CASES && j < MAX_CASES
         terminates? {
-            transition text_eq(@judgments[i].case_id, @judgments[j].case_id) {
+            let selected_branch: bool8 = text_eq(@judgments[i].case_id, @judgments[j].case_id);
+            transition selected_branch {
                 true -> true,
                 _ -> inner(judgments, jcount, i, j + 1)
             }
@@ -579,7 +588,8 @@ terminates? {
         machine chk(judgments: @[Judgment; 16], jcount: u64, id: @Text, i: u64) -> u64
         requires i < MAX_CASES
         terminates? {
-            transition text_eq(@judgments[i].case_id, id) {
+            let selected_branch: bool8 = text_eq(@judgments[i].case_id, id);
+            transition selected_branch {
                 true -> i,
                 _ -> scan(judgments, jcount, id, i + 1)
             }
@@ -590,8 +600,12 @@ terminates? {
     terminates? {
         transition i < ccount && i < MAX_CASES {
             true -> step(cases, ccount, judgments, jcount, i, out),
-            _ -> { out.ok = true; }
+            _ -> walk_finish(ccount, i, out)
         }
+
+        machine walk_finish(ccount: u64, i: u64, out: @mutable UnsupportedResult)
+    terminates?
+            requires !(i < ccount && i < MAX_CASES) { out.ok = true; }
     }
 
     machine step(cases: @[CaseItem; 16], ccount: u64, judgments: @[Judgment; 16], jcount: u64, i: u64, out: @mutable UnsupportedResult)
@@ -609,7 +623,13 @@ terminates? {
     terminates? {
         let ch: u64 = judgments[jidx].choice;
         transition ch == VERDICT_SUPPORTED || ch == VERDICT_UNSUPPORTED {
-            true -> {
+            true -> apply_finish(cases, ccount, judgments, jcount, i, jidx, out, ch),
+            _ -> {}
+        }
+
+        machine apply_finish(cases: @[CaseItem; 16], ccount: u64, judgments: @[Judgment; 16], jcount: u64, i: u64, jidx: u64, out: @mutable UnsupportedResult, ch: u64)
+    requires i < MAX_CASES && jidx < MAX_CASES
+    terminates? {
                 match ch == VERDICT_UNSUPPORTED && out.count < MAX_CASES {
                     true -> {
                         let s: u64 = out.count;
@@ -619,9 +639,7 @@ terminates? {
                     _ -> {}
                 };
                 walk(cases, ccount, judgments, jcount, i + 1, out)
-            },
-            _ -> {}
-        }
+            }
     }
 }
 
