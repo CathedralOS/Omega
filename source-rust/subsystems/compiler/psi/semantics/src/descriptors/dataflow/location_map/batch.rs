@@ -85,8 +85,24 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
         unknown: Option<Value>,
     ) -> Self {
         sort_and_dedup_last_wins(&mut entries);
-        let len = entries.len();
         let (inventory, ids) = Inventory::build(entries, unknown);
+        Self::from_inventory(inventory, ids)
+    }
+
+    /// Initial storage has many unknown slots. Keep those rows as IDs while
+    /// sorting so each location does not need room for a full origin set.
+    pub(in crate::descriptors::dataflow) fn from_indexed_entries(
+        mut entries: Vec<(DescriptorLocation, ValueId)>,
+        values: Vec<Value>,
+        unknown: Value,
+    ) -> Self {
+        sort_and_dedup_last_wins(&mut entries);
+        let (keys, ids) = entries.into_iter().unzip();
+        Self::from_inventory(Inventory::new(keys, values, Some(unknown)), ids)
+    }
+
+    fn from_inventory(inventory: Inventory<Value>, ids: Vec<ValueId>) -> Self {
+        let len = ids.len();
         Self {
             snapshot: Some(Arc::new(Snapshot {
                 tables: Arc::new(Tables::new(Arc::new(inventory))),

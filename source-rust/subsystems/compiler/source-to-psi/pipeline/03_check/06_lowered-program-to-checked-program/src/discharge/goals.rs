@@ -679,6 +679,21 @@ impl VerifiedArrivalEvidence {
             proof,
         }
     }
+
+    // A probe may still be discarded by the ordered join loop. Until the
+    // caller commits the result, neither cache may expose it to another goal.
+    pub(crate) fn publish(
+        self,
+        entry: &std::sync::Mutex<Option<Self>>,
+        share: Option<&VerifiedGoalTable>,
+    ) {
+        if let Some(goals) = share
+            && let ArrivalProof::Verified(goal) = &self.proof
+        {
+            goals.insert_compacted(goal.clone(), self.premises.clone());
+        }
+        *entry.lock().expect("verified arrival") = Some(self);
+    }
 }
 
 enum ArrivalProof {
@@ -711,6 +726,10 @@ pub(crate) enum ArrivalDisposition {
 /// Result of proving a join arrival check.
 pub(crate) enum ArrivalOutcome {
     Verified,
+    Pending {
+        entry: VerifiedArrivalEvidence,
+        share_goal: bool,
+    },
     Evidence(Evidence),
     Cached {
         slot: usize,
@@ -1092,15 +1111,18 @@ pub(crate) fn decide_indexed_with_arrivals(
      -> ArrivalOutcome {
         match disposition {
             ArrivalDisposition::VerifyOnly { cache } => {
-                if cache && let Some(entry) = verified_arrivals.get(slot) {
-                    let mut cell = entry.lock().expect("verified arrival");
-                    *cell = Some(VerifiedArrivalEvidence::new(
-                        used_assumptions,
-                        used_axioms,
-                        ArrivalProof::Verified(evidence.goal),
-                    ));
+                if cache {
+                    ArrivalOutcome::Pending {
+                        entry: VerifiedArrivalEvidence::new(
+                            used_assumptions,
+                            used_axioms,
+                            ArrivalProof::Verified(evidence.goal),
+                        ),
+                        share_goal: false,
+                    }
+                } else {
+                    ArrivalOutcome::Verified
                 }
-                ArrivalOutcome::Verified
             }
             ArrivalDisposition::CacheOnly => {
                 if let Some(entry) = verified_arrivals.get(slot) {
@@ -1152,21 +1174,21 @@ pub(crate) fn decide_indexed_with_arrivals(
         let outcome = if let ArrivalDisposition::VerifyOnly { cache } = disposition {
             let (used_assumptions, used_axioms, _proof_evidence) =
                 verify_compacted_only(context, id, obligation, &goal, selected, proof)?;
-            if cache && let Some(entry) = verified_arrivals.get(slot) {
-                // The two tables own the same verified premises. Share their
-                // immutable propositions and hashes until the next join round.
-                let premises = super::HashedPremises::new(used_assumptions, used_axioms);
-                if let Some(verified_goals) = verified_goals {
-                    verified_goals.insert_compacted(goal.clone(), premises.clone());
+            if cache {
+                ArrivalOutcome::Pending {
+                    entry: VerifiedArrivalEvidence::new(
+                        used_assumptions,
+                        used_axioms,
+                        ArrivalProof::Verified(goal),
+                    ),
+                    share_goal: true,
                 }
-                *entry.lock().expect("verified arrival") = Some(VerifiedArrivalEvidence {
-                    premises,
-                    proof: ArrivalProof::Verified(goal),
-                });
-            } else if let Some(verified_goals) = verified_goals {
-                verified_goals.insert(goal, used_assumptions, used_axioms);
+            } else {
+                if let Some(verified_goals) = verified_goals {
+                    verified_goals.insert(goal, used_assumptions, used_axioms);
+                }
+                ArrivalOutcome::Verified
             }
-            ArrivalOutcome::Verified
         } else {
             let (evidence, used_assumptions, used_axioms) =
                 verify_compacted(context, id, obligation, goal, selected, proof)?;
@@ -1209,11 +1231,13 @@ pub(crate) fn decide_indexed_with_arrivals(
         {
             if let Some(premises) = matched
                 && cache
-                && let Some(entry) = verified_arrivals.get(slot)
             {
-                *entry.lock().expect("verified arrival") = Some(VerifiedArrivalEvidence {
-                    premises,
-                    proof: ArrivalProof::Verified(goal),
+                return Ok(ArrivalOutcome::Pending {
+                    entry: VerifiedArrivalEvidence {
+                        premises,
+                        proof: ArrivalProof::Verified(goal),
+                    },
+                    share_goal: false,
                 });
             }
             return Ok(ArrivalOutcome::Verified);
@@ -2437,6 +2461,52 @@ mod arrival_resolution_tests {
             bucket.resolve_hashed(needed, &hashes, true).unwrap(),
             row_ids[..8]
         );
+    }
+
+    #[test]
+    fn discarded_join_probes_never_publish_their_judgments() {
+        let pending = |goal| {
+            super::VerifiedArrivalEvidence::new(
+                vec![atom(1)],
+                vec![atom(2)],
+                super::ArrivalProof::Verified(goal),
+            )
+        };
+        let goals = super::VerifiedGoalTable::default();
+        let arrival = std::sync::Mutex::new(None::<super::VerifiedArrivalEvidence>);
+        let premise = atom(1);
+        let mut rows = crate::Hypotheses {
+            assumption_rows: vec![knowledge(1)],
+            assumptions: vec![&premise],
+            axiom_rows: vec![knowledge(2)],
+            axioms: vec![atom(2)],
+        };
+        let goal = Proposition::Conjunction(vec![atom(1), atom(2)]);
+        let discarded = pending(goal.clone());
+        drop(discarded);
+        let accepted = pending(goal.clone());
+        assert!(
+            goals
+                .lookup_with_optional_index(None, &goal, &rows, false)
+                .is_none()
+        );
+        assert!(arrival.lock().unwrap().is_none());
+        accepted.publish(&arrival, Some(&goals));
+        assert!(
+            goals
+                .lookup_with_optional_index(None, &goal, &rows, false)
+                .is_some()
+        );
+        let cell = arrival.lock().unwrap();
+        let published = cell.as_ref().unwrap();
+        assert!(published.resolve_rows(None, &goal, &rows, false).is_some());
+        rows.axioms[0] = atom(3);
+        assert!(
+            goals
+                .lookup_with_optional_index(None, &goal, &rows, false)
+                .is_none()
+        );
+        assert!(published.resolve_rows(None, &goal, &rows, false).is_none());
     }
 
     #[test]

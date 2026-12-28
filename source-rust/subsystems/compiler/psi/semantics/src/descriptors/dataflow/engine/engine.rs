@@ -331,9 +331,9 @@ pub(crate) struct DescriptorDataflow<'a> {
     pub(crate) snapshots: MachineTable<PreparedStateCache>, // Caches `Preparing` / `Ready` / `Failed` per machine to break recursive cycles cleanly.
     reference_history: Option<&'a ReferenceHistory<'a>>,
     permission_states: Option<&'a PermissionStates<'a>>,
-    /// Local validated graph postorder table when neither `shared` nor
-    /// `precomputed_graphs` is attached, indexed by `MachineId::get()`.
-    validated_graphs: std::sync::Mutex<Vec<Option<Option<Arc<super::case_flow::ValidatedGraph>>>>>,
+    /// A local analysis can inspect a single machine deep in the module.
+    /// Allocate one row per visited graph, including failed validations.
+    validated_graphs: std::sync::Mutex<MachineTable<Option<Arc<super::case_flow::ValidatedGraph>>>>,
     /// Completed summaries this module's other analyses may already hold.
     pub(crate) shared: Option<&'a super::module_summaries::ModuleSummaries<'a>>,
     /// Cached zero-write and shared-hit write frames keyed by `MachineId`,
@@ -529,7 +529,7 @@ impl<'a> DescriptorDataflow<'a> {
             snapshots: MachineTable::new(),
             reference_history: None,
             permission_states: None,
-            validated_graphs: std::sync::Mutex::new(Vec::new()),
+            validated_graphs: std::sync::Mutex::new(MachineTable::new()),
             shared: None,
             local_write_frames: MachineTable::new(),
             requested_frame_starts: Vec::new(),
@@ -562,7 +562,7 @@ impl<'a> DescriptorDataflow<'a> {
             snapshots: MachineTable::new(),
             reference_history: None,
             permission_states: None,
-            validated_graphs: std::sync::Mutex::new(Vec::new()),
+            validated_graphs: std::sync::Mutex::new(MachineTable::new()),
             shared: None,
             local_write_frames: MachineTable::new(),
             requested_frame_starts: Vec::new(),
@@ -621,26 +621,19 @@ impl<'a> DescriptorDataflow<'a> {
                 .get_or_init(|| super::case_flow::validate_graph(self, machine).map(Arc::new))
                 .clone();
         }
-        let slot = usize::try_from(machine.id.get())
-            .ok()
-            .filter(|&idx| idx < 1_048_576);
-        if let Some(idx) = slot
-            && let Some(Some(existing)) = self
-                .validated_graphs
-                .lock()
-                .expect("validated graphs")
-                .get(idx)
+        if let Some(existing) = self
+            .validated_graphs
+            .lock()
+            .expect("validated graphs")
+            .get(&machine.id)
         {
             return existing.clone();
         }
         let validated = super::case_flow::validate_graph(self, machine).map(Arc::new);
-        if let Some(idx) = slot {
-            let mut table = self.validated_graphs.lock().expect("validated graphs");
-            if idx >= table.len() {
-                table.resize(idx + 1, None);
-            }
-            table[idx] = Some(validated.clone());
-        }
+        self.validated_graphs
+            .lock()
+            .expect("validated graphs")
+            .insert(machine.id, validated.clone());
         validated
     }
     pub(crate) fn parameter(

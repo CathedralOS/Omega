@@ -23,6 +23,28 @@ fn blocks<Value>(map: &LocationMap<Value>) -> &[Arc<[ValueId]>] {
 }
 
 #[test]
+fn initial_ids_follow_reordered_known_unknown_and_overwritten_slots() {
+    let mut values = Vec::new();
+    let first = ValueId::append(&mut values, Some(11));
+    let second = ValueId::append(&mut values, Some(22));
+    let entries = vec![
+        (field(3, 1), second),
+        (root(2), first),
+        (root(3), ValueId::UNKNOWN),
+        (root(1), first),
+        (root(2), ValueId::UNKNOWN),
+    ];
+    let before = LocationMap::from_indexed_entries(entries, values, None);
+    assert_eq!(before.get(&root(1)), Some(&Some(11)));
+    assert_eq!(before.get(&root(2)), Some(&None));
+    assert_eq!(before.get(&field(3, 1)), Some(&Some(22)));
+    let mut changed = before.clone();
+    changed.insert(root(3), Some(33));
+    assert_eq!(changed.get(&root(3)), Some(&Some(33)));
+    assert_eq!(before.get(&root(3)), Some(&None));
+}
+
+#[test]
 fn historical_maps_share_untouched_value_blocks() {
     let before: LocationMap<_> = (1..=4096).map(|id| (root(id), id)).collect();
     let mut after = before.clone();

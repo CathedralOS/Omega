@@ -393,7 +393,7 @@ impl FlowAdapter<'_> {
                 bindings.push(binding);
             }
             step.successors.push(DescriptorFlowEdge {
-                borrowed_header_ends: std::sync::Arc::from([]),
+                borrowed_header_ends: Default::default(),
                 edge: None,
                 effects: Vec::new(),
                 definitions,

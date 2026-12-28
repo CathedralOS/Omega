@@ -522,7 +522,7 @@ pub struct DescriptorRowFamily {
     slot_kind: DescriptorSlotKind, // Slot kind shared by every row in `by_slot`.
     types_len: usize,            // Guards `entry_state_cell` against mismatched type tables.
     by_slot: Box<[OnceLock<SharedRowResult>]>, // Indexed by position in `module.machines`; evictable between waves.
-    callees_by_slot: Arc<[OnceLock<CachedCalleesResult>]>, // Compact callee roster (~16 B/machine) surviving row eviction.
+    callees_by_slot: Box<[OnceLock<CachedCalleesResult>]>, // Each cell outlives its evictable body.
     // Filled only by storage waves. An empty slice records a scanned row
     // with no relevant effects. Unseen or invalidated slots have no snapshot.
     provider_checks: Box<[Option<Box<[ProviderFrameCheck]>>]>,
@@ -563,9 +563,14 @@ impl DescriptorRowFamily {
     /// `identity` and `callees_by_slot` so already-published `ModuleSummaries`
     /// remain valid and callers can traverse callees without re-adapting.
     fn evict_rows(&mut self) {
-        for cell in &mut self.by_slot {
-            cell.take();
-        }
+        use worker_budget::prelude::*;
+        // The previous wave has joined. Release disjoint bodies on the same
+        // worker budget before any root in the next wave can request a row.
+        self.by_slot.par_chunks_mut(64).for_each(|cells| {
+            for cell in cells {
+                cell.take();
+            }
+        });
     }
 
     /// Drops adapted `DescriptorMachine` rows for completed slots whose
@@ -598,12 +603,8 @@ impl DescriptorRowFamily {
             if let Some(checks) = self.provider_checks.get_mut(slot) {
                 *checks = None;
             }
-        }
-        if let Some(callees_by_slot) = Arc::get_mut(&mut self.callees_by_slot) {
-            for &slot in slots {
-                if let Some(entry) = callees_by_slot.get_mut(slot) {
-                    *entry = OnceLock::new();
-                }
+            if let Some(cell) = self.callees_by_slot.get_mut(slot) {
+                cell.take();
             }
         }
     }
@@ -626,7 +627,6 @@ impl DescriptorRowFamily {
             return;
         }
         let by_slot = &mut self.by_slot;
-        let mut callees_by_slot = Arc::get_mut(&mut self.callees_by_slot);
         let mut any_changed = false;
         let mut new_defs: Vec<crate::descriptor_lifetimes::DescriptorLocation> = Vec::new();
         for &slot in slots {
@@ -638,11 +638,7 @@ impl DescriptorRowFamily {
                 if let Some(checks) = self.provider_checks.get_mut(slot) {
                     *checks = None;
                 }
-                if let Some(callees) = callees_by_slot.as_deref_mut()
-                    && let Some(cell) = callees.get_mut(slot)
-                {
-                    *cell = OnceLock::new();
-                }
+                self.callees_by_slot[slot].take();
                 any_changed = true;
                 continue;
             };
@@ -710,11 +706,7 @@ impl DescriptorRowFamily {
                     if let Some(checks) = self.provider_checks.get_mut(slot) {
                         *checks = None;
                     }
-                    if let Some(callees) = callees_by_slot.as_deref_mut()
-                        && let Some(cell) = callees.get_mut(slot)
-                    {
-                        *cell = OnceLock::new();
-                    }
+                    self.callees_by_slot[slot].take();
                     any_changed = true;
                 }
             }
@@ -2396,30 +2388,37 @@ impl<'m> ModuleAnalyses<'m> {
             .iter()
             .filter_map(|&root| self.machine_slots.slot(root))
             .filter(|&slot| family.callees_by_slot[slot].get().is_none());
-        self.prepare_root_rows(kind, family, current_slots.chain(cold_targets));
+        self.prepare_root_rows(kind, family, current_slots.clone().chain(cold_targets));
+        // Populate even a single evicted root before traversing the common
+        // edge table. Report failures below in module order.
+        for slot in current_slots {
+            let _ = self.shared_row(kind, family, slot);
+        }
         let dynamic_slots = self.dynamic_slots();
-        let root_flags = {
-            let mut flags = vec![false; self.module.machines.len()];
-            for &root in &roots {
-                if let Some(slot) = self.machine_slots.slot(root) {
-                    flags[slot] = true;
-                }
-            }
-            flags
-        };
         let all_roots = roots.iter().chain(additional_roots).copied();
+        let mut first_error: Option<(usize, DescriptorGraphError)> = None;
         let reached = self.reach(all_roots.clone(), |slot, pending| {
-            if !members_contains(dynamic_slots, slot)
-                && !root_flags[slot]
+            // A freshly adapted root can fail even when its earlier call
+            // edges survived eviction. Only cold rows rely on those edges.
+            let edges = if let Some(row) = family.by_slot[slot].get() {
+                row.as_ref().map(|row| &row.callees)
+            } else if !members_contains(dynamic_slots, slot)
                 && let Some(cached) = family.callees_by_slot[slot].get()
             {
-                if let Ok(callees) = cached {
-                    pending.extend_from_slice(callees.as_ref());
+                cached.as_ref()
+            } else {
+                self.shared_row(kind, family, slot)
+                    .as_ref()
+                    .map(|row| &row.callees)
+            };
+            match edges {
+                Ok(callees) => pending.extend_from_slice(callees),
+                Err(error) => {
+                    first_error = Some(match first_error {
+                        Some(previous) if previous.0 <= slot => previous,
+                        Some(_) | None => (slot, *error),
+                    });
                 }
-                return;
-            }
-            if let Ok(row) = self.shared_row(kind, family, slot) {
-                pending.extend_from_slice(row.callees.as_ref());
             }
         });
         if !dynamic_slots.is_empty()
@@ -2433,14 +2432,8 @@ impl<'m> ModuleAnalyses<'m> {
                 .collect::<Result<Vec<_>, _>>()
                 .map(DescriptorRows::Owned);
         }
-        if let Some(error) = reached.slots.iter().find_map(|slot| {
-            if let Some(cached) = family.callees_by_slot[*slot].get() {
-                cached.as_ref().err()
-            } else {
-                self.shared_row(kind, family, *slot).as_ref().err()
-            }
-        }) {
-            return Err(*error);
+        if let Some((_, error)) = first_error {
+            return Err(error);
         }
         if let Some(machine) = reached.missing.first() {
             return Err(DescriptorGraphError::MissingOrAmbiguousMachine(*machine));
@@ -2778,16 +2771,18 @@ impl<'m> ModuleAnalyses<'m> {
                     return Err(error);
                 }
             };
-            let mut callees = Vec::new();
-            push_callees(&machine, &mut callees);
-            if callees.len() > 1 {
-                if !callees.is_sorted() {
-                    callees.sort_unstable();
-                }
-                callees.dedup();
-            }
-            let callees: Arc<[MachineId]> = Arc::from(callees);
-            let _ = family.callees_by_slot[slot].set(Ok(Arc::clone(&callees)));
+            // A wave evicts only the body. Edits invalidate both cells.
+            let callees = family.callees_by_slot[slot]
+                .get_or_init(|| {
+                    let mut callees = Vec::new();
+                    push_callees(&machine, &mut callees);
+                    if !callees.is_sorted() {
+                        callees.sort_unstable();
+                    }
+                    callees.dedup();
+                    Ok(Arc::from(callees))
+                })
+                .clone()?;
             Ok(SharedRow {
                 machine: Arc::new(machine),
                 callees,
@@ -3186,7 +3181,7 @@ impl<'m> ModuleAnalyses<'m> {
         mut visit: impl FnMut(usize, &mut Vec<MachineId>),
     ) -> ReachedMachines {
         let mut pending = roots.into_iter().collect::<Vec<_>>();
-        let mut visited = vec![false; self.module.machines.len()];
+        let mut visited = vec![0u64; self.module.machines.len().div_ceil(64)];
         let mut reached = ReachedMachines {
             slots: Vec::new(),
             missing: Vec::new(),
@@ -3196,9 +3191,12 @@ impl<'m> ModuleAnalyses<'m> {
                 reached.missing.push(machine);
                 continue;
             };
-            if std::mem::replace(&mut visited[slot], true) {
+            let word = &mut visited[slot / 64];
+            let bit = 1u64 << (slot % 64);
+            if *word & bit != 0 {
                 continue;
             }
+            *word |= bit;
             reached.slots.push(slot);
             visit(slot, &mut pending);
         }

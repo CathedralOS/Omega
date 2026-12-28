@@ -81,7 +81,10 @@ fn math_head_id(term: &IntegerMathTerm) -> u64 {
 }
 
 #[inline]
-fn exact_fact_fallback_bucket(proposition: &Proposition) -> (u8, u64) {
+fn exact_fact_fallback_bucket(
+    hash_builder: &impl BuildHasher,
+    proposition: &Proposition,
+) -> (u8, u64) {
     match proposition {
         Proposition::Truth => (0, 0),
         Proposition::Falsehood => (1, 0),
@@ -93,7 +96,10 @@ fn exact_fact_fallback_bucket(proposition: &Proposition) -> (u8, u64) {
         Proposition::IntegerMathLessOrEqual(left, _) => (7, math_head_id(left)),
         Proposition::Conjunction(parts) => (8, parts.len() as u64),
         Proposition::Disjunction(parts) => (9, parts.len() as u64),
-        Proposition::Implication { .. } => (10, 0),
+        Proposition::Implication { premise, .. } => (
+            10,
+            ImplicationConclusions::predicate_key(hash_builder, premise),
+        ),
         Proposition::Atom(id) => (11, id.get()),
         Proposition::DeclarationIdentity(_) => (12, 0),
         Proposition::StructuralCaseMembership { .. } => (13, 0),
@@ -191,13 +197,19 @@ impl ImplicationConclusions {
     }
 
     pub(in crate::proofs::prove) fn key(&self, proposition: &Proposition) -> u64 {
+        Self::predicate_key(&self.hash_builder, proposition)
+    }
+
+    // The exact fact table indexes implication premises using the same
+    // bounded key as the conclusion index. Never hash through recursive terms.
+    fn predicate_key(hash_builder: &impl BuildHasher, proposition: &Proposition) -> u64 {
         let endpoints = if exact_fact_hash_eligible(proposition) {
             match proposition {
                 Proposition::Equal(left, right) => {
                     // Equality matches in either order. Only the matching
                     // rule below can decide whether the terms are equal.
-                    let left_key = self.hash_builder.hash_one(left);
-                    let right_key = self.hash_builder.hash_one(right);
+                    let left_key = hash_builder.hash_one(left);
+                    let right_key = hash_builder.hash_one(right);
                     Some(if left_key <= right_key {
                         [left_key, right_key]
                     } else {
@@ -230,14 +242,13 @@ impl ImplicationConclusions {
                 | Proposition::Universal { .. }
                 | Proposition::PortWritten { .. }
                 | Proposition::ModelSpecificWritten { .. } => {
-                    Some([self.hash_builder.hash_one(proposition), 0])
+                    Some([hash_builder.hash_one(proposition), 0])
                 }
             }
         } else {
             None
         };
-        self.hash_builder
-            .hash_one((std::mem::discriminant(proposition), endpoints))
+        hash_builder.hash_one((std::mem::discriminant(proposition), endpoints))
     }
 
     pub(in crate::proofs::prove) fn candidates(
@@ -400,7 +411,7 @@ impl<S: BuildHasher> ExactFacts<S> {
             };
             ExactKey::Hashed(hash)
         } else {
-            let (tag, head) = exact_fact_fallback_bucket(proposition);
+            let (tag, head) = exact_fact_fallback_bucket(&self.hash_builder, proposition);
             ExactKey::Fallback(tag, head)
         }
     }
@@ -523,35 +534,60 @@ impl<S: BuildHasher> ExactFacts<S> {
             .any(|&(_, ordinal)| facts[ordinal].proposition() == target)
     }
 
+    /// Avoid scanning every implication for every conjunct of every arm.
+    /// The candidate key permits reversed equalities, but only a negation
+    /// query may match one. Branch normalization requires the exact premise.
+    fn implication_candidates(&self, target: &Proposition) -> impl Iterator<Item = usize> + '_ {
+        let key = ExactKey::Fallback(
+            10,
+            ImplicationConclusions::predicate_key(&self.hash_builder, target),
+        );
+        let start = self.positions.partition_point(|(stored, _)| *stored < key);
+        self.positions[start..]
+            .iter()
+            .take_while(move |(stored, _)| *stored == key)
+            .map(|&(_, ordinal)| ordinal)
+    }
+
+    pub(in crate::proofs::prove) fn has_implication_premise(
+        &self,
+        facts: &[Fact],
+        target: &Proposition,
+    ) -> bool {
+        self.implication_candidates(target)
+            .chain(self.tail.iter().map(|&(_, ordinal)| ordinal))
+            .any(|ordinal| {
+                matches!(
+                    facts[ordinal].proposition(),
+                    Proposition::Implication { premise, .. } if premise.as_ref() == target
+                )
+            })
+    }
+
     pub(in crate::proofs::prove) fn has_negation(
         &self,
         facts: &[Fact],
         target: &Proposition,
     ) -> bool {
-        let key = ExactKey::Fallback(10, 0);
-        let start = self.positions.partition_point(|(stored, _)| *stored < key);
-        self.positions[start..]
-            .iter()
-            .take_while(|(stored, _)| *stored == key)
-            .any(|&(_, ordinal)| {
-                let Proposition::Implication {
-                    premise,
-                    conclusion,
-                } = facts[ordinal].proposition()
-                else {
-                    return false;
-                };
-                if !matches!(conclusion.as_ref(), Proposition::Falsehood) {
-                    return false;
-                }
-                if premise.as_ref() == target {
-                    return true;
-                }
-                matches!(
-                    (premise.as_ref(), target),
-                    (Proposition::Equal(a, b), Proposition::Equal(c, d)) if a == d && b == c
-                )
-            })
+        self.implication_candidates(target).any(|ordinal| {
+            let Proposition::Implication {
+                premise,
+                conclusion,
+            } = facts[ordinal].proposition()
+            else {
+                return false;
+            };
+            if !matches!(conclusion.as_ref(), Proposition::Falsehood) {
+                return false;
+            }
+            if premise.as_ref() == target {
+                return true;
+            }
+            matches!(
+                (premise.as_ref(), target),
+                (Proposition::Equal(a, b), Proposition::Equal(c, d)) if a == d && b == c
+            )
+        })
     }
 }
 

@@ -160,7 +160,7 @@ impl<'a> Prover<'a> {
     }
 
     fn is_trivially_contradicted_atom(&self, proposition: &Proposition) -> bool {
-        if self.exact_facts.has_negation(&self.facts, proposition) {
+        if self.has_implications && self.exact_facts.has_negation(&self.facts, proposition) {
             return true;
         }
         if let Proposition::Implication {

@@ -1237,13 +1237,7 @@ impl<'a> Prover<'a> {
                             || self.definitions.get(*id) != Some(&None)
                             || new_def_ids.contains(id)
                             || (self.has_implications
-                                && self.implications().positions.iter().any(|&(_, imp_idx)| {
-                                    matches!(
-                                        self.facts[imp_idx].proposition(),
-                                        Proposition::Implication { premise, .. }
-                                            if premise.as_ref() == part
-                                    )
-                                }))
+                                && self.exact_facts.has_implication_premise(&self.facts, part))
                         {
                             eligible = false;
                             break;
@@ -1291,13 +1285,7 @@ impl<'a> Prover<'a> {
                             self.definitions.get(id).copied().flatten().is_some()
                         }) || crate::known::Known::premise_needs_closed_normalization(part)
                             || (self.has_implications
-                                && self.implications().positions.iter().any(|&(_, imp_idx)| {
-                                    matches!(
-                                        self.facts[imp_idx].proposition(),
-                                        Proposition::Implication { premise, .. }
-                                            if premise.as_ref() == part
-                                    )
-                                }))
+                                && self.exact_facts.has_implication_premise(&self.facts, part))
                         {
                             eligible = false;
                             break;
@@ -1354,15 +1342,10 @@ impl<'a> Prover<'a> {
                         defined_undo.push(*id);
                     }
                 }
-                let imp_indices: Vec<usize> = if self.has_implications {
-                    self.implications()
-                        .positions
-                        .iter()
-                        .map(|&(_, imp_idx)| imp_idx)
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+                // Fast branches can append no implications. Check their
+                // consequences against the parent's immutable premise index.
+                let exact = &self.exact_facts;
+                let has_implications = self.has_implications;
                 let ok = crate::known::Known::normalize_incremental_branch(
                     self.context,
                     crate::known::IncrementalBranchState {
@@ -1374,7 +1357,9 @@ impl<'a> Prover<'a> {
                     self.values,
                     &mut self.transport,
                     self.fact_users.as_ref().expect("built above"),
-                    &imp_indices,
+                    |facts, target| {
+                        has_implications && exact.has_implication_premise(facts, target)
+                    },
                 );
                 if !ok {
                     self.facts.truncate(parent_len);

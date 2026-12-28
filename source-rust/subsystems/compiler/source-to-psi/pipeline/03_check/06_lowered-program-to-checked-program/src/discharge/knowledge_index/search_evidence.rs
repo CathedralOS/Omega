@@ -215,7 +215,8 @@ fn search_proof_evidence_inner(
             SearchBudget::Speculative => prover = prover.with_speculative_join_budget(),
             SearchBudget::CompactFastPath => prover = prover.with_compact_arrival_budget(),
         }
-        let result = prover.prove(goal).map_err(|reason| {
+        let searched = prover.prove_with_diagnosis(goal, diagnose);
+        let result = searched.map_err(|reason| {
             if !diagnose {
                 return unproved(
                     id,

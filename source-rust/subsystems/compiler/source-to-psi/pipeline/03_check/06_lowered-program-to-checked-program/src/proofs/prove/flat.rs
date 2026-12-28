@@ -1009,10 +1009,12 @@ impl FlatFacts {
     }
 
     fn find_exact_premise(&self, goal: &Proposition, props: &[&Proposition]) -> Option<u32> {
-        if matches!(goal, Proposition::Conjunction(_)) {
-            return None;
-        }
+        // Flattening retains the conjunction itself. Reuse its citation at
+        // the root before decomposing and reassembling all its projections.
         if self.exact_index_built {
+            if matches!(goal, Proposition::Conjunction(_)) {
+                return None;
+            }
             let hash = hash_proposition(goal);
             return self
                 .exact_table
@@ -2630,7 +2632,9 @@ impl FlatFacts {
         start_slot: u32,
         target_term: &ScalarTerm,
     ) -> Option<ProofNode> {
-        if self.nonval_eqs.is_empty() {
+        // The caller has already checked both orientations of the direct
+        // equality. Any remaining path needs a value-to-value edge.
+        if self.nonval_eqs.is_empty() || self.eq_raw_edges.is_empty() {
             return None;
         }
         self.ensure_eq_csr();
@@ -2825,8 +2829,54 @@ impl FlatFacts {
         if value_on_left {
             Some(raw)
         } else {
-            Some(Arc::new(flip((*raw).clone()).ok()?))
+            Some(Arc::new(flip_arc(raw).ok()?))
         }
+    }
+
+    /// Two values pinned to one typed literal need only transitivity. Use
+    /// the head of each slot's existing equality list, in either orientation.
+    fn common_literal(
+        &mut self,
+        props: &[&Proposition],
+        left_slot: u32,
+        right_slot: u32,
+    ) -> Option<ProofNode> {
+        let definition = |slot: u32| {
+            let entry = *self
+                .nonval_eqs
+                .get(self.slot_nonval_head[slot as usize] as usize)?;
+            let Proposition::Equal(first, second) = props[entry.premise_id as usize] else {
+                return None;
+            };
+            let (subject, literal) = if entry.value_on_left {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            (matches!(literal, ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. })
+                && subject.scalar_type() == literal.scalar_type())
+            .then_some((entry, subject, literal))
+        };
+        let (first, left, left_literal) = definition(left_slot)?;
+        let (second, right, right_literal) = definition(right_slot)?;
+        if left_literal != right_literal {
+            return None;
+        }
+        Some(node(
+            Proposition::Equal(left.clone(), right.clone()),
+            ProofRule::EqualityTransitivity {
+                left_equals_middle: self.materialize_oriented_eq(
+                    first.premise_id,
+                    first.value_on_left,
+                    props,
+                )?,
+                middle_equals_right: self.materialize_oriented_eq(
+                    second.premise_id,
+                    !second.value_on_left,
+                    props,
+                )?,
+            },
+        ))
     }
 
     fn checked_transport(
@@ -3404,17 +3454,16 @@ impl FlatFacts {
         if !strict {
             let strict_prop = Proposition::LessThan(left.clone(), right.clone());
             if let Some(premise_id) = self.find_exact_premise(&strict_prop, props) {
-                let proof = (*self.materialize_premise(premise_id, props)).clone();
-                return weaken(proof).ok();
+                return weaken_arc(self.materialize_premise(premise_id, props)).ok();
             }
             let eq_prop = Proposition::Equal(left.clone(), right.clone());
             if let Some(premise_id) = self.find_exact_premise(&eq_prop, props) {
-                let proof = (*self.materialize_premise(premise_id, props)).clone();
-                return weaken(proof).ok();
+                return weaken_arc(self.materialize_premise(premise_id, props)).ok();
             }
             if let Some(premise_id) = self.find_symmetric_equality_premise(left, right, props) {
-                let proof = (*self.materialize_premise(premise_id, props)).clone();
-                return flip(proof).and_then(weaken).ok();
+                return flip_arc(self.materialize_premise(premise_id, props))
+                    .and_then(weaken)
+                    .ok();
             }
             if left == right {
                 let eq = Proposition::Equal(left.clone(), right.clone());
@@ -3539,8 +3588,7 @@ impl FlatFacts {
             return inputs.checked(goal.clone(), PrimitiveJudgment::ReflexiveEquality);
         }
         if let Some(premise_id) = self.find_symmetric_equality_premise(left, right, props) {
-            let sym = (*self.materialize_premise(premise_id, props)).clone();
-            return flip(sym).ok();
+            return flip_arc(self.materialize_premise(premise_id, props)).ok();
         }
         self.ensure_binned(inputs, props);
 
@@ -3550,7 +3598,9 @@ impl FlatFacts {
         {
             if let (Some(left_slot), Some(right_slot)) =
                 (self.value_slot(*left_id), self.value_slot(*right_id))
-                && let Some(eq_proof) = self.prove_value_equality_bfs(props, left_slot, right_slot)
+                && let Some(eq_proof) = self
+                    .common_literal(props, left_slot, right_slot)
+                    .or_else(|| self.prove_value_equality_bfs(props, left_slot, right_slot))
                 && eq_proof.conclusion == *goal
             {
                 return Some(eq_proof);
@@ -3610,6 +3660,53 @@ impl FlatFacts {
         None
     }
 
+    /// Project simple mathematical comparisons onto a common machine
+    /// carrier. The reverse lift must recover this exact judgment, including
+    /// the typed value and the original mathematical literal.
+    fn prove_lifted_relation<'a>(
+        &mut self,
+        inputs: Inputs<'a>,
+        props: &[&'a Proposition],
+        goal: &Proposition,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        use IntegerMathTerm::{IntegerLiteral, MathValue};
+        match (left, right) {
+            (MathValue { source_type, .. }, MathValue { .. } | IntegerLiteral(_))
+            | (IntegerLiteral(_), MathValue { source_type, .. })
+                if !source_type.is_address() =>
+            {
+                if matches!(goal, Proposition::IntegerMathLessOrEqual(..))
+                    && matches!(left, IntegerLiteral(_)) != matches!(right, IntegerLiteral(_))
+                    && let Some(bound) =
+                        inputs.checked(goal.clone(), PrimitiveJudgment::IntegerCarrierBound)
+                {
+                    return Some(bound);
+                }
+            }
+            _ => return None,
+        }
+        let fixed = proof_admission::lower_integer_math_relation(goal)?;
+        if proof_admission::lift_fixed_integer_relation(&fixed).as_ref() != Some(goal) {
+            return None;
+        }
+        let evidence = if let Proposition::Equal(first, second) = &fixed {
+            self.prove_equality(inputs, props, &fixed, first, second)?
+        } else if let Proposition::LessThan(first, second)
+        | Proposition::LessOrEqual(first, second) = &fixed
+        {
+            self.prove_order(inputs, props, &fixed, first, second, true, HINT_NONE)?
+        } else {
+            return None;
+        };
+        Some(proof_admission::restate_integer_relation(
+            goal.clone(),
+            evidence,
+            inputs.assumptions.len(),
+        ))
+    }
+
     /// Discharges `IntegerMathLessOrEqual` / `IntegerMathLessThan` / `IntegerMathEqual`
     /// using SIMD-propagated bounds, direct discreteness (`a < b => a + 1 <= b`),
     /// subtraction non-negativity (`b <= a => 0 <= a - b`), scalar lifting, and
@@ -3632,45 +3729,13 @@ impl FlatFacts {
                 if let Ok(Some(Ordering::Equal)) = compare_integer_math_terms(left, right) {
                     return inputs.checked(goal.clone(), PrimitiveJudgment::ClosedIntegerRelation);
                 }
-                None
+                self.prove_lifted_relation(inputs, props, goal, left, right)
             }
             Proposition::IntegerMathLessThan(left, right) => {
                 if let Ok(Some(Ordering::Less)) = compare_integer_math_terms(left, right) {
                     return inputs.checked(goal.clone(), PrimitiveJudgment::ClosedIntegerRelation);
                 }
-                if let (
-                    IntegerMathTerm::MathValue {
-                        source_type: left_ty,
-                        value: left_id,
-                    },
-                    IntegerMathTerm::MathValue {
-                        source_type: right_ty,
-                        value: right_id,
-                    },
-                ) = (left, right)
-                    && left_ty == right_ty
-                    && !left_ty.is_address()
-                {
-                    let scalar_left = ScalarTerm::value(*left_id, ScalarType::Integer(*left_ty));
-                    let scalar_right = ScalarTerm::value(*right_id, ScalarType::Integer(*right_ty));
-                    let scalar_goal =
-                        Proposition::LessThan(scalar_left.clone(), scalar_right.clone());
-                    let scalar_proof = self.prove_order(
-                        inputs,
-                        props,
-                        &scalar_goal,
-                        &scalar_left,
-                        &scalar_right,
-                        true,
-                        HINT_NONE,
-                    )?;
-                    return Some(proof_admission::restate_integer_relation(
-                        goal.clone(),
-                        scalar_proof,
-                        inputs.assumptions.len(),
-                    ));
-                }
-                None
+                self.prove_lifted_relation(inputs, props, goal, left, right)
             }
             Proposition::IntegerMathLessOrEqual(left, right) => {
                 if simd_hint == HINT_MATH_PROVED
@@ -3682,6 +3747,9 @@ impl FlatFacts {
                     compare_integer_math_terms(left, right)
                 {
                     return inputs.checked(goal.clone(), PrimitiveJudgment::ClosedIntegerRelation);
+                }
+                if let Some(proof) = self.prove_lifted_relation(inputs, props, goal, left, right) {
+                    return Some(proof);
                 }
                 self.build_soa_and_propagate(inputs, props);
 
@@ -3791,42 +3859,6 @@ impl FlatFacts {
                     }
                 }
 
-                // Pattern 3: Same-carrier lifted `Math(a) <= Math(b)` from scalar `a <= b`.
-                if let (
-                    IntegerMathTerm::MathValue {
-                        source_type: left_ty,
-                        value: left_id,
-                    },
-                    IntegerMathTerm::MathValue {
-                        source_type: right_ty,
-                        value: right_id,
-                    },
-                ) = (left, right)
-                    && left_ty == right_ty
-                    && !left_ty.is_address()
-                {
-                    let scalar_left = ScalarTerm::value(*left_id, ScalarType::Integer(*left_ty));
-                    let scalar_right = ScalarTerm::value(*right_id, ScalarType::Integer(*right_ty));
-                    let scalar_goal =
-                        Proposition::LessOrEqual(scalar_left.clone(), scalar_right.clone());
-                    if let Some(scalar_proof) = self.prove_order(
-                        inputs,
-                        props,
-                        &scalar_goal,
-                        &scalar_left,
-                        &scalar_right,
-                        true,
-                        HINT_NONE,
-                    ) {
-                        return Some(proof_admission::restate_integer_relation(
-                            goal.clone(),
-                            scalar_proof,
-                            inputs.assumptions.len(),
-                        ));
-                    }
-                }
-
-                // Pattern 4: Affine / translation interval bound image.
                 self.arithmetic(inputs, props, left, right)
             }
             Proposition::Truth
@@ -4891,6 +4923,105 @@ mod tests {
             Proposition::IntegerMathLessOrEqual(lifted, literal(254)),
         ] {
             assert!(FlatFacts::premise_free_arrival(&context, values, &goal).is_none());
+        }
+    }
+
+    #[test]
+    fn compound_arrival_uses_exact_typed_definitions_and_math_bounds() {
+        let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let kind = ScalarType::Integer(integer);
+        let first = ValueId::new(1).unwrap();
+        let second = ValueId::new(2).unwrap();
+        let context =
+            PropositionContext::from_value_types([(first, kind), (second, kind)]).unwrap();
+        let values = ProofValues::ScalarTypes(&[kind, kind]);
+        let left = ScalarTerm::value(first, kind);
+        let right = ScalarTerm::value(second, kind);
+        let literal = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+        let math = |value| IntegerMathTerm::literal(IntegerValue::Unsigned(value));
+        let subject = IntegerMathTerm::MathValue {
+            source_type: integer,
+            value: first,
+        };
+        let equality = Proposition::Equal(left.clone(), right.clone());
+        let upper = Proposition::IntegerMathLessThan(subject.clone(), math(8));
+        let lower = Proposition::IntegerMathLessOrEqual(math(7), subject.clone());
+        let goal = Proposition::Conjunction(vec![equality.clone(), upper, lower]);
+        let assumptions = [
+            Proposition::Equal(literal(7), left.clone()),
+            Proposition::LessThan(left, literal(8)),
+        ];
+        let axioms = [Proposition::Equal(right.clone(), literal(7))];
+        let mut flat = FlatFacts::default();
+        let mut prove =
+            |target: &Proposition, facts: &[Proposition], definitions: &[Proposition]| {
+                flat.prove(
+                    &context,
+                    values,
+                    target,
+                    PropositionSlice::Contiguous(facts),
+                    definitions,
+                )
+            };
+        let proof = prove(&goal, &assumptions, &axioms).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
+            .unwrap();
+        let changed = [Proposition::Equal(right, literal(6))];
+        assert!(
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &changed, &proof)
+                .is_err()
+        );
+        assert!(prove(&goal, &assumptions, &changed).is_none());
+        assert!(prove(&equality, &assumptions, &[]).is_none());
+        let too_small = Proposition::IntegerMathLessThan(subject, math(7));
+        assert!(prove(&too_small, &assumptions, &axioms).is_none());
+    }
+
+    #[test]
+    fn lifted_equality_checks_the_signed_carrier_without_wrapping() {
+        let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+        let kind = ScalarType::Integer(integer);
+        let subject = ValueId::new(1).unwrap();
+        let context = PropositionContext::from_value_types([(subject, kind)]).unwrap();
+        let fixed = ScalarTerm::value(subject, kind);
+        let literal = |value| ScalarTerm::integer(integer, IntegerValue::Signed(value)).unwrap();
+        let math = IntegerMathTerm::MathValue {
+            source_type: integer,
+            value: subject,
+        };
+        let goal = |value| {
+            sorted_math_equal(
+                math.clone(),
+                IntegerMathTerm::literal(IntegerValue::Signed(value)),
+            )
+        };
+        let mut flat = FlatFacts::default();
+        for (value, wrapped) in [(-128, 128), (127, -129)] {
+            let assumptions = [Proposition::Equal(fixed.clone(), literal(value))];
+            let mut prove = |target: &Proposition| {
+                flat.prove(
+                    &context,
+                    ProofValues::ScalarTypes(&[kind]),
+                    target,
+                    PropositionSlice::Contiguous(&assumptions),
+                    &[],
+                )
+            };
+            let exact = goal(value);
+            let proof = prove(&exact).unwrap();
+            proof_admission::accept_proof_evidence(&context, &exact, &assumptions, &[], &proof)
+                .unwrap();
+            assert!(prove(&goal(wrapped)).is_none());
+            assert!(
+                proof_admission::accept_proof_evidence(
+                    &context,
+                    &goal(wrapped),
+                    &assumptions,
+                    &[],
+                    &proof,
+                )
+                .is_err()
+            );
         }
     }
 

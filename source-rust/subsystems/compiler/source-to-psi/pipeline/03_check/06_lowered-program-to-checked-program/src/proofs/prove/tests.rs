@@ -175,6 +175,39 @@ mod exact_fact_index {
     }
 
     #[test]
+    fn implication_lookup_distinguishes_an_exact_trigger_from_a_reversed_negation() {
+        let values = inputs();
+        let context = proof_context(&values);
+        let condition = Proposition::Equal(value(1), literal(9));
+        let reversed = Proposition::Equal(literal(9), value(1));
+        let other = Proposition::Equal(value(2), literal(9));
+        let unrelated = Proposition::Equal(value(1), literal(8));
+        let assumptions = [
+            Proposition::Implication {
+                premise: Box::new(condition.clone()),
+                conclusion: Box::new(Proposition::Falsehood),
+            },
+            Proposition::Implication {
+                premise: Box::new(other.clone()),
+                conclusion: Box::new(Proposition::LessThan(value(1), literal(2))),
+            },
+        ];
+        let known = crate::known::Known::new(&context, &assumptions, &[], &values);
+        let facts = &known.facts;
+        let index = ExactFacts::new(facts);
+        assert!(index.has_negation(facts, &condition));
+        assert!(index.has_negation(facts, &reversed));
+        assert!(!index.has_implication_premise(facts, &reversed));
+        assert!(index.has_implication_premise(facts, &condition));
+        assert!(index.has_implication_premise(facts, &other));
+        let collisions = ExactFacts::with_hasher(facts, CollidingHasher);
+        assert!(collisions.has_negation(facts, &reversed));
+        assert!(!collisions.has_negation(facts, &other));
+        assert!(!collisions.has_implication_premise(facts, &unrelated));
+        assert!(!collisions.has_negation(facts, &unrelated));
+    }
+
+    #[test]
     fn collisions_keep_exact_equality_first_ordinal_and_missing_goals() {
         let values = inputs();
         let context = proof_context(&values);
@@ -4734,6 +4767,10 @@ fn repeated_refutation_checks_preserve_scoped_bounds_and_unit_disjunction_state(
         Proposition::LessOrEqual(lit(1), z.clone()),
         Proposition::LessOrEqual(lit(1), lit(0)),
     ]);
+    assert_ne!(
+        prover.prove_with_diagnosis(&false_conj, false).unwrap_err(),
+        "the instantiated fact is structurally false"
+    );
     assert_eq!(
         prover.prove(&false_conj).unwrap_err(),
         "the instantiated fact is structurally false"

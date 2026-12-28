@@ -2084,7 +2084,18 @@ impl Denotation {
                     missed_mask |= 1u64 << eq_index;
                 }
             }
-            if !changed {
+            // One sweep exhausts substitutions of open constants by literals.
+            // Each rewrite replaces every occurrence, rebuilding a parent
+            // cannot create a constant, and no literal contains an open
+            // constant. The cumulative reachability set still contains the
+            // old handles, so another sweep would build unused motives.
+            if !changed
+                || eqs.iter().all(|equation| {
+                    matches!(self.arena.get_ref(equation.from), Term::Constant { .. })
+                        && !self.has_closed_math_value(equation.from)
+                        && self.is_closed_literal(equation.to)
+                })
+            {
                 return Ok(Some((statement, reps)));
             }
         }

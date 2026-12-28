@@ -52,11 +52,8 @@ impl TypeSlot {
 }
 
 enum TypeSlots {
-    Dense {
-        base: u64,
-        slots: std::sync::Arc<[TypeSlot]>,
-    },
-    Sparse(std::sync::Arc<[(StructuralTypeId, TypeSlot)]>),
+    Dense { base: u64, slots: Box<[TypeSlot]> },
+    Sparse(Box<[(StructuralTypeId, TypeSlot)]>),
 }
 
 /// Classification of a deduplicated non-empty slot in a `SlotInventoryTemplate`
@@ -101,6 +98,13 @@ pub(crate) struct SlotInventoryTemplate {
 
 const SLOT_INVENTORY_KEYS_PER_TYPE: usize = 8;
 
+// A worker often queries one kind and scope for a handful of places. Give
+// each requested kind and scope its own column of declaration positions.
+type SlotInventoryCell = std::sync::OnceLock<Option<std::sync::Arc<SlotInventoryTemplate>>>;
+type SlotInventoryColumn = std::sync::OnceLock<Box<[SlotInventoryCell]>>;
+type SlotInventories =
+    std::sync::OnceLock<Box<[SlotInventoryColumn; SLOT_INVENTORY_KEYS_PER_TYPE]>>;
+
 const HAS_BORROWED_STORAGE_KNOWN: u8 = 1 << 0;
 const HAS_BORROWED_STORAGE_VALUE: u8 = 1 << 1;
 const CONTAINS_REFERENCE_KNOWN: u8 = 1 << 2;
@@ -117,9 +121,7 @@ pub(crate) struct ReusableStructuralTypeIndex {
     len: usize,
     slots: TypeSlots,
     leaf_indices: std::sync::OnceLock<Vec<usize>>,
-    slot_inventories: std::sync::OnceLock<
-        std::sync::Arc<[std::sync::OnceLock<Option<std::sync::Arc<SlotInventoryTemplate>>>]>,
-    >,
+    slot_inventories: SlotInventories,
     shared_mutations:
         std::sync::OnceLock<std::sync::Arc<[std::sync::OnceLock<crate::SharedMutation>]>>,
     plain_owned_shapes: std::sync::OnceLock<std::sync::Arc<[std::sync::OnceLock<bool>]>>,
@@ -138,11 +140,8 @@ pub struct StructuralTypeIndex<'a> {
     slots: TypeSlots, // Direct table when IDs are dense, sorted binary-search slice when sparse.
     /// Indices of declarations whose shape can match `StructuralFieldType::declares_leaf`.
     leaf_indices: std::sync::OnceLock<Vec<usize>>,
-    /// Lazily populated per-type slot inventory templates keyed by
-    /// `position * SLOT_INVENTORY_KEYS_PER_TYPE + key`.
-    slot_inventories: std::sync::OnceLock<
-        std::sync::Arc<[std::sync::OnceLock<Option<std::sync::Arc<SlotInventoryTemplate>>>]>,
-    >,
+    /// Inventory templates by descriptor family, storage scope and declaration.
+    slot_inventories: SlotInventories,
     /// Lazily populated per-type `SharedMutation` results keyed by declaration position.
     shared_mutations:
         std::sync::OnceLock<std::sync::Arc<[std::sync::OnceLock<crate::SharedMutation>]>>,
@@ -218,7 +217,7 @@ impl<'a> StructuralTypeIndex<'a> {
             }
             TypeSlots::Dense {
                 base: min_id,
-                slots: std::sync::Arc::from(slots),
+                slots: slots.into_boxed_slice(),
             }
         } else {
             let mut entries: Vec<_> = types
@@ -238,7 +237,7 @@ impl<'a> StructuralTypeIndex<'a> {
                 previous.record(*slot);
                 true
             });
-            TypeSlots::Sparse(std::sync::Arc::from(entries))
+            TypeSlots::Sparse(entries.into_boxed_slice())
         };
         Self {
             types,
@@ -284,20 +283,14 @@ impl<'a> StructuralTypeIndex<'a> {
         self.slot(id).unique()
     }
 
-    pub(crate) fn slot_inventory_cell(
-        &self,
-        position: usize,
-        key: usize,
-    ) -> &std::sync::OnceLock<Option<std::sync::Arc<SlotInventoryTemplate>>> {
-        let table = self.slot_inventories.get_or_init(|| {
-            (0..self
-                .types
-                .len()
-                .saturating_mul(SLOT_INVENTORY_KEYS_PER_TYPE))
-                .map(|_| std::sync::OnceLock::new())
+    pub(crate) fn slot_inventory_cell(&self, position: usize, key: usize) -> &SlotInventoryCell {
+        let columns = self.slot_inventories.get_or_init(Default::default);
+        let cells = columns[key].get_or_init(|| {
+            (0..self.types.len())
+                .map(|_| SlotInventoryCell::new())
                 .collect()
         });
-        &table[position * SLOT_INVENTORY_KEYS_PER_TYPE + key]
+        &cells[position]
     }
 
     pub(crate) fn shared_mutation_cell(
@@ -1654,6 +1647,24 @@ mod tests {
             assert_eq!(slot.first(), Some(position));
             assert_eq!(slot.unique(), None);
         }
+    }
+
+    #[test]
+    fn inventory_queries_stay_separate_across_types_scopes_and_reuse() {
+        let declarations = [
+            scalar_decl(3, ScalarType::Boolean),
+            scalar_decl(7, ScalarType::Boolean),
+        ];
+        let index = StructuralTypeIndex::new(&declarations);
+        let key = SLOT_INVENTORY_KEYS_PER_TYPE - 1;
+        assert!(index.slot_inventory_cell(0, key).set(None).is_ok());
+        let reused = StructuralTypeIndex::from_reusable(&declarations, index.into_reusable());
+        assert!(matches!(
+            reused.slot_inventory_cell(0, key).get(),
+            Some(None)
+        ));
+        assert!(reused.slot_inventory_cell(1, key).get().is_none());
+        assert!(reused.slot_inventory_cell(0, 0).get().is_none());
     }
 
     #[test]

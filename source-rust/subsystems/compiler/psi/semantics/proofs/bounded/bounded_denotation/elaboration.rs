@@ -145,6 +145,15 @@ impl ElaborationScratch {
     }
 }
 
+/// Only a full BoundedDenotation publishes a second set of citations.
+/// Receipt-only verification already has the proof checker's acceptance
+/// record. It still checks and elaborates every citation into a binder.
+#[derive(Default)]
+struct DenotedPremises {
+    assumptions: PremiseRoster,
+    semantic_axioms: PremiseRoster,
+}
+
 pub(super) struct Elaboration<'a> {
     pub(super) denotation: Denotation,
     pub(super) context: &'a PropositionContext,
@@ -164,8 +173,7 @@ pub(super) struct Elaboration<'a> {
     pub(super) prevalidated: bool,
     pub(super) steps: u64, // Elaboration step counter capped at `MAX_ELABORATION_NODES`.
     pub(super) rules: crate::proof::AcceptedRuleSet,
-    pub(super) assumptions: PremiseRoster,
-    pub(super) semantic_axioms: PremiseRoster,
+    premises: Option<DenotedPremises>,
 }
 
 macro_rules! proof_evidence_error {
@@ -543,6 +551,7 @@ impl<'a> Elaboration<'a> {
             machine_parameter_values,
             prevalidated,
         );
+        elab.premises = Some(DenotedPremises::default());
         elab.initialize(goal)?;
         Ok(elab)
     }
@@ -576,8 +585,7 @@ impl<'a> Elaboration<'a> {
             prevalidated,
             steps: 0,
             rules: crate::proof::AcceptedRuleSet::default(),
-            assumptions: PremiseRoster::default(),
-            semantic_axioms: PremiseRoster::default(),
+            premises: None,
         }
     }
 
@@ -1261,7 +1269,9 @@ impl<'a> Elaboration<'a> {
                 }
                 Self::same_denotation(&mut self.denotation, ax, &proof.conclusion)?;
                 self.rules.insert(AcceptedProofRule::SemanticAxiom);
-                self.semantic_axioms.record(*index, ax);
+                if let Some(premises) = &mut self.premises {
+                    premises.semantic_axioms.record(*index, ax);
+                }
                 let declaration_position = u32::try_from(self.ambient + *index)
                     .map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
                 Ok(self.variable(declaration_position))
@@ -2083,11 +2093,10 @@ impl<'a> Elaboration<'a> {
         }
         Self::same_denotation(&mut self.denotation, assumption, conclusion)?;
         self.rules.insert(AcceptedProofRule::Assumption);
-        if assumption_index < self.ambient {
-            self.assumptions.record(
-                assumption_index,
-                &self.ambient_assumptions[assumption_index],
-            );
+        if assumption_index < self.ambient
+            && let Some(premises) = &mut self.premises
+        {
+            premises.assumptions.record(assumption_index, assumption);
         }
         let binder_position = self.position_at(assumption_index);
         Ok(self.variable(binder_position))
@@ -2120,7 +2129,9 @@ impl<'a> Elaboration<'a> {
                 premise_index
             )));
         };
-        self.assumptions.record(premise_index, &premise);
+        if let Some(premises) = &mut self.premises {
+            premises.assumptions.record(premise_index, &premise);
+        }
         let binder_position = self.position_at(premise_index);
         Ok((premise, self.variable(binder_position)))
     }
@@ -2134,7 +2145,9 @@ impl<'a> Elaboration<'a> {
                 axiom_index
             )));
         };
-        self.semantic_axioms.record(axiom_index, &axiom);
+        if let Some(premises) = &mut self.premises {
+            premises.semantic_axioms.record(axiom_index, &axiom);
+        }
         let binder_position = u32::try_from(self.ambient + axiom_index)
             .map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
         Ok((axiom, self.variable(binder_position)))
@@ -2160,6 +2173,9 @@ impl<'a> Elaboration<'a> {
     }
 
     pub(super) fn finish(self, term: TermHandle) -> BoundedDenotation {
+        let premises = self
+            .premises
+            .expect("full denotation collects premise citations");
         BoundedDenotation {
             arena: self.denotation.arena,
             proof_evidence: MathematicalProofEvidence {
@@ -2170,8 +2186,8 @@ impl<'a> Elaboration<'a> {
                 expected: self.expected,
             },
             rules: self.rules.into_vec(),
-            assumptions: self.assumptions.premises,
-            semantic_axioms: self.semantic_axioms.premises,
+            assumptions: premises.assumptions.premises,
+            semantic_axioms: premises.semantic_axioms.premises,
         }
     }
 }
