@@ -16,12 +16,8 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // - `duration_checked_subtract` also uses `Overflow` for underflow; the
 //   direction is clear from the operation.
 // - Checked arithmetic uses `Wrapping` lets guarded by explicit overflow checks
-//   (such as `sum < a` for unsigned addition) and only uses wrapped values on
-//   branches where they are proved in range.
-
-// Raw OS clock calls live in the sibling `time_host.omg` module; the machines
-// at the bottom of this file normalize those raw readings into `Instant` and
-// `SystemTime`.
+//   (such as `sum < left_seconds` for unsigned addition) and only uses wrapped
+//   values on branches where they are proved in range.
 
 public data Ordering [copy] {
     case Less;
@@ -30,7 +26,8 @@ public data Ordering [copy] {
 }
 
 public data Duration [copy]
-    requires subsecond_nanoseconds <= 999_999_999 {
+    requires subsecond_nanoseconds <= 999_999_999
+{
     seconds: u64;
     subsecond_nanoseconds: u32;
 }
@@ -53,6 +50,90 @@ public const Duration::MAX: Duration = Duration {
     subsecond_nanoseconds: 999999999
 };
 
+// Shared checked addition for normalized `(u64 seconds, u32 subsecond_nanoseconds)` pairs.
+machine checked_add_u64_nanos(
+    left_seconds: u64,
+    left_nanoseconds: u32,
+    right_seconds: u64,
+    right_nanoseconds: u32
+) -> DurationResult
+    requires left_nanoseconds <= 999999999 && right_nanoseconds <= 999999999
+{
+    let nanoseconds_total: u32 = left_nanoseconds + right_nanoseconds;
+    let seconds_sum: u64 in |numeric_policy|::Wrapping = (left_seconds as + |numeric_policy|::Wrapping) + (right_seconds as + |numeric_policy|::Wrapping);
+    let seconds_wrapped: bool8 = seconds_sum < left_seconds;
+    let outcome: DurationResult = match nanoseconds_total >= 1000000000 {
+        true -> {
+            let seconds_carried: u64 in |numeric_policy|::Wrapping = seconds_sum + 1;
+            let carry_wrapped: bool8 = seconds_carried < seconds_sum;
+            let nanoseconds_reduced: u32 = ((nanoseconds_total as + |numeric_policy|::Wrapping) - 1000000000) as - |numeric_policy|::Wrapping;
+            match seconds_wrapped || carry_wrapped || nanoseconds_reduced > 999999999 {
+                true -> DurationResult::Overflow,
+                false ->
+                    DurationResult::Ok {
+                        duration: Duration {
+                            seconds: seconds_carried as - |numeric_policy|::Wrapping,
+                            subsecond_nanoseconds: nanoseconds_reduced % 1000000000
+                        }
+                    }
+            }
+        },
+        false ->
+            match seconds_wrapped || nanoseconds_total > 999999999 {
+                true -> DurationResult::Overflow,
+                false ->
+                    DurationResult::Ok {
+                        duration: Duration {
+                            seconds: seconds_sum as - |numeric_policy|::Wrapping,
+                            subsecond_nanoseconds: nanoseconds_total % 1000000000
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+// Shared checked subtraction for normalized `(u64 seconds, u32 subsecond_nanoseconds)` pairs.
+machine checked_subtract_u64_nanos(
+    left_seconds: u64,
+    left_nanoseconds: u32,
+    right_seconds: u64,
+    right_nanoseconds: u32
+) -> DurationResult
+    requires left_nanoseconds <= 999999999 && right_nanoseconds <= 999999999
+{
+    let nanoseconds_fit: bool8 = left_nanoseconds >= right_nanoseconds;
+    let seconds_direct: u64 in |numeric_policy|::Wrapping = (left_seconds as + |numeric_policy|::Wrapping) - (right_seconds as + |numeric_policy|::Wrapping);
+    let seconds_borrowed: u64 in |numeric_policy|::Wrapping = seconds_direct - 1;
+    let nanoseconds_direct: u32 = ((left_nanoseconds as + |numeric_policy|::Wrapping) - (right_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+    let nanoseconds_borrowed: u32 = (((1000000000 as u32 + |numeric_policy|::Wrapping) - (right_nanoseconds as + |numeric_policy|::Wrapping)) + (left_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+    let outcome: DurationResult = match {
+        left_seconds > right_seconds && nanoseconds_fit ->
+            DurationResult::Ok {
+                duration: Duration {
+                    seconds: seconds_direct as - |numeric_policy|::Wrapping,
+                    subsecond_nanoseconds: nanoseconds_direct % 1000000000
+                }
+            },
+        left_seconds > right_seconds ->
+            DurationResult::Ok {
+                duration: Duration {
+                    seconds: seconds_borrowed as - |numeric_policy|::Wrapping,
+                    subsecond_nanoseconds: nanoseconds_borrowed % 1000000000
+                }
+            },
+        left_seconds == right_seconds && nanoseconds_fit ->
+            DurationResult::Ok {
+                duration: Duration {
+                    seconds: seconds_direct as - |numeric_policy|::Wrapping,
+                    subsecond_nanoseconds: nanoseconds_direct % 1000000000
+                }
+            },
+        _ -> DurationResult::Overflow
+    };
+    outcome
+}
+
 // Unit constructors for `Duration`.
 public machine duration_from_seconds(
     seconds: u64
@@ -67,9 +148,10 @@ public machine duration_from_milliseconds(
     // satisfies `Duration`'s `subsecond_nanoseconds <= 999_999_999` invariant.
     let scaled_wide: u64 = (milliseconds % 1000) * 1000000;
     let scaled: u32 = |numeric|::narrow_u64_to_u32_exact(scaled_wide);
-    let whole_seconds: u64 = milliseconds / 1000;
-    let sub: u32 = scaled % 1000000000;
-    Duration { seconds: whole_seconds, subsecond_nanoseconds: sub }
+    Duration {
+        seconds: milliseconds / 1000,
+        subsecond_nanoseconds: scaled % 1000000000
+    }
 }
 
 public machine duration_from_microseconds(
@@ -78,9 +160,10 @@ public machine duration_from_microseconds(
     // Same range proof as `duration_from_milliseconds`, at microsecond scale.
     let scaled_wide: u64 = (microseconds % 1000000) * 1000;
     let scaled: u32 = |numeric|::narrow_u64_to_u32_exact(scaled_wide);
-    let whole_seconds: u64 = microseconds / 1000000;
-    let sub: u32 = scaled % 1000000000;
-    Duration { seconds: whole_seconds, subsecond_nanoseconds: sub }
+    Duration {
+        seconds: microseconds / 1000000,
+        subsecond_nanoseconds: scaled % 1000000000
+    }
 }
 
 public machine duration_from_nanoseconds(
@@ -88,9 +171,10 @@ public machine duration_from_nanoseconds(
 ) -> Duration {
     let remainder_wide: u64 = nanoseconds % 1000000000;
     let remainder: u32 = |numeric|::narrow_u64_to_u32_exact(remainder_wide);
-    let whole_seconds: u64 = nanoseconds / 1000000000;
-    let sub: u32 = remainder % 1000000000;
-    Duration { seconds: whole_seconds, subsecond_nanoseconds: sub }
+    Duration {
+        seconds: nanoseconds / 1000000000,
+        subsecond_nanoseconds: remainder % 1000000000
+    }
 }
 
 // Whole seconds, truncating the subsecond part (Rust `as_secs`).
@@ -123,38 +207,15 @@ machine checked_as_scaled_total(
     seconds_bound: u64,
     subsecond_bound: u32
 ) -> TotalResult
-    requires divisor > 0 {
-    let seconds_small: bool8 = duration.seconds < seconds_bound;
-    let seconds_edge: bool8 = duration.seconds == seconds_bound;
+    requires divisor > 0
+{
     let subsecond_part: u32 = duration.subsecond_nanoseconds / divisor;
-    let subsecond_fits: bool8 = subsecond_part <= subsecond_bound;
     let total: u64 in |numeric_policy|::Wrapping = ((duration.seconds as + |numeric_policy|::Wrapping) * multiplier) + (|numeric|::widen_u32_to_u64(subsecond_part) as + |numeric_policy|::Wrapping);
-    transition seconds_small {
-        true -> total_ok(total as - |numeric_policy|::Wrapping),
-        false -> total_edge(seconds_edge, subsecond_fits, total as - |numeric_policy|::Wrapping)
-    }
-
-    machine total_ok(
-        total: u64
-    ) -> TotalResult {
-        TotalResult::Ok { total: total }
-    }
-
-    machine total_edge(
-        seconds_edge: bool8,
-        subsecond_fits: bool8,
-        total: u64
-    ) -> TotalResult {
-        transition seconds_edge && subsecond_fits {
-            true -> total_ok(total),
-            false -> total_overflow()
-        }
-    }
-
-    machine total_overflow(
-    ) -> TotalResult {
-        TotalResult::Overflow
-    }
+    let outcome: TotalResult = match duration.seconds < seconds_bound || (duration.seconds == seconds_bound && subsecond_part <= subsecond_bound) {
+        true -> TotalResult::Ok { total: total as - |numeric_policy|::Wrapping },
+        false -> TotalResult::Overflow
+    };
+    outcome
 }
 
 // Whole duration in nanoseconds (`u64` holds up to ~584 years). Seconds above
@@ -195,79 +256,7 @@ public machine duration_checked_add(
     duration: @Duration,
     other: Duration
 ) -> DurationResult {
-    // `[0..=999_999_999] + [0..=999_999_999] = [0..=1_999_999_998]` fits in `u32`.
-    let nanoseconds_total: u32 = duration.subsecond_nanoseconds + other.subsecond_nanoseconds;
-    let seconds_sum: u64 in |numeric_policy|::Wrapping = (duration.seconds as + |numeric_policy|::Wrapping) + (other.seconds as + |numeric_policy|::Wrapping);
-    let seconds_wrapped: bool8 = seconds_sum < duration.seconds;
-    transition nanoseconds_total >= 1000000000 {
-        true -> add_carried(nanoseconds_total, seconds_sum as - |numeric_policy|::Wrapping, seconds_wrapped),
-        false -> add_flat(nanoseconds_total, seconds_sum as - |numeric_policy|::Wrapping, seconds_wrapped)
-    }
-
-    machine add_carried(
-        nanoseconds_total: u32,
-        seconds_sum: u64,
-        seconds_wrapped: bool8
-    ) -> DurationResult {
-        let seconds_carried: u64 in |numeric_policy|::Wrapping = (seconds_sum as + |numeric_policy|::Wrapping) + 1;
-        let carry_wrapped: bool8 = seconds_carried < seconds_sum;
-        let nanoseconds_reduced: u32 in |numeric_policy|::Wrapping = (nanoseconds_total as + |numeric_policy|::Wrapping) - 1000000000;
-        transition seconds_wrapped {
-            true -> add_overflow(),
-            false -> add_carry_gate(nanoseconds_reduced as - |numeric_policy|::Wrapping, seconds_carried as - |numeric_policy|::Wrapping, carry_wrapped)
-        }
-    }
-
-    machine add_carry_gate(
-        nanoseconds_reduced: u32,
-        seconds_carried: u64,
-        carry_wrapped: bool8
-    ) -> DurationResult {
-        transition carry_wrapped {
-            true -> add_overflow(),
-            false -> add_gate(seconds_carried, nanoseconds_reduced)
-        }
-    }
-
-    machine add_flat(
-        nanoseconds_total: u32,
-        seconds_sum: u64,
-        seconds_wrapped: bool8
-    ) -> DurationResult {
-        transition seconds_wrapped {
-            true -> add_overflow(),
-            false -> add_gate(seconds_sum, nanoseconds_total)
-        }
-    }
-
-    machine add_gate(
-        seconds_final: u64,
-        nanoseconds_final: u32
-    ) -> DurationResult {
-        transition nanoseconds_final <= 999999999 {
-            true -> add_emit(seconds_final, nanoseconds_final),
-            false -> add_overflow()
-        }
-    }
-
-    machine add_emit(
-        seconds_final: u64,
-        nanoseconds_final: u32
-    ) -> DurationResult {
-        // `% 1000000000` proves the `Duration` field bound locally; `add_gate`
-        // already verified `nanoseconds_final <= 999_999_999`, so it is a no-op.
-        DurationResult::Ok {
-            duration: Duration {
-                seconds: seconds_final,
-                subsecond_nanoseconds: nanoseconds_final % 1000000000
-            }
-        }
-    }
-
-    machine add_overflow(
-    ) -> DurationResult {
-        DurationResult::Overflow
-    }
+    checked_add_u64_nanos(duration.seconds, duration.subsecond_nanoseconds, other.seconds, other.subsecond_nanoseconds)
 }
 
 // `duration - other`; returns `Overflow` when `other` exceeds `duration`.
@@ -275,71 +264,7 @@ public machine duration_checked_subtract(
     duration: @Duration,
     other: Duration
 ) -> DurationResult {
-    let seconds_bigger: bool8 = duration.seconds > other.seconds;
-    let seconds_equal: bool8 = duration.seconds == other.seconds;
-    let nanoseconds_fit: bool8 = duration.subsecond_nanoseconds >= other.subsecond_nanoseconds;
-    let seconds_direct: u64 in |numeric_policy|::Wrapping = (duration.seconds as + |numeric_policy|::Wrapping) - (other.seconds as + |numeric_policy|::Wrapping);
-    let seconds_borrowed: u64 in |numeric_policy|::Wrapping = (seconds_direct) - 1;
-    // Strip the `Wrapping` policy here so `subtract_emit` applies `% 1000000000`
-    // to a plain `u32` parameter.
-    let nanoseconds_direct: u32 = ((duration.subsecond_nanoseconds as + |numeric_policy|::Wrapping) - (other.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    let nanoseconds_borrowed: u32 = (((1000000000 as u32 + |numeric_policy|::Wrapping) - (other.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) + (duration.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    transition seconds_bigger == true {
-        true ->
-            subtract_bigger(
-                nanoseconds_fit,
-                seconds_direct as - |numeric_policy|::Wrapping,
-                seconds_borrowed as - |numeric_policy|::Wrapping,
-                nanoseconds_direct,
-                nanoseconds_borrowed
-            ),
-        false -> subtract_equal_or_less(seconds_equal, nanoseconds_fit, seconds_direct as - |numeric_policy|::Wrapping, nanoseconds_direct)
-    }
-
-    machine subtract_bigger(
-        nanoseconds_fit: bool8,
-        seconds_direct: u64,
-        seconds_borrowed: u64,
-        nanoseconds_direct: u32,
-        nanoseconds_borrowed: u32
-    ) -> DurationResult {
-        // `duration.seconds > other.seconds`, so borrowing one second cannot underflow.
-        transition nanoseconds_fit {
-            true -> subtract_emit(seconds_direct, nanoseconds_direct),
-            false -> subtract_emit(seconds_borrowed, nanoseconds_borrowed)
-        }
-    }
-
-    machine subtract_equal_or_less(
-        seconds_equal: bool8,
-        nanoseconds_fit: bool8,
-        seconds_direct: u64,
-        nanoseconds_direct: u32
-    ) -> DurationResult {
-        transition seconds_equal && nanoseconds_fit {
-            true -> subtract_emit(seconds_direct, nanoseconds_direct),
-            false -> subtract_underflow()
-        }
-    }
-
-    machine subtract_emit(
-        seconds_final: u64,
-        nanoseconds_final: u32
-    ) -> DurationResult {
-        // `% 1000000000` proves the `Duration` field bound locally; the guards
-        // above already ensured the value is in range.
-        DurationResult::Ok {
-            duration: Duration {
-                seconds: seconds_final,
-                subsecond_nanoseconds: nanoseconds_final % 1000000000
-            }
-        }
-    }
-
-    machine subtract_underflow(
-    ) -> DurationResult {
-        DurationResult::Overflow
-    }
+    checked_subtract_u64_nanos(duration.seconds, duration.subsecond_nanoseconds, other.seconds, other.subsecond_nanoseconds)
 }
 
 // `duration * factor`; returns `Overflow` if the product exceeds `Duration::MAX`.
@@ -350,70 +275,32 @@ public machine duration_checked_multiply(
     let factor_wide: u64 = |numeric|::widen_u32_to_u64(factor);
     // `[0..=999_999_999] * u32::MAX` fits in `u64`; use `Wrapping` because the
     // checker does not multiply two variable bounds.
-    let nano_product_wrapped: u64 in |numeric_policy|::Wrapping = (|numeric|::widen_u32_to_u64(duration.subsecond_nanoseconds) as + |numeric_policy|::Wrapping) * (factor_wide as + |numeric_policy|::Wrapping);
-    let nano_product: u64 = nano_product_wrapped as - |numeric_policy|::Wrapping;
+    let nano_product: u64 = ((|numeric|::widen_u32_to_u64(duration.subsecond_nanoseconds) as + |numeric_policy|::Wrapping) * (factor_wide as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
     let extra_seconds: u64 = nano_product / 1000000000;
-    let nano_remainder_wide: u64 = nano_product % 1000000000;
-    let nano_remainder: u32 = |numeric|::narrow_u64_to_u32_exact(nano_remainder_wide);
+    let nano_remainder: u32 = |numeric|::narrow_u64_to_u32_exact(nano_product % 1000000000);
     // Multiply `seconds * factor` without division by splitting `seconds` into
     // high and low 32-bit halves (`hi << 32 | lo`). The product overflows if
     // `hi * factor` exceeds 32 bits or either addition wraps.
     let seconds_high: u64 = duration.seconds >> 32;
     let seconds_low: u64 = duration.seconds & 0xFFFF_FFFF;
-    let high_product_wrapped: u64 in |numeric_policy|::Wrapping = (seconds_high as + |numeric_policy|::Wrapping) * (factor_wide as + |numeric_policy|::Wrapping);
-    let high_product: u64 = high_product_wrapped as - |numeric_policy|::Wrapping;
-    let low_product_wrapped: u64 in |numeric_policy|::Wrapping = (seconds_low as + |numeric_policy|::Wrapping) * (factor_wide as + |numeric_policy|::Wrapping);
-    let low_product: u64 = low_product_wrapped as - |numeric_policy|::Wrapping;
-    let high_fits: bool8 = high_product <= 4294967295;
+    let high_product: u64 = ((seconds_high as + |numeric_policy|::Wrapping) * (factor_wide as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+    let low_product: u64 = ((seconds_low as + |numeric_policy|::Wrapping) * (factor_wide as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
     let high_shifted: u64 in |numeric_policy|::Wrapping = (high_product as + |numeric_policy|::Wrapping) << 32;
-    let seconds_product: u64 in |numeric_policy|::Wrapping = (high_shifted) + (low_product as + |numeric_policy|::Wrapping);
+    let seconds_product: u64 in |numeric_policy|::Wrapping = high_shifted + (low_product as + |numeric_policy|::Wrapping);
     let product_wrapped: bool8 = seconds_product < low_product;
-    let final_seconds: u64 in |numeric_policy|::Wrapping = (seconds_product) + (extra_seconds as + |numeric_policy|::Wrapping);
+    let final_seconds: u64 in |numeric_policy|::Wrapping = seconds_product + (extra_seconds as + |numeric_policy|::Wrapping);
     let final_wrapped: bool8 = final_seconds < seconds_product;
-    transition high_fits {
-        true -> multiply_carry_gate(product_wrapped, final_wrapped, final_seconds as - |numeric_policy|::Wrapping, nano_remainder),
-        false -> multiply_overflow()
-    }
-
-    machine multiply_carry_gate(
-        product_wrapped: bool8,
-        final_wrapped: bool8,
-        final_seconds: u64,
-        nano_remainder: u32
-    ) -> DurationResult {
-        transition product_wrapped {
-            true -> multiply_overflow(),
-            false -> multiply_final_gate(final_wrapped, final_seconds, nano_remainder)
-        }
-    }
-
-    machine multiply_final_gate(
-        final_wrapped: bool8,
-        final_seconds: u64,
-        nano_remainder: u32
-    ) -> DurationResult {
-        transition final_wrapped {
-            true -> multiply_overflow(),
-            false -> multiply_emit(final_seconds, nano_remainder)
-        }
-    }
-
-    machine multiply_emit(
-        seconds_final: u64,
-        nanoseconds_final: u32
-    ) -> DurationResult {
-        DurationResult::Ok {
-            duration: Duration {
-                seconds: seconds_final,
-                subsecond_nanoseconds: nanoseconds_final % 1000000000
-            }
-        }
-    }
-
-    machine multiply_overflow(
-    ) -> DurationResult {
-        DurationResult::Overflow
-    }
+    let outcome: DurationResult = match high_product <= 4294967295 && !product_wrapped && !final_wrapped {
+        true ->
+            DurationResult::Ok {
+                duration: Duration {
+                    seconds: final_seconds as - |numeric_policy|::Wrapping,
+                    subsecond_nanoseconds: nano_remainder % 1000000000
+                }
+            },
+        false -> DurationResult::Overflow
+    };
+    outcome
 }
 
 // `duration / divisor`; returns `Overflow` when `divisor == 0`. Any remainder
@@ -422,38 +309,25 @@ public machine duration_divide(
     duration: @Duration,
     divisor: u32
 ) -> DurationResult {
-    transition divisor == 0 {
-        true -> divide_by_zero(),
-        false -> divide_nonzero(duration, divisor)
-    }
-
-    machine divide_nonzero(
-        duration: @Duration,
-        divisor: u32
-    ) -> DurationResult
-        requires divisor > 0 {
-        let safe_divisor: u64 = |numeric|::widen_u32_to_u64(divisor);
-        let seconds_quotient: u64 = duration.seconds / safe_divisor;
-        let seconds_remainder: u64 = duration.seconds % safe_divisor;
-        // `seconds_remainder < divisor <= u32::MAX`, so this product and sum
-        // fit in `u64` without wrapping.
-        let total_wrapped: u64 in |numeric_policy|::Wrapping = ((seconds_remainder as + |numeric_policy|::Wrapping) * 1000000000) + (|numeric|::widen_u32_to_u64(duration.subsecond_nanoseconds) as + |numeric_policy|::Wrapping);
-        let total_subnanoseconds: u64 = total_wrapped as - |numeric_policy|::Wrapping;
-        let sub_quotient_wide: u64 = total_subnanoseconds / safe_divisor;
-        let sub_quotient_bounded: u64 = sub_quotient_wide % 1000000000;
-        let sub_quotient: u32 = |numeric|::narrow_u64_to_u32_exact(sub_quotient_bounded);
-        DurationResult::Ok {
-            duration: Duration {
-                seconds: seconds_quotient,
-                subsecond_nanoseconds: sub_quotient % 1000000000
+    let outcome: DurationResult = match divisor == 0 {
+        true -> DurationResult::Overflow,
+        false -> {
+            let safe_divisor: u64 = |numeric|::widen_u32_to_u64(divisor);
+            let seconds_quotient: u64 = duration.seconds / safe_divisor;
+            let seconds_remainder: u64 = duration.seconds % safe_divisor;
+            // `seconds_remainder < divisor <= u32::MAX`, so this product and sum
+            // fit in `u64` without wrapping.
+            let total_subnanoseconds: u64 = (((seconds_remainder as + |numeric_policy|::Wrapping) * 1000000000) + (|numeric|::widen_u32_to_u64(duration.subsecond_nanoseconds) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+            let sub_quotient: u32 = |numeric|::narrow_u64_to_u32_exact((total_subnanoseconds / safe_divisor) % 1000000000);
+            DurationResult::Ok {
+                duration: Duration {
+                    seconds: seconds_quotient,
+                    subsecond_nanoseconds: sub_quotient % 1000000000
+                }
             }
         }
-    }
-
-    machine divide_by_zero(
-    ) -> DurationResult {
-        DurationResult::Overflow
-    }
+    };
+    outcome
 }
 
 // `duration + other`, clamping at `Duration::MAX` on overflow.
@@ -461,22 +335,11 @@ public machine duration_saturating_add(
     duration: @Duration,
     other: Duration
 ) -> Duration {
-    let sum: DurationResult = duration_checked_add(duration, other);
-    transition sum {
-        DurationResult::Ok { duration as clamped } -> saturate_add_value(clamped),
-        DurationResult::Overflow -> saturate_add_max()
-    }
-
-    machine saturate_add_value(
-        duration: Duration
-    ) -> Duration {
-        duration
-    }
-
-    machine saturate_add_max(
-    ) -> Duration {
-        Duration::MAX
-    }
+    let outcome: Duration = match duration_checked_add(duration, other) {
+        DurationResult::Ok { duration as clamped } -> clamped,
+        DurationResult::Overflow -> Duration::MAX
+    };
+    outcome
 }
 
 // `duration - other`, clamping at `Duration::ZERO` on underflow.
@@ -484,80 +347,23 @@ public machine duration_saturating_subtract(
     duration: @Duration,
     other: Duration
 ) -> Duration {
-    let difference: DurationResult = duration_checked_subtract(duration, other);
-    transition difference {
-        DurationResult::Ok { duration as clamped } -> saturate_value(clamped),
-        DurationResult::Overflow -> saturate_zero()
-    }
-
-    machine saturate_value(
-        duration: Duration
-    ) -> Duration {
-        duration
-    }
-
-    machine saturate_zero(
-    ) -> Duration {
-        Duration::ZERO
-    }
+    let outcome: Duration = match duration_checked_subtract(duration, other) {
+        DurationResult::Ok { duration as clamped } -> clamped,
+        DurationResult::Overflow -> Duration::ZERO
+    };
+    outcome
 }
 
 public machine duration_compare(
     duration: @Duration,
     other: Duration
 ) -> Ordering {
-    let seconds_greater: bool8 = duration.seconds > other.seconds;
-    let seconds_less: bool8 = duration.seconds < other.seconds;
-    let nanoseconds_greater: bool8 = duration.subsecond_nanoseconds > other.subsecond_nanoseconds;
-    let nanoseconds_less: bool8 = duration.subsecond_nanoseconds < other.subsecond_nanoseconds;
-    transition seconds_greater {
-        true -> compare_greater(),
-        false -> compare_seconds_rest(seconds_less, nanoseconds_greater, nanoseconds_less)
-    }
-
-    machine compare_seconds_rest(
-        seconds_less: bool8,
-        nanoseconds_greater: bool8,
-        nanoseconds_less: bool8
-    ) -> Ordering {
-        transition seconds_less {
-            true -> compare_less(),
-            false -> compare_nanoseconds(nanoseconds_greater, nanoseconds_less)
-        }
-    }
-
-    machine compare_nanoseconds(
-        nanoseconds_greater: bool8,
-        nanoseconds_less: bool8
-    ) -> Ordering {
-        transition nanoseconds_greater {
-            true -> compare_greater(),
-            false -> compare_nanoseconds_rest(nanoseconds_less)
-        }
-    }
-
-    machine compare_nanoseconds_rest(
-        nanoseconds_less: bool8
-    ) -> Ordering {
-        transition nanoseconds_less {
-            true -> compare_less(),
-            false -> compare_equal()
-        }
-    }
-
-    machine compare_less(
-    ) -> Ordering {
-        Ordering::Less
-    }
-
-    machine compare_equal(
-    ) -> Ordering {
-        Ordering::Equal
-    }
-
-    machine compare_greater(
-    ) -> Ordering {
-        Ordering::Greater
+    transition {
+        duration.seconds > other.seconds -> Ordering::Greater,
+        duration.seconds < other.seconds -> Ordering::Less,
+        duration.subsecond_nanoseconds > other.subsecond_nanoseconds -> Ordering::Greater,
+        duration.subsecond_nanoseconds < other.subsecond_nanoseconds -> Ordering::Less,
+        _ -> Ordering::Equal
     }
 }
 
@@ -567,19 +373,9 @@ public machine duration_is_less_than(
 ) -> bool8 {
     let order: Ordering = duration_compare(duration, other);
     transition order {
-        Ordering::Less -> less_yes(),
-        Ordering::Equal -> less_no(),
-        Ordering::Greater -> less_no()
-    }
-
-    machine less_yes(
-    ) -> bool8 {
-        true
-    }
-
-    machine less_no(
-    ) -> bool8 {
-        false
+        Ordering::Less -> true,
+        Ordering::Equal -> false,
+        Ordering::Greater -> false
     }
 }
 
@@ -589,19 +385,9 @@ public machine duration_is_greater_than(
 ) -> bool8 {
     let order: Ordering = duration_compare(duration, other);
     transition order {
-        Ordering::Greater -> greater_yes(),
-        Ordering::Less -> greater_no(),
-        Ordering::Equal -> greater_no()
-    }
-
-    machine greater_yes(
-    ) -> bool8 {
-        true
-    }
-
-    machine greater_no(
-    ) -> bool8 {
-        false
+        Ordering::Greater -> true,
+        Ordering::Less -> false,
+        Ordering::Equal -> false
     }
 }
 
@@ -609,7 +395,8 @@ public machine duration_is_greater_than(
 // since an unspecified epoch. Only differences between two `Instant` values
 // from the same process are meaningful.
 public data Instant [copy]
-    requires subsecond_nanoseconds <= 999_999_999 {
+    requires subsecond_nanoseconds <= 999_999_999
+{
     seconds: u64;
     subsecond_nanoseconds: u32;
 }
@@ -626,71 +413,27 @@ const Instant::MAX: Instant = Instant {
     subsecond_nanoseconds: 999999999
 };
 
+machine duration_result_to_instant(
+    converted: DurationResult
+) -> InstantResult {
+    transition converted {
+        DurationResult::Ok { duration } ->
+            InstantResult::Ok {
+                instant: Instant {
+                    seconds: duration.seconds,
+                    subsecond_nanoseconds: duration.subsecond_nanoseconds
+                }
+            },
+        DurationResult::Overflow -> InstantResult::Overflow
+    }
+}
+
 // `instant + duration`; returns `Overflow` past `Instant::MAX`.
 public machine instant_checked_add(
     instant: @Instant,
     duration: Duration
 ) -> InstantResult {
-    let nanoseconds_total: u32 = instant.subsecond_nanoseconds + duration.subsecond_nanoseconds;
-    let seconds_sum: u64 in |numeric_policy|::Wrapping = (instant.seconds as + |numeric_policy|::Wrapping) + (duration.seconds as + |numeric_policy|::Wrapping);
-    let seconds_wrapped: bool8 = seconds_sum < instant.seconds;
-    transition nanoseconds_total >= 1000000000 {
-        true -> instant_add_carried(nanoseconds_total, seconds_sum as - |numeric_policy|::Wrapping, seconds_wrapped),
-        false -> instant_add_flat(nanoseconds_total, seconds_sum as - |numeric_policy|::Wrapping, seconds_wrapped)
-    }
-
-    machine instant_add_carried(
-        nanoseconds_total: u32,
-        seconds_sum: u64,
-        seconds_wrapped: bool8
-    ) -> InstantResult {
-        let seconds_carried: u64 in |numeric_policy|::Wrapping = (seconds_sum as + |numeric_policy|::Wrapping) + 1;
-        let carry_wrapped: bool8 = seconds_carried < seconds_sum;
-        let nanoseconds_reduced: u32 in |numeric_policy|::Wrapping = (nanoseconds_total as + |numeric_policy|::Wrapping) - 1000000000;
-        transition seconds_wrapped {
-            true -> instant_add_overflow(),
-            false -> instant_add_carry_gate(nanoseconds_reduced as - |numeric_policy|::Wrapping, seconds_carried as - |numeric_policy|::Wrapping, carry_wrapped)
-        }
-    }
-
-    machine instant_add_carry_gate(
-        nanoseconds_reduced: u32,
-        seconds_carried: u64,
-        carry_wrapped: bool8
-    ) -> InstantResult {
-        transition carry_wrapped {
-            true -> instant_add_overflow(),
-            false -> instant_add_emit(seconds_carried, nanoseconds_reduced)
-        }
-    }
-
-    machine instant_add_flat(
-        nanoseconds_total: u32,
-        seconds_sum: u64,
-        seconds_wrapped: bool8
-    ) -> InstantResult {
-        transition seconds_wrapped {
-            true -> instant_add_overflow(),
-            false -> instant_add_emit(seconds_sum, nanoseconds_total)
-        }
-    }
-
-    machine instant_add_emit(
-        seconds_final: u64,
-        nanoseconds_final: u32
-    ) -> InstantResult {
-        InstantResult::Ok {
-            instant: Instant {
-                seconds: seconds_final,
-                subsecond_nanoseconds: nanoseconds_final % 1000000000
-            }
-        }
-    }
-
-    machine instant_add_overflow(
-    ) -> InstantResult {
-        InstantResult::Overflow
-    }
+    duration_result_to_instant(checked_add_u64_nanos(instant.seconds, instant.subsecond_nanoseconds, duration.seconds, duration.subsecond_nanoseconds))
 }
 
 // `instant - duration`; returns `Overflow` on underflow below `Instant::EPOCH`.
@@ -698,66 +441,7 @@ public machine instant_checked_subtract(
     instant: @Instant,
     duration: Duration
 ) -> InstantResult {
-    let seconds_bigger: bool8 = instant.seconds > duration.seconds;
-    let seconds_equal: bool8 = instant.seconds == duration.seconds;
-    let nanoseconds_fit: bool8 = instant.subsecond_nanoseconds >= duration.subsecond_nanoseconds;
-    let seconds_direct: u64 in |numeric_policy|::Wrapping = (instant.seconds as + |numeric_policy|::Wrapping) - (duration.seconds as + |numeric_policy|::Wrapping);
-    let seconds_borrowed: u64 in |numeric_policy|::Wrapping = (seconds_direct) - 1;
-    let nanoseconds_direct: u32 = ((instant.subsecond_nanoseconds as + |numeric_policy|::Wrapping) - (duration.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    let nanoseconds_borrowed: u32 = (((1000000000 as u32 + |numeric_policy|::Wrapping) - (duration.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) + (instant.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    transition seconds_bigger == true {
-        true ->
-            instant_sub_bigger(
-                nanoseconds_fit,
-                seconds_direct as - |numeric_policy|::Wrapping,
-                seconds_borrowed as - |numeric_policy|::Wrapping,
-                nanoseconds_direct,
-                nanoseconds_borrowed
-            ),
-        false -> instant_sub_equal_or_less(seconds_equal, nanoseconds_fit, seconds_direct as - |numeric_policy|::Wrapping, nanoseconds_direct)
-    }
-
-    machine instant_sub_bigger(
-        nanoseconds_fit: bool8,
-        seconds_direct: u64,
-        seconds_borrowed: u64,
-        nanoseconds_direct: u32,
-        nanoseconds_borrowed: u32
-    ) -> InstantResult {
-        transition nanoseconds_fit {
-            true -> instant_sub_emit(seconds_direct, nanoseconds_direct),
-            false -> instant_sub_emit(seconds_borrowed, nanoseconds_borrowed)
-        }
-    }
-
-    machine instant_sub_equal_or_less(
-        seconds_equal: bool8,
-        nanoseconds_fit: bool8,
-        seconds_direct: u64,
-        nanoseconds_direct: u32
-    ) -> InstantResult {
-        transition seconds_equal && nanoseconds_fit {
-            true -> instant_sub_emit(seconds_direct, nanoseconds_direct),
-            false -> instant_sub_overflow()
-        }
-    }
-
-    machine instant_sub_emit(
-        seconds_final: u64,
-        nanoseconds_final: u32
-    ) -> InstantResult {
-        InstantResult::Ok {
-            instant: Instant {
-                seconds: seconds_final,
-                subsecond_nanoseconds: nanoseconds_final % 1000000000
-            }
-        }
-    }
-
-    machine instant_sub_overflow(
-    ) -> InstantResult {
-        InstantResult::Overflow
-    }
+    duration_result_to_instant(checked_subtract_u64_nanos(instant.seconds, instant.subsecond_nanoseconds, duration.seconds, duration.subsecond_nanoseconds))
 }
 
 // `instant - earlier` as a `Duration`; returns `Overflow` when `earlier` is
@@ -767,66 +451,7 @@ public machine instant_checked_duration_since(
     instant: @Instant,
     earlier: Instant
 ) -> DurationResult {
-    let seconds_bigger: bool8 = instant.seconds > earlier.seconds;
-    let seconds_equal: bool8 = instant.seconds == earlier.seconds;
-    let nanoseconds_fit: bool8 = instant.subsecond_nanoseconds >= earlier.subsecond_nanoseconds;
-    let seconds_direct: u64 in |numeric_policy|::Wrapping = (instant.seconds as + |numeric_policy|::Wrapping) - (earlier.seconds as + |numeric_policy|::Wrapping);
-    let seconds_borrowed: u64 in |numeric_policy|::Wrapping = (seconds_direct) - 1;
-    let nanoseconds_direct: u32 = ((instant.subsecond_nanoseconds as + |numeric_policy|::Wrapping) - (earlier.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    let nanoseconds_borrowed: u32 = (((1000000000 as u32 + |numeric_policy|::Wrapping) - (earlier.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) + (instant.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    transition seconds_bigger == true {
-        true ->
-            since_bigger(
-                nanoseconds_fit,
-                seconds_direct as - |numeric_policy|::Wrapping,
-                seconds_borrowed as - |numeric_policy|::Wrapping,
-                nanoseconds_direct,
-                nanoseconds_borrowed
-            ),
-        false -> since_equal_or_less(seconds_equal, nanoseconds_fit, seconds_direct as - |numeric_policy|::Wrapping, nanoseconds_direct)
-    }
-
-    machine since_bigger(
-        nanoseconds_fit: bool8,
-        seconds_direct: u64,
-        seconds_borrowed: u64,
-        nanoseconds_direct: u32,
-        nanoseconds_borrowed: u32
-    ) -> DurationResult {
-        transition nanoseconds_fit {
-            true -> since_emit(seconds_direct, nanoseconds_direct),
-            false -> since_emit(seconds_borrowed, nanoseconds_borrowed)
-        }
-    }
-
-    machine since_equal_or_less(
-        seconds_equal: bool8,
-        nanoseconds_fit: bool8,
-        seconds_direct: u64,
-        nanoseconds_direct: u32
-    ) -> DurationResult {
-        transition seconds_equal && nanoseconds_fit {
-            true -> since_emit(seconds_direct, nanoseconds_direct),
-            false -> since_backwards()
-        }
-    }
-
-    machine since_emit(
-        seconds_final: u64,
-        nanoseconds_final: u32
-    ) -> DurationResult {
-        DurationResult::Ok {
-            duration: Duration {
-                seconds: seconds_final,
-                subsecond_nanoseconds: nanoseconds_final % 1000000000
-            }
-        }
-    }
-
-    machine since_backwards(
-    ) -> DurationResult {
-        DurationResult::Overflow
-    }
+    checked_subtract_u64_nanos(instant.seconds, instant.subsecond_nanoseconds, earlier.seconds, earlier.subsecond_nanoseconds)
 }
 
 // `instant + duration`, clamping at `Instant::MAX` on overflow.
@@ -834,22 +459,11 @@ public machine instant_saturating_add(
     instant: @Instant,
     duration: Duration
 ) -> Instant {
-    let sum: InstantResult = instant_checked_add(instant, duration);
-    transition sum {
-        InstantResult::Ok { instant as clamped } -> saturate_add_value(clamped),
-        InstantResult::Overflow -> saturate_add_max()
-    }
-
-    machine saturate_add_value(
-        instant: Instant
-    ) -> Instant {
-        instant
-    }
-
-    machine saturate_add_max(
-    ) -> Instant {
-        Instant::MAX
-    }
+    let outcome: Instant = match instant_checked_add(instant, duration) {
+        InstantResult::Ok { instant as clamped } -> clamped,
+        InstantResult::Overflow -> Instant::MAX
+    };
+    outcome
 }
 
 // `instant - duration`, clamping at `Instant::EPOCH` on underflow.
@@ -857,22 +471,11 @@ public machine instant_saturating_subtract(
     instant: @Instant,
     duration: Duration
 ) -> Instant {
-    let difference: InstantResult = instant_checked_subtract(instant, duration);
-    transition difference {
-        InstantResult::Ok { instant as clamped } -> saturate_value(clamped),
-        InstantResult::Overflow -> saturate_epoch()
-    }
-
-    machine saturate_value(
-        instant: Instant
-    ) -> Instant {
-        instant
-    }
-
-    machine saturate_epoch(
-    ) -> Instant {
-        Instant::EPOCH
-    }
+    let outcome: Instant = match instant_checked_subtract(instant, duration) {
+        InstantResult::Ok { instant as clamped } -> clamped,
+        InstantResult::Overflow -> Instant::EPOCH
+    };
+    outcome
 }
 
 // `instant - earlier`, clamping at `Duration::ZERO` if `earlier` is later than
@@ -881,29 +484,19 @@ public machine instant_duration_since(
     instant: @Instant,
     earlier: Instant
 ) -> Duration {
-    let since: DurationResult = instant_checked_duration_since(instant, earlier);
-    transition since {
-        DurationResult::Ok { duration } -> since_value(duration),
-        DurationResult::Overflow -> since_zero()
-    }
-
-    machine since_value(
-        duration: Duration
-    ) -> Duration {
-        duration
-    }
-
-    machine since_zero(
-    ) -> Duration {
-        Duration::ZERO
-    }
+    let outcome: Duration = match instant_checked_duration_since(instant, earlier) {
+        DurationResult::Ok { duration } -> duration,
+        DurationResult::Overflow -> Duration::ZERO
+    };
+    outcome
 }
 
 // A point on the wall clock: signed seconds since the Unix epoch (allowing
 // pre-1970 timestamps, such as filesystem metadata) plus subsecond nanoseconds.
 // Zero-initialization produces `SystemTime::UNIX_EPOCH`.
 public data SystemTime [copy]
-    requires subsecond_nanoseconds <= 999_999_999 {
+    requires subsecond_nanoseconds <= 999_999_999
+{
     seconds_since_unix_epoch: i64;
     subsecond_nanoseconds: u32;
 }
@@ -937,6 +530,37 @@ public machine system_time_from_unix_seconds(
     SystemTime { seconds_since_unix_epoch: seconds, subsecond_nanoseconds: 0 }
 }
 
+// Compute the exact unsigned distance between an ordered pair `later >= earlier`.
+machine ordered_system_time_distance(
+    later_seconds: i64,
+    later_nanoseconds: u32,
+    earlier_seconds: i64,
+    earlier_nanoseconds: u32
+) -> Duration
+    requires later_nanoseconds <= 999999999 && earlier_nanoseconds <= 999999999
+{
+    let seconds_direct: u64 in |numeric_policy|::Wrapping = (|numeric|::narrow_i64_to_u64_wrapping(later_seconds) as + |numeric_policy|::Wrapping) - (|numeric|::narrow_i64_to_u64_wrapping(earlier_seconds) as + |numeric_policy|::Wrapping);
+    let nanoseconds_fit: bool8 = later_nanoseconds >= earlier_nanoseconds;
+    let outcome: Duration = match nanoseconds_fit {
+        true -> {
+            let nanoseconds_direct: u32 = ((later_nanoseconds as + |numeric_policy|::Wrapping) - (earlier_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+            Duration {
+                seconds: seconds_direct as - |numeric_policy|::Wrapping,
+                subsecond_nanoseconds: nanoseconds_direct % 1000000000
+            }
+        },
+        false -> {
+            let seconds_borrowed: u64 in |numeric_policy|::Wrapping = seconds_direct - 1;
+            let nanoseconds_borrowed: u32 = (((1000000000 as u32 + |numeric_policy|::Wrapping) - (earlier_nanoseconds as + |numeric_policy|::Wrapping)) + (later_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+            Duration {
+                seconds: seconds_borrowed as - |numeric_policy|::Wrapping,
+                subsecond_nanoseconds: nanoseconds_borrowed % 1000000000
+            }
+        }
+    };
+    outcome
+}
+
 // `time - earlier` as `Ok(duration)`, or `Backwards(earlier - time)` when the
 // wall clock moved backwards. The difference of two `i64` values always fits in
 // `u64` (`i64::MAX - i64::MIN == u64::MAX`), so wrapping unsigned subtraction
@@ -945,130 +569,29 @@ public machine system_time_duration_since(
     time: @SystemTime,
     earlier: SystemTime
 ) -> SystemTimeDifference {
-    let seconds_bigger: bool8 = time.seconds_since_unix_epoch > earlier.seconds_since_unix_epoch;
-    let seconds_equal: bool8 = time.seconds_since_unix_epoch == earlier.seconds_since_unix_epoch;
-    let nanoseconds_fit: bool8 = time.subsecond_nanoseconds >= earlier.subsecond_nanoseconds;
-    let back_nanoseconds_fit: bool8 = earlier.subsecond_nanoseconds >= time.subsecond_nanoseconds;
-    let seconds_direct: u64 in |numeric_policy|::Wrapping = (|numeric|::narrow_i64_to_u64_wrapping(time.seconds_since_unix_epoch) as + |numeric_policy|::Wrapping) - (|numeric|::narrow_i64_to_u64_wrapping(earlier.seconds_since_unix_epoch) as + |numeric_policy|::Wrapping);
-    let seconds_borrowed: u64 in |numeric_policy|::Wrapping = (seconds_direct) - 1;
-    let nanoseconds_direct: u32 = ((time.subsecond_nanoseconds as + |numeric_policy|::Wrapping) - (earlier.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    let nanoseconds_borrowed: u32 = (((1000000000 as u32 + |numeric_policy|::Wrapping) - (earlier.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) + (time.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    let back_seconds_direct: u64 in |numeric_policy|::Wrapping = (|numeric|::narrow_i64_to_u64_wrapping(earlier.seconds_since_unix_epoch) as + |numeric_policy|::Wrapping) - (|numeric|::narrow_i64_to_u64_wrapping(time.seconds_since_unix_epoch) as + |numeric_policy|::Wrapping);
-    let back_seconds_borrowed: u64 in |numeric_policy|::Wrapping = (back_seconds_direct) - 1;
-    let back_nanoseconds_direct: u32 = ((earlier.subsecond_nanoseconds as + |numeric_policy|::Wrapping) - (time.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    let back_nanoseconds_borrowed: u32 = (((1000000000 as u32 + |numeric_policy|::Wrapping) - (time.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) + (earlier.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    transition seconds_bigger == true {
+    let is_forward: bool8 = time.seconds_since_unix_epoch > earlier.seconds_since_unix_epoch || (time.seconds_since_unix_epoch == earlier.seconds_since_unix_epoch
+        && time.subsecond_nanoseconds >= earlier.subsecond_nanoseconds);
+    let outcome: SystemTimeDifference = match is_forward {
         true ->
-            wall_bigger(
-                nanoseconds_fit,
-                seconds_direct as - |numeric_policy|::Wrapping,
-                seconds_borrowed as - |numeric_policy|::Wrapping,
-                nanoseconds_direct,
-                nanoseconds_borrowed
-            ),
-        false ->
-            wall_equal_or_less(
-                seconds_equal,
-                nanoseconds_fit,
-                back_nanoseconds_fit,
-                seconds_direct as - |numeric_policy|::Wrapping,
-                nanoseconds_direct,
-                back_seconds_direct as - |numeric_policy|::Wrapping,
-                back_seconds_borrowed as - |numeric_policy|::Wrapping,
-                back_nanoseconds_direct,
-                back_nanoseconds_borrowed
-            )
-    }
-
-    machine wall_bigger(
-        nanoseconds_fit: bool8,
-        seconds_direct: u64,
-        seconds_borrowed: u64,
-        nanoseconds_direct: u32,
-        nanoseconds_borrowed: u32
-    ) -> SystemTimeDifference {
-        transition nanoseconds_fit {
-            true -> wall_emit_ok(seconds_direct, nanoseconds_direct),
-            false -> wall_emit_ok(seconds_borrowed, nanoseconds_borrowed)
-        }
-    }
-
-    machine wall_equal_or_less(
-        seconds_equal: bool8,
-        nanoseconds_fit: bool8,
-        back_nanoseconds_fit: bool8,
-        seconds_direct: u64,
-        nanoseconds_direct: u32,
-        back_seconds_direct: u64,
-        back_seconds_borrowed: u64,
-        back_nanoseconds_direct: u32,
-        back_nanoseconds_borrowed: u32
-    ) -> SystemTimeDifference {
-        transition seconds_equal && nanoseconds_fit {
-            true -> wall_emit_ok(seconds_direct, nanoseconds_direct),
-            false ->
-                wall_backwards_split(
-                    seconds_equal,
-                    back_nanoseconds_fit,
-                    back_seconds_direct,
-                    back_seconds_borrowed,
-                    back_nanoseconds_direct,
-                    back_nanoseconds_borrowed
+            SystemTimeDifference::Ok {
+                duration: ordered_system_time_distance(
+                    time.seconds_since_unix_epoch,
+                    time.subsecond_nanoseconds,
+                    earlier.seconds_since_unix_epoch,
+                    earlier.subsecond_nanoseconds
                 )
-        }
-    }
-
-    machine wall_backwards_split(
-        seconds_equal: bool8,
-        back_nanoseconds_fit: bool8,
-        back_seconds_direct: u64,
-        back_seconds_borrowed: u64,
-        back_nanoseconds_direct: u32,
-        back_nanoseconds_borrowed: u32
-    ) -> SystemTimeDifference {
-        // seconds equal here means time.sub < earlier.sub: no borrow needed.
-        transition seconds_equal {
-            true -> wall_emit_backwards(back_seconds_direct, back_nanoseconds_direct),
-            false -> wall_backwards_borrow(back_nanoseconds_fit, back_seconds_direct, back_seconds_borrowed, back_nanoseconds_direct, back_nanoseconds_borrowed)
-        }
-    }
-
-    machine wall_backwards_borrow(
-        back_nanoseconds_fit: bool8,
-        back_seconds_direct: u64,
-        back_seconds_borrowed: u64,
-        back_nanoseconds_direct: u32,
-        back_nanoseconds_borrowed: u32
-    ) -> SystemTimeDifference {
-        transition back_nanoseconds_fit {
-            true -> wall_emit_backwards(back_seconds_direct, back_nanoseconds_direct),
-            false -> wall_emit_backwards(back_seconds_borrowed, back_nanoseconds_borrowed)
-        }
-    }
-
-    machine wall_emit_ok(
-        seconds_final: u64,
-        nanoseconds_final: u32
-    ) -> SystemTimeDifference {
-        SystemTimeDifference::Ok {
-            duration: Duration {
-                seconds: seconds_final,
-                subsecond_nanoseconds: nanoseconds_final % 1000000000
+            },
+        false ->
+            SystemTimeDifference::Backwards {
+                amount: ordered_system_time_distance(
+                    earlier.seconds_since_unix_epoch,
+                    earlier.subsecond_nanoseconds,
+                    time.seconds_since_unix_epoch,
+                    time.subsecond_nanoseconds
+                )
             }
-        }
-    }
-
-    machine wall_emit_backwards(
-        seconds_final: u64,
-        nanoseconds_final: u32
-    ) -> SystemTimeDifference {
-        SystemTimeDifference::Backwards {
-            amount: Duration {
-                seconds: seconds_final,
-                subsecond_nanoseconds: nanoseconds_final % 1000000000
-            }
-        }
-    }
+    };
+    outcome
 }
 
 public data SystemTimeResult [copy] {
@@ -1079,77 +602,47 @@ public data SystemTimeResult [copy] {
 // `time + duration`; returns `Overflow` past `i64::MAX` seconds. Adding `2^63`
 // (`1 << 63`) maps the signed `i64` range monotonically onto `[0, 2^64)`, so
 // signed overflow becomes a standard unsigned wrap check (`sum_biased < seconds_biased`),
-// even when `duration.seconds` exceeds `i64::MAX`. The resulting seconds value
-// is computed with wrapping `i64` arithmetic.
+// even when `duration.seconds` exceeds `i64::MAX`.
 public machine system_time_checked_add(
     time: @SystemTime,
     duration: Duration
 ) -> SystemTimeResult {
     let nanoseconds_total: u32 = time.subsecond_nanoseconds + duration.subsecond_nanoseconds;
     let bias: u64 in |numeric_policy|::Wrapping = (1 as u64 + |numeric_policy|::Wrapping) << 63;
-    let seconds_biased: u64 in |numeric_policy|::Wrapping = (|numeric|::narrow_i64_to_u64_wrapping(time.seconds_since_unix_epoch) as + |numeric_policy|::Wrapping) + (bias);
-    let sum_biased: u64 in |numeric_policy|::Wrapping = (seconds_biased) + (duration.seconds as + |numeric_policy|::Wrapping);
+    let seconds_biased: u64 in |numeric_policy|::Wrapping = (|numeric|::narrow_i64_to_u64_wrapping(time.seconds_since_unix_epoch) as + |numeric_policy|::Wrapping) + bias;
+    let sum_biased: u64 in |numeric_policy|::Wrapping = seconds_biased + (duration.seconds as + |numeric_policy|::Wrapping);
     let add_wrapped: bool8 = sum_biased < seconds_biased;
     let seconds_sum: i64 in |numeric_policy|::Wrapping = (time.seconds_since_unix_epoch as + |numeric_policy|::Wrapping) + (|numeric|::narrow_u64_to_i64_wrapping(duration.seconds) as + |numeric_policy|::Wrapping);
-    transition nanoseconds_total >= 1000000000 {
-        true -> wall_add_carried(nanoseconds_total, seconds_sum as - |numeric_policy|::Wrapping, sum_biased as - |numeric_policy|::Wrapping, add_wrapped),
-        false -> wall_add_flat(nanoseconds_total, seconds_sum as - |numeric_policy|::Wrapping, add_wrapped)
-    }
-
-    machine wall_add_carried(
-        nanoseconds_total: u32,
-        seconds_sum: i64,
-        sum_biased: u64,
-        add_wrapped: bool8
-    ) -> SystemTimeResult {
-        let seconds_carried: i64 in |numeric_policy|::Wrapping = (seconds_sum as + |numeric_policy|::Wrapping) + 1;
-        let carried_biased: u64 in |numeric_policy|::Wrapping = (sum_biased as + |numeric_policy|::Wrapping) + 1;
-        let carry_wrapped: bool8 = carried_biased < sum_biased;
-        let nanoseconds_reduced: u32 in |numeric_policy|::Wrapping = (nanoseconds_total as + |numeric_policy|::Wrapping) - 1000000000;
-        transition add_wrapped {
-            true -> wall_add_overflow(),
-            false -> wall_add_carry_gate(nanoseconds_reduced as - |numeric_policy|::Wrapping, seconds_carried as - |numeric_policy|::Wrapping, carry_wrapped)
-        }
-    }
-
-    machine wall_add_carry_gate(
-        nanoseconds_reduced: u32,
-        seconds_carried: i64,
-        carry_wrapped: bool8
-    ) -> SystemTimeResult {
-        transition carry_wrapped {
-            true -> wall_add_overflow(),
-            false -> wall_add_emit(seconds_carried, nanoseconds_reduced)
-        }
-    }
-
-    machine wall_add_flat(
-        nanoseconds_total: u32,
-        seconds_sum: i64,
-        add_wrapped: bool8
-    ) -> SystemTimeResult {
-        transition add_wrapped {
-            true -> wall_add_overflow(),
-            false -> wall_add_emit(seconds_sum, nanoseconds_total)
-        }
-    }
-
-    machine wall_add_emit(
-        seconds_final: i64,
-        nanoseconds_final: u32
-    ) -> SystemTimeResult {
-        SystemTimeResult::Ok {
-            time: SystemTime {
-                seconds_since_unix_epoch: seconds_final,
-                subsecond_nanoseconds: nanoseconds_final % 1000000000
+    let outcome: SystemTimeResult = match nanoseconds_total >= 1000000000 {
+        true -> {
+            let seconds_carried: i64 in |numeric_policy|::Wrapping = seconds_sum + 1;
+            let carried_biased: u64 in |numeric_policy|::Wrapping = sum_biased + 1;
+            let carry_wrapped: bool8 = carried_biased < sum_biased;
+            let nanoseconds_reduced: u32 = ((nanoseconds_total as + |numeric_policy|::Wrapping) - 1000000000) as - |numeric_policy|::Wrapping;
+            match add_wrapped || carry_wrapped {
+                true -> SystemTimeResult::Overflow,
+                false ->
+                    SystemTimeResult::Ok {
+                        time: SystemTime {
+                            seconds_since_unix_epoch: seconds_carried as - |numeric_policy|::Wrapping,
+                            subsecond_nanoseconds: nanoseconds_reduced % 1000000000
+                        }
+                    }
             }
-        }
-    }
-
-    machine wall_add_overflow(
-    ) -> SystemTimeResult {
-        SystemTimeResult::Overflow
-    }
+        },
+        false ->
+            match add_wrapped {
+                true -> SystemTimeResult::Overflow,
+                false ->
+                    SystemTimeResult::Ok {
+                        time: SystemTime {
+                            seconds_since_unix_epoch: seconds_sum as - |numeric_policy|::Wrapping,
+                            subsecond_nanoseconds: nanoseconds_total % 1000000000
+                        }
+                    }
+            }
+    };
+    outcome
 }
 
 // `time - duration`; returns `Overflow` below `i64::MIN` seconds. Uses the same
@@ -1160,76 +653,42 @@ public machine system_time_checked_subtract(
 ) -> SystemTimeResult {
     let nanoseconds_fit: bool8 = time.subsecond_nanoseconds >= duration.subsecond_nanoseconds;
     let bias: u64 in |numeric_policy|::Wrapping = (1 as u64 + |numeric_policy|::Wrapping) << 63;
-    let seconds_biased: u64 in |numeric_policy|::Wrapping = (|numeric|::narrow_i64_to_u64_wrapping(time.seconds_since_unix_epoch) as + |numeric_policy|::Wrapping) + (bias);
-    let difference_biased: u64 in |numeric_policy|::Wrapping = (seconds_biased) - (duration.seconds as + |numeric_policy|::Wrapping);
+    let seconds_biased: u64 in |numeric_policy|::Wrapping = (|numeric|::narrow_i64_to_u64_wrapping(time.seconds_since_unix_epoch) as + |numeric_policy|::Wrapping) + bias;
+    let difference_biased: u64 in |numeric_policy|::Wrapping = seconds_biased - (duration.seconds as + |numeric_policy|::Wrapping);
     let subtract_wrapped: bool8 = difference_biased > seconds_biased;
     let seconds_difference: i64 in |numeric_policy|::Wrapping = (time.seconds_since_unix_epoch as + |numeric_policy|::Wrapping) - (|numeric|::narrow_u64_to_i64_wrapping(duration.seconds) as + |numeric_policy|::Wrapping);
-    let nanoseconds_direct: u32 = ((time.subsecond_nanoseconds as + |numeric_policy|::Wrapping) - (duration.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    let nanoseconds_borrowed: u32 = (((1000000000 as u32 + |numeric_policy|::Wrapping) - (duration.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) + (time.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    transition nanoseconds_fit {
-        true -> wall_sub_flat(seconds_difference as - |numeric_policy|::Wrapping, subtract_wrapped, nanoseconds_direct),
-        false ->
-            wall_sub_borrowed(
-                seconds_difference as - |numeric_policy|::Wrapping,
-                difference_biased as - |numeric_policy|::Wrapping,
-                subtract_wrapped,
-                nanoseconds_borrowed
-            )
-    }
-
-    machine wall_sub_flat(
-        seconds_difference: i64,
-        subtract_wrapped: bool8,
-        nanoseconds_direct: u32
-    ) -> SystemTimeResult {
-        transition subtract_wrapped {
-            true -> wall_sub_overflow(),
-            false -> wall_sub_emit(seconds_difference, nanoseconds_direct)
-        }
-    }
-
-    machine wall_sub_borrowed(
-        seconds_difference: i64,
-        difference_biased: u64,
-        subtract_wrapped: bool8,
-        nanoseconds_borrowed: u32
-    ) -> SystemTimeResult {
-        let seconds_borrowed: i64 in |numeric_policy|::Wrapping = (seconds_difference as + |numeric_policy|::Wrapping) - 1;
-        let borrowed_biased: u64 in |numeric_policy|::Wrapping = (difference_biased as + |numeric_policy|::Wrapping) - 1;
-        let borrow_wrapped: bool8 = borrowed_biased > difference_biased;
-        transition subtract_wrapped {
-            true -> wall_sub_overflow(),
-            false -> wall_sub_borrow_gate(seconds_borrowed as - |numeric_policy|::Wrapping, borrow_wrapped, nanoseconds_borrowed)
-        }
-    }
-
-    machine wall_sub_borrow_gate(
-        seconds_borrowed: i64,
-        borrow_wrapped: bool8,
-        nanoseconds_borrowed: u32
-    ) -> SystemTimeResult {
-        transition borrow_wrapped {
-            true -> wall_sub_overflow(),
-            false -> wall_sub_emit(seconds_borrowed, nanoseconds_borrowed)
-        }
-    }
-
-    machine wall_sub_emit(
-        seconds_final: i64,
-        nanoseconds_final: u32
-    ) -> SystemTimeResult {
-        SystemTimeResult::Ok {
-            time: SystemTime {
-                seconds_since_unix_epoch: seconds_final,
-                subsecond_nanoseconds: nanoseconds_final % 1000000000
+    let outcome: SystemTimeResult = match nanoseconds_fit {
+        true -> {
+            let nanoseconds_direct: u32 = ((time.subsecond_nanoseconds as + |numeric_policy|::Wrapping) - (duration.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+            match subtract_wrapped {
+                true -> SystemTimeResult::Overflow,
+                false ->
+                    SystemTimeResult::Ok {
+                        time: SystemTime {
+                            seconds_since_unix_epoch: seconds_difference as - |numeric_policy|::Wrapping,
+                            subsecond_nanoseconds: nanoseconds_direct % 1000000000
+                        }
+                    }
+            }
+        },
+        false -> {
+            let seconds_borrowed: i64 in |numeric_policy|::Wrapping = seconds_difference - 1;
+            let borrowed_biased: u64 in |numeric_policy|::Wrapping = difference_biased - 1;
+            let borrow_wrapped: bool8 = borrowed_biased > difference_biased;
+            let nanoseconds_borrowed: u32 = (((1000000000 as u32 + |numeric_policy|::Wrapping) - (duration.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) + (time.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+            match subtract_wrapped || borrow_wrapped {
+                true -> SystemTimeResult::Overflow,
+                false ->
+                    SystemTimeResult::Ok {
+                        time: SystemTime {
+                            seconds_since_unix_epoch: seconds_borrowed as - |numeric_policy|::Wrapping,
+                            subsecond_nanoseconds: nanoseconds_borrowed % 1000000000
+                        }
+                    }
             }
         }
-    }
-
-    machine wall_sub_overflow(
-    ) -> SystemTimeResult {
-        SystemTimeResult::Overflow
-    }
+    };
+    outcome
 }
 
 // `time + duration`, clamping at `SystemTime::MAX` on overflow.
@@ -1237,22 +696,11 @@ public machine system_time_saturating_add(
     time: @SystemTime,
     duration: Duration
 ) -> SystemTime {
-    let sum: SystemTimeResult = system_time_checked_add(time, duration);
-    transition sum {
-        SystemTimeResult::Ok { time as clamped } -> saturate_add_value(clamped),
-        SystemTimeResult::Overflow -> saturate_add_max()
-    }
-
-    machine saturate_add_value(
-        time: SystemTime
-    ) -> SystemTime {
-        time
-    }
-
-    machine saturate_add_max(
-    ) -> SystemTime {
-        SystemTime::MAX
-    }
+    let outcome: SystemTime = match system_time_checked_add(time, duration) {
+        SystemTimeResult::Ok { time as clamped } -> clamped,
+        SystemTimeResult::Overflow -> SystemTime::MAX
+    };
+    outcome
 }
 
 // `time - duration`, clamping at `SystemTime::MIN` (`i64::MIN` seconds) on underflow.
@@ -1260,60 +708,43 @@ public machine system_time_saturating_subtract(
     time: @SystemTime,
     duration: Duration
 ) -> SystemTime {
-    let difference: SystemTimeResult = system_time_checked_subtract(time, duration);
-    transition difference {
-        SystemTimeResult::Ok { time as clamped } -> saturate_value(clamped),
-        SystemTimeResult::Overflow -> saturate_min()
-    }
-
-    machine saturate_value(
-        time: SystemTime
-    ) -> SystemTime {
-        time
-    }
-
-    machine saturate_min(
-    ) -> SystemTime {
-        SystemTime::MIN
-    }
+    let outcome: SystemTime = match system_time_checked_subtract(time, duration) {
+        SystemTimeResult::Ok { time as clamped } -> clamped,
+        SystemTimeResult::Overflow -> SystemTime::MIN
+    };
+    outcome
 }
 
 // Clock-reading machines. Each declares `reaches |time_host|::TimeHost`;
 // callers acknowledge that reach directly, while the value types above carry no
 // clock access.
 
-// Fall back to 1 tick per second if the host reports 0, so division below is
-// always safe.
-machine nonzero_clock_frequency(
-    raw: u64
-) -> u64
-    ensures result > 0 {
-    transition raw > 0 {
-        true -> raw,
-        _ -> 1
-    }
+// Normalize a raw host tick count and tick frequency into whole seconds and
+// subsecond nanoseconds. Falls back to 1 tick/sec if the host reports 0, and
+// saturates remainder scaling if an extreme frequency would overflow.
+machine ticks_to_instant(
+    raw_ticks: u64,
+    raw_frequency: u64
+) -> Instant {
+    let frequency: u64 = match raw_frequency > 0 {
+        true -> raw_frequency,
+        false -> 1
+    };
+    let whole_seconds: u64 = raw_ticks / frequency;
+    let remainder: u64 = raw_ticks % frequency;
+    let scaled: u64 = ((remainder as + |numeric_policy|::Saturating) * 1000000000) as - |numeric_policy|::Saturating;
+    let subsecond: u32 = ((scaled / frequency) % 1000000000) as u32;
+    Instant { seconds: whole_seconds, subsecond_nanoseconds: subsecond }
 }
 
 // Read the monotonic clock and normalize raw ticks into whole seconds and
 // subsecond nanoseconds. `TimeHost` supplies only raw `u64` values; all unit
 // conversion happens here.
-//
-// If the reported frequency is extremely large, scaling the remainder saturates
-// instead of wrapping or faulting.
 public machine instant_now(
 ) -> Instant
-    reaches |time_host|::TimeHost {
-    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-    let frequency: u64 = nonzero_clock_frequency(|time_host|::TimeHost::monotonic_ticks_per_second());
-    let whole_seconds: u64 = ticks / frequency;
-    let remainder: u64 = ticks % frequency;
-    // Saturate instead of wrapping if an extreme frequency makes the product overflow.
-    let scaled_saturated: u64 in |numeric_policy|::Saturating = (remainder as + |numeric_policy|::Saturating) * 1000000000;
-    let scaled: u64 = scaled_saturated as - |numeric_policy|::Saturating;
-    let subnanos_wide: u64 = scaled / frequency;
-    // `% 1000000000` proves the `Instant` field bound; the quotient is already `< 10^9`.
-    let subsecond: u32 = (subnanos_wide % 1000000000) as u32;
-    Instant { seconds: whole_seconds, subsecond_nanoseconds: subsecond }
+    reaches |time_host|::TimeHost
+{
+    ticks_to_instant(|time_host|::TimeHost::monotonic_ticks(), |time_host|::TimeHost::monotonic_ticks_per_second())
 }
 
 // Read the wall clock in a single raw call (avoiding second-boundary tearing)
@@ -1322,39 +753,22 @@ public machine instant_now(
 // exact narrowing to `i64`.
 public machine system_time_now(
 ) -> SystemTime
-    reaches |time_host|::TimeHost {
-    let raw: u64 = |time_host|::TimeHost::wall_clock_raw();
-    let units: u64 = nonzero_clock_frequency(|time_host|::TimeHost::wall_clock_units_per_second());
-    let offset: u64 = |time_host|::TimeHost::wall_clock_epoch_offset_seconds();
-    let platform_seconds: u64 = raw / units;
-    let remainder: u64 = raw % units;
-    let scaled_saturated: u64 in |numeric_policy|::Saturating = (remainder as + |numeric_policy|::Saturating) * 1000000000;
-    let scaled: u64 = scaled_saturated as - |numeric_policy|::Saturating;
-    let subnanos_wide: u64 = scaled / units;
-    let subsecond: u32 = (subnanos_wide % 1000000000) as u32;
-    let is_after_epoch: bool8 = platform_seconds >= offset;
-    let unix_wrapped: u64 in |numeric_policy|::Wrapping = (platform_seconds as + |numeric_policy|::Wrapping) - (offset as + |numeric_policy|::Wrapping);
-    let unix_bounded: u64 = (unix_wrapped as - |numeric_policy|::Wrapping) % 9223372036854775807;
-    let unix_seconds: i64 = |numeric|::narrow_u64_to_i64_exact(unix_bounded);
-    transition is_after_epoch {
-        true -> wall_now_emit(unix_seconds, subsecond),
-        false -> wall_now_before_epoch()
-    }
-
-    machine wall_now_emit(
-        unix_seconds: i64,
-        subsecond: u32
-    ) -> SystemTime {
-        SystemTime {
-            seconds_since_unix_epoch: unix_seconds,
-            subsecond_nanoseconds: subsecond % 1000000000
-        }
-    }
-
-    machine wall_now_before_epoch(
-    ) -> SystemTime {
-        SystemTime::UNIX_EPOCH
-    }
+    reaches |time_host|::TimeHost
+{
+    let normalized: Instant = ticks_to_instant(|time_host|::TimeHost::wall_clock_raw(), |time_host|::TimeHost::wall_clock_units_per_second());
+    let epoch_offset: u64 = |time_host|::TimeHost::wall_clock_epoch_offset_seconds();
+    let outcome: SystemTime = match normalized.seconds >= epoch_offset {
+        true -> {
+            let unix_wrapped: u64 in |numeric_policy|::Wrapping = (normalized.seconds as + |numeric_policy|::Wrapping) - (epoch_offset as + |numeric_policy|::Wrapping);
+            let unix_seconds: i64 = |numeric|::narrow_u64_to_i64_exact((unix_wrapped as - |numeric_policy|::Wrapping) % 9223372036854775807);
+            SystemTime {
+                seconds_since_unix_epoch: unix_seconds,
+                subsecond_nanoseconds: normalized.subsecond_nanoseconds % 1000000000
+            }
+        },
+        false -> SystemTime::UNIX_EPOCH
+    };
+    outcome
 }
 
 // Elapsed monotonic time since `start`, clamping to `Duration::ZERO` if `start`
@@ -1362,75 +776,10 @@ public machine system_time_now(
 public machine elapsed_since(
     start: Instant
 ) -> Duration
-    reaches |time_host|::TimeHost {
-    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-    let frequency: u64 = nonzero_clock_frequency(|time_host|::TimeHost::monotonic_ticks_per_second());
-    let now_seconds: u64 = ticks / frequency;
-    let remainder: u64 = ticks % frequency;
-    let scaled_saturated: u64 in |numeric_policy|::Saturating = (remainder as + |numeric_policy|::Saturating) * 1000000000;
-    let scaled: u64 = scaled_saturated as - |numeric_policy|::Saturating;
-    let subnanos_wide: u64 = scaled / frequency;
-    let now_subsecond_wide: u64 = subnanos_wide % 1000000000;
-    let now_subsecond: u32 = |numeric|::narrow_u64_to_u32_exact(now_subsecond_wide);
-    let seconds_bigger: bool8 = now_seconds > start.seconds;
-    let seconds_equal: bool8 = now_seconds == start.seconds;
-    let nanoseconds_fit: bool8 = now_subsecond >= start.subsecond_nanoseconds;
-    let seconds_direct: u64 in |numeric_policy|::Wrapping = (now_seconds as + |numeric_policy|::Wrapping) - (start.seconds as + |numeric_policy|::Wrapping);
-    let seconds_borrowed: u64 in |numeric_policy|::Wrapping = (seconds_direct) - 1;
-    let nanoseconds_direct: u32 = ((now_subsecond as + |numeric_policy|::Wrapping) - (start.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    let nanoseconds_borrowed: u32 = (((1000000000 as u32 + |numeric_policy|::Wrapping) - (start.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) + (now_subsecond as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    transition seconds_bigger == true {
-        true ->
-            elapsed_bigger(
-                nanoseconds_fit,
-                seconds_direct as - |numeric_policy|::Wrapping,
-                seconds_borrowed as - |numeric_policy|::Wrapping,
-                nanoseconds_direct,
-                nanoseconds_borrowed
-            ),
-        false -> elapsed_equal_or_less(seconds_equal, nanoseconds_fit, seconds_direct as - |numeric_policy|::Wrapping, nanoseconds_direct)
-    }
-
-    machine elapsed_bigger(
-        nanoseconds_fit: bool8,
-        seconds_direct: u64,
-        seconds_borrowed: u64,
-        nanoseconds_direct: u32,
-        nanoseconds_borrowed: u32
-    ) -> Duration {
-        transition nanoseconds_fit {
-            true -> elapsed_emit(seconds_direct, nanoseconds_direct),
-            false -> elapsed_emit(seconds_borrowed, nanoseconds_borrowed)
-        }
-    }
-
-    machine elapsed_equal_or_less(
-        seconds_equal: bool8,
-        nanoseconds_fit: bool8,
-        seconds_direct: u64,
-        nanoseconds_direct: u32
-    ) -> Duration {
-        transition seconds_equal && nanoseconds_fit {
-            true -> elapsed_emit(seconds_direct, nanoseconds_direct),
-            false -> elapsed_backwards()
-        }
-    }
-
-    machine elapsed_emit(
-        seconds_final: u64,
-        nanoseconds_final: u32
-    ) -> Duration {
-        Duration {
-            seconds: seconds_final,
-            subsecond_nanoseconds: nanoseconds_final % 1000000000
-        }
-    }
-
-    // Clamp to zero if `start` is ahead of now.
-    machine elapsed_backwards(
-    ) -> Duration {
-        Duration::ZERO
-    }
+    reaches |time_host|::TimeHost
+{
+    let current: Instant = instant_now();
+    instant_duration_since(@current, start)
 }
 
 // Sleep for at least `duration` (rounded down to whole milliseconds) in a
@@ -1442,7 +791,8 @@ public machine sleep_for(
 ) -> u32
     reaches |time_host|::TimeHost
     blocks?
-    terminates? {
+    terminates?
+{
     let seconds_scaled: u64 in |numeric_policy|::Saturating = (duration.seconds as + |numeric_policy|::Saturating) * 1000;
     let subsecond_milliseconds: u32 = duration.subsecond_nanoseconds / 1000000;
     let total: u64 in |numeric_policy|::Saturating = seconds_scaled + (|numeric|::widen_u32_to_u64(subsecond_milliseconds) as + |numeric_policy|::Saturating);

@@ -441,9 +441,9 @@ public machine rotate_elements_right(
 public machine reduce_sum(
     input: @|simd|::Lanes<f32, 4>
 ) -> f32 {
-    mutable out: [f32; 1];
-    hsum_f32x4(@write out, input);
-    out[0]
+    mutable result_values: [f32; 1];
+    hsum_f32x4(@write result_values, input);
+    result_values[0]
 }
 
 asm machine hsum_f32x4(
@@ -457,9 +457,9 @@ asm machine hsum_f32x4(
 public machine reduce_min(
     input: @|simd|::Lanes<f32, 4>
 ) -> f32 {
-    mutable out: [f32; 1];
-    hmin_f32x4(@write out, input);
-    out[0]
+    mutable result_values: [f32; 1];
+    hmin_f32x4(@write result_values, input);
+    result_values[0]
 }
 
 asm machine hmin_f32x4(
@@ -473,9 +473,9 @@ asm machine hmin_f32x4(
 public machine reduce_max(
     input: @|simd|::Lanes<f32, 4>
 ) -> f32 {
-    mutable out: [f32; 1];
-    hmax_f32x4(@write out, input);
-    out[0]
+    mutable result_values: [f32; 1];
+    hmax_f32x4(@write result_values, input);
+    result_values[0]
 }
 
 asm machine hmax_f32x4(
@@ -492,9 +492,9 @@ public machine shuffle_const<const Control: u64>(
 ) -> |simd|::Lanes<f32, 4>
     requires Control < 256u64
 {
-    mutable out: [f32; 4];
-    vpshufd_f32x4::<Control>(@write out, input);
-    |simd|::Lanes { values: out }
+    mutable result_values: [f32; 4];
+    vpshufd_f32x4::<Control>(@write result_values, input);
+    |simd|::Lanes { values: result_values }
 }
 
 asm machine vpshufd_f32x4<const Control: u64>(

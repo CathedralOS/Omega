@@ -1,3 +1,5 @@
+use simd/lane_helpers.omg;
+
 // Lane zero corresponds to the first element in memory. Ordinary fixed arrays
 // carry the extent proof across loads and stores, including partial rows.
 public data Lanes<T [copy], const N: u64> [copy] {
@@ -11,155 +13,63 @@ public data Rows4x4 {
     row3: Lanes<i16, 8>;
 }
 
+machine low_lanes<T [copy], const Full: u64, const Half: u64>(
+    input: @Lanes<T, Full>
+) -> Lanes<T, Half>
+    requires Half <= Full
+{
+    Lanes {
+        values: |lane_helpers|::low_array::<T, Full, Half>(@input.values)
+    }
+}
+
+machine high_lanes<T [copy], const Full: u64, const Half: u64>(
+    input: @Lanes<T, Full>
+) -> Lanes<T, Half>
+    requires Half + Half == Full
+{
+    Lanes {
+        values: |lane_helpers|::high_array::<T, Full, Half>(@input.values)
+    }
+}
+
+machine join_lanes<T [copy], const Half: u64, const Full: u64>(
+    low_half: @Lanes<T, Half>,
+    high_half: @Lanes<T, Half>
+) -> Lanes<T, Full>
+    requires Half + Half == Full
+{
+    Lanes {
+        values: |lane_helpers|::join_arrays::<T, Half, Full>(@low_half.values, @high_half.values)
+    }
+}
+
 public machine i8x64(
     value: i8
 ) -> Lanes<i8, 64> {
-    Lanes {
-        values: [
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value
-        ]
-    }
+    Lanes { values: |lane_helpers|::splat_64::<i8>(value) }
 }
 
 public machine u16x16(
     value: u16
 ) -> Lanes<u16, 16> {
-    Lanes {
-        values: [
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value
-        ]
-    }
+    Lanes { values: |lane_helpers|::splat_16::<u16>(value) }
 }
 
 public machine u16x32(
     value: u16
 ) -> Lanes<u16, 32> {
-    Lanes {
-        values: [
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value,
-            value
-        ]
-    }
+    Lanes { values: |lane_helpers|::splat_32::<u16>(value) }
 }
 
 public machine i64x4(
     value: i64
 ) -> Lanes<i64, 4> {
-    Lanes { values: [value, value, value, value] }
+    Lanes { values: |lane_helpers|::splat_4::<i64>(value) }
 }
 
 public machine i64x8(
     value: i64
 ) -> Lanes<i64, 8> {
-    Lanes {
-        values: [value, value, value, value, value, value, value, value]
-    }
+    Lanes { values: |lane_helpers|::splat_8::<i64>(value) }
 }

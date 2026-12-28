@@ -6,6 +6,7 @@ use simd/mask.omg;
 use simd/simd.omg;
 use simd/u32x4.omg;
 use simd/u8x16.omg;
+use simd/raw_ops.omg;
 
 // Portable 2-lane unsigned 64-bit SIMD operations.
 
@@ -36,30 +37,15 @@ public machine splat(
     |simd|::Lanes { values: [value, value] }
 }
 
-asm machine vcast_u64x2_to_u8x16(
-    destination: @write [u8; 16],
-    source: @|simd|::Lanes<u64, 2>
-) {
-    vcast_u64x2_to_u8x16 $destination, source.values;
-    ret;
-}
-
-asm machine vcast_u8x16_to_u64x2(
-    destination: @write [u64; 2],
-    source: @|simd|::Lanes<u8, 16>
-) {
-    vcast_u8x16_to_u64x2 $destination, source.values;
-    ret;
-}
-
 public machine from_le_bytes(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<u64, 2>
-    requires source.length >= 16u64 && offset <= source.length - 16u64 {
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
     let raw: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, offset);
     mutable values: [u64; 2];
-    vcast_u8x16_to_u64x2(@write values, @raw);
+    |raw_ops|::vcast_u8x16_to_u64x2(@write values, @raw.values);
     |simd|::Lanes { values: values }
 }
 
@@ -68,7 +54,8 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<u64, 2>
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
     let raw: |simd|::Lanes<u8, 16> = to_le_bytes(value);
     |u8x16|::store_slice(destination, offset, @raw);
 }
@@ -77,7 +64,7 @@ public machine to_le_bytes(
     input: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u8, 16> {
     mutable values: [u8; 16];
-    vcast_u64x2_to_u8x16(@write values, input);
+    |raw_ops|::vcast_u64x2_to_u8x16(@write values, @input.values);
     |simd|::Lanes { values: values }
 }
 
@@ -140,7 +127,8 @@ asm machine vpsubq(
 public machine shift_left<const Count: u64>(
     source: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2>
-    requires Count < 64u64 {
+    requires Count < 64u64
+{
     mutable values: [u64; 2];
     vpsllq::<Count>(@write values, source);
     |simd|::Lanes { values: values }
@@ -150,7 +138,8 @@ asm machine vpsllq<const Count: u64>(
     destination: @write [u64; 2],
     left: @|simd|::Lanes<u64, 2>
 )
-    requires Count < 64u64 {
+    requires Count < 64u64
+{
     vpsllq $destination, left.values, Count;
     ret;
 }
@@ -158,7 +147,8 @@ asm machine vpsllq<const Count: u64>(
 public machine shift_right<const Count: u64>(
     source: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2>
-    requires Count < 64u64 {
+    requires Count < 64u64
+{
     mutable values: [u64; 2];
     vpsrlq::<Count>(@write values, source);
     |simd|::Lanes { values: values }
@@ -168,7 +158,8 @@ asm machine vpsrlq<const Count: u64>(
     destination: @write [u64; 2],
     left: @|simd|::Lanes<u64, 2>
 )
-    requires Count < 64u64 {
+    requires Count < 64u64
+{
     vpsrlq $destination, left.values, Count;
     ret;
 }
@@ -193,7 +184,7 @@ public machine bit_and(
     let rhs: |simd|::Lanes<u8, 16> = to_le_bytes(right);
     let combined: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@lhs, @rhs);
     mutable values: [u64; 2];
-    vcast_u8x16_to_u64x2(@write values, @combined);
+    |raw_ops|::vcast_u8x16_to_u64x2(@write values, @combined.values);
     |simd|::Lanes { values: values }
 }
 
@@ -205,7 +196,7 @@ public machine bit_or(
     let rhs: |simd|::Lanes<u8, 16> = to_le_bytes(right);
     let combined: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@lhs, @rhs);
     mutable values: [u64; 2];
-    vcast_u8x16_to_u64x2(@write values, @combined);
+    |raw_ops|::vcast_u8x16_to_u64x2(@write values, @combined.values);
     |simd|::Lanes { values: values }
 }
 
@@ -217,7 +208,7 @@ public machine bit_xor(
     let rhs: |simd|::Lanes<u8, 16> = to_le_bytes(right);
     let combined: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@lhs, @rhs);
     mutable values: [u64; 2];
-    vcast_u8x16_to_u64x2(@write values, @combined);
+    |raw_ops|::vcast_u8x16_to_u64x2(@write values, @combined.values);
     |simd|::Lanes { values: values }
 }
 
@@ -227,7 +218,7 @@ public machine bit_not(
     let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
     let inverted: |simd|::Lanes<u8, 16> = |u8x16|::bit_not(@raw);
     mutable values: [u64; 2];
-    vcast_u8x16_to_u64x2(@write values, @inverted);
+    |raw_ops|::vcast_u8x16_to_u64x2(@write values, @inverted.values);
     |simd|::Lanes { values: values }
 }
 
@@ -235,27 +226,19 @@ public machine cmp_eq(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
 ) -> |mask|::Mask<u64, 2>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
-    mutable out: [u64; 2];
-    vpcmpeqq(@write out, left, right);
-    |mask|::Mask { lanes: out }
-}
-
-asm machine vpcmpeqq(
-    destination: @write [u64; 2],
-    left: @|simd|::Lanes<u64, 2>,
-    right: @|simd|::Lanes<u64, 2>
-)
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
-    vpcmpeqq $destination, left.values, right.values;
-    ret;
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    mutable result_values: [u64; 2];
+    |raw_ops|::vpcmpeqq(@write result_values, @left.values, @right.values);
+    |mask|::Mask { lanes: result_values }
 }
 
 public machine cmp_ne(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
 ) -> |mask|::Mask<u64, 2>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let eq: |mask|::Mask<u64, 2> = cmp_eq(left, right);
     |mask|::not_u64x2(@eq)
 }
@@ -283,9 +266,9 @@ public machine cmp_gt(
     let tie_gt: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@eq_hi, @gt_lo);
     let combined: |simd|::Lanes<u32, 4> = |u32x4|::bit_or(@gt_hi, @tie_gt);
     let combined_bytes: |simd|::Lanes<u8, 16> = |u32x4|::to_le_bytes(@combined);
-    mutable out: [u64; 2];
-    vcast_u8x16_to_u64x2(@write out, @combined_bytes);
-    |mask|::Mask { lanes: out }
+    mutable result_values: [u64; 2];
+    |raw_ops|::vcast_u8x16_to_u64x2(@write result_values, @combined_bytes.values);
+    |mask|::Mask { lanes: result_values }
 }
 
 public machine cmp_lt(
@@ -355,7 +338,7 @@ public machine shift_elements_left(
         _ -> |u8x16|::splat(0u8)
     };
     mutable values: [u64; 2];
-    vcast_u8x16_to_u64x2(@write values, @shifted);
+    |raw_ops|::vcast_u8x16_to_u64x2(@write values, @shifted.values);
     |simd|::Lanes { values: values }
 }
 
@@ -370,7 +353,7 @@ public machine shift_elements_right(
         _ -> |u8x16|::splat(0u8)
     };
     mutable values: [u64; 2];
-    vcast_u8x16_to_u64x2(@write values, @shifted);
+    |raw_ops|::vcast_u8x16_to_u64x2(@write values, @shifted.values);
     |simd|::Lanes { values: values }
 }
 
@@ -384,7 +367,7 @@ public machine rotate_elements_left(
         false -> |u8x16|::bit_or(@|u8x16|::shift_elements_left_const::<8u64>(@raw), @|u8x16|::shift_elements_right_const::<8u64>(@raw))
     };
     mutable values: [u64; 2];
-    vcast_u8x16_to_u64x2(@write values, @rotated);
+    |raw_ops|::vcast_u8x16_to_u64x2(@write values, @rotated.values);
     |simd|::Lanes { values: values }
 }
 
@@ -401,55 +384,55 @@ machine high_lane_to_low(
     let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
     let shifted: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<8u64>(@raw);
     mutable values: [u64; 2];
-    vcast_u8x16_to_u64x2(@write values, @shifted);
+    |raw_ops|::vcast_u8x16_to_u64x2(@write values, @shifted.values);
     |simd|::Lanes { values: values }
 }
 
 public machine reduce_sum(
     input: @|simd|::Lanes<u64, 2>
 ) -> u64 {
-    let hi: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
-    let total: |simd|::Lanes<u64, 2> = wrapping_add(input, @hi);
+    let high_half: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
+    let total: |simd|::Lanes<u64, 2> = wrapping_add(input, @high_half);
     total.values[0]
 }
 
 public machine reduce_min(
     input: @|simd|::Lanes<u64, 2>
 ) -> u64 {
-    let hi: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
-    let reduced: |simd|::Lanes<u64, 2> = min(input, @hi);
+    let high_half: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
+    let reduced: |simd|::Lanes<u64, 2> = min(input, @high_half);
     reduced.values[0]
 }
 
 public machine reduce_max(
     input: @|simd|::Lanes<u64, 2>
 ) -> u64 {
-    let hi: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
-    let reduced: |simd|::Lanes<u64, 2> = max(input, @hi);
+    let high_half: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
+    let reduced: |simd|::Lanes<u64, 2> = max(input, @high_half);
     reduced.values[0]
 }
 
 public machine reduce_and(
     input: @|simd|::Lanes<u64, 2>
 ) -> u64 {
-    let hi: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
-    let combined: |simd|::Lanes<u64, 2> = bit_and(input, @hi);
+    let high_half: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
+    let combined: |simd|::Lanes<u64, 2> = bit_and(input, @high_half);
     combined.values[0]
 }
 
 public machine reduce_or(
     input: @|simd|::Lanes<u64, 2>
 ) -> u64 {
-    let hi: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
-    let combined: |simd|::Lanes<u64, 2> = bit_or(input, @hi);
+    let high_half: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
+    let combined: |simd|::Lanes<u64, 2> = bit_or(input, @high_half);
     combined.values[0]
 }
 
 public machine reduce_xor(
     input: @|simd|::Lanes<u64, 2>
 ) -> u64 {
-    let hi: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
-    let combined: |simd|::Lanes<u64, 2> = bit_xor(input, @hi);
+    let high_half: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
+    let combined: |simd|::Lanes<u64, 2> = bit_xor(input, @high_half);
     combined.values[0]
 }
 
@@ -459,7 +442,8 @@ public machine clmul(
     right: u64
 ) -> |simd|::Lanes<u64, 2>
     crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq))
-        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull)) {
+        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull))
+{
     let left_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: [left, 0u64] };
     let right_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: [right, 0u64] };
     let left_bytes: |simd|::Lanes<u8, 16> = to_le_bytes(@left_lanes);
@@ -468,7 +452,7 @@ public machine clmul(
     vclmul_step(@write product, @left_bytes, @right_bytes);
     let product_bytes: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: product };
     mutable values: [u64; 2];
-    vcast_u8x16_to_u64x2(@write values, @product_bytes);
+    |raw_ops|::vcast_u8x16_to_u64x2(@write values, @product_bytes.values);
     |simd|::Lanes { values: values }
 }
 
@@ -478,7 +462,8 @@ asm machine vclmul_step(
     right: @|simd|::Lanes<u8, 16>
 )
     crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq))
-        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull)) {
+        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull))
+{
     vclmul_step $destination, left.values, right.values;
     ret;
 }

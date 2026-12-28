@@ -1,3 +1,4 @@
+use simd/raw_ops.omg;
 use simd/simd.omg;
 
 // The transpose reads four lanes per row. The upper four lanes of each
@@ -5,115 +6,61 @@ use simd/simd.omg;
 public machine transpose4x4(
     input: @|simd|::Rows4x4
 ) -> |simd|::Rows4x4 {
-    mutable ab: [i16; 8];
-    mutable cd: [i16; 8];
-    mutable low: [i16; 8];
-    mutable high: [i16; 8];
-    mutable first_value: [i16; 8];
-    mutable second_value: [i16; 8];
-    mutable r2: [i16; 8];
-    mutable r3: [i16; 8];
-    vpunpcklwd(@write ab, @input.row0.values, @input.row1.values);
-    vpunpcklwd(@write cd, @input.row2.values, @input.row3.values);
-    vpunpckldq(@write low, @ab, @cd);
-    vpunpckhdq(@write high, @ab, @cd);
-    vpunpcklqdq(@write first_value, @low, @low);
-    vpunpckhqdq(@write second_value, @low, @low);
-    vpunpcklqdq(@write r2, @high, @high);
-    vpunpckhqdq(@write r3, @high, @high);
+    mutable rows_01_low: [i16; 8];
+    mutable rows_23_low: [i16; 8];
+    mutable low_quads: [i16; 8];
+    mutable high_quads: [i16; 8];
+    mutable transposed_row0: [i16; 8];
+    mutable transposed_row1: [i16; 8];
+    mutable transposed_row2: [i16; 8];
+    mutable transposed_row3: [i16; 8];
+    |raw_ops|::vpunpcklwd(@write rows_01_low, @input.row0.values, @input.row1.values);
+    |raw_ops|::vpunpcklwd(@write rows_23_low, @input.row2.values, @input.row3.values);
+    |raw_ops|::vpunpckldq(@write low_quads, @rows_01_low, @rows_23_low);
+    |raw_ops|::vpunpckhdq(@write high_quads, @rows_01_low, @rows_23_low);
+    |raw_ops|::vpunpcklqdq(@write transposed_row0, @low_quads, @low_quads);
+    |raw_ops|::vpunpckhqdq(@write transposed_row1, @low_quads, @low_quads);
+    |raw_ops|::vpunpcklqdq(@write transposed_row2, @high_quads, @high_quads);
+    |raw_ops|::vpunpckhqdq(@write transposed_row3, @high_quads, @high_quads);
     |simd|::Rows4x4 {
-        row0: |simd|::Lanes { values: first_value },
-        row1: |simd|::Lanes { values: second_value },
-        row2: |simd|::Lanes { values: r2 },
-        row3: |simd|::Lanes { values: r3 }
+        row0: |simd|::Lanes { values: transposed_row0 },
+        row1: |simd|::Lanes { values: transposed_row1 },
+        row2: |simd|::Lanes { values: transposed_row2 },
+        row3: |simd|::Lanes { values: transposed_row3 }
     }
-}
-
-asm machine vpunpcklwd(
-    destination: @write [i16; 8],
-    left: @[i16; 8],
-    right: @[i16; 8]
-) {
-    vpunpcklwd $destination, left, right;
-    ret;
-}
-
-asm machine vpunpckldq(
-    destination: @write [i16; 8],
-    left: @[i16; 8],
-    right: @[i16; 8]
-) {
-    vpunpckldq $destination, left, right;
-    ret;
-}
-
-asm machine vpunpckhdq(
-    destination: @write [i16; 8],
-    left: @[i16; 8],
-    right: @[i16; 8]
-) {
-    vpunpckhdq $destination, left, right;
-    ret;
-}
-
-asm machine vpunpcklqdq(
-    destination: @write [i16; 8],
-    left: @[i16; 8],
-    right: @[i16; 8]
-) {
-    vpunpcklqdq $destination, left, right;
-    ret;
-}
-
-asm machine vpunpckhqdq(
-    destination: @write [i16; 8],
-    left: @[i16; 8],
-    right: @[i16; 8]
-) {
-    vpunpckhqdq $destination, left, right;
-    ret;
 }
 
 public machine transpose4x4_pair(
     input: @|simd|::Rows4x4
 ) -> |simd|::Rows4x4 {
-    mutable a01: [i16; 8];
-    mutable a23: [i16; 8];
-    mutable b01: [i16; 8];
-    mutable b23: [i16; 8];
-    mutable ac01: [i16; 8];
-    mutable ac23: [i16; 8];
-    mutable bc01: [i16; 8];
-    mutable bc23: [i16; 8];
-    mutable c0: [i16; 8];
-    mutable c1: [i16; 8];
-    mutable c2: [i16; 8];
-    mutable c3: [i16; 8];
-    vpunpcklwd(@write a01, @input.row0.values, @input.row1.values);
-    vpunpcklwd(@write a23, @input.row2.values, @input.row3.values);
-    vpunpckhwd(@write b01, @input.row0.values, @input.row1.values);
-    vpunpckhwd(@write b23, @input.row2.values, @input.row3.values);
-    vpunpckldq(@write ac01, @a01, @a23);
-    vpunpckhdq(@write ac23, @a01, @a23);
-    vpunpckldq(@write bc01, @b01, @b23);
-    vpunpckhdq(@write bc23, @b01, @b23);
-    vpunpcklqdq(@write c0, @ac01, @bc01);
-    vpunpckhqdq(@write c1, @ac01, @bc01);
-    vpunpcklqdq(@write c2, @ac23, @bc23);
-    vpunpckhqdq(@write c3, @ac23, @bc23);
+    mutable rows_01_low: [i16; 8];
+    mutable rows_23_low: [i16; 8];
+    mutable rows_01_high: [i16; 8];
+    mutable rows_23_high: [i16; 8];
+    mutable low_pair_first: [i16; 8];
+    mutable low_pair_second: [i16; 8];
+    mutable high_pair_first: [i16; 8];
+    mutable high_pair_second: [i16; 8];
+    mutable transposed_row0: [i16; 8];
+    mutable transposed_row1: [i16; 8];
+    mutable transposed_row2: [i16; 8];
+    mutable transposed_row3: [i16; 8];
+    |raw_ops|::vpunpcklwd(@write rows_01_low, @input.row0.values, @input.row1.values);
+    |raw_ops|::vpunpcklwd(@write rows_23_low, @input.row2.values, @input.row3.values);
+    |raw_ops|::vpunpckhwd(@write rows_01_high, @input.row0.values, @input.row1.values);
+    |raw_ops|::vpunpckhwd(@write rows_23_high, @input.row2.values, @input.row3.values);
+    |raw_ops|::vpunpckldq(@write low_pair_first, @rows_01_low, @rows_23_low);
+    |raw_ops|::vpunpckhdq(@write low_pair_second, @rows_01_low, @rows_23_low);
+    |raw_ops|::vpunpckldq(@write high_pair_first, @rows_01_high, @rows_23_high);
+    |raw_ops|::vpunpckhdq(@write high_pair_second, @rows_01_high, @rows_23_high);
+    |raw_ops|::vpunpcklqdq(@write transposed_row0, @low_pair_first, @high_pair_first);
+    |raw_ops|::vpunpckhqdq(@write transposed_row1, @low_pair_first, @high_pair_first);
+    |raw_ops|::vpunpcklqdq(@write transposed_row2, @low_pair_second, @high_pair_second);
+    |raw_ops|::vpunpckhqdq(@write transposed_row3, @low_pair_second, @high_pair_second);
     |simd|::Rows4x4 {
-        row0: |simd|::Lanes { values: c0 },
-        row1: |simd|::Lanes { values: c1 },
-        row2: |simd|::Lanes { values: c2 },
-        row3: |simd|::Lanes { values: c3 }
+        row0: |simd|::Lanes { values: transposed_row0 },
+        row1: |simd|::Lanes { values: transposed_row1 },
+        row2: |simd|::Lanes { values: transposed_row2 },
+        row3: |simd|::Lanes { values: transposed_row3 }
     }
-}
-
-asm machine vpunpckhwd(
-    destination: @write [i16; 8],
-    left: @[i16; 8],
-    right: @[i16; 8]
-) {
-    vpunpckhwd $destination, left, right;
-    ret;
 }

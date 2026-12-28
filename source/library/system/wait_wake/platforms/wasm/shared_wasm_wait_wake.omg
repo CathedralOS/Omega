@@ -1,0 +1,70 @@
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/wasm_primitives.omg as wasm_prim;
+
+// Shared WebAssembly `WaitWake` and `AtomicWaitWake` operations over
+// `memory.atomic.wait64` and `memory.atomic.notify` for all Wasm targets.
+
+machine decode_wait_outcome(
+    status: i32
+) -> |core_wait|::WaitOutcome {
+    transition status == 1i32 {
+        true -> |core_wait|::WaitOutcome::Mismatched,
+        false -> |core_wait|::WaitOutcome::Woken
+    }
+}
+
+machine decode_wake_count(
+    woken_count: i32
+) -> |core_wait|::WakeCount {
+    transition woken_count >= 0i32 {
+        true -> |core_wait|::WakeCount::Known { count: woken_count as u64 },
+        false -> |core_wait|::WakeCount::Unreported
+    }
+}
+
+machine clamp_notify_limit(
+    limit: u64
+) -> u32 {
+    transition limit > 4294967295u64 {
+        true -> 4294967295u32,
+        false -> (limit as u32)
+    }
+}
+
+machine wasm_wait(
+    word: @u64,
+    expected: u64
+) -> |core_wait|::WaitOutcome
+    reaches |core_wait|::WaitWake
+    blocks?
+{
+    decode_wait_outcome(blocks? |wasm_prim|::WasmThreads::wait64(word, expected, -1i64))
+}
+
+machine wasm_wake_many(
+    word: @u64,
+    limit: u64
+) -> |core_wait|::WakeCount
+    reaches |core_wait|::WaitWake
+{
+    decode_wake_count(|wasm_prim|::WasmThreads::notify(word, clamp_notify_limit(limit)))
+}
+
+machine wasm_atomic_wait(
+    word: @AtomicU64,
+    expected: u64
+) -> |core_wait|::WaitOutcome
+    reaches |core_wait|::WaitWake
+    blocks?
+{
+    decode_wait_outcome(blocks? |wasm_prim|::WasmThreads::atomic_wait64(word, expected, -1i64))
+}
+
+machine wasm_atomic_wake_many(
+    word: @AtomicU64,
+    limit: u64
+) -> |core_wait|::WakeCount
+    reaches |core_wait|::WaitWake
+{
+    decode_wake_count(|wasm_prim|::WasmThreads::atomic_notify(word, clamp_notify_limit(limit)))
+}
