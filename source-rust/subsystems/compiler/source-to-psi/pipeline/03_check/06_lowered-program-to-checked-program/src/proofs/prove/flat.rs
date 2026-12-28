@@ -35,6 +35,8 @@ const EDGE_LE: u8 = 0;
 const EDGE_LT: u8 = 1;
 const EDGE_EQ_FWD: u8 = 2;
 const EDGE_EQ_REV: u8 = 3;
+// A guard's source index names two linked equalities for one Boolean slot.
+const EDGE_GUARD: u8 = 4;
 
 // Per-conjunct SIMD batch hint codes.
 const HINT_NONE: u8 = 0;
@@ -160,6 +162,15 @@ struct NonValEqNode {
     premise_id: u32,
     value_on_left: bool,
     next: u32,
+}
+
+struct GuardOrder {
+    observation: u32,
+    equation: u32,
+    integer: IntegerType,
+    left: ValueId,
+    right: ValueId,
+    strict: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1128,7 +1139,14 @@ impl FlatFacts {
     }
 
     #[inline(always)]
-    fn push_nonval_eq(&mut self, slot: u32, premise_id: u32, value_on_left: bool) {
+    fn push_nonval_eq(
+        &mut self,
+        inputs: Inputs<'_>,
+        props: &[&Proposition],
+        slot: u32,
+        premise_id: u32,
+        value_on_left: bool,
+    ) {
         let head = self.slot_nonval_head[slot as usize];
         let node_id = self.nonval_eqs.len() as u32;
         self.nonval_eqs.push(NonValEqNode {
@@ -1137,6 +1155,121 @@ impl FlatFacts {
             next: head,
         });
         self.slot_nonval_head[slot as usize] = node_id;
+        // A comparison definition and the branch observation can arrive in
+        // either order. Check just the preceding equality for this same value.
+        if head != EMPTY_SLOT
+            && let Some(guard) = self.guard_order(props, node_id)
+            && let Some(left) = self.ensure_slot(inputs, guard.left, guard.integer)
+            && let Some(right) = self.ensure_slot(inputs, guard.right, guard.integer)
+        {
+            let edges = match self.slot_kind[left as usize] {
+                0 => &mut self.rel_u64,
+                1 => &mut self.rel_i64,
+                _ => return,
+            };
+            edges.push(left, right, u8::from(guard.strict), EDGE_GUARD, node_id);
+        }
+    }
+
+    fn guard_order(&self, props: &[&Proposition], node_id: u32) -> Option<GuardOrder> {
+        let current = self.nonval_eqs[node_id as usize];
+        let previous = self.nonval_eqs[current.next as usize];
+        let (observation, equation) = if matches!(
+            props[current.premise_id as usize],
+            Proposition::Equal(_, ScalarTerm::Boolean(_))
+        ) {
+            (current.premise_id, previous.premise_id)
+        } else {
+            (previous.premise_id, current.premise_id)
+        };
+        let Proposition::Equal(flag, ScalarTerm::Boolean(positive)) = props[observation as usize]
+        else {
+            return None;
+        };
+        let Proposition::Equal(result, comparison) = props[equation as usize] else {
+            return None;
+        };
+        if flag != result || flag.scalar_type() != ScalarType::Boolean {
+            return None;
+        }
+        let (ScalarTerm::IntegerLessThan {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::IntegerLessOrEqual {
+            scalar_type,
+            left,
+            right,
+        }) = comparison
+        else {
+            return None;
+        };
+        let (
+            ScalarTerm::Value {
+                id: first,
+                scalar_type: first_type,
+            },
+            ScalarTerm::Value {
+                id: second,
+                scalar_type: second_type,
+            },
+        ) = (left.as_ref(), right.as_ref())
+        else {
+            return None;
+        };
+        if first == second
+            || first_type != second_type
+            || *first_type != ScalarType::Integer(*scalar_type)
+        {
+            return None;
+        }
+        // A false edge reverses the operands and complements strictness.
+        let (left, right) = if *positive {
+            (*first, *second)
+        } else {
+            (*second, *first)
+        };
+        Some(GuardOrder {
+            observation,
+            equation,
+            integer: *scalar_type,
+            left,
+            right,
+            strict: matches!(comparison, ScalarTerm::IntegerLessThan { .. }) == *positive,
+        })
+    }
+
+    /// Both interval propagation and relational search reconstruct their
+    /// selected edges here. Check guard denotation only on a winning path.
+    fn materialize_relation(
+        &mut self,
+        inputs: Inputs<'_>,
+        props: &[&Proposition],
+        edge_kind: u8,
+        source: u32,
+    ) -> Option<ProofNode> {
+        if edge_kind == EDGE_GUARD {
+            let guard = self.guard_order(props, source)?;
+            let kind = ScalarType::Integer(guard.integer);
+            let left = ScalarTerm::value(guard.left, kind);
+            let right = ScalarTerm::value(guard.right, kind);
+            let goal = if guard.strict {
+                Proposition::LessThan(left, right)
+            } else {
+                Proposition::LessOrEqual(left, right)
+            };
+            let observed = (*self.materialize_premise(guard.observation, props)).clone();
+            let equation = self.materialize_premise(guard.equation, props);
+            return Self::checked_transport(inputs, observed, equation, &goal);
+        }
+        let relation = (*self.materialize_premise(source, props)).clone();
+        match edge_kind {
+            EDGE_LE | EDGE_LT => Some(relation),
+            EDGE_EQ_FWD => weaken(relation).ok(),
+            EDGE_EQ_REV => weaken(flip(relation).ok()?).ok(),
+            _ => None,
+        }
     }
 
     fn record_expr_def_for_value(
@@ -1322,12 +1455,12 @@ impl FlatFacts {
                             }
                         } else if let ScalarTerm::Value { id: left_id, .. } = left {
                             if let Some(left_slot) = self.ensure_any_value_slot(inputs, *left_id) {
-                                self.push_nonval_eq(left_slot, premise_id, true);
+                                self.push_nonval_eq(inputs, props, left_slot, premise_id, true);
                             }
                         } else if let ScalarTerm::Value { id: right_id, .. } = right
                             && let Some(right_slot) = self.ensure_any_value_slot(inputs, *right_id)
                         {
-                            self.push_nonval_eq(right_slot, premise_id, false);
+                            self.push_nonval_eq(inputs, props, right_slot, premise_id, false);
                         }
                     }
 
@@ -2047,14 +2180,10 @@ impl FlatFacts {
                 if direction != Direction::Upper {
                     return None;
                 }
-                let mut relation = (*self.materialize_premise(premise_id, props)).clone();
-                if edge_kind == EDGE_EQ_FWD {
-                    relation = weaken(relation).ok()?;
-                } else if edge_kind == EDGE_EQ_REV {
-                    relation = weaken(flip(relation).ok()?).ok()?;
-                }
+                let relation = self.materialize_relation(inputs, props, edge_kind, premise_id)?;
+                let strict = matches!(relation.conclusion, Proposition::LessThan(..));
                 let parent_literal = if self.slot_kind[slot_index] == 0 {
-                    let parent_val = if edge_kind == EDGE_LT {
+                    let parent_val = if strict {
                         bound_bits.checked_add(1)?
                     } else {
                         bound_bits
@@ -2062,7 +2191,7 @@ impl FlatFacts {
                     IntegerValue::Unsigned(u128::from(parent_val))
                 } else {
                     let signed_bound = bound_bits as i64;
-                    let parent_val = if edge_kind == EDGE_LT {
+                    let parent_val = if strict {
                         signed_bound.checked_add(1)?
                     } else {
                         signed_bound
@@ -2098,14 +2227,10 @@ impl FlatFacts {
                 if direction != Direction::Lower {
                     return None;
                 }
-                let mut relation = (*self.materialize_premise(premise_id, props)).clone();
-                if edge_kind == EDGE_EQ_FWD {
-                    relation = weaken(relation).ok()?;
-                } else if edge_kind == EDGE_EQ_REV {
-                    relation = weaken(flip(relation).ok()?).ok()?;
-                }
+                let relation = self.materialize_relation(inputs, props, edge_kind, premise_id)?;
+                let strict = matches!(relation.conclusion, Proposition::LessThan(..));
                 let parent_literal = if self.slot_kind[slot_index] == 0 {
-                    let parent_val = if edge_kind == EDGE_LT {
+                    let parent_val = if strict {
                         bound_bits.checked_sub(1)?
                     } else {
                         bound_bits
@@ -2113,7 +2238,7 @@ impl FlatFacts {
                     IntegerValue::Unsigned(u128::from(parent_val))
                 } else {
                     let signed_bound = bound_bits as i64;
-                    let parent_val = if edge_kind == EDGE_LT {
+                    let parent_val = if strict {
                         signed_bound.checked_sub(1)?
                     } else {
                         signed_bound
@@ -2598,6 +2723,7 @@ impl FlatFacts {
     /// `need_strict` is true, and materializes the chained transitivity proof.
     fn prove_relational_bfs(
         &mut self,
+        inputs: Inputs<'_>,
         props: &[&Proposition],
         start_slot: u32,
         target_slot: u32,
@@ -2675,12 +2801,8 @@ impl FlatFacts {
 
         let mut acc: Option<ProofNode> = None;
         for edge in path_edges {
-            let mut step_node = (*self.materialize_premise(edge.premise_id, props)).clone();
-            if edge.edge_kind == EDGE_EQ_FWD {
-                step_node = weaken(step_node).ok()?;
-            } else if edge.edge_kind == EDGE_EQ_REV {
-                step_node = weaken(flip(step_node).ok()?).ok()?;
-            }
+            let step_node =
+                self.materialize_relation(inputs, props, edge.edge_kind, edge.premise_id)?;
             acc = Some(match acc {
                 None => step_node,
                 Some(prev) => chain(prev, step_node).ok()?,
@@ -3383,7 +3505,8 @@ impl FlatFacts {
             (left, right)
             && let (Some(left_slot), Some(right_slot)) =
                 (self.value_slot(*left_id), self.value_slot(*right_id))
-            && let Some(bfs_proof) = self.prove_relational_bfs(props, left_slot, right_slot, strict)
+            && let Some(bfs_proof) =
+                self.prove_relational_bfs(inputs, props, left_slot, right_slot, strict)
             && bfs_proof.conclusion == *goal
         {
             return Some(bfs_proof);
@@ -4409,17 +4532,20 @@ impl FlatFacts {
             }
         } else {
             self.part_simd_hints.clear();
-            self.part_simd_hints.resize(parts.len(), HINT_NONE);
         }
 
-        // Snapshot hints locally so nested conjunctions can safely reuse `self.part_simd_hints`.
-        let local_hints: Vec<u8> = self.part_simd_hints.clone();
+        // Lend this level its hints while nested goals use fresh scratch. Return
+        // the allocation even when a conjunct fails and search changes arms.
+        let local_hints = std::mem::take(&mut self.part_simd_hints);
         let mut proofs = Vec::with_capacity(parts.len());
-        for (part_index, part) in parts.iter().enumerate() {
+        let complete = parts.iter().enumerate().try_for_each(|(part_index, part)| {
             let hint = local_hints.get(part_index).copied().unwrap_or(HINT_NONE);
             let subproof = self.prove_goal(inputs, props, part, depth + 1, hint)?;
             proofs.push(Arc::new(subproof));
-        }
+            Some(())
+        });
+        self.part_simd_hints = local_hints;
+        complete?;
         Some(node(
             goal.clone(),
             ProofRule::ConjunctionIntroduction(proofs),
@@ -4437,7 +4563,18 @@ impl FlatFacts {
         if depth > MAX_GOAL_DEPTH {
             return None;
         }
-        if let Some(premise_id) = self.find_exact_premise(goal, props) {
+        // Equality, order and arithmetic share their exact lookup with their
+        // internal callers. Probe here only for the other goal kinds.
+        if !matches!(
+            goal,
+            Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathEqual(..)
+        ) && let Some(premise_id) = self.find_exact_premise(goal, props)
+        {
             return Some((*self.materialize_premise(premise_id, props)).clone());
         }
         match goal {
@@ -4518,6 +4655,43 @@ impl FlatFacts {
                 | Proposition::IntegerMathLessThan(..)
                 | Proposition::IntegerMathLessOrEqual(..)
         )
+    }
+
+    /// Before collecting a join's connected premises, try the fixed-size
+    /// leaves that can be proved from the typed context alone.
+    pub(crate) fn premise_free_arrival(
+        context: &PropositionContext,
+        values: ProofValues<'_>,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        use IntegerMathTerm::{IntegerLiteral, MathValue};
+        use ScalarTerm::{Integer, Value};
+        let inputs = Inputs {
+            context,
+            values,
+            assumptions: PropositionSlice::Contiguous(&[]),
+            axioms: &[],
+        };
+        if matches!(
+            goal,
+            Proposition::Truth
+                | Proposition::Equal(Value { .. }, Value { .. })
+                | Proposition::LessOrEqual(
+                    Value { .. } | Integer { .. },
+                    Value { .. } | Integer { .. }
+                )
+                | Proposition::LessThan(Integer { .. }, Integer { .. })
+        ) {
+            return Self::try_trivial_goal(inputs, goal);
+        }
+        if matches!(
+            goal,
+            Proposition::IntegerMathLessOrEqual(MathValue { .. }, IntegerLiteral(_))
+                | Proposition::IntegerMathLessOrEqual(IntegerLiteral(_), MathValue { .. })
+        ) {
+            return inputs.checked(goal.clone(), PrimitiveJudgment::IntegerCarrierBound);
+        }
+        None
     }
 
     /// Discharges premise-free trivial goals (`Truth`, reflexivity, closed
@@ -4686,6 +4860,131 @@ impl FlatFacts {
 mod tests {
     use super::*;
     use semantic_vocabulary::IntegerSign;
+
+    #[test]
+    fn premise_free_arrivals_require_exact_carrier_limits_and_identity() {
+        let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let kind = ScalarType::Integer(integer);
+        let first = ValueId::new(1).unwrap();
+        let second = ValueId::new(2).unwrap();
+        let context =
+            PropositionContext::from_value_types([(first, kind), (second, kind)]).unwrap();
+        let values = ProofValues::ScalarTypes(&[kind, kind]);
+        let subject = ScalarTerm::value(first, kind);
+        let lifted = IntegerMathTerm::MathValue {
+            source_type: integer,
+            value: first,
+        };
+        let literal = |value| IntegerMathTerm::literal(IntegerValue::Unsigned(value));
+        for goal in [
+            Proposition::Truth,
+            Proposition::Equal(subject.clone(), subject.clone()),
+            Proposition::IntegerMathLessOrEqual(literal(0), lifted.clone()),
+            Proposition::IntegerMathLessOrEqual(lifted.clone(), literal(255)),
+        ] {
+            let proof = FlatFacts::premise_free_arrival(&context, values, &goal).unwrap();
+            proof_admission::accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
+        }
+        for goal in [
+            Proposition::Equal(subject, ScalarTerm::value(second, kind)),
+            Proposition::IntegerMathLessOrEqual(literal(1), lifted.clone()),
+            Proposition::IntegerMathLessOrEqual(lifted, literal(254)),
+        ] {
+            assert!(FlatFacts::premise_free_arrival(&context, values, &goal).is_none());
+        }
+    }
+
+    #[test]
+    fn flat_guard_orders_require_the_exact_observation_and_typed_operands() {
+        use IntegerMathTerm as Math;
+        let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let kind = ScalarType::Integer(integer);
+        let first = ValueId::new(1).unwrap();
+        let second = ValueId::new(2).unwrap();
+        let flag = ValueId::new(3).unwrap();
+        let context = PropositionContext::from_value_types([
+            (first, kind),
+            (second, kind),
+            (flag, ScalarType::Boolean),
+        ])
+        .unwrap();
+        let values = ProofValues::ScalarTypes(&[kind, kind, ScalarType::Boolean]);
+        let condition = ScalarTerm::value(flag, ScalarType::Boolean);
+        let left = ScalarTerm::value(first, kind);
+        let right = ScalarTerm::value(second, kind);
+        let strict = Proposition::LessThan(left.clone(), right.clone());
+        let complement = Proposition::LessOrEqual(right.clone(), left.clone());
+        let comparison = |operand| {
+            Proposition::Equal(
+                condition.clone(),
+                ScalarTerm::IntegerLessThan {
+                    scalar_type: integer,
+                    left: Box::new(left.clone()),
+                    right: Box::new(operand),
+                },
+            )
+        };
+        let definition = comparison(right.clone());
+        let reverse = Proposition::Equal(
+            condition.clone(),
+            ScalarTerm::IntegerLessOrEqual {
+                scalar_type: integer,
+                left: Box::new(right.clone()),
+                right: Box::new(left.clone()),
+            },
+        );
+        let mut flat = FlatFacts::default();
+        let mut prove =
+            |goal: &Proposition, assumptions: &[Proposition], axioms: &[Proposition]| {
+                let Some(proof) = flat.prove(
+                    &context,
+                    values,
+                    goal,
+                    PropositionSlice::Contiguous(assumptions),
+                    axioms,
+                ) else {
+                    return false;
+                };
+                proof_admission::accept_proof_evidence(&context, goal, assumptions, axioms, &proof)
+                    .unwrap();
+                true
+            };
+        let literal = |value| Math::literal(IntegerValue::Unsigned(value));
+        let increment = Proposition::IntegerMathLessOrEqual(
+            Math::Add(
+                Box::new(Math::MathValue {
+                    source_type: integer,
+                    value: first,
+                }),
+                Box::new(literal(1)),
+            ),
+            literal(255),
+        );
+        let conjunction = Proposition::Conjunction(vec![strict.clone(), increment.clone()]);
+        for positive in [true, false] {
+            let observed = Proposition::Equal(condition.clone(), ScalarTerm::Boolean(positive));
+            let assumptions = std::slice::from_ref(&observed);
+            let axioms = std::slice::from_ref(&definition);
+            let (expected, rejected) = if positive {
+                (&strict, &complement)
+            } else {
+                (&complement, &strict)
+            };
+            assert!(prove(expected, assumptions, axioms));
+            assert!(!prove(rejected, assumptions, axioms));
+            assert_eq!(prove(&increment, assumptions, axioms), positive);
+            assert_eq!(prove(&conjunction, assumptions, axioms), positive);
+
+            // Receiving a <= definition before the observation also works.
+            assert!(prove(rejected, &[reverse.clone(), observed.clone()], &[]));
+            assert!(!prove(expected, &[reverse.clone(), observed], &[]));
+        }
+        let observed = Proposition::Equal(condition.clone(), ScalarTerm::Boolean(true));
+        assert!(!prove(&strict, &[], &[definition]));
+        let signed = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 8).unwrap());
+        let mismatched = comparison(ScalarTerm::value(second, signed));
+        assert!(!prove(&strict, &[observed], &[mismatched]));
+    }
 
     #[test]
     fn flat_bounds_use_only_current_typed_premises() {

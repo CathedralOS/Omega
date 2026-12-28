@@ -24,6 +24,9 @@ pub(crate) struct ModuleCheckContext<'r, 'm> {
     /// Built from the module every table here was built from. A check of
     /// any other module, even an equal copy, builds its own.
     pub(crate) analyses: &'r terminal_semantics::ModuleAnalyses<'m>,
+    /// Root snapshots from this worker's reference-end computation.
+    pub(super) reference_history:
+        Option<&'r terminal_semantics::reference_ends::ReferenceHistory<'r>>,
     /// For each machine check's own borrowed-storage graph when the module's
     /// nominal calls or scoped requirement addresses make the analyses' rows
     /// the wrong ones (`places::reference_graph_with_generic_calls`).
@@ -377,7 +380,9 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
         let kind = terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage;
         let (mut references, type_index, layout_properties) = match shared {
             Some((analyses, summaries)) => {
-                let mut references = analyses.analysis(kind, &reference_graph);
+                let mut references = analyses
+                    .analysis(kind, &reference_graph)
+                    .with_reference_history(summaries.reference_history);
                 if let terminal_semantics::DescriptorRows::Owned(_) = &reference_graph {
                     references.share_summaries(summaries.borrowed_storage, formed.nominal_calls());
                 }

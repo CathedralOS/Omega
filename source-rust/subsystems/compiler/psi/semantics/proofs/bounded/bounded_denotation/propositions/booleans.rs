@@ -162,6 +162,22 @@ impl Denotation {
         if !self.arena.structurally_equal(carrier, self.two) {
             return Ok(None);
         }
+        // A branch on a single integer comparison already supplies the
+        // argument of the comparison lemma. Apply it directly when its
+        // conclusion matches, without constructing both cases and a motive.
+        // The resulting term goes through the same mathematical kernel.
+        if require_two_goal {
+            if let Some(evidence) = self.match_leaf_hyp(prem, ev, goal) {
+                return Ok(Some(evidence));
+            }
+        } else if let Some(bit) = self.two_literal_bool(pr)
+            && let Some((declaration, left, right)) = self.integer_compare_atom_parts(pl)
+            && let Some((relation, evidence)) =
+                self.compare_branch_hypothesis(declaration, left, right, bit, ev)?
+            && let Some(matched) = self.match_leaf_hyp(relation, evidence, goal)
+        {
+            return Ok(Some(matched));
+        }
         let mut remaining = MAX_ELABORATION_NODES;
         Ok(self
             .boolean_goal_case_with_hyps(pl, pr, goal, !require_two_goal, &[], &mut remaining)?

@@ -659,6 +659,64 @@ fn reference_end_workers_preserve_candidates_and_first_cyclic_ancestry() {
 }
 
 #[test]
+fn reference_wave_refuses_a_sparse_roster_even_when_skipped() {
+    let mut module = cyclic_ancestry_module(false, false);
+    let sparse = MachineId::new(42).unwrap();
+    module.machines[0].id = sparse;
+    let analyses = crate::ModuleAnalyses::new(&module).unwrap();
+    let error = CandidateWave::new(&analyses, Vec::new()).err().unwrap();
+    assert_eq!(error.machine, sparse);
+    assert_eq!(error.kind, ErrorKind::InvalidIdentity);
+}
+
+#[test]
+fn reference_wave_shares_only_the_requested_root_in_its_original_family() {
+    let mut module = cyclic_ancestry_module(false, false);
+    let first = MachineId::new(1).unwrap();
+    let second = MachineId::new(2).unwrap();
+    let skipped = MachineId::new(3).unwrap();
+    for machine in [second, skipped] {
+        let mut body = module.machines[0].clone();
+        body.id = machine;
+        module.machines.push(body);
+    }
+    let empty = MachineId::new(4).unwrap();
+    let mut body = module.machines[0].clone();
+    body.id = empty;
+    body.blocks = Default::default();
+    module.machines.push(body);
+    let analyses = crate::ModuleAnalyses::new(&module).unwrap();
+    let wave = CandidateWave::new(&analyses, vec![second, first, empty])
+        .ok()
+        .unwrap();
+    assert!(wave.for_machine(skipped).ok().unwrap().is_none());
+    let (candidates, history) = wave.for_machine(empty).ok().unwrap().unwrap();
+    assert!(candidates.is_empty() && history.is_none());
+    let (actual, history) = wave.for_machine(first).ok().unwrap().unwrap();
+    assert_eq!(
+        Some(&actual),
+        candidates_in(&analyses).ok().unwrap().get(first)
+    );
+    let history = history.expect("concrete root computed its storage history");
+    let kind = DescriptorSlotKind::BorrowedStorage;
+    let rows = analyses.descriptor_closure(kind, [first]).unwrap();
+    let prepare = || {
+        analyses
+            .analysis(kind, &rows)
+            .with_reference_history(Some(&history))
+    };
+    assert!(history.shares_history_with(prepare(), 0));
+    assert!(!history.shares_history_with(prepare(), 128));
+
+    let independent = crate::ModuleAnalyses::new(&module).unwrap();
+    let other_rows = independent.descriptor_closure(kind, [first]).unwrap();
+    let separate = independent
+        .analysis(kind, &other_rows)
+        .with_reference_history(Some(&history));
+    assert!(!history.shares_history_with(separate, 0));
+}
+
+#[test]
 fn candidates_for_machines_in_scopes_work_and_falls_back_when_cold() {
     let mut two_machine = cyclic_ancestry_module(false, false);
     let machine_1 = MachineId::new(1).unwrap();
@@ -706,6 +764,14 @@ fn candidates_for_machines_in_scopes_work_and_falls_back_when_cold() {
         panic!("selecting cyclic machine must still report its error");
     };
     assert_eq!(selected_err.kind, ErrorKind::CyclicAncestry);
+    let wave = CandidateWave::new(&cyclic_analyses, vec![machine_1])
+        .ok()
+        .unwrap();
+    let Err(error) = wave.for_machine(machine_1) else {
+        panic!("the worker must reject the same cyclic ancestry");
+    };
+    assert_eq!(error.kind, selected_err.kind);
+    assert_eq!(error.operation, selected_err.operation);
 }
 
 #[test]

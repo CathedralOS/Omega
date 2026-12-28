@@ -588,9 +588,10 @@ mod machine_candidates;
 #[cfg(test)]
 mod tests;
 
+pub use crate::descriptors::dataflow::engine::ReferenceHistory;
 use block_graph_and_cutoff::*;
 pub use block_graph_and_cutoff::{
-    candidates, candidates_for_machines, candidates_for_machines_in, candidates_in,
+    CandidateWave, candidates, candidates_for_machines, candidates_for_machines_in, candidates_in,
     dead_tail_cutoff, dead_tail_cutoff_indexed,
 };
 use dependencies_and_windows::*;

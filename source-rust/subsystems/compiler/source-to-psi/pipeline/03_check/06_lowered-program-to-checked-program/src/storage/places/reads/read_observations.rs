@@ -36,12 +36,13 @@ impl<'a> Storage<'a> {
         block: BlockId,
         tables: &MachineTables,
         leaf: &Lineage,
+        key: &mut Option<super::read_selectors::ReadCell>,
     ) -> Option<&[ObservedRead]> {
         let observations = &self.observations[index(block.get())];
         if !observations.has_reads() {
             return None;
         }
-        observations.reads_for(&self.observation_key(tables, leaf))
+        observations.reads_for(key.get_or_insert_with(|| self.observation_key(tables, leaf)))
     }
 
     pub(in crate::storage::places) fn record_reads(

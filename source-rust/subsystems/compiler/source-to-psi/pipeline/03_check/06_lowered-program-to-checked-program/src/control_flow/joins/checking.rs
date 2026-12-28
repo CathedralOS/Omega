@@ -140,6 +140,7 @@ pub(crate) fn check<'a>(
     let mut will_weaken = InlineBitset::new();
     let mut weakened = Vec::new();
     let mut changed_since = 0;
+
     let mut prior_pool: Option<crate::KnowledgeIndexPool> = None;
     let mut prepared_targets: Vec<Option<super::inference::PreparedTargetPredicate>> =
         (0..block_count).map(|_| None).collect();
@@ -209,14 +210,17 @@ pub(crate) fn check<'a>(
     loop {
         // An arrival wave reads one set of predicates. A failed arrival can change
         // a predicate only after all arrivals in this wave have been decided.
-        // Small waves stay sequential with one `KnowledgeIndex`; large waves
-        // (such as wide dispatch machines on a single outer thread) fan out
-        // across at most `MAX_JOIN_CHUNKS` chunks so memory stays bounded to
-        // O(MAX_JOIN_CHUNKS) `KnowledgeIndex` instances instead of O(arrivals).
+        // A weakened block changes its own incoming goals and every premise
+        // in its dominance subtree. DFS intervals are nested or disjoint, so
+        // one predecessor search replaces a walk over all changed blocks.
         let changes = &weakened[changed_since..];
+        let changed_premises = machine.graph.entry_dominance(changes)?;
+        will_weaken.clear_dirty();
+        for &block in changes {
+            will_weaken.insert(block_position(block));
+        }
         let mut failed = Vec::new();
         failed_targets.clear_dirty();
-        will_weaken.clear_dirty();
         let want_diagnose = decided.is_some();
 
         struct PendingArrival {
@@ -238,19 +242,11 @@ pub(crate) fn check<'a>(
             let (target, _, _) = machine
                 .storage
                 .arrival(edge, Construct::Obligation(obligation))?;
-            if !changes.is_empty() {
-                let mut affected = changes.contains(&target);
-                for &block in changes {
-                    if affected {
-                        break;
-                    }
-                    affected = machine
-                        .graph
-                        .dominates(ProgramPoint::BlockEntry(block), point)?;
-                }
-                if !affected {
-                    continue;
-                }
+            if !changes.is_empty()
+                && !will_weaken.contains(block_position(target))
+                && !changed_premises(point)?
+            {
+                continue;
             }
             let formed = super::inference::arrival_goal_reusing(
                 machine.lowered,
@@ -287,6 +283,7 @@ pub(crate) fn check<'a>(
                 parallel_items.push(item);
             }
         }
+        will_weaken.clear_dirty();
         let disposition = if !want_diagnose {
             crate::ArrivalDisposition::CacheOnly
         } else if any_weakenable {

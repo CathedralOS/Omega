@@ -175,6 +175,37 @@ fn oracle(count: usize, edges: &[(usize, usize)]) -> Vec<Vec<bool>> {
 }
 
 #[test]
+fn changed_entries_cover_nested_and_disjoint_subtrees() {
+    let edges = [
+        (0, 1),
+        (1, 2),
+        (1, 3),
+        (0, 4),
+        (4, 5),
+        (3, 6),
+        (5, 6),
+        (7, 8),
+    ];
+    let (lowered, tables) = fixture(9, &edges);
+    let graph = Graph::new(lowered.id, &lowered, &tables).unwrap();
+    let changed = [block(2), block(4), block(1), block(2), block(7)];
+    let affected = graph.entry_dominance(&changed).unwrap();
+    let points = (0..9)
+        .map(|slot| ProgramPoint::BlockEntry(block(slot)))
+        .chain((1..=edges.len()).map(|slot| ProgramPoint::Edge(EdgeId::new(slot as u64).unwrap())));
+    for point in points {
+        let expected = changed.iter().any(|&entry| {
+            graph
+                .dominates(ProgramPoint::BlockEntry(entry), point)
+                .unwrap()
+        });
+        assert_eq!(affected(point).unwrap(), expected);
+    }
+    assert!(graph.entry_dominance(&[block(9)]).is_err());
+    assert!(affected(ProgramPoint::BlockEntry(block(9))).is_err());
+}
+
+#[test]
 fn every_four_block_graph_matches_independent_path_exclusion() {
     let count = 4;
     for mask in 0..(1u32 << (count * count)) {

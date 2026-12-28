@@ -308,7 +308,7 @@ impl Denotation {
         .then_some(scrutinee)
     }
 
-    pub(super) fn two_literal_bool(&self, term: TermHandle) -> Option<bool> {
+    pub(in crate::bounded_denotation) fn two_literal_bool(&self, term: TermHandle) -> Option<bool> {
         if self.arena.structurally_equal(term, self.two_zero) {
             Some(false)
         } else if self.arena.structurally_equal(term, self.two_one) {
@@ -1388,6 +1388,7 @@ impl Denotation {
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let int = self.integer_constant()?;
         let mut eqs = Vec::new();
+        let mut sources = crate::bounded_denotation::FlatU64Set::new();
         for &(stmt, ev) in ids {
             let Some((carrier, left_term, right_term)) = self.identity_parts(stmt) else {
                 continue;
@@ -1411,7 +1412,10 @@ impl Denotation {
             } else {
                 continue;
             };
-            if from != to && !eqs.iter().any(|equation: &Equation| equation.from == from) {
+            if from != to
+                && sources
+                    .insert(u64::from(from.arena_index()) | (u64::from(from.generation()) << 32))
+            {
                 eqs.push(Equation {
                     carrier,
                     from,
@@ -1449,6 +1453,9 @@ impl Denotation {
         let mut eqs = std::mem::take(&mut self.transport_replacements.eqs);
         eqs.clear();
         eqs.reserve(eq_nodes.len());
+        // Preserve the first equation for each exact source handle. The
+        // inline set spills only for large transports.
+        let mut sources = crate::bounded_denotation::FlatU64Set::new();
         let build_eqs = (|| -> Result<Option<()>, BoundedDenotationError> {
             for (node, &proof) in eq_nodes.iter().zip(eq_evs) {
                 let projection = matches!(node.conclusion, Proposition::DeclarationIdentity(_));
@@ -1557,7 +1564,9 @@ impl Denotation {
                         | Proposition::ModelSpecificWritten { .. } => return Ok(None),
                     };
                 if self.arena.structurally_equal(from, to)
-                    || eqs.iter().any(|equation: &Equation| equation.from == from)
+                    || !sources.insert(
+                        u64::from(from.arena_index()) | (u64::from(from.generation()) << 32),
+                    )
                 {
                     continue;
                 }
@@ -1610,7 +1619,7 @@ impl Denotation {
             &mut no_redex_version,
         );
         if let Err(error) = simplify_res {
-            self.transport_replacements.eqs = eqs;
+            scratch_replacements.eqs = eqs;
             self.transport_seen = scratch_seen;
             self.transport_no_redex = scratch_no_redex;
             self.transport_no_redex_version = no_redex_version;
@@ -1681,7 +1690,7 @@ impl Denotation {
             }
             Ok(Some((next_prem, ng, fwd, bwd)))
         })();
-        self.transport_replacements.eqs = eqs;
+        scratch_replacements.eqs = eqs;
         self.transport_seen = scratch_seen;
         self.transport_no_redex = scratch_no_redex;
         self.transport_no_redex_version = no_redex_version;

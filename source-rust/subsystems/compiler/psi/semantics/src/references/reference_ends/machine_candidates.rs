@@ -8,15 +8,15 @@ pub(super) fn retained_input_index(encoded: u32) -> Option<usize> {
 }
 
 pub(super) fn machine_candidates(
-    module: &TerminalModule,
-    type_index: &StructuralTypeIndex<'_>,
+    analyses: &crate::ModuleAnalyses<'_>,
     machine: &terminal_psi::TerminalMachine,
     prepared: &crate::descriptor_results::DescriptorMachine,
     flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     analysis: &mut DescriptorAnalysis<'_>,
-    callee_may_store: &mut [u8],
     scratch: &mut MachineCandidatesScratch,
 ) -> Result<Candidates, Error> {
+    let module = analyses.module();
+    let type_index = analyses.types();
     validate_call_owners(type_index, machine, prepared)
         .map_err(|detail| Error::local(machine.id, None, detail))?;
     // Pure scalar or non-borrowed-storage machines without calls cannot produce
@@ -209,12 +209,11 @@ pub(super) fn machine_candidates(
                 };
                 let retained =
                     crate::references::reference_completion::reference_call_lifetimes_indexed_with_flags(
-                        module,
+                        analyses,
                         machine,
                         operation,
                         analysis,
                         call_index,
-                        callee_may_store,
                     )
                     .map_err(|error| Error::from_graph(module, error))?;
                 if !retained.is_empty() {

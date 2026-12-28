@@ -51,7 +51,72 @@ impl<'a> PermissionStates<'a> {
     }
 }
 
+/// The top-level root history borrowed by the remaining checks of that
+/// machine. The candidate wave and the single-root closure have different
+/// member lists, but follow the same validated edges in the same row family.
+pub struct ReferenceHistory<'a> {
+    machine: MachineId,
+    family: crate::module_analyses::RowFamilyIdentity,
+    owner: &'a ModuleSummaries<'a>,
+    prepared: Arc<PreparedStates>,
+}
+
+#[cfg(test)]
+impl ReferenceHistory<'_> {
+    pub(crate) fn shares_history_with(
+        &self,
+        mut analysis: DescriptorAnalysis<'_>,
+        depth: usize,
+    ) -> bool {
+        analysis
+            .dataflow
+            .states(self.machine, depth)
+            .is_some_and(|states| Arc::ptr_eq(&self.prepared.before, &states))
+    }
+}
+
 impl<'a> DescriptorAnalysis<'a> {
+    /// Called only for the root of a fresh candidate analysis, after flow
+    /// preparation. Owned dynamic closures have no shareable row family.
+    pub(crate) fn reference_history(&self, machine: MachineId) -> Option<ReferenceHistory<'a>> {
+        let flow = &self.dataflow;
+        let prepared = flow.snapshots.get(&machine)?.ready_arc()?;
+        if !prepared
+            .callees
+            .iter()
+            .all(|callee| matches!(flow.summaries.get(callee), Some(Some(_))))
+        {
+            return None;
+        }
+        Some(ReferenceHistory {
+            machine,
+            family: flow.machines.family()?,
+            owner: flow.shared?,
+            prepared: Arc::clone(prepared),
+        })
+    }
+
+    /// Only an unchanged, concrete borrowed-storage closure shares the
+    /// root's history. The dataflow still checks the entire dependency chain.
+    pub fn with_reference_history(mut self, history: Option<&'a ReferenceHistory<'a>>) -> Self {
+        let flow = &mut self.dataflow;
+        if let Some(history) = history
+            && flow.machines.family() == Some(history.family)
+            && flow.machines.contains_member(history.machine)
+            && flow
+                .shared
+                .is_some_and(|owner| std::ptr::eq(owner, history.owner))
+            && flow.slot_kind == DescriptorSlotKind::BorrowedStorage
+            && flow.call_inputs.is_none()
+            && !flow.follows_current_returns
+            && flow.precomputed.is_none()
+            && flow.replaced_rows.is_none()
+        {
+            flow.reference_history = Some(history);
+        }
+        self
+    }
+
     pub(crate) fn with_permission_states(mut self, states: &'a PermissionStates<'a>) -> Self {
         let flow = &mut self.dataflow;
         if let Some(owner) = flow.shared
@@ -352,8 +417,20 @@ impl<'a> DescriptorDataflow<'a> {
             .permission_states
             .filter(|_| share_eligible)
             .and_then(|table| table.repeated(identity));
-        if let Some(slot) = repeated
-            && let Some(known) = slot.prepared.get()
+        let root = self.reference_history.filter(|history| {
+            share_eligible
+                && history.machine == identity
+                && self.call_inputs.is_none()
+                && !self.follows_current_returns
+                && self.precomputed.is_none()
+                && self.replaced_rows.is_none()
+                && self
+                    .shared
+                    .is_some_and(|owner| std::ptr::eq(owner, history.owner))
+        });
+        if let Some(known) = repeated
+            .and_then(|slot| slot.prepared.get())
+            .or_else(|| root.map(|history| &history.prepared))
             && self.adopt_state_dependencies(&known.callees).is_some()
         {
             self.snapshots

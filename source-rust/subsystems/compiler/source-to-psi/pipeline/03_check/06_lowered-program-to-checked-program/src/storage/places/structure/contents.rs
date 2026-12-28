@@ -194,6 +194,7 @@ impl<'a> Storage<'a> {
         let mut last_direct_call_root: Option<(OperationId, PlaceId)> = None;
         let mut last_call_captured: Option<(OperationId, Lineage)> = None;
         let mut last_block_root_provider: Option<(BlockId, PlaceId, bool)> = None;
+        let mut segments = Vec::new();
         for (value, row) in tables.values.iter() {
             if let ValueOrigin::StorageCase { place, case, after } = row.origin {
                 self.case_name_is_declared(tables, value, row.scalar_type, place, case, after)?;
@@ -203,7 +204,8 @@ impl<'a> Storage<'a> {
                 continue;
             };
             let concerns = Construct::Value(value);
-            let leaf = lineage(self.machine, &tables.places, place)?;
+            let leaf =
+                lineage::lineage_with_segments(self.machine, &tables.places, place, segments)?;
             let owner = self.root_kind(leaf.root, concerns)?;
             let bound_at_entry = || {
                 leaf.segments.iter().all(|&segment| {
@@ -292,15 +294,15 @@ impl<'a> Storage<'a> {
                     }
                     provider
                 };
-                if is_provider {
-                    continue;
+                if !is_provider {
+                    // A borrowed formal has the same backing as its incoming
+                    // loan. Use that backing for reads and overlapping writes.
+                    let backed = self.backing(references, &leaf, block, 0, concerns)?;
+                    self.forming().observations[index(block.get())]
+                        .record_entry_raw(backed.place, value);
                 }
-                // A borrowed formal has the same backing as its incoming
-                // loan. Use that backing for reads and overlapping writes.
-                let backed = self.backing(references, &leaf, block, 0, concerns)?;
-                self.forming().observations[index(block.get())]
-                    .record_entry_raw(backed.place, value);
             }
+            segments = leaf.segments;
         }
         for block_observations in &mut self.forming().observations {
             block_observations.finalize_entries();
@@ -381,8 +383,8 @@ impl<'a> Storage<'a> {
                 Ok(Some(owner))
             }
             ValueOrigin::StorageContent { place, after: None } => {
-                let leaf = lineage(self.machine, &tables.places, place)?;
-                match self.root_kind(leaf.root, concerns)? {
+                let root = lineage::root_of_place(self.machine, &tables.places, place)?;
+                match self.root_kind(root, concerns)? {
                     StructuralPlaceKind::BlockParameter { block, .. } => Ok(Some(block)),
                     StructuralPlaceKind::Parameter { .. }
                     | StructuralPlaceKind::Result

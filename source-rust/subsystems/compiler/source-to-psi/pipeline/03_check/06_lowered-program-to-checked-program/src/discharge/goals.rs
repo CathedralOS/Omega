@@ -61,7 +61,12 @@ struct VerifiedGoalEntry {
     premises: super::HashedPremises,
 }
 
-const VERIFIED_GOAL_SHARDS: usize = 16;
+// Separate shard selection from the low bits used for table probes.
+const VERIFIED_GOAL_SHARDS: usize = 8;
+
+fn goal_shard(hash: u64) -> usize {
+    (hash >> (u64::BITS - VERIFIED_GOAL_SHARDS.ilog2())) as usize
+}
 
 /// Per-machine cache of kernel-verified `(goal, used_assumptions, used_axioms)`
 /// judgments sharing the machine's single immutable `PropositionContext`.
@@ -106,7 +111,7 @@ impl VerifiedGoalTable {
     #[inline]
     fn hash_prop(proposition: &Proposition) -> u64 {
         use std::hash::BuildHasher;
-        arena::BuildIndexHasher.hash_one(proposition) | 1
+        arena::BuildIndexHasher.hash_one(proposition)
     }
 
     fn lookup(
@@ -128,7 +133,7 @@ impl VerifiedGoalTable {
     ) -> Option<Option<super::HashedPremises>> {
         let shards = self.shards.get()?;
         let goal_hash = Self::hash_prop(goal);
-        let shard = &shards[(goal_hash as usize) & (VERIFIED_GOAL_SHARDS - 1)];
+        let shard = &shards[goal_shard(goal_hash)];
         let Ok(entries) = shard.lock() else {
             return None;
         };
@@ -176,7 +181,7 @@ impl VerifiedGoalTable {
 
     fn insert_compacted(&self, goal: Proposition, premises: super::HashedPremises) {
         let goal_hash = Self::hash_prop(&goal);
-        let shard = &self.init_shards()[(goal_hash as usize) & (VERIFIED_GOAL_SHARDS - 1)];
+        let shard = &self.init_shards()[goal_shard(goal_hash)];
         let Ok(mut entries) = shard.lock() else {
             return;
         };
@@ -1170,7 +1175,27 @@ pub(crate) fn decide_indexed_with_arrivals(
         Ok(outcome)
     };
     let concerns = Construct::Obligation(obligation);
-    let available = knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)?;
+    let independent = if matches!(disposition, ArrivalDisposition::VerifyOnly { .. })
+        && activity.mode() == crate::AutomaticDischargeMode::Default
+    {
+        prove::FlatFacts::premise_free_arrival(context, (&tables.values).into(), &goal)
+    } else {
+        None
+    };
+    let available = if independent.is_some() {
+        // Even a closed arrival must name a real point and cannot conceal a
+        // malformed dominating row. Only the premise walk and copies disappear.
+        knowledge.check_bad_rows(graph, tables, id, concerns, point)?;
+        graph.locate_with_dominance_info(point)?;
+        NarrowedKnowledge::All(Hypotheses {
+            assumption_rows: Vec::new(),
+            axiom_rows: Vec::new(),
+            assumptions: Vec::new(),
+            axioms: Vec::new(),
+        })
+    } else {
+        knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)?
+    };
     {
         let hypotheses = match &available {
             NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
@@ -1193,6 +1218,18 @@ pub(crate) fn decide_indexed_with_arrivals(
             }
             return Ok(ArrivalOutcome::Verified);
         }
+    }
+    if let Some(proof) = independent {
+        let NarrowedKnowledge::All(selected) = available else {
+            unreachable!("premise-free arrival has an empty context")
+        };
+        let envelope = ProofEvidenceEnvelope {
+            identity: semantic_vocabulary::EvidenceIdentity::new(obligation.get())
+                .expect("obligation identities are nonzero"),
+            proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+            proof,
+        };
+        return verify_and_finish(goal, selected, envelope);
     }
     let hypotheses = match &available {
         NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,

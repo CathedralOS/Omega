@@ -368,7 +368,7 @@ fn plan_affine_machines(
         }
         let _ = pass_one_reuse;
         let candidates = reference_ends.get(machine);
-        affine_plan(analyses, machine, candidates)
+        affine_plan(analyses, machine, candidates, None)
     };
     let machines = &analyses.module().machines;
     if worker_budget::current_workers() == 1 || machines.len() < 2 {
@@ -415,6 +415,7 @@ pub(crate) fn affine_plan(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: MachineId,
     candidates: Option<&terminal_semantics::reference_ends::Candidates>,
+    history: Option<&terminal_semantics::reference_ends::ReferenceHistory<'_>>,
 ) -> Result<VerifiedMachineAffine, AffineRefusal> {
     let candidates = candidates.ok_or_else(|| {
         AffineRefusal::Decided(Err(refusal(
@@ -426,7 +427,8 @@ pub(crate) fn affine_plan(
     })?;
     let walks = analyses
         .affine(machine)
-        .map_err(|error| AffineRefusal::of(crate::minted::affine_refusal(machine, error)))?;
+        .map_err(|error| AffineRefusal::of(crate::minted::affine_refusal(machine, error)))?
+        .with_reference_history(history);
     if !candidates.is_empty() {
         let ends = walks
             .plan_reference_ends(candidates)

@@ -1849,31 +1849,6 @@ fn discharge_waves_keep_rank_order_across_group_boundaries() {
     }
 }
 
-/// The dense reference-end table holds empty placeholders for machines skipped
-/// on the strength of provisional Pass 1 reuse. A changed proof input forces
-/// a fresh affine check, even when another machine in this wave had candidates.
-fn requested_reference_ends<'wave>(
-    requested: &[MachineId],
-    candidates: &'wave IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
-    machine: MachineId,
-) -> Option<&'wave terminal_semantics::reference_ends::Candidates> {
-    requested.binary_search(&machine).ok()?;
-    candidates.get(machine)
-}
-#[test]
-fn unrequested_machine_is_distinct_from_verified_empty_reference_ends() {
-    use terminal_semantics::reference_ends::Candidates;
-
-    let mut candidates = IdTable::default();
-    let skipped = candidates.push(Candidates::new());
-    let checked = candidates.push(Candidates::new());
-    assert!(requested_reference_ends(&[checked], &candidates, skipped).is_none());
-    assert!(
-        requested_reference_ends(&[checked], &candidates, checked)
-            .is_some_and(Candidates::is_empty)
-    );
-}
-
 pub(crate) fn finish_discharge_with_reuse(
     view: ElaborationView<'_>,
     checking: &mut terminal_check_tables::CheckTables,
@@ -2002,6 +1977,7 @@ pub(crate) fn finish_discharge_with_reuse(
         });
     }
     enum StreamedMachineOutcome {
+        ReferenceError(terminal_semantics::reference_ends::Error),
         Skipped,
         AffineRefusal(MachineId, crate::verdict::affine::AffineRefusal),
         AffineOnly(Vec<crate::verdict::UnestablishedUse>),
@@ -2111,56 +2087,43 @@ pub(crate) fn finish_discharge_with_reuse(
                     requires_reference_ends(machine).then_some(machine)
                 }),
             );
-            wave_unverified.sort_unstable();
         }
-        let wave_reference_ends = if wave_unverified.is_empty() {
-            IdTable::default()
-        } else {
-            let _sub = monitor.phase("check_affine/reference_ends");
-            match terminal_semantics::reference_ends::candidates_for_machines_in(
-                &wave_analyses,
-                Some(&wave_unverified),
-            ) {
-                Ok(ends) => ends,
-                Err(error) => {
-                    // Error path only: ensure deterministic lowest-ID reporting if a
-                    // lower-ID machine in another wave also fails reference-end analysis.
-                    let earlier_ids: Vec<_> = module
-                        .machines
-                        .iter()
-                        .map(|machine| machine.id)
-                        .filter(|&machine| {
-                            machine < error.machine && requires_reference_ends(machine)
-                        })
-                        .collect();
-                    for earlier_wave in earlier_ids.chunks(DISCHARGE_WAVE_MACHINES) {
-                        if let Err(earlier_error) =
-                            terminal_semantics::reference_ends::candidates_for_machines_in(
-                                &wave_analyses,
-                                Some(earlier_wave),
-                            )
-                        {
-                            return Err(
-                                crate::verdict::affine::AffineStreamFailure::ReferenceEndError(
-                                    earlier_error,
-                                ),
-                            );
-                        }
-                    }
-                    return Err(
-                        crate::verdict::affine::AffineStreamFailure::ReferenceEndError(error),
+        let reference_failure = |error: terminal_semantics::reference_ends::Error| {
+            // Error path only: ensure deterministic lowest-ID reporting if a
+            // lower-ID machine in another wave also fails reference-end analysis.
+            let earlier_ids: Vec<_> = module
+                .machines
+                .iter()
+                .map(|machine| machine.id)
+                .filter(|&machine| machine < error.machine && requires_reference_ends(machine))
+                .collect();
+            for earlier_wave in earlier_ids.chunks(DISCHARGE_WAVE_MACHINES) {
+                if let Err(earlier_error) =
+                    terminal_semantics::reference_ends::candidates_for_machines_in(
+                        &wave_analyses,
+                        Some(earlier_wave),
+                    )
+                {
+                    return crate::verdict::affine::AffineStreamFailure::ReferenceEndError(
+                        earlier_error,
                     );
                 }
             }
+            crate::verdict::affine::AffineStreamFailure::ReferenceEndError(error)
         };
-        let wave_summaries = ModuleCheckContext {
-            analyses: &wave_analyses,
-            borrowed_storage: &borrowed_storage_summaries,
-            cleanup_catalog: &cleanup_catalog,
-            carried_referents: &carried_referents,
-            field_overlaps: &field_overlaps,
-            type_clauses: &type_clauses,
+        let wave_reference_ends = if wave_unverified.is_empty() {
+            None
+        } else {
+            let _sub = monitor.phase("check_affine/reference_graph");
+            Some(
+                terminal_semantics::reference_ends::CandidateWave::new(
+                    &wave_analyses,
+                    wave_unverified,
+                )
+                .map_err(reference_failure)?,
+            )
         };
+        let mut wave_error = None;
         machine_batch::check_wave_with_scratch(
             wave_entries,
             wave_formed,
@@ -2168,6 +2131,17 @@ pub(crate) fn finish_discharge_with_reuse(
             activity,
             |id, tables, owned_formed, activity| -> Checked<StreamedMachineOutcome> {
                 use std::sync::atomic::Ordering;
+                // Even a canceled affine walk owes reference disposition. Candidate
+                // errors take precedence, in the same order as a separate wave.
+                let requested = if let Some(wave) = wave_reference_ends.as_ref() {
+                    let _guard = monitor.machine("reference_ends", id, 0, 0);
+                    match wave.for_machine(id) {
+                        Ok(requested) => requested,
+                        Err(error) => return Ok(StreamedMachineOutcome::ReferenceError(error)),
+                    }
+                } else {
+                    None
+                };
                 if id.get() > first_affine_deciding.load(Ordering::Relaxed) {
                     drop(owned_formed);
                     return Ok(StreamedMachineOutcome::Skipped);
@@ -2282,13 +2256,15 @@ pub(crate) fn finish_discharge_with_reuse(
                     } else {
                         None
                     };
+                let (requested_candidates, history) = requested.unzip();
+                let reference_history = history.flatten();
                 let mut local_affine_unavailable = Vec::new();
                 let local_affine = if pass_one_borrow_ends.is_some() {
                     None
                 } else if let Some(affine_ctx) = streamed_affine.as_ref() {
                     let _affine_guard = monitor.machine("check_affine", id, 0, 0);
                     let fallback_ends;
-                    let candidates = match requested_reference_ends(&wave_unverified, &wave_reference_ends, id) {
+                    let candidates = match requested_candidates.as_ref() {
                         Some(found) => Some(found),
                         None => {
                             match terminal_semantics::reference_ends::candidates_for_machines_in(
@@ -2317,7 +2293,7 @@ pub(crate) fn finish_discharge_with_reuse(
                             }
                         }
                     };
-                    match crate::verdict::affine::affine_plan(&wave_analyses, id, candidates) {
+                    match crate::verdict::affine::affine_plan(&wave_analyses, id, candidates, reference_history.as_ref()) {
                         Ok(mut verified_machine) => {
                             if !verified_machine.unavailable.is_empty() {
                                 match crate::verdict::affine::locate_unavailable(
@@ -2354,6 +2330,7 @@ pub(crate) fn finish_discharge_with_reuse(
                 } else {
                     None
                 };
+                drop(requested_candidates);
                 if id.get() > first_discharge_failure.load(Ordering::Relaxed) {
                     drop(owned_formed);
                     drop(local_affine);
@@ -2456,7 +2433,15 @@ pub(crate) fn finish_discharge_with_reuse(
                     },
                     proved,
                     &empty_contracts,
-                    &wave_summaries,
+                    &ModuleCheckContext {
+                        analyses: &wave_analyses,
+                        reference_history: reference_history.as_ref(),
+                        borrowed_storage: &borrowed_storage_summaries,
+                        cleanup_catalog: &cleanup_catalog,
+                        carried_referents: &carried_referents,
+                        field_overlaps: &field_overlaps,
+                        type_clauses: &type_clauses,
+                    },
                     claims_source,
                     machine_borrow_ends,
                     retention,
@@ -2587,10 +2572,17 @@ pub(crate) fn finish_discharge_with_reuse(
                 })
             },
             |rank, outcome| {
+                if let StreamedMachineOutcome::ReferenceError(error) = outcome {
+                    wave_error.get_or_insert(error);
+                    return;
+                }
                 let (_, slot_index) = wave_chunk[rank];
                 outcome_slots[slot_index] = Some(outcome);
             },
         ).map_err(crate::verdict::affine::AffineStreamFailure::Refused)?;
+        if let Some(error) = wave_error {
+            return Err(reference_failure(error));
+        }
         drop(wave_reference_ends);
         if let Some(batch) = batch.as_mut() {
             for &((_, _, machine), _) in wave_chunk {
@@ -2629,6 +2621,9 @@ pub(crate) fn finish_discharge_with_reuse(
             break;
         }
         match outcome {
+            StreamedMachineOutcome::ReferenceError(_) => {
+                unreachable!("reference error resolved in wave")
+            }
             StreamedMachineOutcome::Skipped => {}
             StreamedMachineOutcome::AffineRefusal(machine_id, refused) => match refused {
                 crate::verdict::affine::AffineRefusal::Unsupported(refused) => {
