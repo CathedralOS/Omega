@@ -2378,3 +2378,126 @@ machine test_wave_stream(
     };
     outcome
 }
+
+// Positive and fail-closed negative twins for unit enum-case `const` generic
+// storage arguments (such as `AcquiredRegion<..., Access::ReadWrite, ...>`).
+public machine test_stage07_unit_variant_const_generic_storage_twins()
+    satisfies CheckedProgramToPsiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |facts|::LoweredTypes = s07_make_types();
+    types.symbol_count = 10;
+    types.publication.symbol_count = 10;
+
+    // Sym 1: Box<const Mode: Access> (decl param start 1, count 1)
+    s07_set_pub_kind(@mutable types.publication, 0, |declarations|::KIND_DATA);
+    s07_set_pub_parent(@mutable types.publication, 0, |declarations|::ROOT_SYMBOL);
+    _ = |declarations|::set_parameter_start(@mutable types.publication, 0u64, 1u32);
+    s07_set_pub_param_count(@mutable types.publication, 0, 1u32);
+    _ = |facts|::set_data_parameters(@mutable types, 0u64, |facts|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+
+    // Sym 2: Access (enum data)
+    s07_set_pub_kind(@mutable types.publication, 1, |declarations|::KIND_DATA);
+    s07_set_pub_parent(@mutable types.publication, 1, |declarations|::ROOT_SYMBOL);
+
+    // Sym 3: Access::ReadWrite (unit variant, arity 0)
+    s07_set_pub_kind(@mutable types.publication, 2, |declarations|::KIND_VARIANT);
+    s07_set_pub_parent(@mutable types.publication, 2, 2u32);
+    _ = |facts|::set_variant_owner(@mutable types, 2u64, 2u32);
+    _ = |facts|::set_variant_arity(@mutable types, 2u64, 0u32);
+
+    // Sym 4: Access::Payload (payload variant, arity 1)
+    s07_set_pub_kind(@mutable types.publication, 3, |declarations|::KIND_VARIANT);
+    s07_set_pub_parent(@mutable types.publication, 3, 2u32);
+    _ = |facts|::set_variant_owner(@mutable types, 3u64, 2u32);
+    _ = |facts|::set_variant_arity(@mutable types, 3u64, 1u32);
+
+    // Sym 5: Other (foreign enum data)
+    s07_set_pub_kind(@mutable types.publication, 4, |declarations|::KIND_DATA);
+    s07_set_pub_parent(@mutable types.publication, 4, |declarations|::ROOT_SYMBOL);
+
+    // Sym 6: Other::ForeignCase (unit variant of Other, arity 0)
+    s07_set_pub_kind(@mutable types.publication, 5, |declarations|::KIND_VARIANT);
+    s07_set_pub_parent(@mutable types.publication, 5, 5u32);
+    _ = |facts|::set_variant_owner(@mutable types, 5u64, 5u32);
+    _ = |facts|::set_variant_arity(@mutable types, 5u64, 0u32);
+
+    // Sym 7: const Mode: Access (generic param of Box, decl_index = 0)
+    s07_set_pub_kind(@mutable types.publication, 6, |declarations|::KIND_GENERIC_PARAM);
+    s07_set_pub_parent(@mutable types.publication, 6, 1u32);
+    s07_set_pub_decl_index(@mutable types.publication, 6, 0u32);
+    _ = |declarations|::set_first_member(@mutable types.publication, 0u64, 7u32);
+
+    // Sym 8: Plain<T> (type-parameterized data) + Sym 9: T (type param, sym_type = TYPE_NONE)
+    s07_set_pub_kind(@mutable types.publication, 7, |declarations|::KIND_DATA);
+    s07_set_pub_parent(@mutable types.publication, 7, |declarations|::ROOT_SYMBOL);
+    _ = |declarations|::set_parameter_start(@mutable types.publication, 7u64, 2u32);
+    s07_set_pub_param_count(@mutable types.publication, 7, 1u32);
+    _ = |facts|::set_data_parameters(@mutable types, 7u64, |facts|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+    s07_set_pub_kind(@mutable types.publication, 8, |declarations|::KIND_GENERIC_PARAM);
+    s07_set_pub_parent(@mutable types.publication, 8, 8u32);
+    s07_set_pub_decl_index(@mutable types.publication, 8, 1u32);
+    _ = |declarations|::set_first_member(@mutable types.publication, 7u64, 9u32);
+
+    // Pool types:
+    // 20 = Access, 21 = Access::ReadWrite, 22 = Access::Payload, 23 = Other::ForeignCase
+    // 24 = Box<Access::ReadWrite> (positive), 25 = Box<Access::Payload> (negative: payload),
+    // 26 = Box<Other::ForeignCase> (negative: foreign sum), 27 = Plain<Access::ReadWrite> (negative: non-const type param).
+    types.pool.count = 27;
+    s07_set_pool_kind(@mutable types.pool, 19, |facts|::TY_KIND_DATA);
+    s07_set_pool_a(@mutable types.pool, 19, 2u32);
+    s07_set_pool_kind(@mutable types.pool, 20, |facts|::TY_KIND_DATA);
+    s07_set_pool_a(@mutable types.pool, 20, 3u32);
+    s07_set_pool_kind(@mutable types.pool, 21, |facts|::TY_KIND_DATA);
+    s07_set_pool_a(@mutable types.pool, 21, 4u32);
+    s07_set_pool_kind(@mutable types.pool, 22, |facts|::TY_KIND_DATA);
+    s07_set_pool_a(@mutable types.pool, 22, 6u32);
+
+    // Bind formal type of Sym 7 (`const Mode: Access`) to pool type 20 (`Access`).
+    _ = |facts|::set_sym_type(@mutable types, 6u64, 20u32);
+
+    s07_set_pool_arg(@mutable types.pool, 0, 21u32);
+    s07_set_pool_arg(@mutable types.pool, 1, 22u32);
+    s07_set_pool_arg(@mutable types.pool, 2, 23u32);
+    s07_set_pool_arg(@mutable types.pool, 3, 21u32);
+    types.pool.args_count = 4;
+
+    s07_set_pool_kind(@mutable types.pool, 23, |facts|::TY_KIND_GENERIC_INSTANCE);
+    s07_set_pool_a(@mutable types.pool, 23, 1u32);
+    s07_set_pool_b(@mutable types.pool, 23, 0u32);
+    s07_set_pool_c(@mutable types.pool, 23, 1u32);
+
+    s07_set_pool_kind(@mutable types.pool, 24, |facts|::TY_KIND_GENERIC_INSTANCE);
+    s07_set_pool_a(@mutable types.pool, 24, 1u32);
+    s07_set_pool_b(@mutable types.pool, 24, 1u32);
+    s07_set_pool_c(@mutable types.pool, 24, 1u32);
+
+    s07_set_pool_kind(@mutable types.pool, 25, |facts|::TY_KIND_GENERIC_INSTANCE);
+    s07_set_pool_a(@mutable types.pool, 25, 1u32);
+    s07_set_pool_b(@mutable types.pool, 25, 2u32);
+    s07_set_pool_c(@mutable types.pool, 25, 1u32);
+
+    s07_set_pool_kind(@mutable types.pool, 26, |facts|::TY_KIND_GENERIC_INSTANCE);
+    s07_set_pool_a(@mutable types.pool, 26, 8u32);
+    s07_set_pool_b(@mutable types.pool, 26, 3u32);
+    s07_set_pool_c(@mutable types.pool, 26, 1u32);
+
+    // Positive twin: unit variant matching the const parameter carrier is admitted.
+    require_ok(|applications|::valid_unit_variant_argument(@types.publication, @types, 1u32, 0u64, 21u32));
+    require_ok(|applications|::is_record(@types.publication, @types, 24u32));
+
+    // Negative twin 1: payload-carrying variant fails closed.
+    require_ok(!|applications|::valid_unit_variant_argument(@types.publication, @types, 1u32, 0u64, 22u32));
+    require_ok(!|applications|::is_record(@types.publication, @types, 25u32));
+
+    // Negative twin 2: foreign-sum unit variant fails closed.
+    require_ok(!|applications|::valid_unit_variant_argument(@types.publication, @types, 1u32, 0u64, 23u32));
+    require_ok(!|applications|::is_record(@types.publication, @types, 26u32));
+
+    // Negative twin 3: passing a unit variant to a plain type parameter fails closed.
+    require_ok(!|applications|::valid_unit_variant_argument(@types.publication, @types, 8u32, 0u64, 21u32));
+    require_ok(!|applications|::is_record(@types.publication, @types, 27u32));
+
+    |facts|::lowered_types_release(move types);
+}

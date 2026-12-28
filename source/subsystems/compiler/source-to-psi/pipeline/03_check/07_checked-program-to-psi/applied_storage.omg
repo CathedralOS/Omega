@@ -89,6 +89,55 @@ machine valid_nominal_data_argument(
     outcome
 }
 
+// A unit enum-case `const` generic argument (`TY_KIND_DATA(variant_sym)`) is
+// valid only when the formal parameter at `offset` is a `const` generic
+// parameter whose carrier type is the variant's owning `KIND_DATA` sum and the
+// variant has zero payload fields.
+public machine valid_unit_variant_argument(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    owner: u32,
+    offset: u64,
+    argument: u32
+) -> bool8 {
+    let owner_slot: u64 = (owner as u64) -| 1u64;
+    let variant_symbol: u64 = |types|::type_data_a(@typed.pool, argument) as u64;
+    let outcome: bool8 = match {
+        owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS -> false,
+        |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || variant_symbol == 0u64 || variant_symbol >(resolved.symbol_count as u64) || variant_symbol > |symbols|::MAX_SYMBOLS ->
+            false,
+        _ -> {
+            let parameter_start: u32 = |symbols|::parameter_start_at(resolved, owner_slot);
+            let declaration_index: u64 = ((parameter_start as u64) -| 1u64) +| offset;
+            match parameter_start == 0u32 || declaration_index > 4294967295u64 {
+                true -> false,
+                false -> {
+                    let parameter_symbol: u64 = |symbols|::find_child_by_decl_and_kind(resolved, owner, declaration_index as u32, |symbols|::KIND_GENERIC_PARAM) as u64;
+                    match parameter_symbol == 0u64 || parameter_symbol > typed.sym_types.length {
+                        true -> false,
+                        false -> {
+                            let formal_type: u32 = |types|::sym_type_at(typed, parameter_symbol - 1u64);
+                            let carrier_owner: u32 = |types|::type_data_a(@typed.pool, formal_type);
+                            let carrier_slot: u64 = (carrier_owner as u64) -| 1u64;
+                            let variant_slot: u64 = variant_symbol - 1u64;
+                            |types|::type_kind(@typed.pool, formal_type) == |types|::TY_KIND_DATA && carrier_owner != 0u32 && carrier_owner <= resolved.symbol_count
+                                && carrier_slot < |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_at(resolved, carrier_slot) == |symbols|::KIND_DATA
+                                && |symbols|::symbol_kind_at(resolved, variant_slot) == |symbols|::KIND_VARIANT && |symbols|::symbol_parent_at(
+                                resolved,
+                                variant_slot
+                            ) == carrier_owner && |types|::variant_owner_at(typed, variant_slot) == carrier_owner && |types|::variant_arity_at(
+                                typed,
+                                variant_slot
+                            ) == 0u32
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine valid_application_arg(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
@@ -109,7 +158,7 @@ machine valid_application_arg(
                         resolved,
                         typed,
                         argument
-                    )
+                    ) || valid_unit_variant_argument(resolved, typed, owner, offset, argument)
             }
         }
     };

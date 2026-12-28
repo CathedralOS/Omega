@@ -727,10 +727,15 @@ machine application_name(
             false -> {
                 let argument: u32 = |applications|::argument_at(typed, receiver, offset);
                 let symbol: u32 = |typed_table|::type_data_a(@typed.pool, argument);
+                let variant_owner_known: bool8 = |applications|::valid_unit_variant_argument(resolved, typed, owner, offset, argument) && symbol > 0u32
+                    && symbol <= resolved.symbol_count && ((symbol as u64) - 1u64) < resolved.symbol_parent.length && |applications|::known_owner(
+                    resolved,
+                    |resolved_table|::symbol_parent_at(resolved, (symbol as u64) - 1u64)
+                );
                 let check_passed: bool8 = argument != 0u32 && (|applications|::is_integer_parameter(resolved, typed, owner, offset) || |applications|::stored_argument(
                     @typed.pool,
                     argument
-                ) || fixed_storage_scalar(argument) != 0u32 || |applications|::known_owner(resolved, symbol));
+                ) || fixed_storage_scalar(argument) != 0u32 || variant_owner_known || |applications|::known_owner(resolved, symbol));
                 match check_passed {
                     false -> false,
                     true -> all_arguments_known(resolved, typed, owner, receiver, offset + 1u64, count)
@@ -761,6 +766,10 @@ machine application_name(
                 let wrote: bool8 = match {
                     |applications|::is_integer_parameter(resolved, typed, owner, offset) -> |constants|::append_integer_argument(@typed.pool, argument, input),
                     |applications|::stored_argument(@typed.pool, argument) -> append(input, ",") && append_stored(input, map, argument),
+                    |applications|::valid_unit_variant_argument(resolved, typed, owner, offset, argument) ->
+                        symbol > 0u32 && symbol <= resolved.symbol_count && ((symbol as u64) - 1u64) < resolved.symbol_parent.length && append(input, ",named(")
+                            && variant_nominal(resolved, |resolved_table|::symbol_parent_at(resolved, (symbol as u64) - 1u64), symbol, input)
+                            && append(input, ")"),
                     _ -> append(input, ",named(") && argument_name(resolved, typed, argument, symbol, input) && append(input, ")")
                 };
                 match wrote {
@@ -890,6 +899,69 @@ machine application_name(
                     false -> |identities|::encode_local_storage(input, path.start)
                 },
             |resolved_table|::FileOwner::Toolchain { .. } -> path.len > 0 && |identities|::encode_toolchain_storage(input, path.start)
+        };
+        outcome
+    }
+
+    machine variant_nominal(
+        resolved: @|resolved_table|::Publication,
+        owner_data: u32,
+        variant_symbol: u32,
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> bool8 {
+        let owner_slot: u64 = (owner_data as u64) -| 1u64;
+        let outcome: bool8 = match {
+            owner_data == 0u32 || variant_symbol == 0u32 || owner_slot >= resolved.symbol_kind.length -> false,
+            _ -> {
+                let prefix: |resolved_table|::Prefix = |resolved_table|::module_prefix(resolved, |resolved_table|::symbol_parent_at(resolved, owner_slot));
+                let installed: bool8 = |resolved_table|::build_prelude_data_at(resolved, owner_slot) || |applications|::installed_record(resolved, owner_data)
+                    || prefix.used > 0 || |resolved_table|::contract_module(resolved, |resolved_table|::symbol_parent_at(resolved, owner_slot));
+                match {
+                    prefix.used > prefix.bytes.length -> false,
+                    !installed && |resolved_table|::symbol_parent_at(resolved, owner_slot) != |resolved_table|::ROOT_SYMBOL ->
+                        package_variant_name(resolved, owner_data, variant_symbol, input),
+                    !append(input, "name(") || (installed && !append(input, "nominal\\(toolchain-owner\\,path\\(")) -> false,
+                    _ -> {
+                        let path: @[u8] = match installed {
+                            true -> @prefix.bytes[..prefix.used],
+                            false -> "root::"
+                        };
+                        let owner_name: Name = push_name(resolved, owner_data, path, input);
+                        let case_name: Name = match !owner_name.full && owner_name.len > 0 {
+                            true -> push_name(resolved, variant_symbol, "::", input),
+                            false -> Name { .. }
+                        };
+                        !owner_name.full && owner_name.len > 0 && !case_name.full && case_name.len > 0 && (!installed || append(input, "\\)\\)"))
+                            && append(input, ")")
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine package_variant_name(
+        resolved: @|resolved_table|::Publication,
+        owner_data: u32,
+        variant_symbol: u32,
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> bool8 {
+        let path: Name = push_declaration_path(resolved, owner_data, input);
+        let case_part: Name = match !path.full && path.len > 0 {
+            true -> push_name(resolved, variant_symbol, "::", input),
+            false -> Name { .. }
+        };
+        let outcome: bool8 = match !path.full && path.len > 0 && !case_part.full && case_part.len > 0 {
+            false -> false,
+            true ->
+                match path.owner {
+                    |resolved_table|::FileOwner::Package { key } ->
+                        match |provenance|::package_key_is_valid(key) {
+                            true -> |identities|::encode_storage(input, path.start, @key.digest),
+                            false -> |identities|::encode_local_storage(input, path.start)
+                        },
+                    |resolved_table|::FileOwner::Toolchain { .. } -> |identities|::encode_toolchain_storage(input, path.start)
+                }
         };
         outcome
     }
