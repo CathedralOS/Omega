@@ -1,5 +1,6 @@
 use {build_entry}/activation/decode_storage.omg as decode;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_facade}/publication/build_publication.omg;
 use {build_entry}/activation/group_catalog.omg;
@@ -26,7 +27,6 @@ public data InterpreterWorkspace {
     published_length: u64;
     dependencies: |installed|::Session;
     metadata: |inspection|::EntryMetadataBuffer;
-    tables: |catalog|::ModuleCatalogTables;
     product_text: [u8; 4096];
     test_catalog: |group_catalog|::Catalog;
 }
@@ -76,23 +76,29 @@ public machine start(
                 },
                 false -> {}
             };
-            |receiver|::invoke_compiled_build(
-                @artifact[..written],
-                fingerprint,
-                machine_id as u64,
-                |build_publication|::sites(publication),
-                @mutable workspace.dependencies,
-                session_buffers,
-                @arguments.spans[..count],
-                @arguments.bytes[..used],
-                INVOCATION_WORK,
-                |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
-                |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
-                @mutable workspace.metadata,
-                @mutable workspace.tables,
-                vm,
-                @mutable workspace.product_text[..]
-            )
+            _ = |vm_pages|::advise_no_huge_pages::<|catalog|::ModuleCatalogTables>(@dec_scratch.tables);
+            let catalog_tables: @mutable [|catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|catalog|::ModuleCatalogTables>(@mutable dec_scratch.tables);
+            match catalog_tables.length == 0u64 {
+                true -> |receiver|::Invocation::Capacity,
+                false ->
+                    |receiver|::invoke_compiled_build(
+                        @artifact[..written],
+                        fingerprint,
+                        machine_id as u64,
+                        |build_publication|::sites(publication),
+                        @mutable workspace.dependencies,
+                        session_buffers,
+                        @arguments.spans[..count],
+                        @arguments.bytes[..used],
+                        INVOCATION_WORK,
+                        |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
+                        @mutable workspace.metadata,
+                        @mutable catalog_tables[0],
+                        vm,
+                        @mutable workspace.product_text[..]
+                    )
+            }
         }
     };
     outcome

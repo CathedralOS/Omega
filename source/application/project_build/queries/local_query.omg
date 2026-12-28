@@ -1,4 +1,5 @@
 use {build_entry}/activation/decode_storage.omg as decode;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use project_build/inputs/hosted_sources.omg;
 use project_build/inputs/page_slabs.omg;
 use {compiler_facade}/publication/build_publication.omg;
@@ -261,19 +262,25 @@ machine resume_local_query(
         interpreter
     );
     $page_loaded = outcome.reason == 0u8;
-    |receiver|::after_query(
-        artifact,
-        |build_publication|::sites(publication),
-        @mutable execution.dependencies,
-        session_buffers,
-        activation_id,
-        serial,
-        outcome.step,
-        |decode|::identities(decoded),
-        @execution.tables,
-        interpreter,
-        @mutable execution.product_text[..]
-    )
+    let catalog_tables: @[|catalog|::ModuleCatalogTables] = |decode|::tables_slice(decoded);
+    let reply: |receiver|::Invocation = match catalog_tables.length == 0u64 {
+        true -> |receiver|::Invocation::Capacity,
+        false ->
+            |receiver|::after_query(
+                artifact,
+                |build_publication|::sites(publication),
+                @mutable execution.dependencies,
+                session_buffers,
+                activation_id,
+                serial,
+                outcome.step,
+                |decode|::identities(decoded),
+                @catalog_tables[0],
+                interpreter,
+                @mutable execution.product_text[..]
+            )
+    };
+    reply
 }
 
 machine drive_step(

@@ -260,16 +260,16 @@ machine create_node_columns(
 ) -> NodeColumns
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: NodeColumns = match |dynamic_buffer|::allocate_zeroed::<ExpressionNode>(EXPRESSION_CAPACITY) {
+    let outcome: NodeColumns = match |dynamic_buffer|::allocate_zeroed::<ExpressionNode>(256u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> NodeColumns::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } -> {
-            match |dynamic_buffer|::allocate_zeroed::<u8>(EXPRESSION_CAPACITY) {
+            match |dynamic_buffer|::allocate_zeroed::<u8>(256u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<ExpressionNode>(move nodes);
                     NodeColumns::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as kinds } -> {
-                    match |dynamic_buffer|::allocate_zeroed::<u32>(EXPRESSION_CAPACITY) {
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(256u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u8>(move kinds);
                             |dynamic_buffer|::release::<ExpressionNode>(move nodes);
@@ -483,7 +483,6 @@ public const MEMBER_EXPRESSION_CAPACITY: u64 = 10240u64;
 const PACKED_CALL_SLOTS: u32 = 8192u32;
 // Retain the initial page size for bulk syntax copies. Appending a
 // literal or its negation can grow this buffer independently of nodes.
-const INITIAL_INTEGER_SLOTS: u64 = 24576u64;
 public const CAST_EXPRESSION_CAPACITY: u64 = 2048u64;
 public const STRUCT_LITERAL_CAPACITY: u64 = 2048u64;
 public const FLOAT_SPELLING_CAPACITY: u64 = 512u64;
@@ -2114,12 +2113,12 @@ machine expressiontablegrp1_create(
 ) -> ExpressionTableGrp1Outcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ExpressionTableGrp1Outcome = match |dynamic_buffer|::allocate_zeroed::<|relocation|::SyntaxSourceSpan>(EXPRESSION_CAPACITY) {
+    let outcome: ExpressionTableGrp1Outcome = match |dynamic_buffer|::allocate_zeroed::<|relocation|::SyntaxSourceSpan>(256u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             ExpressionTableGrp1Outcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as spans } -> {
-            match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(EXPRESSION_HANDLE_CAPACITY) {
+            match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(64u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|relocation|::SyntaxSourceSpan>(move spans);
                     ExpressionTableGrp1Outcome::Failed
@@ -2245,7 +2244,7 @@ machine expressiontablegrp2_head_create(
                     ExpressionTableGrp2HeadOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as mark_call_slots } -> {
-                    match |dynamic_buffer|::allocate_zeroed::<TableMemberExpression>(MEMBER_EXPRESSION_CAPACITY) {
+                    match |dynamic_buffer|::allocate_zeroed::<TableMemberExpression>(64u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u32>(move mark_call_slots);
                             |dynamic_buffer|::release::<|identifiers|::Identifier>(move lifetimes);
@@ -2297,13 +2296,13 @@ machine expressiontablegrp2_tail_create(
     let outcome: ExpressionTableGrp2TailOutcome = match |dynamic_buffer|::allocate_zeroed::<TableCallExpression>(CALL_SLAB_SLOTS) {
         |dynamic_buffer|::CreateOutcome::Failed -> ExpressionTableGrp2TailOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as call_expressions } -> {
-            match |dynamic_buffer|::allocate_zeroed::<TableIntegerExpression>(INITIAL_INTEGER_SLOTS) {
+            match |dynamic_buffer|::allocate_zeroed::<TableIntegerExpression>(64u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<TableCallExpression>(move call_expressions);
                     ExpressionTableGrp2TailOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as integer_expressions } -> {
-                    match |dynamic_buffer|::allocate_zeroed::<TableCastExpression>(CAST_EXPRESSION_CAPACITY) {
+                    match |dynamic_buffer|::allocate_zeroed::<TableCastExpression>(64u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<TableIntegerExpression>(move integer_expressions);
                             |dynamic_buffer|::release::<TableCallExpression>(move call_expressions);
@@ -2408,16 +2407,16 @@ machine expressiontablegrp3_head_create(
 ) -> ExpressionTableGrp3HeadOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ExpressionTableGrp3HeadOutcome = match |dynamic_buffer|::allocate_zeroed::<TableStructLiteral>(STRUCT_LITERAL_CAPACITY) {
+    let outcome: ExpressionTableGrp3HeadOutcome = match |dynamic_buffer|::allocate_zeroed::<TableStructLiteral>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> ExpressionTableGrp3HeadOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as struct_literals } -> {
-            match |dynamic_buffer|::allocate_zeroed::<|float_spelling|::FloatSpelling>(FLOAT_SPELLING_CAPACITY) {
+            match |dynamic_buffer|::allocate_zeroed::<|float_spelling|::FloatSpelling>(64u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<TableStructLiteral>(move struct_literals);
                     ExpressionTableGrp3HeadOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as float_spellings } -> {
-                    match |dynamic_buffer|::allocate_zeroed::<TableMembershipExpression>(MEMBERSHIP_EXPRESSION_CAPACITY) {
+                    match |dynamic_buffer|::allocate_zeroed::<TableMembershipExpression>(64u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|float_spelling|::FloatSpelling>(move float_spellings);
                             |dynamic_buffer|::release::<TableStructLiteral>(move struct_literals);
@@ -2465,10 +2464,10 @@ machine expressiontablegrp3_tail_create(
 ) -> ExpressionTableGrp3TailOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ExpressionTableGrp3TailOutcome = match |dynamic_buffer|::allocate_zeroed::<TableRequirementBinding>(REQUIREMENT_BINDING_CAPACITY) {
+    let outcome: ExpressionTableGrp3TailOutcome = match |dynamic_buffer|::allocate_zeroed::<TableRequirementBinding>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> ExpressionTableGrp3TailOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as requirement_bindings } -> {
-            match |dynamic_buffer|::allocate_zeroed::<TableNameExtra>(NAME_EXTRA_CAPACITY) {
+            match |dynamic_buffer|::allocate_zeroed::<TableNameExtra>(64u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<TableRequirementBinding>(move requirement_bindings);
                     ExpressionTableGrp3TailOutcome::Failed

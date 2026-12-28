@@ -2,6 +2,7 @@
 // consumer releases it. Only the prefix ending at EOF is part of the input.
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/filesystem/filesystem.omg;
@@ -47,22 +48,23 @@ public machine release(
     |vm_pages|::release_plain::<u8>(move buffer.storage);
 }
 
-machine copy_prefix(
-    destination: @mutable [u8],
-    source: @[u8],
-    position: u64
-)
-    requires source.length <= destination.length
-    requires position <= source.length
-    terminates by source.length - position
-{
-    match position < source.length {
-        true -> {
-            destination[position] = source[position];
-            copy_prefix(destination, source, position + 1)
-        },
-        false -> {}
+machine initial_read_capacity(
+    size_hint: u64,
+    stop: u64
+) -> u64 {
+    let hinted: u64 = match size_hint < 18446744073709551615u64 {
+        true -> size_hint + 1u64,
+        false -> size_hint
     };
+    let capped: u64 = match hinted <= stop {
+        true -> hinted,
+        false -> stop
+    };
+    let outcome: u64 = match capped < 8192u64 {
+        true -> 8192u64,
+        false -> capped
+    };
+    outcome
 }
 
 public data Allocation {
@@ -148,14 +150,7 @@ machine transfer(
     old: @Buffer
 ) -> bool8 {
     let source: @[u8] = as_slice(old);
-    let outcome: bool8 = match source.length < destination.length {
-        true -> {
-            copy_prefix(destination, source, 0);
-            (true)
-        },
-        false -> false
-    };
-    outcome
+    source.length < destination.length && |dynamic_buffer|::copy_bytes_range(source, destination, 0u64, 0u64, source.length)
 }
 
 // A full buffer transfers its prefix and gives up its pages on every exit.
@@ -315,9 +310,10 @@ public machine open(
     }
 }
 
-machine read_open(
+machine read_open_with_hint(
     file: |filesystem|::File,
-    stop: u64
+    stop: u64,
+    size_hint: u64
 ) -> Result
     reaches |filesystem_authority|::FilesystemContentRead + |virtual_memory|::OsPageMemory
     blocks?
@@ -325,11 +321,28 @@ machine read_open(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: Result = match allocate(8192) {
+    let capacity: u64 = initial_read_capacity(size_hint, stop);
+    let outcome: Result = match allocate(capacity) {
         Allocation::Ready { buffer } -> blocks? read_to_end(file, move buffer, 0, stop),
         Allocation::Failed -> Result::OutOfMemory
     };
     outcome
+}
+
+machine read_and_close_with_hint(
+    file: |filesystem|::File,
+    stop: u64,
+    size_hint: u64
+) -> Result
+    reaches |filesystem_authority|::FilesystemContentRead + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: Result = blocks? read_open_with_hint(file, stop, size_hint);
+    _ = blocks? |filesystem|::Filesystem::close(file);
+    result
 }
 
 machine read_and_close(
@@ -342,9 +355,7 @@ machine read_and_close(
     crashes? Trap
     crashes? Abort
 {
-    let result: Result = blocks? read_open(file, stop);
-    _ = blocks? |filesystem|::Filesystem::close(file);
-    result
+    blocks? read_and_close_with_hint(file, stop, 0u64)
 }
 
 public machine read(
@@ -403,7 +414,11 @@ public machine read_source(
                         |filesystem|::Permissions::Posix { mode } -> (mode & 73u32) != 0u32,
                         _ -> false
                     };
-                    blocks? read_and_close(file, 18446744073709551615u64)
+                    let size_hint: u64 = match meta.length > 0i64 {
+                        true -> meta.length as u64,
+                        false -> 0u64
+                    };
+                    blocks? read_and_close_with_hint(file, 18446744073709551615u64, size_hint)
                 }
             }
         }

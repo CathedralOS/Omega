@@ -271,6 +271,93 @@ public machine create_scratch(
     outcome
 }
 
+machine replace_parsed_text(
+    slot: @mutable |syntax|::ParsedText,
+    replacement: |syntax|::ParsedText
+) -> |syntax|::ParsedText
+    reaches none
+{
+    let previous: |syntax|::ParsedText = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine replace_typed_batch(
+    slot: @mutable |typing|::TypedBatch,
+    replacement: |typing|::TypedBatch
+) -> |typing|::TypedBatch
+    reaches none
+{
+    let previous: |typing|::TypedBatch = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine replace_prepared_batch(
+    slot: @mutable |preparation|::PreparedBatch,
+    replacement: |preparation|::PreparedBatch
+) -> |preparation|::PreparedBatch
+    reaches none
+{
+    let previous: |preparation|::PreparedBatch = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+// Release frontend scratch tables (parsed syntax, saved typed/prepared batches)
+// while keeping `sources` and `consumption` intact for downstream reporting.
+machine release_parsed_in_place(
+    slot: @mutable |syntax|::ParsedText
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {},
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
+            let previous: |syntax|::ParsedText = replace_parsed_text(slot, move parsed);
+            |syntax|::parsed_text_release(move previous);
+        }
+    };
+}
+
+machine release_saved_types_in_place(
+    slot: @mutable |typing|::TypedBatch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |typing|::create_batch() {
+        |typing|::BatchAllocation::Failed -> {},
+        |typing|::BatchAllocation::Ready { storage } -> {
+            let previous: |typing|::TypedBatch = replace_typed_batch(slot, move storage);
+            |typing|::release_batch(move previous);
+        }
+    };
+}
+
+machine release_saved_facts_in_place(
+    slot: @mutable |preparation|::PreparedBatch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |preparation|::create_batch() {
+        |preparation|::BatchAllocation::Failed -> {},
+        |preparation|::BatchAllocation::Ready { storage } -> {
+            let previous: |preparation|::PreparedBatch = replace_prepared_batch(slot, move storage);
+            |preparation|::release_batch(move previous);
+        }
+    };
+}
+
+public machine release_scratch_frontend(
+    scratch: @mutable Scratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    release_parsed_in_place(@mutable scratch.parsed);
+    release_saved_types_in_place(@mutable scratch.saved_types);
+    release_saved_facts_in_place(@mutable scratch.saved_facts);
+}
+
 public machine release_scratch(
     scratch: Scratch
 )

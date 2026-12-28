@@ -1,14 +1,17 @@
 // Decode scratch belongs to one invocation or test suite. Take the identity
 // extent from the Psi directory before borrowing either mutable view.
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use {psi_artifact_codec}/inspection/inspection_records.omg as records;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 
 public data Storage [linear] {
     identities: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot>;
     declarations: |dynamic_buffer|::DynamicBuffer<u8>;
+    tables: |vm_pages|::PageBuffer<|catalog|::ModuleCatalogTables>;
 }
 
 public data Allocation {
@@ -29,8 +32,20 @@ public machine allocate(
                     Allocation::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as declarations } ->
-                    Allocation::Ready {
-                        storage: Storage { identities: move identities, declarations: move declarations }
+                    match |vm_pages|::allocate_empty_zeroed::<|catalog|::ModuleCatalogTables>() {
+                        |vm_pages|::ZeroedAllocation::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move declarations);
+                            |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move identities);
+                            Allocation::Failed
+                        },
+                        |vm_pages|::ZeroedAllocation::Ready { storage as tables } ->
+                            Allocation::Ready {
+                                storage: Storage {
+                                    identities: move identities,
+                                    declarations: move declarations,
+                                    tables: move tables
+                                }
+                            }
                     }
             }
     };
@@ -42,9 +57,72 @@ public machine release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { identities, declarations } = move storage;
+    let { identities, declarations, tables } = move storage;
+    |vm_pages|::release_plain::<|catalog|::ModuleCatalogTables>(move tables);
     |dynamic_buffer|::release::<u8>(move declarations);
     |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move identities);
+}
+
+machine replace_storage(
+    slot: @mutable Storage,
+    replacement: Storage
+) -> Storage
+    reaches none
+{
+    let previous: Storage = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+public machine release_in_place(
+    storage: @mutable Storage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match allocate() {
+        Allocation::Failed -> {},
+        Allocation::Ready { storage as empty } -> {
+            let previous: Storage = replace_storage(storage, move empty);
+            release(move previous);
+        }
+    };
+}
+
+machine replace_tables(
+    slot: @mutable |vm_pages|::PageBuffer<|catalog|::ModuleCatalogTables>,
+    replacement: |vm_pages|::PageBuffer<|catalog|::ModuleCatalogTables>
+) -> |vm_pages|::PageBuffer<|catalog|::ModuleCatalogTables>
+    reaches none
+{
+    let previous: |vm_pages|::PageBuffer<|catalog|::ModuleCatalogTables> = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+public machine ensure_tables(
+    storage: @mutable Storage
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match storage.tables.count > 0u64 {
+        true -> true,
+        false ->
+            match |vm_pages|::allocate_zeroed::<|catalog|::ModuleCatalogTables>(1u64) {
+                |vm_pages|::ZeroedAllocation::Failed -> false,
+                |vm_pages|::ZeroedAllocation::Ready { storage as fresh } -> {
+                    let previous: |vm_pages|::PageBuffer<|catalog|::ModuleCatalogTables> = replace_tables(@mutable storage.tables, move fresh);
+                    |vm_pages|::release_plain::<|catalog|::ModuleCatalogTables>(move previous);
+                    true
+                }
+            }
+    };
+    outcome
+}
+
+public machine tables_slice<'view>(
+    storage: @'view Storage
+) -> @'view [|catalog|::ModuleCatalogTables] {
+    |vm_pages|::as_slice::<|catalog|::ModuleCatalogTables>(@storage.tables)
 }
 
 public machine identities<'view>(
@@ -77,5 +155,5 @@ public machine prepare_with_limits(
     |dynamic_buffer|::ensure_len_zeroed_in_place::<|prefix|::IdentitySlot>(@mutable storage.identities, slots) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
         @mutable storage.declarations,
         artifact.length
-    )
+    ) && ensure_tables(storage)
 }
