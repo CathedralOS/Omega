@@ -205,7 +205,7 @@ machine validate_domain_prereq_acyclic(
 ) -> bool8
     requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS
 {
-    mutable visits: [|canon|::DfsVisit; 32];
+    mutable visits: [|canon|::DfsVisit; |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS];
     clear_dfs_visits(@mutable visits[..], input.structural_domain_count);
     scan_domain_roots(input, @mutable visits[..], 0u64)
 

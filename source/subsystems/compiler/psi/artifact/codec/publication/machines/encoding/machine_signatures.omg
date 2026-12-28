@@ -315,7 +315,7 @@ data OriginEdge [copy] {
 public data Origins {
     start: [u64; |canon|::CANONICAL_MAX_MACHINES];
     length: [u64; |canon|::CANONICAL_MAX_MACHINES];
-    edges: [OriginEdge; |canon|::CANONICAL_MAX_BLOCKS];
+    edges: [OriginEdge; |canon|::CANONICAL_MAX_SUMMARY_SITES];
     edge_count: u64;
     arguments: [u64; |canon|::CANONICAL_MAX_ARGS];
     argument_count: u64;

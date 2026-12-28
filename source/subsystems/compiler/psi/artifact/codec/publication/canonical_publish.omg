@@ -71,8 +71,9 @@ use streaming_columns.omg;
 public const CANONICAL_MAX_MACHINES: u64 = |catalog|::MAX_MACHINES;
 public const CANONICAL_MAX_BLOCKS: u64 = |scalar|::MAX_BLOCKS;
 public const CANONICAL_MAX_BLOCK_PARAMS: u64 = |scalar|::MAX_BLOCK_PARAMS;
-public const CANONICAL_MAX_BEHAVIOR_EDGES: u64 = 65536u64;
-public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
+public const CANONICAL_MAX_BEHAVIOR_EDGES: u64 = 524288u64;
+public const CANONICAL_MAX_PARAMS: u64 = 262144u64;
+public const CANONICAL_MAX_SUMMARY_SITES: u64 = 524288u64;
 // The system Build lowers over 9,000 instructions across 54+ machines with
 // 1,033+ Build selections passing two scalar arguments each (> 2,048).
 // Reserve headroom for the full multi-platform system Build module.
@@ -83,7 +84,7 @@ public const CANONICAL_MAX_ARGS: u64 = 1048576u64;
 // The system Build declares closed locator types across all hosted import
 // width triples. Their coordinates, fields and cases share this pool with
 // the hosted schemas, boundary names and policy names.
-public const CANONICAL_MAX_NAMES: u64 = 786432u64;
+public const CANONICAL_MAX_NAMES: u64 = 16777216u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = |prefix|::MAX_DECODE_IDENTITIES;
 // A machine contributes its qualified machine and state names, declaration
 // and full signature. Even short names cost over 512 bytes together.
@@ -96,74 +97,74 @@ public const CANONICAL_MAX_PUB_BYTES: u64 = CANONICAL_MAX_META_BYTES + CANONICAL
 // Publication includes metadata and evidence. Reserve a page for the
 // envelope and optimization record beyond both variable sections.
 public const CANONICAL_MAX_ARTIFACT_BYTES: u64 = CANONICAL_MAX_SEMANTIC_BYTES + CANONICAL_MAX_PUB_BYTES + 4096u64;
-public const CANONICAL_MAX_EVIDENCE_SEALS: u64 = 256u64;
-public const CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES: u64 = 65536u64;
-public const CANONICAL_MAX_EVIDENCE_BYTES: u64 = 163840u64;
-public const CANONICAL_MAX_CONTRACT_REQUIRES: u64 = 256u64;
-public const CANONICAL_MAX_CONTRACT_ENSURES: u64 = 256u64;
+public const CANONICAL_MAX_EVIDENCE_SEALS: u64 = 16384u64;
+public const CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES: u64 = 1048576u64;
+public const CANONICAL_MAX_EVIDENCE_BYTES: u64 = 2097152u64;
+public const CANONICAL_MAX_CONTRACT_REQUIRES: u64 = 65536u64;
+public const CANONICAL_MAX_CONTRACT_ENSURES: u64 = 65536u64;
 // The system Build uses 125 distinct import width triples. Each needs
 // two sum declarations, seven cases and thirteen fields, plus shared
 // byte arrays and the remaining program types.
 public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = |catalog|::MAX_STRUCTURAL_TYPES;
-public const CANONICAL_MAX_STRUCTURAL_REQUIREMENT_BYTES: u64 = 65536;
-public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 3072u64;
-public const CANONICAL_MAX_RECORD_FIELDS: u64 = 128u64;
-public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 1536u64;
-public const CANONICAL_MAX_STRUCTURAL_REFERENTS: u64 = 32u64;
-public const CANONICAL_MAX_STRUCTURAL_DOMAINS: u64 = 32u64;
-public const CANONICAL_MAX_DOMAIN_PREREQS: u64 = 64u64;
-public const CANONICAL_MAX_DOMAIN_ROUTES: u64 = 64u64;
-public const CANONICAL_MAX_SERVICES: u64 = 128u64;
-public const CANONICAL_MAX_SERVICE_PARENTS: u64 = 256u64;
-public const CANONICAL_MAX_ROOT_REACH: u64 = 128u64;
+public const CANONICAL_MAX_STRUCTURAL_REQUIREMENT_BYTES: u64 = 1048576;
+public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 65536u64;
+public const CANONICAL_MAX_RECORD_FIELDS: u64 = 256u64;
+public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 32768u64;
+public const CANONICAL_MAX_STRUCTURAL_REFERENTS: u64 = 2048u64;
+public const CANONICAL_MAX_STRUCTURAL_DOMAINS: u64 = 256u64;
+public const CANONICAL_MAX_DOMAIN_PREREQS: u64 = 512u64;
+public const CANONICAL_MAX_DOMAIN_ROUTES: u64 = 512u64;
+public const CANONICAL_MAX_SERVICES: u64 = 512u64;
+public const CANONICAL_MAX_SERVICE_PARENTS: u64 = 1024u64;
+public const CANONICAL_MAX_ROOT_REACH: u64 = 512u64;
 // The system Build has 125 distinct import width triples. A closed
 // native commit declares an activation, a target and an owned locator.
 // Reserve the formal spans for every declaration independently of calls.
 public const CANONICAL_MAX_BOUNDARY_MACHINES: u64 = |catalog|::MAX_MACHINES;
-public const CANONICAL_MAX_BOUNDARY_PARAM_ORDER: u64 = 1536u64;
-public const CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS: u64 = 512u64;
-public const CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS: u64 = 1024u64;
-public const CANONICAL_MAX_BOUNDARY_REQUIRES: u64 = 64u64;
-public const CANONICAL_MAX_BOUNDARY_SERVICE_IDS: u64 = 4096u64;
+public const CANONICAL_MAX_BOUNDARY_PARAM_ORDER: u64 = 8192u64;
+public const CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS: u64 = 4096u64;
+public const CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS: u64 = 4096u64;
+public const CANONICAL_MAX_BOUNDARY_REQUIRES: u64 = 512u64;
+public const CANONICAL_MAX_BOUNDARY_SERVICE_IDS: u64 = 16384u64;
 public const CANONICAL_MAX_ROOT_REACH_DEPS: u64 = 32u64;
 public const CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS: u64 = 64u64;
-public const CANONICAL_MAX_MACHINE_SERVICE_IDS: u64 = 16384u64;
-public const CANONICAL_MAX_RANKED_COMPONENTS: u64 = 32u64;
-public const CANONICAL_MAX_RANKED_BLOCKS: u64 = 64u64;
-public const CANONICAL_MAX_RANKED_EDGES: u64 = 64u64;
-public const CANONICAL_MAX_RANK_VALUES: u64 = 128u64;
+public const CANONICAL_MAX_MACHINE_SERVICE_IDS: u64 = 131072u64;
+public const CANONICAL_MAX_RANKED_COMPONENTS: u64 = 2048u64;
+public const CANONICAL_MAX_RANKED_BLOCKS: u64 = 8192u64;
+public const CANONICAL_MAX_RANKED_EDGES: u64 = 8192u64;
+public const CANONICAL_MAX_RANK_VALUES: u64 = 8192u64;
 public const CANONICAL_MAX_RANK_TUPLE_WIDTH: u64 = 8u64;
-public const CANONICAL_MAX_EXTERNAL_EXITS: u64 = 32u64;
+public const CANONICAL_MAX_EXTERNAL_EXITS: u64 = 2048u64;
 
-public const CANONICAL_MAX_MACHINE_PARAM_ORDER: u64 = 1024u64;
+public const CANONICAL_MAX_MACHINE_PARAM_ORDER: u64 = 262144u64;
 // These tables span the module. A native import constructs both the
 // locator and its wrapper. The string literals also occupy places.
 // A borrowed field copy needs a place and result too. It can
 // coexist with the literal, locator and import being constructed.
-public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 16384u64;
-public const CANONICAL_MAX_STRUCTURAL_PARAMS: u64 = 1024u64;
+public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 65536u64;
+public const CANONICAL_MAX_STRUCTURAL_PARAMS: u64 = 262144u64;
 // The system Build alone supplies over 20,000 locator bytes. Every
 // occurrence needs an operand, including repeated references to one value.
-public const CANONICAL_MAX_STRUCT_IDS: u64 = 49152u64;
+public const CANONICAL_MAX_STRUCT_IDS: u64 = 131072u64;
 // One module can select hundreds of native imports, each with
 // projected locator fields. Individual paths still have depth 16.
-public const CANONICAL_MAX_PATH_SEGS: u64 = 8192u64;
-public const CANONICAL_MAX_PATH_QUALS: u64 = 128u64;
+public const CANONICAL_MAX_PATH_SEGS: u64 = 65536u64;
+public const CANONICAL_MAX_PATH_QUALS: u64 = 4096u64;
 // Native locators borrow the plan during preparation and commit.
 // Their fields share the argument table with those calls. Each call
 // uses the same parameter budget as its mixed declaration.
-public const CANONICAL_MAX_STRUCT_ARGS: u64 = 16384u64;
-public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 8192u64;
-public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 128u64;
+public const CANONICAL_MAX_STRUCT_ARGS: u64 = 65536u64;
+public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 65536u64;
+public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 4096u64;
 // Each fixed array and each enclosing constructor produces its own place.
 public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = CANONICAL_MAX_STRUCTURAL_PLACES;
 // Existing host and Build companion tables use this request budget.
-public const CANONICAL_MAX_STRUCT_OPS: u64 = 1024u64;
+public const CANONICAL_MAX_STRUCT_OPS: u64 = 16384u64;
 // A single selection can emit both a preparation and a commit. Each
 // dispatch uses one operation slot and one structural payload row.
 public const CANONICAL_MAX_STRUCT_OP_ROWS: u64 = CANONICAL_MAX_OPS;
-public const CANONICAL_MAX_BLOCK_EXTS: u64 = 1024u64;
-public const CANONICAL_MAX_CASE_SUCCS: u64 = 96u64;
+public const CANONICAL_MAX_BLOCK_EXTS: u64 = 16384u64;
+public const CANONICAL_MAX_CASE_SUCCS: u64 = 4096u64;
 public const CANONICAL_MAX_DECL_MIXED_PARAMS: u64 = 64u64;
 
 // Sentinel `ScalarOperation.kind` dispatching through `input.struct_ops[op.constant]`.
@@ -1698,7 +1699,7 @@ public data PublishedCalls {
     // Callee edges are final below this machine ordinal.
     known: u64;
     site_count: u64;
-    sites: [SummarySite; CANONICAL_MAX_OPS];
+    sites: [SummarySite; CANONICAL_MAX_SUMMARY_SITES];
     starts: [u64; CANONICAL_MAX_MACHINES + 1];
     progress: |recursive_calls|::Summary;
     boundary_declarations: [u64; CANONICAL_MAX_BOUNDARY_MACHINES];
@@ -2252,9 +2253,11 @@ public machine bind_installed_policy(
         retained > input.machine_count || input.machine_count > input.machines.length || input.name_len > input.name_pool.length -> false,
         _ -> {
             let body: PublishedMachineSpec = input.machines[retained - 1];
+            let retired_body: bool8 = retained <= input.retired_machines;
             match {
-                body.id != retained || body.block_count == 0 || body.entry_block == 0 || input.blocks.count > input.blocks.rows.length -> false,
-                body.first_block > input.blocks.count || body.block_count > input.blocks.count - body.first_block -> false,
+                input.exhausted || body.id != retained || body.block_count == 0 || body.entry_block == 0 -> false,
+                !retired_body && (input.blocks.count > input.blocks.rows.length || body.first_block > input.blocks.count || body.block_count > input.blocks.count - body.first_block) ->
+                    false,
                 _ ->
                     |interfaces|::bind_policy(
                         @mutable input.interfaces,

@@ -3948,6 +3948,22 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     buffers.input.interfaces.entries[0].policy.end = 3;
     buffers.input.interfaces.entries[0].policy.base = 0;
     require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    // Retired Format 330 policy wave: flush_wave clears input.blocks.count,
+    // so bind_installed_policy admits retired machines only while !exhausted.
+    buffers.input.interfaces.entries[0].policy = |interfaces|::PolicyProgram { .. };
+    buffers.input.interfaces.calling.request_count = 0;
+    buffers.input.interfaces.calling.instance_count = 0;
+    buffers.input.blocks.count = 0;
+    buffers.input.retired_machines = 0;
+    // Fail-closed negative twin: unretired machine with cleared blocks is refused.
+    require_ok(!|canon|::bind_installed_policy(@mutable buffers.input, 0, 1, 1, 2));
+    // Fail-closed negative twin: retired machine with exhausted input is refused.
+    buffers.input.retired_machines = 3;
+    buffers.input.exhausted = true;
+    require_ok(!|canon|::bind_installed_policy(@mutable buffers.input, 0, 1, 1, 2));
+    // Positive twin: retired machine with non-exhausted input binds cleanly.
+    buffers.input.exhausted = false;
+    require_ok(|canon|::bind_installed_policy(@mutable buffers.input, 0, 1, 1, 2));
     buffers.input.interfaces.entries[0].policy.base = 1;
     buffers.input.interfaces.calling.signatures[1] = physical;
     require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
