@@ -125,9 +125,15 @@ public machine concrete_type_symbol(
         false -> |resolved_syntax_side_table|::SYMBOL_NONE,
         true -> {
             let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1);
+            let is_unit_variant: bool8 = kind == |resolved_syntax_side_table|::KIND_VARIANT && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                resolved,
+                symbol,
+                0u32,
+                |resolved_syntax_side_table|::KIND_FIELD
+            ) == 0u32;
             match (kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE || kind == |resolved_syntax_side_table|::KIND_DATA || kind == |resolved_syntax_side_table|::KIND_MACHINE
-                    || kind == |resolved_syntax_side_table|::KIND_CONSTANT || kind == |resolved_syntax_side_table|::KIND_TRAIT || kind == |resolved_syntax_side_table|::KIND_CONFORMANCE)
-                    && |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_id - 1).count == 0 {
+                    || kind == |resolved_syntax_side_table|::KIND_CONSTANT || kind == |resolved_syntax_side_table|::KIND_TRAIT || kind == |resolved_syntax_side_table|::KIND_CONFORMANCE
+                    || is_unit_variant) && |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_id - 1).count == 0 {
                 true -> symbol,
                 false -> |resolved_syntax_side_table|::SYMBOL_NONE
             }

@@ -3,6 +3,7 @@ use static_arguments.omg as static_args;
 use prepare_syntax.omg as prep;
 use prepare_syntax_const_and_calls.omg;
 use prepare_syntax_templates_and_layouts.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 
@@ -112,4 +113,75 @@ machine check_last_type(
     types[16] = 8u32;
     let after: u64 = |prepare_syntax_templates_and_layouts|::application_hash_with_consts(1u32, @types[..], @structures[..], @flags[..], @constants[..]);
     require_ok(before != after && types[0] == 3u32);
+}
+
+public machine test_concrete_type_symbol_unit_variant_twins()
+    satisfies Stage04GrowthTests::run
+    crashes? Trap
+{
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move r_init;
+            |resolved_syntax_side_table|::init_side_table(@mutable resolved);
+            |resolved_syntax_side_table|::begin_page(@mutable resolved, 32u64, |resolved_syntax_side_table|::syntax_extent(16u64, 32u64, 32u64, 16u64));
+            _ = |resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 32u64);
+
+            let access_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Access");
+            let rw_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "ReadWrite");
+            let pay_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "WithPayload");
+            let val_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "value");
+
+            let access_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                access_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            let rw_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_VARIANT,
+                access_sym,
+                rw_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            let pay_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_VARIANT,
+                access_sym,
+                pay_name,
+                true,
+                1u32,
+                0u64,
+                0u64
+            );
+            let field_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_FIELD,
+                pay_sym,
+                val_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            require_ok(access_sym != 0u32 && rw_sym != 0u32 && pay_sym != 0u32 && field_sym != 0u32);
+
+            // Positive twin: unit enum variant ReadWrite is accepted as a concrete static argument symbol.
+            require_ok(|static_args|::concrete_type_symbol(@resolved, rw_sym) == rw_sym);
+            // Fail-closed negative twin: payload-carrying variant WithPayload is refused (SYMBOL_NONE).
+            require_ok(|static_args|::concrete_type_symbol(@resolved, pay_sym) == |resolved_syntax_side_table|::SYMBOL_NONE);
+
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }

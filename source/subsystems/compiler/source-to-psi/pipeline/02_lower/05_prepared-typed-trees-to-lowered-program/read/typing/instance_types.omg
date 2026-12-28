@@ -782,7 +782,28 @@ machine provider_argument(
                                 integer: true,
                                 value: value.u64_val
                             },
-                        false -> ProviderArgument { .. }
+                        false -> {
+                            let arg_sym: u32 = |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, index);
+                            let arg_slot: u64 = arg_sym as u64;
+                            match arg_slot > 0u64 && arg_slot <= |resolved_syntax_side_table|::MAX_SYMBOLS && arg_slot <= typed.sym_types.length
+                                    && |resolved_syntax_side_table|::symbol_kind_get(resolved, arg_slot - 1u64) == |resolved_syntax_side_table|::KIND_VARIANT
+                                    && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                                    resolved,
+                                    arg_sym,
+                                    0u32,
+                                    |resolved_syntax_side_table|::KIND_FIELD
+                                ) == 0u32 && |typed_syntax_side_table|::sym_types_get(typed, arg_slot - 1u64) == |typed_syntax_side_table|::sym_types_get(
+                                    typed,
+                                    slot - 1u64
+                                ) {
+                                true -> ProviderArgument {
+                                        ty: |typed_syntax_side_table|::TYPE_UNIT,
+                                        integer: false,
+                                        value: arg_slot
+                                    },
+                                false -> ProviderArgument { .. }
+                            }
+                        }
                     }
                 },
                 |prepared_syntax_side_table|::spec_has_const_value_get(@prepared.specs, index) || |resolved_syntax_side_table|::parameter_role_get(resolved, slot - 1) != |resolved_syntax_side_table|::PARAMETER_TYPE ->
@@ -813,7 +834,26 @@ machine closed_argument(
                 ty: |typed_syntax_side_table|::type_data_a(pool, id),
                 value: (|typed_syntax_side_table|::type_data_b(pool, id) as u64) | ((|typed_syntax_side_table|::type_data_c(pool, id) as u64) << 32u64)
             },
-        kind == |typed_syntax_side_table|::TY_KIND_INT || kind == |typed_syntax_side_table|::TY_KIND_FLOAT || kind == |typed_syntax_side_table|::TY_KIND_BOOL || kind == |typed_syntax_side_table|::TY_KIND_STR || kind == |typed_syntax_side_table|::TY_KIND_UNIT || kind == |typed_syntax_side_table|::TY_KIND_NEVER || kind == |typed_syntax_side_table|::TY_KIND_DATA ->
+        kind == |typed_syntax_side_table|::TY_KIND_DATA -> {
+            let sym: u32 = |typed_syntax_side_table|::type_data_a(pool, id);
+            let sym_slot: u64 = sym as u64;
+            match sym_slot > 0u64 && sym_slot <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
+                    resolved,
+                    sym_slot - 1u64
+                ) == |resolved_syntax_side_table|::KIND_VARIANT {
+                true ->
+                    match |resolved_syntax_side_table|::find_child_by_decl_and_kind(resolved, sym, 0u32, |resolved_syntax_side_table|::KIND_FIELD) == 0u32 {
+                        true -> ProviderArgument {
+                                ty: |typed_syntax_side_table|::TYPE_UNIT,
+                                integer: false,
+                                value: sym_slot
+                            },
+                        false -> ProviderArgument { .. }
+                    },
+                false -> ProviderArgument { ty: id, .. }
+            }
+        },
+        kind == |typed_syntax_side_table|::TY_KIND_INT || kind == |typed_syntax_side_table|::TY_KIND_FLOAT || kind == |typed_syntax_side_table|::TY_KIND_BOOL || kind == |typed_syntax_side_table|::TY_KIND_STR || kind == |typed_syntax_side_table|::TY_KIND_UNIT || kind == |typed_syntax_side_table|::TY_KIND_NEVER ->
             ProviderArgument { ty: id, .. },
         id != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::structured_argument(resolved, pool, id) == id -> ProviderArgument { ty: id, .. },
         _ -> ProviderArgument { .. }

@@ -8334,6 +8334,11 @@ public machine closed_instance(
                             carrier
                         )
                     },
+                    |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_VARIANT -> {
+                        let carrier: u32 = get_sym_type(typed, symbol);
+                        !plain_types && carrier != |typed_syntax_side_table|::TYPE_NONE && parameter_type(resolved, typed, owner, count) == carrier
+                            && |resolved_syntax_side_table|::find_child_by_decl_and_kind(resolved, symbol, 0u32, |resolved_syntax_side_table|::KIND_FIELD) == 0u32
+                    },
                     |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_CONFORMANCE -> !plain_types,
                     _ ->
                         (|resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE
