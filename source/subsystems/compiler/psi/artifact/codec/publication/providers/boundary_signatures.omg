@@ -1,0 +1,157 @@
+// The checked boundary supplies both the callable identity and the physical
+// storage. The service application supplies the receiver. Native service
+// publication admits closed methods without static operands.
+use publication/canonical_publish.omg as canon;
+use publication/providers/calling_policy_requests.omg as policies;
+use publication/sections/tables/semantic_extension_tables_access.omg as access;
+use {compiler_foundation}/semantic-records/source/identity.omg;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as text;
+
+public machine publish(
+    input: @mutable |canon|::CanonicalPublishInput
+) -> bool8 {
+    let abis: u64 = input.interfaces.calling.abi_count;
+    let parameters: u64 = input.interfaces.calling.parameter_count;
+    let outcome: bool8 = match {
+        input.interfaces.calling.binding_count != 0 || !|policies|::fits(@input.interfaces.calling) -> false,
+        !collect(input, 0) || input.interfaces.calling.abi_count > input.interfaces.calling.abis.length || abis > input.interfaces.calling.abi_count -> {
+            input.interfaces.calling.abi_count = abis;
+            input.interfaces.calling.parameter_count = parameters;
+            input.interfaces.calling.binding_count = 0;
+            false
+        },
+        _ -> {
+            |policies|::order_abis(@mutable input.interfaces.calling.abis[..input.interfaces.calling.abi_count], abis);
+            true
+        }
+    };
+    outcome
+
+    machine collect(
+        input: @mutable |canon|::CanonicalPublishInput,
+        slot: u64
+    ) -> bool8
+        requires slot <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
+        terminates by |canon|::CANONICAL_MAX_BOUNDARY_MACHINES - slot
+    {
+        let outcome: bool8 = match {
+            slot == input.boundary_machine_count -> true,
+            slot >= input.boundary_machines.length -> false,
+            input.boundary_machines[slot].source.service in |canon|::ServiceDeclaration::Native && !declare(input, input.boundary_machines[slot]) -> false,
+            _ -> collect(input, slot + 1)
+        };
+        outcome
+    }
+}
+
+machine declare(
+    input: @mutable |canon|::CanonicalPublishInput,
+    row: |canon|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    let owner: u64 = row.owning_service -| 1;
+    let slot: u64 = input.interfaces.calling.abi_count;
+    let binding: u64 = input.interfaces.calling.binding_count;
+    let first: u64 = input.interfaces.calling.parameter_count;
+    let count: u64 = row.param_order_count;
+    let outcome: bool8 = match {
+        !row.source.present || row.id == 0 || !row.has_owning_service || row.owning_service == 0 -> false,
+        slot >= input.interfaces.calling.abis.length || binding >= input.interfaces.calling.bindings.length -> false,
+        first > input.interfaces.calling.parameters.length || count > input.interfaces.calling.parameters.length - first -> false,
+        input.name_len > input.name_pool.length || owner >= input.service_count || owner >= input.services.length -> false,
+        _ -> {
+            let service: |canon|::PublishedServiceSpec = input.services[owner];
+            let application: |text|::ByteSpan = |text|::ByteSpan { start: service.name_start, len: service.name_len };
+            let id: u64 = signature_id(@input.name_pool[..input.name_len], row.source.requirement, application);
+            let result: u64 = match row.result.tag {
+                |tags|::CALL_RESULT_SCALAR -> |canon|::boundary_scalar_storage(input, row.result.scalar_type, 0),
+                |tags|::CALL_RESULT_STRUCTURAL -> row.result.structural_type,
+                _ -> 0
+            };
+            match {
+                service.id != row.owning_service || id == 0 || (result == 0 && row.result.tag != |tags|::CALL_RESULT_UNIT) -> false,
+                |policies|::contains_abi(@input.interfaces.calling.abis[..slot], id, 0) -> false,
+                !arguments(input, row, first, 0, 0, 0) -> false,
+                _ -> {
+                    input.interfaces.calling.abis[slot] = |policies|::Abi {
+                        id: id,
+                        requirement: row.source.requirement,
+                        application: application,
+                        physical_owner: |calling|::CALLING_OWNER_TOP_LEVEL_REQUIREMENT,
+                        default_eligible: true,
+                        parameters: |policies|::Range { first: first, count: count },
+                        result_type: result,
+                        ..
+                    };
+                    input.interfaces.calling.bindings[binding] = |access|::CallingSignatureEntry { boundary_id: row.id, is_ok: true, application_id: id, .. };
+                    input.interfaces.calling.parameter_count = first + count;
+                    input.interfaces.calling.abi_count = slot + 1;
+                    input.interfaces.calling.binding_count = binding + 1;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine signature_id(
+    pool: @[u8],
+    requirement: |text|::ByteSpan,
+    application: |text|::ByteSpan
+) -> u64 {
+    let outcome: u64 = match {
+        requirement.len == 0 || requirement.start > pool.length || requirement.len > pool.length - requirement.start -> 0,
+        application.len == 0 || application.start > pool.length || application.len > pool.length - application.start -> 0,
+        _ -> {
+            let operands: [|identity|::CallingStaticOperandView; 0] = [];
+            |identity|::calling_signature_id_for_application(
+                @pool[requirement.start..requirement.start + requirement.len],
+                @pool[application.start..application.start + application.len],
+                @operands[..],
+                pool
+            )
+        }
+    };
+    outcome
+}
+
+// Walk the original argument order, consuming each lane exactly once.
+machine arguments(
+    input: @mutable |canon|::CanonicalPublishInput,
+    row: |canon|::PublishedBoundaryMachineSpec,
+    first: u64,
+    ordinal: u64,
+    scalars: u64,
+    structural: u64
+) -> bool8
+    requires ordinal <= |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER
+    terminates by |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER - ordinal
+{
+    let order: u64 = row.first_param_order +| ordinal;
+    let position: u64 = first +| ordinal;
+    let left: u64 = row.first_scalar_param +| scalars;
+    let right: u64 = row.first_struct_param +| structural;
+    let outcome: bool8 = match {
+        ordinal == row.param_order_count -> scalars == row.scalar_param_count && structural == row.struct_param_count,
+        ordinal >= |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER -> false,
+        order >= input.boundary_param_order_count || order >= input.boundary_param_order.length || position >= input.interfaces.calling.parameters.length ->
+            false,
+        _ -> {
+            let kind: u8 = input.boundary_param_order[order];
+            mutable param: |policies|::Parameter = |canon|::boundary_parameter(input, kind, left, right);
+            param.identity = ordinal + 1;
+            input.interfaces.calling.parameters[position] = param;
+            match {
+                param.structural_type == 0 -> false,
+                kind == |calling|::PARAMETER_KIND_SCALAR && scalars < row.scalar_param_count ->
+                    arguments(input, row, first, ordinal + 1, scalars + 1, structural),
+                kind == |calling|::PARAMETER_KIND_STRUCTURAL && structural < row.struct_param_count ->
+                    arguments(input, row, first, ordinal + 1, scalars, structural + 1),
+                _ -> false
+            }
+        }
+    };
+    outcome
+}

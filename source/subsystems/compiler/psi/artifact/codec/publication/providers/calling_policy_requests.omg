@@ -1,6 +1,7 @@
 // Checked declaration ABI applications and policy requests for module_wire.
 // Text spans borrow the canonical name pool. Ordinals and proof declarations
 // refer to this publication, never to a source process's identity table.
+use publication/sections/tables/semantic_extension_tables_access.omg as access;
 use {compiler_foundation}/semantic-records/source/identity.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/tags.omg;
@@ -56,6 +57,10 @@ public data Instance [copy] {
 }
 
 public data CallingPolicies {
+    // Native declarations are ordered by boundary. ABI applications are
+    // ordered by signature ID and also include installed entry policies.
+    binding_count: u64;
+    bindings: [|access|::CallingSignatureEntry; 512];
     abi_count: u64;
     abis: [Abi; 512];
     operand_count: u64;
@@ -83,6 +88,7 @@ public data IdentityKeys {
 public machine clear(
     rows: @mutable CallingPolicies
 ) {
+    rows.binding_count = 0;
     rows.abi_count = 0;
     rows.operand_count = 0;
     rows.parameter_count = 0;
@@ -95,8 +101,61 @@ public machine clear(
 public machine fits(
     rows: @CallingPolicies
 ) -> bool8 {
-    rows.abi_count <= rows.abis.length && rows.operand_count <= rows.operands.length && rows.parameter_count <= rows.parameters.length && rows.request_count <= rows.requests.length
-        && rows.instance_count <= rows.instances.length && rows.signature_count <= rows.signatures.length && rows.refusal_count <= rows.refusals.length
+    rows.binding_count <= rows.bindings.length && rows.abi_count <= rows.abis.length && rows.operand_count <= rows.operands.length && rows.parameter_count <= rows.parameters.length
+        && rows.request_count <= rows.requests.length && rows.instance_count <= rows.instances.length && rows.signature_count <= rows.signatures.length
+        && rows.refusal_count <= rows.refusals.length
+}
+
+// Sort only after a batch succeeds so a rejected batch can discard its
+// suffix without disturbing previous rows. Parameters stay in their ranges.
+machine order_abis(
+    rows: @mutable [Abi],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index < rows.length {
+        false -> {},
+        true -> {
+            insert(rows, rows[index], index);
+            order_abis(rows, index + 1)
+        }
+    };
+
+    machine insert(
+        rows: @mutable [Abi],
+        row: Abi,
+        slot: u64
+    )
+        requires slot < rows.length
+        terminates by slot
+    {
+        match slot > 0 && rows[slot - 1].id > row.id {
+            true -> {
+                rows[slot] = rows[slot - 1];
+                insert(rows, row, slot - 1)
+            },
+            false -> {
+                rows[slot] = row;
+            }
+        };
+    }
+}
+
+machine contains_abi(
+    rows: @[Abi],
+    id: u64,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> false,
+        rows[index].id == id -> true,
+        _ -> contains_abi(rows, id, index + 1)
+    }
 }
 
 machine valid(

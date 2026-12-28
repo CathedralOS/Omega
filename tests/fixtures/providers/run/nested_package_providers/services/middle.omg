@@ -1,0 +1,11 @@
+use {omega}/language/core/authority/process_authority.omg as auth;
+use api.omg;
+use raw.omg;
+Adapter satisfies |api|::Answer {
+    machine read(
+    ) -> u32
+        reaches |auth|::StandardOutput
+    {
+        |raw|::Device::load()
+    }
+}

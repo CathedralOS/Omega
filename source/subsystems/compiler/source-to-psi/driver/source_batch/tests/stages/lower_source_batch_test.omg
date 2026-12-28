@@ -6659,6 +6659,47 @@ public trait LocalEstablishmentTests {
         crashes? Trap;
 }
 
+public machine test_zeroed_byte_fields_must_satisfy_every_observation()
+    satisfies LocalEstablishmentTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8; 2]::Plain requires |obs|::ascii_only(@self[..]); domain[u8; 2]::Text requires |obs|::valid_utf8(@self[..]); domain[u8; 2]::CString requires |obs|::no_nul(@self[..]); domain[u8; 2]::Filled requires |obs|::non_empty(@self[..]); domain[u8; 0]::Empty requires |obs|::no_nul(@self[..]); domain[u8; 0]::Required requires |obs|::non_empty(@self[..]); data Letters { field: [u8; 2] in Plain; } data Printable { field: [u8; 2] in Text & Plain; } data Counted { field: [u8; 2] in Filled; } data Terminated { field: [u8; 2] in Text & CString; } data TerminatedFirst { field: [u8; 2] in CString & Text; } data EmptyValid { field: [u8; 0] in Empty; } data EmptyInvalid { field: [u8; 0] in Required; } machine start() { mutable v0: Letters; mutable v1: Printable; mutable v2: Counted; mutable v3: Terminated; mutable v4: TerminatedFirst; mutable v5: EmptyValid; mutable v6: EmptyInvalid; }core/collections/byte_observation.omgpublic machine ascii_only<'input>(bytes: @'input [u8]) -> bool8 reaches none; public machine valid_utf8<'input>(bytes: @'input [u8]) -> bool8 reaches none; public machine no_nul<'input>(bytes: @'input [u8]) -> bool8 reaches none; public machine non_empty<'input>(bytes: @'input [u8]) -> bool8 reaches none;";
+    let entry: @[u8] = @bytes[..953];
+    let files: [|custody|::SourceFile; 2] = [
+        file(0, 0, entry.length),
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(1),
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: entry.length, len: 37 },
+            source: |custody|::TextSpan { start: 990, len: bytes.length -| 990 },
+            ..
+        }
+    ];
+    match prepared_pair_create() {
+        PreparedPairCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
+            mutable pair: PreparedPair = move pair_init;
+            prepare_files(bytes, entry, @files[..], @mutable pair);
+            mutable program: |lowered_program|::LoweredProgram = test_program();
+            check(lower_files(bytes, entry, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+            // ASCII, UTF-8 with ASCII and a nonempty array all admit zero bytes.
+            // A no-NUL conjunct rules them out in either order. For a zero
+            // extent no-NUL holds and nonempty fails.
+            check(|lowered_program|::locals_at(@program, 0).defaulted);
+            check(|lowered_program|::locals_at(@program, 1).defaulted);
+            check(|lowered_program|::locals_at(@program, 2).defaulted);
+            check(!|lowered_program|::locals_at(@program, 3).defaulted);
+            check(!|lowered_program|::locals_at(@program, 4).defaulted);
+            check(|lowered_program|::locals_at(@program, 5).defaulted);
+            check(!|lowered_program|::locals_at(@program, 6).defaulted);
+            |lowered_program|::lowered_program_release(move program);
+            prepared_pair_release(move pair);
+        }
+    };
+}
+
 public machine test_mutable_borrow_requires_a_zero_constructible_local()
     satisfies LocalEstablishmentTests::run
     crashes? Trap

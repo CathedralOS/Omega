@@ -2423,6 +2423,7 @@ public data ActiveBinding [linear] {
     module_scope: u32;
     static_syms: |dynamic_buffer|::DynamicBuffer<u32>;
     type_syms: |dynamic_buffer|::DynamicBuffer<u32>;
+    constraint_syms: |resolved_syntax_side_table|::SymbolSpan;
     local_syms: |dynamic_buffer|::DynamicBuffer<u32>;
     result_owner: |dynamic_buffer|::DynamicBuffer<u32>;
     expr_syms: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -2443,6 +2444,7 @@ public machine active_binding_release(
 {
     let {
         module_scope as _,
+        constraint_syms as _,
         static_syms,
         type_syms,
         local_syms,
@@ -2570,6 +2572,7 @@ machine capture_binding_tail(
                                     ActiveBindingCreateOutcome::Ok {
                                         binding: ActiveBinding {
                                             module_scope: resolved.active_module,
+                                            constraint_syms: resolved.constraint_syms,
                                             static_syms: move static_syms,
                                             type_syms: move type_syms,
                                             local_syms: move local_syms,
@@ -2647,6 +2650,7 @@ public machine restore_binding(
     |resolved_syntax_side_table|::clear_syntax(resolved);
     |resolved_syntax_side_table|::clear_expressions(resolved);
     resolved.active_module = saved.module_scope;
+    resolved.constraint_syms = saved.constraint_syms;
     let s_static: @[u32] = |dynamic_buffer|::as_slice::<u32>(@saved.static_syms);
     let s_type: @[u32] = |dynamic_buffer|::as_slice::<u32>(@saved.type_syms);
     let s_local: @[u32] = |dynamic_buffer|::as_slice::<u32>(@saved.local_syms);
@@ -2682,6 +2686,7 @@ public machine restore_binding_prefix(
     |resolved_syntax_side_table|::clear_syntax(resolved);
     |resolved_syntax_side_table|::clear_expressions(resolved);
     resolved.active_module = saved.module_scope;
+    resolved.constraint_syms = saved.constraint_syms;
     let s_static: @[u32] = |dynamic_buffer|::as_slice::<u32>(@saved.static_syms);
     let s_type: @[u32] = |dynamic_buffer|::as_slice::<u32>(@saved.type_syms);
     let s_local: @[u32] = |dynamic_buffer|::as_slice::<u32>(@saved.local_syms);
@@ -3061,7 +3066,7 @@ machine retain_policy_operators(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    symbols: |resolve_batch|::SymbolSpan,
+    symbols: |resolved_syntax_side_table|::SymbolSpan,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     index: u64
 )

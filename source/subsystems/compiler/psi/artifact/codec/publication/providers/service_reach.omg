@@ -1,3 +1,4 @@
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
@@ -591,6 +592,7 @@ machine walk_boundary_machines(
                             let owner_id: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[os..os + ol]);
                             let duplicate: bool8 = |structural_identities|::has_duplicate_u32(@scratch.boundary_id_idx[..], 0u64, bm_index, name_id);
                             scratch.boundary_sources[bm_index].present = false;
+                            scratch.boundary_sources[bm_index].numeric_intrinsic.some = false;
                             scratch.calls.boundary_declarations[bm_index] = 0;
                             scratch.boundary_id_idx[bm_index] = name_id;
                             scratch.boundary_owner_idx[bm_index] = owner_id;
@@ -788,12 +790,45 @@ machine checked_exit(
     }
 }
 
+machine checked_numeric(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    let operation: |ni|::NumericIntrinsic = spec.source.numeric_intrinsic.value;
+    let signature: |ni|::NumericSignature = |ni|::numeric_intrinsic_signature(operation);
+    let result: |types|::ScalarTypeWire = spec.result.scalar_type;
+    let start: u64 = spec.first_scalar_param;
+    let outcome: bool8 = match {
+        !spec.source.present || !spec.source.toolchain || spec.source.may_suspend || spec.source.may_block || spec.has_attachment || spec.has_owning_service ->
+            false,
+        spec.role != |acall|::BOUNDARY_ROLE_CALLABLE || spec.kind != |acall|::BOUNDARY_REQUIREMENT_MACHINE || spec.completion != |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN || !spec.unconditional_termination ->
+            false,
+        spec.fixed_reach_count != 0 || spec.service_ceiling_count != 0 || spec.require_count != 0 || spec.scalar_require_count != 0 || spec.struct_param_count != 0 || spec.sync_entry_count != 0 ->
+            false,
+        !signature.valid || operation.kind != |ni|::INTRINSIC_FLOAT_BINARY || signature.result.kind != |ni|::NUMERIC_RES_PRIMITIVE -> false,
+        spec.param_order_count != signature.operand_count || spec.scalar_param_count != signature.operand_count || signature.operand_count != 2 -> false,
+        spec.result.tag != |decl_tags|::CALL_RESULT_SCALAR || result.tag != |types|::SCALAR_IEEE_FLOAT -> false,
+        start >= input.boundary_scalar_params.length || start + 1 >= input.boundary_scalar_params.length -> false,
+        _ -> {
+            let format: u8 = match operation.format == |ni|::FLOAT_FORMAT_F32 {
+                true -> |types|::FLOAT_BINARY32,
+                false -> |types|::FLOAT_BINARY64
+            };
+            let left: |types|::ScalarTypeWire = input.boundary_scalar_params[start];
+            let right: |types|::ScalarTypeWire = input.boundary_scalar_params[start + 1];
+            result.sub_tag == format && left.tag == result.tag && right.tag == result.tag && left.sub_tag == format && right.sub_tag == format
+        }
+    };
+    outcome
+}
+
 machine checked_execution(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedBoundaryMachineSpec
 ) -> bool8 {
     let op_entry: |execution|::Execution = spec.source.execution;
     let outcome: bool8 = match {
+        spec.source.numeric_intrinsic.some != (op_entry.tag == |execution|::NUMERIC_PRIMITIVE) -> false,
         op_entry.tag == |execution|::HOSTED_PRIMITIVE -> checked_exit(input, spec),
         op_entry.id != 0 -> false,
         op_entry.tag == |execution|::CORE_RESIDENT ->
@@ -802,6 +837,7 @@ machine checked_execution(
                 && spec.completion == |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN && !spec.source.may_suspend && !spec.source.may_block && spec.fixed_reach_count == 0
                 && spec.service_ceiling_count == 0,
         op_entry.operation != 0 -> false,
+        op_entry.tag == |execution|::NUMERIC_PRIMITIVE -> checked_numeric(input, spec),
         op_entry.tag == |execution|::PROVIDER -> true,
         !|execution|::is_alpha_stream(op_entry) || !spec.source.present || spec.has_attachment || spec.has_owning_service -> false,
         spec.role != |acall|::BOUNDARY_ROLE_CALLABLE || spec.kind != |acall|::BOUNDARY_REQUIREMENT_MACHINE -> false,

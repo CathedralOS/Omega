@@ -16,6 +16,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use production/machines/call_arguments.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as boundary_exec;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use production/root_bindings.omg as roots;
@@ -625,6 +626,12 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         require_ok(|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..]));
         require_ok(input.boundary_machines[0].source.present && input.boundary_machines[0].source.service in |codec|::ServiceDeclaration::Native);
         require_ok(input.interfaces.schema_count == 1 && input.interfaces.provider_count == 0);
+        require_ok(input.interfaces.calling.binding_count == 1 && input.interfaces.calling.abi_count == 1);
+        require_ok(input.interfaces.calling.bindings[0].boundary_id == 1 && input.interfaces.calling.bindings[0].is_ok);
+        require_ok(input.interfaces.calling.bindings[0].application_id == input.interfaces.calling.abis[0].id);
+        require_ok(input.interfaces.calling.abis[0].application.start == input.services[0].name_start);
+        require_ok(input.interfaces.calling.abis[0].requirement.start == input.boundary_machines[0].source.requirement.start);
+        require_ok(input.interfaces.calling.parameter_count == 1 && input.interfaces.calling.parameters[0].access == |decl_tags|::ACCESS_SHARED_BORROW);
         require_ok(input.interfaces.schemas[0].declaration.start == start && input.interfaces.schemas[0].declaration.len == owner.length);
         require_ok(input.interfaces.schemas[0].application.start == input.services[0].name_start && input.interfaces.schemas[0].application.len == input.services[0].name_len);
         require_ok(input.interfaces.schemas[0].surface.len > 0);
@@ -637,6 +644,13 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         |codec|::reset_publish_input(input);
         input.boundary_machine_count = 1;
         input.boundary_param_order_count = 1;
+        input.boundary_param_order[0] = |calling|::PARAMETER_KIND_STRUCTURAL;
+        input.boundary_struct_param_count = 1;
+        input.boundary_struct_params[0] = |codec|::PublishedBoundaryStructuralParam {
+            structural_type: 1,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        };
         input.service_count = 1;
         input.services[0].id = 1;
         input.boundary_machines[0] = |codec|::PublishedBoundaryMachineSpec {
@@ -644,6 +658,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
             has_owning_service: true,
             owning_service: 1,
             param_order_count: 1,
+            struct_param_count: 1,
             ..
         };
     }

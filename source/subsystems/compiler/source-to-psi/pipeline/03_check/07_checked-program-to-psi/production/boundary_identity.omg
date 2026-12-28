@@ -3,6 +3,7 @@
 // protocol checks their scalar activation, optional target and final
 // structural parameter before recording a request. Use the published type
 // coordinate, never the type-pool slot or declaration order.
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_application_identity}/encoding.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
@@ -330,14 +331,18 @@ machine package_application(
 
 // Toolchain declarations use the exact source revision for proof ownership
 // and a revision-independent nominal in the overload signature.
-public machine encode_process_exit(
+public machine encode_toolchain_callable(
     input: @mutable |codec|::CanonicalPublishInput,
     slot: u64,
     start: u64,
     owner_length: u64,
-    revision: [u8; 32]
+    revision: [u8; 32],
+    carrier: |scalar|::ScalarType
 ) -> bool8 {
     let end: u64 = input.name_len;
+    mutable coordinate: [u8; 48];
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    |codec|::compiler_scalar_coordinate(@mutable coordinate[..], @mutable writer, carrier);
     let outcome: bool8 = match {
         start >= end || end > input.name_pool.length || owner_length == 0 || owner_length > end - start || slot >= input.boundary_machines.length -> false,
         _ -> {
@@ -354,16 +359,22 @@ public machine encode_process_exit(
             write_callable(@mutable callable, text(@path), text(@params));
             let result: bool8 = match {
                 !owner.writer.ok || !path.writer.ok || !params.writer.ok || !callable.writer.ok -> false,
-                spec.param_order_count != 1 || spec.scalar_param_count != 1 || order >= input.boundary_parameter_types.length -> false,
+                !writer.ok || writer.length == 0 || writer.length > coordinate.length -> false,
+                spec.param_order_count != spec.scalar_param_count || order > input.boundary_parameter_types.length || spec.param_order_count > input.boundary_parameter_types.length - order ->
+                    false,
                 _ -> {
                     let owner_start: u64 = |codec|::push_name_bytes(input, text(@owner));
                     let name_start: u64 = |codec|::push_name_bytes(input, text(@callable));
-                    let parameter_type_name: @[u8] = "named(name(compiler-type\\(atom\\(i32\\)\\)))";
-                    let never: @[u8] = "named(name(nominal\\(toolchain-owner\\,path\\(Never\\)\\)))";
+                    let parameter_type_name: @[u8] = @coordinate[..writer.length];
                     let parameter_start: u64 = |codec|::push_name_bytes(input, parameter_type_name);
-                    let result_start: u64 = |codec|::push_name_bytes(input, never);
+                    let result_type: @[u8] = match spec.source.numeric_intrinsic.some {
+                        true -> parameter_type_name,
+                        false -> "named(name(nominal\\(toolchain-owner\\,path\\(Never\\)\\)))"
+                    };
+                    let result_start: u64 = |codec|::push_name_bytes(input, result_type);
                     match {
-                        input.exhausted || slot >= input.boundary_machines.length || order >= input.boundary_parameter_types.length -> false,
+                        input.exhausted || slot >= input.boundary_machines.length || !formals(input, order, spec.param_order_count, parameter_start, parameter_type_name.length) ->
+                            false,
                         _ -> {
                             mutable boundary: |codec|::PublishedBoundaryMachineSpec = spec;
                             boundary.name_start = name_start;
@@ -375,8 +386,7 @@ public machine encode_process_exit(
                             boundary.source.package_key = revision;
                             boundary.source.path = |codec|::boundary_span(start, end - start);
                             boundary.source.requirement = |codec|::boundary_span(name_start, callable.writer.length);
-                            boundary.source.result = |codec|::boundary_span(result_start, never.length);
-                            input.boundary_parameter_types[order] = |codec|::boundary_span(parameter_start, parameter_type_name.length);
+                            boundary.source.result = |codec|::boundary_span(result_start, result_type.length);
                             input.boundary_machines[slot] = boundary;
                             true
                         }
@@ -391,6 +401,26 @@ public machine encode_process_exit(
         }
     };
     outcome
+
+    machine formals(
+        input: @mutable |codec|::CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        start: u64,
+        size: u64
+    ) -> bool8
+        terminates by count
+    {
+        let outcome: bool8 = match {
+            count == 0 -> true,
+            first >= input.boundary_parameter_types.length -> false,
+            _ -> {
+                input.boundary_parameter_types[first] = |codec|::boundary_span(start, size);
+                formals(input, first + 1, count - 1, start, size)
+            }
+        };
+        outcome
+    }
 }
 
 // Replace the raw Product path with the two identities kept in a

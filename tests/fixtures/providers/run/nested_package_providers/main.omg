@@ -1,0 +1,18 @@
+// Only the selected adapter calls Device. Its implementation lives in a
+// separate file that the application never imports. Expect success on
+// linux_x86_64 and a missing Device::load provider on linux_arm64.
+use {omega}/language/core/authority/process_authority.omg as auth;
+use {services}/api.omg;
+
+machine main()
+    crashes? Trap
+    reaches |auth|::StandardOutput
+{
+    let answer: u32 = |api|::Answer::read();
+    match answer == 42 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}

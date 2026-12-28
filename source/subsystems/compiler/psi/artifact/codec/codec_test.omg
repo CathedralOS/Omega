@@ -55,6 +55,7 @@ use publication/providers/target_records.omg;
 use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as target_wire;
 use tests/fixtures/entry/program.omg as entry_fixture;
 use publication/providers/calling_policy_requests.omg as policies;
+use publication/providers/boundary_signatures.omg;
 use codec.omg as codec_ep;
 use publication/sections/entries/program_interfaces.omg as interfaces;
 use publication/providers/provider_selections.omg as providers;
@@ -1878,6 +1879,32 @@ public machine test_system_build_semantic_writer_capacity(
     }
 }
 
+public machine test_indexed_field_read_preserves_runtime_selector_and_seal(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::constructor_limits
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 5, scalar_type: |scalar|::unsigned_type(32) };
+    bufs.input.path_seg_count = 3;
+    bufs.input.path_segs[0] = |canon|::PublishedPathSeg { tag: |places|::SEG_FIELD, u64_a: 2, .. };
+    bufs.input.path_segs[1] = |canon|::PublishedPathSeg { tag: |places|::SEG_RUNTIME_INDEX, u64_a: 3, .. };
+    bufs.input.path_segs[2] = |canon|::PublishedPathSeg { tag: |places|::SEG_FIELD, u64_a: 1, .. };
+    require_ok(|canon|::has_index_selector(@bufs.input.path_segs[..], 3));
+    require_ok(!|canon|::has_index_selector(@bufs.input.path_segs[..], 1));
+    require_ok(!|canon|::push_indexed_scalar_read(@mutable bufs.input, 1, 4, 0, result));
+    require_ok(bufs.input.struct_op_count == 0 && bufs.input.op_count == 0);
+    bufs.input.path_segs[1].u64_b = 7;
+    require_ok(|canon|::push_indexed_scalar_read(@mutable bufs.input, 1, 4, 0, result));
+    let read: |canon|::PublishedStructOp = bufs.input.struct_ops[0];
+    require_ok(read.op_tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && read.id_a == 4);
+    require_ok(read.first_a == 0 && read.count_a == 3 && bufs.input.ops[0].result.id == 5);
+    require_ok(bufs.input.path_segs[1].u64_a == 3 && bufs.input.path_segs[1].u64_b == 7);
+    bufs.input.path_segs[1] = |canon|::PublishedPathSeg { tag: |places|::SEG_FIXED_INDEX, .. };
+    require_ok(|canon|::push_indexed_scalar_read(@mutable bufs.input, 2, 4, 0, result));
+}
+
 public machine test_last_module_projection_keeps_the_individual_depth_limit(
     buffers: @mutable PublishTestBufs
 )
@@ -3441,6 +3468,116 @@ public machine test_publish_integer_constant_words(
         |catalog|::semantic(@tables),
         "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x80\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x80\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x80\0\x04\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\x02\x01\x08\0\0\0\0\0\0\0\0\0\x01\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\0"
     ));
+}
+
+public machine test_native_calling_signature_round_trip(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    let receiver: |service_schema_wire|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "pkg::Device");
+    let method: |service_schema_wire|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "pkg::Device::send");
+    let carrier: |service_schema_wire|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "named(name(u32))");
+    bufs.input.services[0] = |canon|::PublishedServiceSpec { id: 1, name_start: receiver.start, name_len: receiver.len, .. };
+    bufs.input.service_count = 1;
+    let unsigned: |scalar|::ScalarType = |scalar|::unsigned_type(32u16);
+    let borrowed: u64 = |canon|::scalar_storage_type(@mutable bufs.input, |scalar|::unsigned_type(8u16), false, 0);
+    require_ok(borrowed != 0);
+    let byte: |service_schema_wire|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "named(name(u8))");
+    bufs.input.boundary_parameter_types[0] = byte;
+    bufs.input.boundary_parameter_types[1] = carrier;
+    bufs.input.boundary_param_order[0] = |acall|::PARAMETER_KIND_STRUCTURAL;
+    bufs.input.boundary_param_order[1] = |acall|::PARAMETER_KIND_SCALAR;
+    bufs.input.boundary_param_order_count = 2;
+    bufs.input.boundary_struct_params[0] = |canon|::PublishedBoundaryStructuralParam {
+        place_id: 1,
+        structural_type: borrowed,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        access: |decl_tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    bufs.input.boundary_struct_param_count = 1;
+    bufs.input.boundary_scalar_params[0] = |canon|::publication_type(unsigned);
+    bufs.input.boundary_scalar_param_count = 1;
+    bufs.input.boundary_machines[0] = |canon|::PublishedBoundaryMachineSpec {
+        id: 1,
+        name_start: method.start,
+        name_len: method.len,
+        owner_start: receiver.start,
+        owner_len: receiver.len,
+        has_owning_service: true,
+        owning_service: 1,
+        source: |canon|::PublishedBoundarySource {
+            present: true,
+            path: method,
+            requirement: method,
+            result: carrier,
+            package_key: sample_digest(17u8),
+            service: |canon|::ServiceDeclaration::Native { commitment: sample_digest(12u8) },
+            ..
+        },
+        role: |acall|::BOUNDARY_ROLE_CALLABLE,
+        kind: |acall|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        param_order_count: 2,
+        struct_param_count: 1,
+        scalar_param_count: 1,
+        result: |canon|::boundary_call_result_scalar(unsigned),
+        ..
+    };
+    bufs.input.boundary_machine_count = 1;
+    // Require exactly the same scalar storage as the callable declaration.
+    require_ok(!|boundary_signatures|::publish(@mutable bufs.input));
+    let owned: u64 = |canon|::scalar_storage_type(@mutable bufs.input, unsigned, false, 0);
+    require_ok(owned != 0 && owned != borrowed);
+    // An unclaimed scalar must roll back the signature.
+    bufs.input.boundary_machines[0].param_order_count = 1;
+    require_ok(!|boundary_signatures|::publish(@mutable bufs.input));
+    require_ok(bufs.input.interfaces.calling.binding_count == 0 && bufs.input.interfaces.calling.abi_count == 0 && bufs.input.interfaces.calling.parameter_count == 0);
+    bufs.input.boundary_machines[0].param_order_count = 2;
+    require_ok(|boundary_signatures|::publish(@mutable bufs.input));
+    let parameters: @[|policies|::Parameter] = @bufs.input.interfaces.calling.parameters[..2];
+    require_ok(parameters[0].identity == 1 && parameters[0].structural_type == borrowed && parameters[0].access == |decl_tags|::ACCESS_SHARED_BORROW);
+    require_ok(parameters[1].identity == 2 && parameters[1].access == |decl_tags|::ACCESS_OWNED && parameters[1].structural_type == owned);
+    let saved: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(saved.ok && saved.written <= bufs.artifact.length);
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..saved.written], |closed_module|::default_load_limits());
+    require_ok(decoded.status == |env|::ENV_OK);
+    let start: u64 = decoded.slices.semantic_start;
+    let size: u64 = decoded.slices.semantic_len;
+    require_ok(start <= saved.written && size <= saved.written - start);
+    mutable tables: |catalog|::ModuleCatalogTables;
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(
+        @bufs.artifact[start..start + size],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable tables,
+        @mutable slices
+    );
+    require_ok(module.status == 0 && module.next == size);
+    require_ok(module.counts.calling_signature_count == 1 && module.counts.calling_abi_signature_count == 1);
+    let abi: |acall|::CallingAbiSignatureRow = slices.calling_abi_signatures[0];
+    require_ok(abi.signature_id == bufs.input.interfaces.calling.bindings[0].application_id && abi.default_eligible);
+    require_ok(abi.physical_owner_ok && abi.physical_owner_tag == |acall|::CALLING_OWNER_TOP_LEVEL_REQUIREMENT);
+    require_ok(abi.storage_ok && abi.storage_parameter_count == 2 && abi.storage_has_result && abi.storage_result_id == parameters[1].structural_type);
+    // A failed installed policy leaves the native catalog intact. A
+    // successful one sorts the combined catalog but retains the binding.
+    bufs.input.interfaces.entry_count = 1;
+    bufs.input.interfaces.entries[0].schema_index = 0;
+    bufs.input.interfaces.schema_count = 1;
+    bufs.input.interfaces.schemas[0].entry_signatures = |entry_signatures|::Pair {
+        first: |entry_signatures|::Signature { id: 1, physical: true, .. },
+        second: |entry_signatures|::Signature { id: abi.signature_id, .. }
+    };
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
+    require_ok(bufs.input.interfaces.calling.abi_count == 1 && bufs.input.interfaces.calling.abis[0].id == abi.signature_id);
+    require_ok(bufs.input.interfaces.calling.parameter_count == 2 && bufs.input.interfaces.calling.signature_count == 0);
+    bufs.input.interfaces.schemas[0].entry_signatures.second.id = 2;
+    require_ok(|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
+    require_ok(bufs.input.interfaces.calling.abi_count == 3 && bufs.input.interfaces.calling.abis[2].id == abi.signature_id);
+    require_ok(bufs.input.interfaces.calling.bindings[0].application_id == abi.signature_id && bufs.input.interfaces.calling.signature_count == 2);
 }
 
 public machine test_installed_entry_catalog(
@@ -12679,10 +12816,10 @@ public machine pack_fixture(
     mutable page: |prefix|::PageScratch;
     require_ok(names < proofs && proofs < machines && machines < length && length <= data.length);
     let written: u64 = |compact|::write(
-        @data [..names],
-        @data [names..proofs],
-        @data [proofs..machines],
-        @data [machines..length],
+        @data[..names],
+        @data[names..proofs],
+        @data[proofs..machines],
+        @data[machines..length],
         @mutable parents[..],
         @mutable blocks[..],
         @mutable operations[..],
@@ -12710,7 +12847,7 @@ public machine pack_seals(
             mutable output: [u8; 2048];
             require_ok(end >= 48 && end <= data.length);
             let length: u64 = |packed_table|::write(
-                @data [48..end],
+                @data[48..end],
                 @mutable output[..],
                 @mutable page.dictionary[..],
                 @mutable page.model[..],

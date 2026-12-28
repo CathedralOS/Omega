@@ -8,6 +8,7 @@ and `PSIOEVD\0` evidence header, then wraps them in a `PSIART\0\0` v4 envelope
 using the existing Omega wire and codec encoders.
 */
 
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
@@ -189,6 +190,7 @@ public data ServiceDeclaration [copy] {
 }
 
 public data PublishedBoundarySource [copy] {
+    numeric_intrinsic: |ni|::OptNumericIntrinsic;
     service: ServiceDeclaration;
     // The digest authenticates either the package or the exact toolchain file.
     toolchain: bool8;
@@ -2768,6 +2770,16 @@ public machine push_scalar_spelling(
     outcome
 }
 
+public machine compiler_scalar_coordinate(
+    text: @mutable [u8],
+    writer: @mutable |identity|::Writer,
+    scalar_type: |scalar|::ScalarType
+) {
+    |identity|::append(text, writer, "named(name(compiler-type\\(atom\\(");
+    scalar_spelling(text, writer, scalar_type);
+    |identity|::append(text, writer, "\\)\\)))");
+}
+
 machine scalar_spelling(
     output: @mutable [u8],
     writer: @mutable |identity|::Writer,
@@ -3184,21 +3196,24 @@ public machine publish_entry_abis(
     let fields: u64 = input.structural_field_count;
     let types: u64 = input.structural_type_count;
     let count: u64 = input.interfaces.entry_count;
+    let abis: u64 = input.interfaces.calling.abi_count;
+    let parameters: u64 = input.interfaces.calling.parameter_count;
     mutable catalog: |entry_signatures|::Catalog;
     let outcome: bool8 = match {
         count == 0 || count > input.interfaces.entries.length || names > input.name_pool.length -> false,
         input.interfaces.schema_count > input.interfaces.schemas.length -> false,
-        input.interfaces.calling.abi_count != 0 || input.interfaces.calling.parameter_count != 0 || input.interfaces.calling.signature_count != 0 -> false,
+        !|policies|::fits(@input.interfaces.calling) || input.interfaces.calling.signature_count != 0 -> false,
         !collect(input, @mutable catalog, 0, 0) -> false,
-        !publish(input, @catalog, address_bits, 0) -> {
+        !publish(input, @catalog, address_bits, 0) || input.interfaces.calling.abi_count > input.interfaces.calling.abis.length || abis > input.interfaces.calling.abi_count -> {
             input.name_len = names;
             input.structural_field_count = fields;
             input.structural_type_count = types;
-            input.interfaces.calling.abi_count = 0;
-            input.interfaces.calling.parameter_count = 0;
+            input.interfaces.calling.abi_count = abis;
+            input.interfaces.calling.parameter_count = parameters;
             false
         },
         _ -> {
+            |policies|::order_abis(@mutable input.interfaces.calling.abis[..input.interfaces.calling.abi_count], abis);
             input.interfaces.calling.signature_count = count * 2;
             true
         }
@@ -3253,7 +3268,7 @@ public machine publish_entry_abis(
     }
 }
 
-// The calling catalog is ordered by signature ID. Publish a row only
+// Entry and native signatures share one catalog. Publish a row only
 // after all its storage has been declared, including the result.
 public machine append_entry_abi(
     input: @mutable CanonicalPublishInput,
@@ -3274,7 +3289,7 @@ public machine append_entry_abi(
         !key.physical && !key.checked_extent && key.parameter_count != 0 -> false,
         slot >= input.interfaces.calling.abis.length || first > input.interfaces.calling.parameters.length || key.parameter_count > input.interfaces.calling.parameters.length - first ->
             false,
-        slot > 0 && input.interfaces.calling.abis[slot - 1].id >= key.id -> false,
+        |policies|::contains_abi(@input.interfaces.calling.abis[..slot], key.id, 0) -> false,
         _ -> {
             let result_type: u64 = match key.result_type.len != 0 {
                 true -> entry_scalar(input, address_bits, key.result_type),
@@ -4528,6 +4543,22 @@ public machine push_primitive_read(
     outcome
 }
 
+// Both fixed and runtime selectors need an operand path when reading
+// a field of the selected element. A canonical field path cannot carry
+// the runtime value and its bounds evidence. Order does not matter here.
+public machine has_index_selector(
+    segments: @[PublishedPathSeg],
+    count: u64
+) -> bool8
+    terminates by count
+{
+    transition {
+        count == 0 || count > segments.length -> false,
+        segments[count - 1].tag == |places|::SEG_FIXED_INDEX || segments[count - 1].tag == |places|::SEG_RUNTIME_INDEX -> true,
+        _ -> has_index_selector(segments, count - 1)
+    }
+}
+
 public machine push_indexed_scalar_read(
     input: @mutable CanonicalPublishInput,
     producer: u64,
@@ -4535,17 +4566,7 @@ public machine push_indexed_scalar_read(
     first: u64,
     result: |scalar|::ScalarValue
 ) -> bool8 {
-    push_projected_read(input, producer, source, first, result, false, false)
-}
-
-public machine push_indexed_field_read(
-    input: @mutable CanonicalPublishInput,
-    producer: u64,
-    source: u64,
-    first: u64,
-    result: |scalar|::ScalarValue
-) -> bool8 {
-    push_projected_read(input, producer, source, first, result, false, true)
+    push_projected_read(input, producer, source, first, result, false)
 }
 
 public machine push_referent_read(
@@ -4564,7 +4585,7 @@ public machine push_referent_read(
         _ -> {
             input.path_segs[slot] = PublishedPathSeg { tag: |places|::SEG_REFERENT, .. };
             input.path_seg_count = slot + 1;
-            push_projected_read(input, producer, source, slot, result, true, false)
+            push_projected_read(input, producer, source, slot, result, true)
         }
     };
     outcome
@@ -4576,8 +4597,7 @@ machine push_projected_read(
     source: u64,
     first: u64,
     result: |scalar|::ScalarValue,
-    referent: bool8,
-    indexed_field: bool8
+    referent: bool8
 ) -> bool8 {
     let end: u64 = input.path_seg_count;
     let item: u64 = input.struct_op_count;
@@ -4585,9 +4605,7 @@ machine push_projected_read(
     let outcome: bool8 = match {
         first >= end || end > input.path_segs.length || end - first > 16 -> false,
         referent && (end - first != 1 || input.path_segs[first].tag != |places|::SEG_REFERENT) -> false,
-        indexed_field && (end - first < 2 || input.path_segs[end - 1].tag != |places|::SEG_FIELD || !has_fixed_index(@input.path_segs[..], first, end - 1)) ->
-            false,
-        !referent && !indexed_field && !valid_index(input.path_segs[end - 1]) -> false,
+        !referent && !indexed_read(@input.path_segs[first..end], end - first, false) -> false,
         source == 0 -> false,
         item >= input.struct_ops.length || operation >= input.ops.length -> {
             input.exhausted = true;
@@ -4616,26 +4634,27 @@ machine push_projected_read(
     };
     outcome
 
-    machine valid_index(
-        selector: PublishedPathSeg
-    ) -> bool8 {
-        selector.tag == |places|::SEG_FIXED_INDEX || (selector.tag == |places|::SEG_RUNTIME_INDEX && selector.u64_a != 0 && selector.u64_b != 0)
-    }
-
-    machine has_fixed_index(
-        segments: @[PublishedPathSeg],
-        cursor: u64,
-        limit: u64
+    machine indexed_read(
+        path: @[PublishedPathSeg],
+        remaining: u64,
+        indexed: bool8
     ) -> bool8
-        requires cursor <= limit, limit <= segments.length
-        terminates by limit - cursor
+        terminates by remaining
     {
-        transition {
-            cursor == limit -> false,
-            segments[cursor].tag == |places|::SEG_FIXED_INDEX || (segments[cursor].tag == |places|::SEG_RUNTIME_INDEX && segments[cursor].u64_a != 0 && segments[cursor].u64_b != 0) ->
-                true,
-            _ -> has_fixed_index(segments, cursor + 1u64, limit)
-        }
+        let outcome: bool8 = match {
+            remaining == 0 -> indexed,
+            remaining > path.length -> false,
+            _ -> {
+                let segment: PublishedPathSeg = path[remaining - 1];
+                match {
+                    segment.tag == |places|::SEG_RUNTIME_INDEX && (segment.u64_a == 0 || segment.u64_b == 0) -> false,
+                    segment.tag == |places|::SEG_FIXED_INDEX || segment.tag == |places|::SEG_RUNTIME_INDEX -> indexed_read(path, remaining - 1, true),
+                    remaining == path.length && segment.tag != |places|::SEG_FIELD -> false,
+                    _ -> indexed_read(path, remaining - 1, indexed)
+                }
+            }
+        };
+        outcome
     }
 }
 
@@ -4680,48 +4699,74 @@ public machine boundary_parameter_coordinates(
                     true -> |identity|::append(output, writer, ","),
                     false -> {}
                 };
-                match {
-                    kind == |acall|::PARAMETER_KIND_SCALAR && scalar < input.boundary_scalar_param_count && scalar < input.boundary_scalar_params.length -> {
-                        let storage: u64 = primitive(input, input.boundary_scalar_params[scalar], 0);
-                        |identity_table|::storage_parameter_coordinate(input, storage, |decl_tags|::ACCESS_OWNED, false, output, writer);
-                        walk(input, order + 1, scalar + 1, structural, output, writer)
-                    },
-                    kind == |acall|::PARAMETER_KIND_STRUCTURAL && structural < input.boundary_struct_param_count && structural < input.boundary_struct_params.length -> {
-                        let parameter: PublishedBoundaryStructuralParam = input.boundary_struct_params[structural];
-                        |identity_table|::storage_parameter_coordinate(input, parameter.structural_type, parameter.access, false, output, writer);
-                        walk(input, order + 1, scalar, structural + 1, output, writer)
-                    },
-                    _ -> {
+                let parameter: |policies|::Parameter = boundary_parameter(input, kind, scalar, structural);
+                match parameter.structural_type == 0 {
+                    true -> {
                         writer.ok = false;
+                    },
+                    false -> {
+                        |identity_table|::storage_parameter_coordinate(input, parameter.structural_type, parameter.access, false, output, writer);
+                        match kind == |acall|::PARAMETER_KIND_SCALAR {
+                            true -> walk(input, order + 1, scalar +| 1, structural, output, writer),
+                            false -> walk(input, order + 1, scalar, structural +| 1, output, writer)
+                        }
                     }
                 }
             }
         };
     }
+}
 
-    machine primitive(
-        input: @CanonicalPublishInput,
-        carrier: |places|::ScalarTypeWire,
-        index: u64
-    ) -> u64
-        requires index <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by input.structural_type_count - index
-    {
-        let outcome: u64 = match index == input.structural_type_count {
-            true -> 0,
-            false -> {
-                let row: PublishedStructuralTypeSpec = input.structural_types[index];
-                match row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED && same_scalar_wire(
-                        row.primitive_scalar,
-                        carrier
-                    ) {
-                    true -> row.id,
-                    false -> primitive(input, carrier, index + 1)
-                }
+// Coordinates and native calling signatures must agree on the formal
+// storage and access. Only the latter assign runtime parameter identities.
+machine boundary_parameter(
+    input: @CanonicalPublishInput,
+    kind: u8,
+    scalar: u64,
+    structural: u64
+) -> |policies|::Parameter {
+    let outcome: |policies|::Parameter = match {
+        kind == |acall|::PARAMETER_KIND_SCALAR && scalar < input.boundary_scalar_param_count && scalar < input.boundary_scalar_params.length ->
+            |policies|::Parameter {
+                structural_type: boundary_scalar_storage(input, input.boundary_scalar_params[scalar], 0),
+                access: |decl_tags|::ACCESS_OWNED,
+                ..
+            },
+        kind == |acall|::PARAMETER_KIND_STRUCTURAL && structural < input.boundary_struct_param_count && structural < input.boundary_struct_params.length -> {
+            let param: PublishedBoundaryStructuralParam = input.boundary_struct_params[structural];
+            |policies|::Parameter {
+                structural_type: param.structural_type,
+                access: param.access,
+                ..
             }
-        };
-        outcome
-    }
+        },
+        _ -> |policies|::Parameter { .. }
+    };
+    outcome
+}
+
+machine boundary_scalar_storage(
+    input: @CanonicalPublishInput,
+    carrier: |places|::ScalarTypeWire,
+    index: u64
+) -> u64
+    requires index <= CANONICAL_MAX_STRUCTURAL_TYPES
+    terminates by CANONICAL_MAX_STRUCTURAL_TYPES - index
+{
+    let outcome: u64 = match index >= input.structural_type_count || index >= input.structural_types.length {
+        true -> 0,
+        false -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[index];
+            match row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED && same_scalar_wire(
+                    row.primitive_scalar,
+                    carrier
+                ) {
+                true -> row.id,
+                false -> boundary_scalar_storage(input, carrier, index + 1)
+            }
+        }
+    };
+    outcome
 }
 
 // =========================================================================

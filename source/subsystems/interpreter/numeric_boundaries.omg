@@ -28,11 +28,8 @@ machine bind(
         row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN -> Binding::Invalid,
         row.fixed_reach_count != 0 || row.synchronous_count != 0 || row.structural_parameter_count != 0 -> Binding::Invalid,
         row.parameter_count != row.scalar_parameter_count || row.result_tag != |tags|::CALL_RESULT_SCALAR -> Binding::Invalid,
-        start > bytes.length || |numeric_intrinsics|::INTRINSIC_ENCODED_SIZE > bytes.length - start -> Binding::Invalid,
         _ -> {
-            mutable raw: [u8; |numeric_intrinsics|::INTRINSIC_ENCODED_SIZE];
-            copy_bytes(@bytes[start..start + |numeric_intrinsics|::INTRINSIC_ENCODED_SIZE], @mutable raw[..], 0);
-            let decoded: |numeric_intrinsics|::OptNumericIntrinsic = |numeric_intrinsics|::numeric_intrinsic_from_canonical_encoding(raw);
+            let decoded: |numeric_intrinsics|::OptNumericIntrinsic = |calling|::numeric_intrinsic_at(bytes, start);
             let intrinsic: |numeric_intrinsics|::NumericIntrinsic = decoded.value;
             let trapping: bool8 = intrinsic.kind == |numeric_intrinsics|::INTRINSIC_CONVERSION && intrinsic.op_tag == |arithmetic|::ARITH_TRAPPING
                 && intrinsic.target.kind == |numeric_intrinsics|::NUMERIC_TYPE_INTEGER;
@@ -44,23 +41,6 @@ machine bind(
         }
     };
     outcome
-
-    machine copy_bytes(
-        source: @[u8],
-        output_buffer: @mutable [u8],
-        index: u64
-    )
-        requires index <= output_buffer.length
-        terminates by output_buffer.length - index
-    {
-        match index < output_buffer.length && index < source.length {
-            true -> {
-                output_buffer[index] = source[index];
-                copy_bytes(source, output_buffer, index + 1)
-            },
-            false -> {}
-        };
-    }
 }
 
 machine operand(
