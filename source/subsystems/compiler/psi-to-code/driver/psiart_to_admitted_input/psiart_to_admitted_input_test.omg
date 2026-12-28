@@ -1,3 +1,4 @@
+use {native_abstract_operations}/operations/calls.omg as call_defs;
 use {compiler_foundation}/numerics/float_semantics.omg as semantics;
 use {compiler_foundation}/numerics/float_projection.omg as projection;
 use {psi_artifact_wire}/codecs/sections/contracts/float_contracts.omg as catalogue;
@@ -17,6 +18,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_machine_forms}/entry.omg as publication;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use lowering/tail_transfers.omg;
 use lowering/zeroed_record_fields.omg as record_fields;
 use hosted_storage.omg as hosted;
 use psiart_to_admitted_input.omg as bridge;
@@ -2150,4 +2152,388 @@ machine retain_test_layout(
         layout,
         span
     )
+}
+
+public machine test_recursive_multifield_structural_tail_return_fold(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable source_program: |abstract_ir|::AdmittedNativeInputProgram;
+    mutable source_types: [u8; 16];
+    mutable source_bindings: [|abstract_ir|::ScalarBinding; 16];
+    mutable source_arguments: [u32; 16];
+    mutable source_evidence_indices: [u16; 16];
+    mutable source_evidence_rows: [|abstract_ir|::IntegerEvidence; 8];
+    mutable source_functions: [|abstract_ir|::AdmittedFunctionInput; 4];
+    mutable source_blocks: [|abstract_ir|::AdmittedBlockInput; 8];
+    mutable source_operations: [|abstract_ir|::AdmittedOpInput; 16];
+    mutable plan_rows: [|tail_transfers|::Member; 4];
+    mutable output_functions: [|abstract_ir|::AdmittedFunctionInput; 4];
+    mutable output_blocks: [|abstract_ir|::AdmittedBlockInput; 8];
+    mutable output_operations: [|abstract_ir|::AdmittedOpInput; 16];
+    mutable output_arguments: [u32; 16];
+    mutable output_bindings: [|abstract_ir|::ScalarBinding; 16];
+    mutable output_evidence_indices: [u16; 16];
+    mutable output_evidence_rows: [|abstract_ir|::IntegerEvidence; 8];
+
+    // Positive twin: self-tail-recursive function returning a 2-field structural
+    // sum `(u8 tag, u64 count)` (exact shape of `console_read_line::scan`).
+    // Tail block calls `machine:2` defining `(v4, v5)` and returns `returned_fields = [4, 5]`.
+    setup_multifield_self_tail_program(
+        @mutable source_program,
+        @mutable source_types[..],
+        @mutable source_arguments[..],
+        @mutable source_functions[..],
+        @mutable source_blocks[..],
+        @mutable source_operations[..],
+        @mutable plan_rows[..],
+        4u32,
+        5u32,
+        |abstract_ir|::SCALAR_TYPE_U8
+    );
+    let folded_status: u8 = |bridge|::fold_recursive_groups_with_rows(
+        @mutable source_program,
+        @mutable source_types[..],
+        @mutable source_bindings[..],
+        @mutable source_arguments[..],
+        @mutable source_evidence_indices[..],
+        @mutable source_evidence_rows[..],
+        @mutable source_functions[..],
+        @mutable source_blocks[..],
+        @mutable source_operations[..],
+        @mutable plan_rows[..],
+        @mutable output_functions[..],
+        @mutable output_blocks[..],
+        @mutable output_operations[..],
+        @mutable output_arguments[..],
+        @mutable output_bindings[..],
+        @mutable output_evidence_indices[..],
+        @mutable output_evidence_rows[..]
+    );
+    // Entry trampoline + 3 body blocks = 4 blocks; self-call op dropped (only 2 ops remain),
+    // tail block becomes ADMIT_TERM_JUMP with 0 returned_fields, base-case block keeps 2 shifted returned_fields.
+    require_ok(folded_status == |tail_transfers|::FOLD_OK);
+    require_ok(source_program.function_count == 1u64 && source_program.block_count == 4u64 && source_program.operation_count == 2u64);
+    require_ok(source_blocks[2u64].terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE && source_blocks[2u64].returned_fields.count == 2u32);
+    require_ok(source_blocks[3u64].terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP && source_blocks[3u64].returned_fields.count == 0u32);
+    require_ok(source_program.bindings.count == 2u64);
+
+    // Negative twin 1: tail block swaps returned fields `[5, 4]` instead of `[4, 5]` -> must NOT fold.
+    setup_multifield_self_tail_program(
+        @mutable source_program,
+        @mutable source_types[..],
+        @mutable source_arguments[..],
+        @mutable source_functions[..],
+        @mutable source_blocks[..],
+        @mutable source_operations[..],
+        @mutable plan_rows[..],
+        5u32,
+        4u32,
+        |abstract_ir|::SCALAR_TYPE_U8
+    );
+    let swapped_status: u8 = |bridge|::fold_recursive_groups_with_rows(
+        @mutable source_program,
+        @mutable source_types[..],
+        @mutable source_bindings[..],
+        @mutable source_arguments[..],
+        @mutable source_evidence_indices[..],
+        @mutable source_evidence_rows[..],
+        @mutable source_functions[..],
+        @mutable source_blocks[..],
+        @mutable source_operations[..],
+        @mutable plan_rows[..],
+        @mutable output_functions[..],
+        @mutable output_blocks[..],
+        @mutable output_operations[..],
+        @mutable output_arguments[..],
+        @mutable output_bindings[..],
+        @mutable output_evidence_indices[..],
+        @mutable output_evidence_rows[..]
+    );
+    require_ok(swapped_status == |tail_transfers|::FOLD_OK);
+    require_ok(source_program.function_count == 1u64 && source_program.block_count == 3u64 && source_program.operation_count == 3u64);
+    require_ok(source_operations[2u64].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
+
+    // Negative twin 2: tail block returns a different local `[4, 1]` instead of `[4, 5]` -> must NOT fold.
+    setup_multifield_self_tail_program(
+        @mutable source_program,
+        @mutable source_types[..],
+        @mutable source_arguments[..],
+        @mutable source_functions[..],
+        @mutable source_blocks[..],
+        @mutable source_operations[..],
+        @mutable plan_rows[..],
+        4u32,
+        1u32,
+        |abstract_ir|::SCALAR_TYPE_U8
+    );
+    let mismatched_field_status: u8 = |bridge|::fold_recursive_groups_with_rows(
+        @mutable source_program,
+        @mutable source_types[..],
+        @mutable source_bindings[..],
+        @mutable source_arguments[..],
+        @mutable source_evidence_indices[..],
+        @mutable source_evidence_rows[..],
+        @mutable source_functions[..],
+        @mutable source_blocks[..],
+        @mutable source_operations[..],
+        @mutable plan_rows[..],
+        @mutable output_functions[..],
+        @mutable output_blocks[..],
+        @mutable output_operations[..],
+        @mutable output_arguments[..],
+        @mutable output_bindings[..],
+        @mutable output_evidence_indices[..],
+        @mutable output_evidence_rows[..]
+    );
+    require_ok(mismatched_field_status == |tail_transfers|::FOLD_OK);
+    require_ok(source_program.function_count == 1u64 && source_program.block_count == 3u64 && source_program.operation_count == 3u64);
+    require_ok(source_operations[2u64].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
+
+    // Negative twin 3: mutually recursive 2-function group with mismatched result field scalar types
+    // (`(u8, u64)` vs `(u64, u64)`) must NOT fold even though `result_fields.count == 2` matches.
+    setup_multifield_mutual_mismatch_program(
+        @mutable source_program,
+        @mutable source_types[..],
+        @mutable source_arguments[..],
+        @mutable source_functions[..],
+        @mutable source_blocks[..],
+        @mutable source_operations[..],
+        @mutable plan_rows[..]
+    );
+    let mismatch_type_status: u8 = |bridge|::fold_recursive_groups_with_rows(
+        @mutable source_program,
+        @mutable source_types[..],
+        @mutable source_bindings[..],
+        @mutable source_arguments[..],
+        @mutable source_evidence_indices[..],
+        @mutable source_evidence_rows[..],
+        @mutable source_functions[..],
+        @mutable source_blocks[..],
+        @mutable source_operations[..],
+        @mutable plan_rows[..],
+        @mutable output_functions[..],
+        @mutable output_blocks[..],
+        @mutable output_operations[..],
+        @mutable output_arguments[..],
+        @mutable output_bindings[..],
+        @mutable output_evidence_indices[..],
+        @mutable output_evidence_rows[..]
+    );
+    require_ok(mismatch_type_status == |tail_transfers|::FOLD_OK);
+    require_ok(source_program.function_count == 2u64 && source_program.block_count == 2u64 && source_program.operation_count == 2u64);
+    require_ok(source_operations[0u64].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && source_operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
+
+    // Touch `bufs` so parameter is used cleanly without unused warning.
+    bufs.program.count = 0u64;
+
+    machine setup_multifield_self_tail_program(
+        program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+        scalar_types: @mutable [u8],
+        arguments: @mutable [u32],
+        functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+        blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+        operations: @mutable [|abstract_ir|::AdmittedOpInput],
+        plan_rows: @mutable [|tail_transfers|::Member],
+        tail_ret_field_zero: u32,
+        tail_ret_field_one: u32,
+        first_result_field_type: u8
+    )
+        requires scalar_types.length >= 4u64 && arguments.length >= 8u64 && functions.length >= 1u64 &&
+        blocks.length >= 3u64 && operations.length >= 3u64 && plan_rows.length >= 1u64
+    {
+        $program = |abstract_ir|::AdmittedNativeInputProgram {
+            target_arch: |abstract_ir|::TARGET_ARCH_X86_64,
+            entry_machine_id: 2u64,
+            function_count: 1u64,
+            block_count: 3u64,
+            operation_count: 3u64,
+            scalar_types: |abstract_ir|::ScalarTypePool { count: 3u64 },
+            arguments: |abstract_ir|::CallArguments { count: 5u64 },
+            ..
+        };
+        // Scalar types: [0] = param u64; [1..3] = result fields (first_result_field_type, u64).
+        scalar_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
+        scalar_types[1u64] = first_result_field_type;
+        scalar_types[2u64] = |abstract_ir|::SCALAR_TYPE_U64;
+
+        // Arguments: [0] = call arg (v1); [1..3] = base return [v2, v3]; [3..5] = tail return [field0, field1].
+        arguments[0u64] = 1u32;
+        arguments[1u64] = 2u32;
+        arguments[2u64] = 3u32;
+        arguments[3u64] = tail_ret_field_zero;
+        arguments[4u64] = tail_ret_field_one;
+
+        functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+            machine_id: 2u64,
+            entry_block_id: 1u64,
+            parameter_types: |call_defs|::ScalarTypeSpan { start: 0u32, count: 1u32 },
+            result_kind: 2u8,
+            result_structural_type: 10u64,
+            result_fields: |call_defs|::ScalarTypeSpan { start: 1u32, count: 2u32 },
+            blocks_start: 0u64,
+            blocks_len: 3u64,
+            ..
+        };
+
+        // Block 1 (entry): branch on v1 -> block 2 (base) or block 3 (tail recurse).
+        blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+            block_id: 1u64,
+            operations_start: 0u32,
+            operations_len: 0u32,
+            terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+            terminator_value_id: 1u32,
+            true_target_block: 2u64,
+            false_target_block: 3u64,
+            ..
+        };
+        // Block 2 (base): define v2=1u8, v3=99u64, return [v2, v3].
+        blocks[1u64] = |abstract_ir|::AdmittedBlockInput {
+            block_id: 2u64,
+            operations_start: 0u32,
+            operations_len: 2u32,
+            terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+            terminator_value_id: 0u32,
+            terminator_return_kind: 2u8,
+            returned_fields: |abstract_ir|::CallArgumentSpan { start: 1u32, count: 2u32 },
+            ..
+        };
+        // Block 3 (tail recurse): call machine:2(v1) -> (v4, v5), return [field0, field1].
+        blocks[2u64] = |abstract_ir|::AdmittedBlockInput {
+            block_id: 3u64,
+            operations_start: 2u32,
+            operations_len: 1u32,
+            terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+            terminator_value_id: 0u32,
+            terminator_return_kind: 2u8,
+            returned_fields: |abstract_ir|::CallArgumentSpan { start: 3u32, count: 2u32 },
+            ..
+        };
+
+        operations[0u64] = |abstract_ir|::AdmittedOpInput {
+            operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+            result_value_id: 2u64,
+            result_scalar_type: first_result_field_type,
+            immediate_magnitude: 1u64,
+            ..
+        };
+        operations[1u64] = |abstract_ir|::AdmittedOpInput {
+            operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+            result_value_id: 3u64,
+            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+            immediate_magnitude: 99u64,
+            ..
+        };
+        operations[2u64] = |abstract_ir|::AdmittedOpInput {
+            operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+            result_value_id: 4u64,
+            result_field_count: 2u32,
+            call_target_id: 2u64,
+            arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 },
+            ..
+        };
+
+        plan_rows[0u64] = |tail_transfers|::Member { group: 1u32, registers: 6u32, base: 0u32, incoming: true };
+    }
+
+    machine setup_multifield_mutual_mismatch_program(
+        program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+        scalar_types: @mutable [u8],
+        arguments: @mutable [u32],
+        functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+        blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+        operations: @mutable [|abstract_ir|::AdmittedOpInput],
+        plan_rows: @mutable [|tail_transfers|::Member]
+    )
+        requires scalar_types.length >= 6u64 && arguments.length >= 8u64 && functions.length >= 2u64 &&
+        blocks.length >= 2u64 && operations.length >= 2u64 && plan_rows.length >= 2u64
+    {
+        $program = |abstract_ir|::AdmittedNativeInputProgram {
+            target_arch: |abstract_ir|::TARGET_ARCH_X86_64,
+            entry_machine_id: 2u64,
+            function_count: 2u64,
+            block_count: 2u64,
+            operation_count: 2u64,
+            scalar_types: |abstract_ir|::ScalarTypePool { count: 5u64 },
+            arguments: |abstract_ir|::CallArguments { count: 6u64 },
+            ..
+        };
+        // [0] = param u64; [1..3] = fn0 result (u8, u64); [3..5] = fn1 result (u64, u64).
+        scalar_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
+        scalar_types[1u64] = |abstract_ir|::SCALAR_TYPE_U8;
+        scalar_types[2u64] = |abstract_ir|::SCALAR_TYPE_U64;
+        scalar_types[3u64] = |abstract_ir|::SCALAR_TYPE_U64;
+        scalar_types[4u64] = |abstract_ir|::SCALAR_TYPE_U64;
+
+        arguments[0u64] = 1u32;
+        arguments[1u64] = 2u32;
+        arguments[2u64] = 3u32;
+        arguments[3u64] = 1u32;
+        arguments[4u64] = 2u32;
+        arguments[5u64] = 3u32;
+
+        functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+            machine_id: 2u64,
+            entry_block_id: 1u64,
+            parameter_types: |call_defs|::ScalarTypeSpan { start: 0u32, count: 1u32 },
+            result_kind: 2u8,
+            result_structural_type: 10u64,
+            result_fields: |call_defs|::ScalarTypeSpan { start: 1u32, count: 2u32 },
+            blocks_start: 0u64,
+            blocks_len: 1u64,
+            ..
+        };
+        functions[1u64] = |abstract_ir|::AdmittedFunctionInput {
+            machine_id: 3u64,
+            entry_block_id: 1u64,
+            parameter_types: |call_defs|::ScalarTypeSpan { start: 0u32, count: 1u32 },
+            result_kind: 2u8,
+            result_structural_type: 10u64,
+            result_fields: |call_defs|::ScalarTypeSpan { start: 3u32, count: 2u32 },
+            blocks_start: 1u64,
+            blocks_len: 1u64,
+            ..
+        };
+        blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+            block_id: 1u64,
+            operations_start: 0u32,
+            operations_len: 1u32,
+            terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+            terminator_value_id: 0u32,
+            terminator_return_kind: 2u8,
+            returned_fields: |abstract_ir|::CallArgumentSpan { start: 1u32, count: 2u32 },
+            ..
+        };
+        blocks[1u64] = |abstract_ir|::AdmittedBlockInput {
+            block_id: 1u64,
+            operations_start: 1u32,
+            operations_len: 1u32,
+            terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+            terminator_value_id: 0u32,
+            terminator_return_kind: 2u8,
+            returned_fields: |abstract_ir|::CallArgumentSpan { start: 4u32, count: 2u32 },
+            ..
+        };
+        operations[0u64] = |abstract_ir|::AdmittedOpInput {
+            operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+            result_value_id: 2u64,
+            result_field_count: 2u32,
+            call_target_id: 3u64,
+            arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 },
+            ..
+        };
+        operations[1u64] = |abstract_ir|::AdmittedOpInput {
+            operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+            result_value_id: 2u64,
+            result_field_count: 2u32,
+            call_target_id: 2u64,
+            arguments: |abstract_ir|::CallArgumentSpan { start: 3u32, count: 1u32 },
+            ..
+        };
+        plan_rows[0u64] = |tail_transfers|::Member { group: 1u32, registers: 4u32, base: 0u32, incoming: true };
+        plan_rows[1u64] = |tail_transfers|::Member { group: 1u32, registers: 4u32, base: 0u32, incoming: false };
+    }
 }
