@@ -1012,10 +1012,8 @@ fn invalidate_hoisted_ranges(
 ) {
     if let Some(ranges) = ranges.as_mut().map(Arc::make_mut) {
         ranges.remap_registers(|old| (!scratch.invalidated(old)).then_some(old));
-        if !ranges.block_entries.is_empty() {
-            ranges.remap_blocks(ranges.block_offsets.len() - 1, Some, |old| {
-                scratch.widened(old)
-            });
+        if let Some(block_count) = ranges.block_count() {
+            ranges.remap_blocks(block_count, Some, |old| scratch.widened(old));
         }
     }
 }
