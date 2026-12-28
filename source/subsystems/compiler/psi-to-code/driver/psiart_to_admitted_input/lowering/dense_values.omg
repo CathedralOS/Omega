@@ -40,6 +40,7 @@ public data Registers {
     header: |direct_probe|::DirectProbeHeader;
     count: u64;
     const_epoch: u32;
+    has_inputs: bool8;
 }
 
 machine clear_inputs(
@@ -60,20 +61,63 @@ machine clear_inputs(
 
 machine reset_registers(
     map: @mutable Registers,
-    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+    full_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+    active_slot_count: u64,
     initial_count: u64
-) {
-    clear_inputs(@mutable map.inputs[..], 0u64);
+)
+    requires active_slot_count <= full_slots.length
+{
+    match map.has_inputs {
+        true -> {
+            clear_inputs(@mutable map.inputs[..], 0u64);
+            map.has_inputs = false;
+        },
+        false -> {}
+    };
     map.written = 0u64;
     map.count = initial_count;
-    match map.header.slot_count != slots.length {
+    // Keep a single monotonic epoch across dynamic prefix sizes (`1024`, `8192`,
+    // `full_slots.length`) so shrinking or growing the active probe prefix never
+    // exposes stale entries from an earlier machine.
+    match map.header.epoch == 0u32 {
         true -> {
-            map.header = |direct_probe|::DirectProbeHeader { slot_count: slots.length, len: 0u64, epoch: 1u32 };
+            map.header = |direct_probe|::DirectProbeHeader { slot_count: active_slot_count, len: 0u64, epoch: 1u32 };
         },
         false -> {
-            |direct_probe|::direct_probe_u64_u32_clear(@mutable map.header, slots);
+            map.header.slot_count = full_slots.length;
+            |direct_probe|::direct_probe_u64_u32_clear(@mutable map.header, full_slots);
+            map.header.slot_count = active_slot_count;
         }
     };
+}
+
+machine sum_block_param_counts(
+    block_rows: @[|body|::ScalarBlock],
+    cursor: u64,
+    end_idx: u64,
+    acc: u64
+) -> u64
+    requires cursor <= end_idx && end_idx <= block_rows.length
+    terminates by end_idx - cursor
+{
+    let outcome: u64 = match cursor < end_idx {
+        false -> acc,
+        true -> sum_block_param_counts(block_rows, cursor + 1u64, end_idx, acc +| block_rows[cursor].param_count)
+    };
+    outcome
+}
+
+machine choose_register_probe_slots(
+    full_len: u64,
+    max_defs: u64
+) -> u64
+    ensures result <= full_len
+{
+    transition {
+        max_defs <= 400u64 && full_len >= 1024u64 -> 1024u64,
+        max_defs <= 3500u64 && full_len >= 8192u64 -> 8192u64,
+        _ -> full_len
+    }
 }
 
 machine lookup(
@@ -98,35 +142,29 @@ machine bind(
     let outcome: u64 = match id == 0u64 || previous > count || (previous == 0u64 && count >= |abstract_operation_program|::MAX_ABSTRACT_VREGS - 1u64) {
         true -> 0u64,
         false -> {
-            let existing: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@map.header, @slots[..], id);
-            match existing.found {
+            let register: u64 = match previous != 0u64 {
+                true -> previous,
+                false -> count + 1u64
+            };
+            match register > 4294967295u64 {
                 true -> 0u64,
                 false -> {
-                    let register: u64 = match previous != 0u64 {
-                        true -> previous,
-                        false -> count + 1u64
-                    };
-                    match register > 4294967295u64 {
+                    let inserted: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(
+                        @mutable map.header,
+                        slots,
+                        id,
+                        register as u32
+                    );
+                    match inserted.status != |direct_probe|::DIRECT_PROBE_OK || inserted.replaced {
                         true -> 0u64,
                         false -> {
-                            let inserted: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(
-                                @mutable map.header,
-                                slots,
-                                id,
-                                register as u32
-                            );
-                            match inserted.status != |direct_probe|::DIRECT_PROBE_OK || inserted.replaced {
-                                true -> 0u64,
-                                false -> {
-                                    match previous == 0u64 {
-                                        true -> {
-                                            map.count = register;
-                                        },
-                                        false -> {}
-                                    };
-                                    register
-                                }
-                            }
+                            match previous == 0u64 {
+                                true -> {
+                                    map.count = register;
+                                },
+                                false -> {}
+                            };
+                            register
                         }
                     }
                 }
@@ -208,6 +246,7 @@ machine record_parameters(
                     match !by_address(row) {
                         true -> {
                             map.inputs[row.place - 1] = FieldRange { first: first, count: row.count };
+                            map.has_inputs = true;
                         },
                         false -> {}
                     };
@@ -913,18 +952,28 @@ public machine compact_with_scratch(
     ops: @mutable [|body|::ScalarOperation],
     args: @mutable [u64]
 ) -> u64 {
+    let bp_total: u64 = match first <= block_rows.length && count <= block_rows.length - first {
+        true -> sum_block_param_counts(@block_rows[..], first, first + count, 0u64),
+        false -> 0u64
+    };
+    let max_defs: u64 = params.length +| bp_total +| ops.length +| (blocks.record_results.count *| 64u64);
+    let active_len: u64 = choose_register_probe_slots(slots.length, max_defs);
     // Incoming record fields have registers but no wire ValueIds.
-    reset_registers(map, slots, arity(@blocks.records, record_rows, records));
+    reset_registers(map, slots, active_len, arity(@blocks.records, record_rows, records));
+    let active_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32] = @mutable slots[..active_len];
     let outcome: u64 = match {
         map.count > |abstract_operation_program|::MAX_ABSTRACT_CALL_ARGS -> 0,
-        !record_parameters(map, slots, @blocks.records, record_rows, records.first as u64, records.count as u64, 0) -> 0,
-        first > block_rows.length || count > block_rows.length - first || !runtime_parameters(map, slots, params, callable_parameter) -> 0,
+        !record_parameters(map, active_slots, @blocks.records, record_rows, records.first as u64, records.count as u64, 0) -> 0,
+        first > block_rows.length || count > block_rows.length - first || !runtime_parameters(map, active_slots, params, callable_parameter) -> 0,
         _ -> {
-            mark_writes(map, slots, @blocks.records, record_rows, @ops[..], 0);
+            match map.has_inputs {
+                true -> mark_writes(map, active_slots, @blocks.records, record_rows, @ops[..], 0),
+                false -> {}
+            };
             match {
-                !block_parameters(map, slots, @block_rows[..], block_params, first, count) -> 0,
-                !results(map, slots, const_slots, @blocks.record_results, rr_rows, @mutable block_rows[first..first + count], ops, 0, 0) -> 0,
-                !operands(map, @slots[..], @mutable blocks.runtime_indices, rt_rows, ops, args, first_argument, 0) || !exits(map, @slots[..], block_rows, first, count) ->
+                !block_parameters(map, active_slots, @block_rows[..], block_params, first, count) -> 0,
+                !results(map, active_slots, const_slots, @blocks.record_results, rr_rows, @mutable block_rows[first..first + count], ops, 0, 0) -> 0,
+                !operands(map, @active_slots[..], @mutable blocks.runtime_indices, rt_rows, ops, args, first_argument, 0) || !exits(map, @active_slots[..], block_rows, first, count) ->
                     0,
                 map.count >= |abstract_operation_program|::MAX_ABSTRACT_VREGS -> 0,
                 _ -> map.count + 1

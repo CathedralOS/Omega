@@ -1581,25 +1581,71 @@ machine find_block_slot_by_id(
     requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    // Admitted IDs are one-based program slots. Recheck the row because
-    // standalone rewrites may receive sparse or reordered blocks.
-    transition wanted_id > block_start && wanted_id > 0 && wanted_id <= block_end && wanted_id <= si_blocks.length && si_blocks[wanted_id - 1].block_id == wanted_id {
-        true -> wanted_id - 1,
-        false ->
-            scan_slot(
-                program,
-                si_functions,
-                si_blocks,
-                si_instructions,
-                si_terminators,
-                si_trapping,
-                selected_argument_virtual_registers,
-                selected_argument_parameter_bits,
-                block_start,
-                block_end,
-                wanted_id
-            )
-    }
+    // Streamed functions start at nonzero program block IDs while occupying
+    // local slots `[block_start..block_end)`. Probe relative to the first slot
+    // in O(1) before falling back to a scan for sparse or reordered blocks.
+    let outcome: u64 = match block_start < block_end && block_end <= si_blocks.length {
+        false -> block_end,
+        true -> {
+            let first_id: u64 = si_blocks[block_start].block_id;
+            match wanted_id >= first_id {
+                true -> {
+                    let delta: u64 = wanted_id - first_id;
+                    match delta < block_end - block_start {
+                        true -> {
+                            let direct: u64 = block_start + delta;
+                            match direct < block_end && direct < si_blocks.length && si_blocks[direct].block_id == wanted_id {
+                                true -> direct,
+                                false ->
+                                    scan_slot(
+                                        program,
+                                        si_functions,
+                                        si_blocks,
+                                        si_instructions,
+                                        si_terminators,
+                                        si_trapping,
+                                        selected_argument_virtual_registers,
+                                        selected_argument_parameter_bits,
+                                        block_start,
+                                        block_end,
+                                        wanted_id
+                                    )
+                            }
+                        },
+                        false ->
+                            scan_slot(
+                                program,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                block_start,
+                                block_end,
+                                wanted_id
+                            )
+                    }
+                },
+                false ->
+                    scan_slot(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        block_start,
+                        block_end,
+                        wanted_id
+                    )
+            }
+        }
+    };
+    outcome
 
     machine scan_slot(
         source: @|selected_ir|::SelectedInstructionProgram,

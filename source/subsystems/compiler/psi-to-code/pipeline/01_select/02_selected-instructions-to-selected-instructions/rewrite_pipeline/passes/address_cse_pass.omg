@@ -1,9 +1,10 @@
 // Selected-instruction address CSE and AArch64 large-offset page splitting
 // pass (`selected_address_cse` integration for Stage 02 `rewrite_pipeline`).
 //
-// Runs strictly per function using dynamic page-backed scratch (`vm_pages`)
-// released on every exit path, with zero fixed private caps. Every ambiguity
-// (calls, byte-sequence operations, flags, traps, storage slots, high results,
+// Runs strictly per function using persistent session-owned grow-only scratch
+// (`AddressCseScratch` backed by `dynamic_buffer`) with zero per-function OS
+// mmap/munmap syscalls and zero fixed private caps. Every ambiguity (calls,
+// byte-sequence operations, flags, traps, storage slots, high results,
 // non-local/terminator/argument uses, multi-def vregs, invalid literal spans,
 // invalid argument spans, or allocation failure) fails closed without mutating
 // the function.
@@ -15,7 +16,7 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {native_machine_forms}/literals.omg;
 use instruction_uses.omg as operands;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 const MAX_U16_VREG_LIMIT: u64 = 65535u64;
 const MAX_U32_U64: u64 = 4294967295u64;
@@ -30,51 +31,27 @@ data FuncMetrics [copy] {
     ref_count: u64;
 }
 
-data CoreBufs {
-    insts: |vm_pages|::PageBuffer<|regs|::InstRec>;
-    orig_indices: |vm_pages|::PageBuffer<u64>;
-    lit_facts: |vm_pages|::PageBuffer<|cse|::ImageAddrLiteralFact>;
-    refs: |vm_pages|::PageBuffer<|regs|::Reference>;
+public data AddressCseScratch [linear] {
+    insts: |dynamic_buffer|::DynamicBuffer<|regs|::InstRec>;
+    orig_indices: |dynamic_buffer|::DynamicBuffer<u64>;
+    lit_facts: |dynamic_buffer|::DynamicBuffer<|cse|::ImageAddrLiteralFact>;
+    refs: |dynamic_buffer|::DynamicBuffer<|regs|::Reference>;
+    facts: |dynamic_buffer|::DynamicBuffer<|regs|::RegisterFacts>;
+    vreg_meta: |dynamic_buffer|::DynamicBuffer<|cse|::VregMeta>;
+    extra_defs: |dynamic_buffer|::DynamicBuffer<u8>;
+    repl_map: |dynamic_buffer|::DynamicBuffer<u64>;
+    cands: |dynamic_buffer|::DynamicBuffer<|los|::CandState>;
+    users: |dynamic_buffer|::DynamicBuffer<|los|::SplitUser>;
+    seen: |dynamic_buffer|::DynamicBuffer<|cse|::SeenEntry>;
+    delete_flags: |dynamic_buffer|::DynamicBuffer<bool8>;
+    prov_moves: |dynamic_buffer|::DynamicBuffer<|cse|::ProvMove>;
+    interner: |dynamic_buffer|::DynamicBuffer<|cse|::LiteralContentInternerEntry>;
+    preserved: |dynamic_buffer|::DynamicBuffer<|cse|::PreservedImageOwner>;
 }
 
-data CoreBufsOutcome {
+public data AddressCseScratchOutcome {
     case Failed;
-    case Ready(bufs: CoreBufs);
-}
-
-data VregBufs {
-    facts: |vm_pages|::PageBuffer<|regs|::RegisterFacts>;
-    vreg_meta: |vm_pages|::PageBuffer<|cse|::VregMeta>;
-    extra_defs: |vm_pages|::PageBuffer<u8>;
-    repl_map: |vm_pages|::PageBuffer<u64>;
-}
-
-data VregBufsOutcome {
-    case Failed;
-    case Ready(bufs: VregBufs);
-}
-
-data SplitBufs {
-    cands: |vm_pages|::PageBuffer<|los|::CandState>;
-    users: |vm_pages|::PageBuffer<|los|::SplitUser>;
-}
-
-data SplitBufsOutcome {
-    case Failed;
-    case Ready(bufs: SplitBufs);
-}
-
-data BlockCseBufs {
-    seen: |vm_pages|::PageBuffer<|cse|::SeenEntry>;
-    delete_flags: |vm_pages|::PageBuffer<bool8>;
-    prov_moves: |vm_pages|::PageBuffer<|cse|::ProvMove>;
-    interner: |vm_pages|::PageBuffer<|cse|::LiteralContentInternerEntry>;
-    preserved: |vm_pages|::PageBuffer<|cse|::PreservedImageOwner>;
-}
-
-data BlockCseBufsOutcome {
-    case Failed;
-    case Ready(bufs: BlockCseBufs);
+    case Ok(scratch: AddressCseScratch);
 }
 
 machine sat_inc_u64(
@@ -150,225 +127,382 @@ machine translate_arch_for_split(
     }
 }
 
-machine release_core_bufs(
-    bufs: CoreBufs
+public machine release_address_cse_scratch(
+    scratch: AddressCseScratch
 )
     reaches |vm|::OsPageMemory
 {
-    |vm_pages|::release_plain::<|regs|::Reference>(move bufs.refs);
-    |vm_pages|::release_plain::<|cse|::ImageAddrLiteralFact>(move bufs.lit_facts);
-    |vm_pages|::release_plain::<u64>(move bufs.orig_indices);
-    |vm_pages|::release_plain::<|regs|::InstRec>(move bufs.insts);
+    let AddressCseScratch {
+        insts,
+        orig_indices,
+        lit_facts,
+        refs,
+        facts,
+        vreg_meta,
+        extra_defs,
+        repl_map,
+        cands,
+        users,
+        seen,
+        delete_flags,
+        prov_moves,
+        interner,
+        preserved
+    } = move scratch;
+    |dynamic_buffer|::release::<|cse|::PreservedImageOwner>(move preserved);
+    |dynamic_buffer|::release::<|cse|::LiteralContentInternerEntry>(move interner);
+    |dynamic_buffer|::release::<|cse|::ProvMove>(move prov_moves);
+    |dynamic_buffer|::release::<bool8>(move delete_flags);
+    |dynamic_buffer|::release::<|cse|::SeenEntry>(move seen);
+    |dynamic_buffer|::release::<|los|::SplitUser>(move users);
+    |dynamic_buffer|::release::<|los|::CandState>(move cands);
+    |dynamic_buffer|::release::<u64>(move repl_map);
+    |dynamic_buffer|::release::<u8>(move extra_defs);
+    |dynamic_buffer|::release::<|cse|::VregMeta>(move vreg_meta);
+    |dynamic_buffer|::release::<|regs|::RegisterFacts>(move facts);
+    |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+    |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+    |dynamic_buffer|::release::<u64>(move orig_indices);
+    |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
 }
 
-machine allocate_core_bufs(
-    inst_cap: u64,
-    ref_cap: u64
-) -> CoreBufsOutcome
+public machine alloc_address_cse_scratch(
+) -> AddressCseScratchOutcome
     reaches |vm|::OsPageMemory
 {
-    let outcome: CoreBufsOutcome = match |vm_pages|::allocate_zeroed::<|regs|::InstRec>(inst_cap) {
-        |vm_pages|::ZeroedAllocation::Failed -> CoreBufsOutcome::Failed,
-        |vm_pages|::ZeroedAllocation::Ready { storage as insts_buf } -> {
-            match |vm_pages|::allocate_zeroed::<u64>(inst_cap) {
-                |vm_pages|::ZeroedAllocation::Failed -> {
-                    |vm_pages|::release_plain::<|regs|::InstRec>(move insts_buf);
-                    CoreBufsOutcome::Failed
+    let outcome: AddressCseScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<|regs|::InstRec>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> AddressCseScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as insts } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                    AddressCseScratchOutcome::Failed
                 },
-                |vm_pages|::ZeroedAllocation::Ready { storage as idx_buf } -> {
-                    match |vm_pages|::allocate_zeroed::<|cse|::ImageAddrLiteralFact>(inst_cap) {
-                        |vm_pages|::ZeroedAllocation::Failed -> {
-                            |vm_pages|::release_plain::<u64>(move idx_buf);
-                            |vm_pages|::release_plain::<|regs|::InstRec>(move insts_buf);
-                            CoreBufsOutcome::Failed
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as orig_indices } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|cse|::ImageAddrLiteralFact>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move orig_indices);
+                            |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                            AddressCseScratchOutcome::Failed
                         },
-                        |vm_pages|::ZeroedAllocation::Ready { storage as lit_buf } -> {
-                            match |vm_pages|::allocate_zeroed::<|regs|::Reference>(ref_cap) {
-                                |vm_pages|::ZeroedAllocation::Failed -> {
-                                    |vm_pages|::release_plain::<|cse|::ImageAddrLiteralFact>(move lit_buf);
-                                    |vm_pages|::release_plain::<u64>(move idx_buf);
-                                    |vm_pages|::release_plain::<|regs|::InstRec>(move insts_buf);
-                                    CoreBufsOutcome::Failed
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as lit_facts } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|regs|::Reference>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                                    |dynamic_buffer|::release::<u64>(move orig_indices);
+                                    |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                                    AddressCseScratchOutcome::Failed
                                 },
-                                |vm_pages|::ZeroedAllocation::Ready { storage as ref_buf } ->
-                                    CoreBufsOutcome::Ready {
-                                        bufs: CoreBufs {
-                                            insts: move insts_buf,
-                                            orig_indices: move idx_buf,
-                                            lit_facts: move lit_buf,
-                                            refs: move ref_buf
-                                        }
-                                    }
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as refs } ->
+                                    alloc_vreg_part(move insts, move orig_indices, move lit_facts, move refs)
                             }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine release_vreg_bufs(
-    bufs: VregBufs
-)
-    reaches |vm|::OsPageMemory
-{
-    |vm_pages|::release_plain::<u64>(move bufs.repl_map);
-    |vm_pages|::release_plain::<u8>(move bufs.extra_defs);
-    |vm_pages|::release_plain::<|cse|::VregMeta>(move bufs.vreg_meta);
-    |vm_pages|::release_plain::<|regs|::RegisterFacts>(move bufs.facts);
-}
-
-machine allocate_vreg_bufs(
-    vreg_cap: u64
-) -> VregBufsOutcome
-    reaches |vm|::OsPageMemory
-{
-    let outcome: VregBufsOutcome = match |vm_pages|::allocate_zeroed::<|regs|::RegisterFacts>(vreg_cap) {
-        |vm_pages|::ZeroedAllocation::Failed -> VregBufsOutcome::Failed,
-        |vm_pages|::ZeroedAllocation::Ready { storage as facts_buf } -> {
-            match |vm_pages|::allocate_zeroed::<|cse|::VregMeta>(vreg_cap) {
-                |vm_pages|::ZeroedAllocation::Failed -> {
-                    |vm_pages|::release_plain::<|regs|::RegisterFacts>(move facts_buf);
-                    VregBufsOutcome::Failed
-                },
-                |vm_pages|::ZeroedAllocation::Ready { storage as meta_buf } -> {
-                    match |vm_pages|::allocate_zeroed::<u8>(vreg_cap) {
-                        |vm_pages|::ZeroedAllocation::Failed -> {
-                            |vm_pages|::release_plain::<|cse|::VregMeta>(move meta_buf);
-                            |vm_pages|::release_plain::<|regs|::RegisterFacts>(move facts_buf);
-                            VregBufsOutcome::Failed
-                        },
-                        |vm_pages|::ZeroedAllocation::Ready { storage as defs_buf } -> {
-                            match |vm_pages|::allocate_zeroed::<u64>(vreg_cap) {
-                                |vm_pages|::ZeroedAllocation::Failed -> {
-                                    |vm_pages|::release_plain::<u8>(move defs_buf);
-                                    |vm_pages|::release_plain::<|cse|::VregMeta>(move meta_buf);
-                                    |vm_pages|::release_plain::<|regs|::RegisterFacts>(move facts_buf);
-                                    VregBufsOutcome::Failed
-                                },
-                                |vm_pages|::ZeroedAllocation::Ready { storage as repl_buf } ->
-                                    VregBufsOutcome::Ready {
-                                        bufs: VregBufs {
-                                            facts: move facts_buf,
-                                            vreg_meta: move meta_buf,
-                                            extra_defs: move defs_buf,
-                                            repl_map: move repl_buf
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine release_split_bufs(
-    bufs: SplitBufs
-)
-    reaches |vm|::OsPageMemory
-{
-    |vm_pages|::release_plain::<|los|::SplitUser>(move bufs.users);
-    |vm_pages|::release_plain::<|los|::CandState>(move bufs.cands);
-}
-
-machine allocate_split_bufs(
-    vreg_cap: u64,
-    user_cap: u64
-) -> SplitBufsOutcome
-    reaches |vm|::OsPageMemory
-{
-    let outcome: SplitBufsOutcome = match |vm_pages|::allocate_zeroed::<|los|::CandState>(vreg_cap) {
-        |vm_pages|::ZeroedAllocation::Failed -> SplitBufsOutcome::Failed,
-        |vm_pages|::ZeroedAllocation::Ready { storage as cands_buf } -> {
-            match |vm_pages|::allocate_zeroed::<|los|::SplitUser>(user_cap) {
-                |vm_pages|::ZeroedAllocation::Failed -> {
-                    |vm_pages|::release_plain::<|los|::CandState>(move cands_buf);
-                    SplitBufsOutcome::Failed
-                },
-                |vm_pages|::ZeroedAllocation::Ready { storage as users_buf } ->
-                    SplitBufsOutcome::Ready {
-                        bufs: SplitBufs { cands: move cands_buf, users: move users_buf }
                     }
             }
-        }
     };
     outcome
-}
 
-machine release_block_cse_bufs(
-    bufs: BlockCseBufs
-)
-    reaches |vm|::OsPageMemory
-{
-    |vm_pages|::release_plain::<|cse|::PreservedImageOwner>(move bufs.preserved);
-    |vm_pages|::release_plain::<|cse|::LiteralContentInternerEntry>(move bufs.interner);
-    |vm_pages|::release_plain::<|cse|::ProvMove>(move bufs.prov_moves);
-    |vm_pages|::release_plain::<bool8>(move bufs.delete_flags);
-    |vm_pages|::release_plain::<|cse|::SeenEntry>(move bufs.seen);
-}
-
-machine allocate_block_cse_bufs(
-    block_cap: u64
-) -> BlockCseBufsOutcome
-    reaches |vm|::OsPageMemory
-{
-    let outcome: BlockCseBufsOutcome = match |vm_pages|::allocate_zeroed::<|cse|::SeenEntry>(block_cap) {
-        |vm_pages|::ZeroedAllocation::Failed -> BlockCseBufsOutcome::Failed,
-        |vm_pages|::ZeroedAllocation::Ready { storage as seen_buf } -> {
-            match |vm_pages|::allocate_zeroed::<bool8>(block_cap) {
-                |vm_pages|::ZeroedAllocation::Failed -> {
-                    |vm_pages|::release_plain::<|cse|::SeenEntry>(move seen_buf);
-                    BlockCseBufsOutcome::Failed
-                },
-                |vm_pages|::ZeroedAllocation::Ready { storage as del_buf } -> {
-                    match |vm_pages|::allocate_zeroed::<|cse|::ProvMove>(block_cap) {
-                        |vm_pages|::ZeroedAllocation::Failed -> {
-                            |vm_pages|::release_plain::<bool8>(move del_buf);
-                            |vm_pages|::release_plain::<|cse|::SeenEntry>(move seen_buf);
-                            BlockCseBufsOutcome::Failed
-                        },
-                        |vm_pages|::ZeroedAllocation::Ready { storage as prov_buf } -> {
-                            match |vm_pages|::allocate_zeroed::<|cse|::LiteralContentInternerEntry>(block_cap) {
-                                |vm_pages|::ZeroedAllocation::Failed -> {
-                                    |vm_pages|::release_plain::<|cse|::ProvMove>(move prov_buf);
-                                    |vm_pages|::release_plain::<bool8>(move del_buf);
-                                    |vm_pages|::release_plain::<|cse|::SeenEntry>(move seen_buf);
-                                    BlockCseBufsOutcome::Failed
-                                },
-                                |vm_pages|::ZeroedAllocation::Ready { storage as intern_buf } -> {
-                                    match |vm_pages|::allocate_zeroed::<|cse|::PreservedImageOwner>(block_cap) {
-                                        |vm_pages|::ZeroedAllocation::Failed -> {
-                                            |vm_pages|::release_plain::<|cse|::LiteralContentInternerEntry>(move intern_buf);
-                                            |vm_pages|::release_plain::<|cse|::ProvMove>(move prov_buf);
-                                            |vm_pages|::release_plain::<bool8>(move del_buf);
-                                            |vm_pages|::release_plain::<|cse|::SeenEntry>(move seen_buf);
-                                            BlockCseBufsOutcome::Failed
-                                        },
-                                        |vm_pages|::ZeroedAllocation::Ready { storage as pres_buf } ->
-                                            BlockCseBufsOutcome::Ready {
-                                                bufs: BlockCseBufs {
-                                                    seen: move seen_buf,
-                                                    delete_flags: move del_buf,
-                                                    prov_moves: move prov_buf,
-                                                    interner: move intern_buf,
-                                                    preserved: move pres_buf
-                                                }
-                                            }
-                                    }
+    machine alloc_vreg_part(
+        insts: |dynamic_buffer|::DynamicBuffer<|regs|::InstRec>,
+        orig_indices: |dynamic_buffer|::DynamicBuffer<u64>,
+        lit_facts: |dynamic_buffer|::DynamicBuffer<|cse|::ImageAddrLiteralFact>,
+        refs: |dynamic_buffer|::DynamicBuffer<|regs|::Reference>
+    ) -> AddressCseScratchOutcome
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: AddressCseScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<|regs|::RegisterFacts>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+                |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                |dynamic_buffer|::release::<u64>(move orig_indices);
+                |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                AddressCseScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as facts } ->
+                match |dynamic_buffer|::allocate_zeroed::<|cse|::VregMeta>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|regs|::RegisterFacts>(move facts);
+                        |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+                        |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                        |dynamic_buffer|::release::<u64>(move orig_indices);
+                        |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                        AddressCseScratchOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as vreg_meta } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<|cse|::VregMeta>(move vreg_meta);
+                                |dynamic_buffer|::release::<|regs|::RegisterFacts>(move facts);
+                                |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+                                |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                                |dynamic_buffer|::release::<u64>(move orig_indices);
+                                |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                                AddressCseScratchOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as extra_defs } ->
+                                match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u8>(move extra_defs);
+                                        |dynamic_buffer|::release::<|cse|::VregMeta>(move vreg_meta);
+                                        |dynamic_buffer|::release::<|regs|::RegisterFacts>(move facts);
+                                        |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+                                        |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                                        |dynamic_buffer|::release::<u64>(move orig_indices);
+                                        |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                                        AddressCseScratchOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as repl_map } ->
+                                        alloc_split_and_cse_part(
+                                            move insts,
+                                            move orig_indices,
+                                            move lit_facts,
+                                            move refs,
+                                            move facts,
+                                            move vreg_meta,
+                                            move extra_defs,
+                                            move repl_map
+                                        )
                                 }
-                            }
                         }
-                    }
                 }
-            }
+        };
+        outcome
+    }
+
+    machine alloc_split_and_cse_part(
+        insts: |dynamic_buffer|::DynamicBuffer<|regs|::InstRec>,
+        orig_indices: |dynamic_buffer|::DynamicBuffer<u64>,
+        lit_facts: |dynamic_buffer|::DynamicBuffer<|cse|::ImageAddrLiteralFact>,
+        refs: |dynamic_buffer|::DynamicBuffer<|regs|::Reference>,
+        facts: |dynamic_buffer|::DynamicBuffer<|regs|::RegisterFacts>,
+        vreg_meta: |dynamic_buffer|::DynamicBuffer<|cse|::VregMeta>,
+        extra_defs: |dynamic_buffer|::DynamicBuffer<u8>,
+        repl_map: |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> AddressCseScratchOutcome
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: AddressCseScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<|los|::CandState>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u64>(move repl_map);
+                |dynamic_buffer|::release::<u8>(move extra_defs);
+                |dynamic_buffer|::release::<|cse|::VregMeta>(move vreg_meta);
+                |dynamic_buffer|::release::<|regs|::RegisterFacts>(move facts);
+                |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+                |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                |dynamic_buffer|::release::<u64>(move orig_indices);
+                |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                AddressCseScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as cands } ->
+                match |dynamic_buffer|::allocate_zeroed::<|los|::SplitUser>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|los|::CandState>(move cands);
+                        |dynamic_buffer|::release::<u64>(move repl_map);
+                        |dynamic_buffer|::release::<u8>(move extra_defs);
+                        |dynamic_buffer|::release::<|cse|::VregMeta>(move vreg_meta);
+                        |dynamic_buffer|::release::<|regs|::RegisterFacts>(move facts);
+                        |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+                        |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                        |dynamic_buffer|::release::<u64>(move orig_indices);
+                        |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                        AddressCseScratchOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as users } ->
+                        alloc_cse_tail(
+                            move insts,
+                            move orig_indices,
+                            move lit_facts,
+                            move refs,
+                            move facts,
+                            move vreg_meta,
+                            move extra_defs,
+                            move repl_map,
+                            move cands,
+                            move users
+                        )
+                }
+        };
+        outcome
+    }
+
+    machine alloc_cse_tail(
+        insts: |dynamic_buffer|::DynamicBuffer<|regs|::InstRec>,
+        orig_indices: |dynamic_buffer|::DynamicBuffer<u64>,
+        lit_facts: |dynamic_buffer|::DynamicBuffer<|cse|::ImageAddrLiteralFact>,
+        refs: |dynamic_buffer|::DynamicBuffer<|regs|::Reference>,
+        facts: |dynamic_buffer|::DynamicBuffer<|regs|::RegisterFacts>,
+        vreg_meta: |dynamic_buffer|::DynamicBuffer<|cse|::VregMeta>,
+        extra_defs: |dynamic_buffer|::DynamicBuffer<u8>,
+        repl_map: |dynamic_buffer|::DynamicBuffer<u64>,
+        cands: |dynamic_buffer|::DynamicBuffer<|los|::CandState>,
+        users: |dynamic_buffer|::DynamicBuffer<|los|::SplitUser>
+    ) -> AddressCseScratchOutcome
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: AddressCseScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<|cse|::SeenEntry>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|los|::SplitUser>(move users);
+                |dynamic_buffer|::release::<|los|::CandState>(move cands);
+                |dynamic_buffer|::release::<u64>(move repl_map);
+                |dynamic_buffer|::release::<u8>(move extra_defs);
+                |dynamic_buffer|::release::<|cse|::VregMeta>(move vreg_meta);
+                |dynamic_buffer|::release::<|regs|::RegisterFacts>(move facts);
+                |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+                |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                |dynamic_buffer|::release::<u64>(move orig_indices);
+                |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                AddressCseScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as seen } ->
+                match |dynamic_buffer|::allocate_zeroed::<bool8>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|cse|::SeenEntry>(move seen);
+                        |dynamic_buffer|::release::<|los|::SplitUser>(move users);
+                        |dynamic_buffer|::release::<|los|::CandState>(move cands);
+                        |dynamic_buffer|::release::<u64>(move repl_map);
+                        |dynamic_buffer|::release::<u8>(move extra_defs);
+                        |dynamic_buffer|::release::<|cse|::VregMeta>(move vreg_meta);
+                        |dynamic_buffer|::release::<|regs|::RegisterFacts>(move facts);
+                        |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+                        |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                        |dynamic_buffer|::release::<u64>(move orig_indices);
+                        |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                        AddressCseScratchOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as delete_flags } ->
+                        match |dynamic_buffer|::allocate_zeroed::<|cse|::ProvMove>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<bool8>(move delete_flags);
+                                |dynamic_buffer|::release::<|cse|::SeenEntry>(move seen);
+                                |dynamic_buffer|::release::<|los|::SplitUser>(move users);
+                                |dynamic_buffer|::release::<|los|::CandState>(move cands);
+                                |dynamic_buffer|::release::<u64>(move repl_map);
+                                |dynamic_buffer|::release::<u8>(move extra_defs);
+                                |dynamic_buffer|::release::<|cse|::VregMeta>(move vreg_meta);
+                                |dynamic_buffer|::release::<|regs|::RegisterFacts>(move facts);
+                                |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+                                |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                                |dynamic_buffer|::release::<u64>(move orig_indices);
+                                |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                                AddressCseScratchOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as prov_moves } ->
+                                match |dynamic_buffer|::allocate_zeroed::<|cse|::LiteralContentInternerEntry>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<|cse|::ProvMove>(move prov_moves);
+                                        |dynamic_buffer|::release::<bool8>(move delete_flags);
+                                        |dynamic_buffer|::release::<|cse|::SeenEntry>(move seen);
+                                        |dynamic_buffer|::release::<|los|::SplitUser>(move users);
+                                        |dynamic_buffer|::release::<|los|::CandState>(move cands);
+                                        |dynamic_buffer|::release::<u64>(move repl_map);
+                                        |dynamic_buffer|::release::<u8>(move extra_defs);
+                                        |dynamic_buffer|::release::<|cse|::VregMeta>(move vreg_meta);
+                                        |dynamic_buffer|::release::<|regs|::RegisterFacts>(move facts);
+                                        |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+                                        |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                                        |dynamic_buffer|::release::<u64>(move orig_indices);
+                                        |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                                        AddressCseScratchOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as interner } ->
+                                        match |dynamic_buffer|::allocate_zeroed::<|cse|::PreservedImageOwner>(0u64) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<|cse|::LiteralContentInternerEntry>(move interner);
+                                                |dynamic_buffer|::release::<|cse|::ProvMove>(move prov_moves);
+                                                |dynamic_buffer|::release::<bool8>(move delete_flags);
+                                                |dynamic_buffer|::release::<|cse|::SeenEntry>(move seen);
+                                                |dynamic_buffer|::release::<|los|::SplitUser>(move users);
+                                                |dynamic_buffer|::release::<|los|::CandState>(move cands);
+                                                |dynamic_buffer|::release::<u64>(move repl_map);
+                                                |dynamic_buffer|::release::<u8>(move extra_defs);
+                                                |dynamic_buffer|::release::<|cse|::VregMeta>(move vreg_meta);
+                                                |dynamic_buffer|::release::<|regs|::RegisterFacts>(move facts);
+                                                |dynamic_buffer|::release::<|regs|::Reference>(move refs);
+                                                |dynamic_buffer|::release::<|cse|::ImageAddrLiteralFact>(move lit_facts);
+                                                |dynamic_buffer|::release::<u64>(move orig_indices);
+                                                |dynamic_buffer|::release::<|regs|::InstRec>(move insts);
+                                                AddressCseScratchOutcome::Failed
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as preserved } ->
+                                                AddressCseScratchOutcome::Ok {
+                                                    scratch: AddressCseScratch {
+                                                        insts: move insts,
+                                                        orig_indices: move orig_indices,
+                                                        lit_facts: move lit_facts,
+                                                        refs: move refs,
+                                                        facts: move facts,
+                                                        vreg_meta: move vreg_meta,
+                                                        extra_defs: move extra_defs,
+                                                        repl_map: move repl_map,
+                                                        cands: move cands,
+                                                        users: move users,
+                                                        seen: move seen,
+                                                        delete_flags: move delete_flags,
+                                                        prov_moves: move prov_moves,
+                                                        interner: move interner,
+                                                        preserved: move preserved
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine ensure_address_cse_scratch(
+    scratch: @mutable AddressCseScratch,
+    inst_cap: u64,
+    ref_cap: u64,
+    vreg_cap: u64,
+    need_split: bool8,
+    user_cap: u64,
+    block_cap: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let core_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|regs|::InstRec>(@mutable scratch.insts, inst_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable scratch.orig_indices,
+        inst_cap
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|cse|::ImageAddrLiteralFact>(@mutable scratch.lit_facts, inst_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|regs|::Reference>(
+        @mutable scratch.refs,
+        ref_cap
+    );
+    let vreg_ok: bool8 = core_ok && |dynamic_buffer|::ensure_len_zeroed_in_place::<|regs|::RegisterFacts>(@mutable scratch.facts, vreg_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|cse|::VregMeta>(
+        @mutable scratch.vreg_meta,
+        vreg_cap
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable scratch.extra_defs, vreg_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable scratch.repl_map,
+        vreg_cap
+    );
+    let split_ok: bool8 = vreg_ok && (!need_split || (|dynamic_buffer|::ensure_len_zeroed_in_place::<|los|::CandState>(@mutable scratch.cands, vreg_cap)
+        && |dynamic_buffer|::ensure_len_zeroed_in_place::<|los|::SplitUser>(@mutable scratch.users, user_cap)));
+    split_ok && |dynamic_buffer|::ensure_len_zeroed_in_place::<|cse|::SeenEntry>(@mutable scratch.seen, block_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(
+        @mutable scratch.delete_flags,
+        block_cap
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|cse|::ProvMove>(@mutable scratch.prov_moves, block_cap) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|cse|::LiteralContentInternerEntry>(
+        @mutable scratch.interner,
+        block_cap
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|cse|::PreservedImageOwner>(@mutable scratch.preserved, block_cap)
+}
+
+machine clear_vreg_scratch(
+    vreg_meta: @mutable [|cse|::VregMeta],
+    extra_defs: @mutable [u8],
+    index: u64
+)
+    requires index <= vreg_meta.length && vreg_meta.length == extra_defs.length
+    terminates by vreg_meta.length - index
+{
+    match index < vreg_meta.length {
+        false -> {},
+        true -> {
+            vreg_meta[index] = |cse|::VregMeta { .. };
+            extra_defs[index] = 0u8;
+            clear_vreg_scratch(vreg_meta, extra_defs, index + 1u64)
         }
     };
-    outcome
 }
 
 machine scan_call_args_metrics(
@@ -791,6 +925,12 @@ machine encode_one_inst(
     let src_l: u64 = inst.source_left_vreg as u64;
     let src_r: u64 = inst.source_right_vreg as u64;
     let reg_class: u8 = inst.register_class;
+    match flat_idx < lit_facts.length {
+        true -> {
+            lit_facts[flat_idx] = |cse|::ImageAddrLiteralFact { .. };
+        },
+        false -> {}
+    };
     match inst.high_result_vreg != 0u16 {
         true -> bump_extra_def(extra_defs, inst.high_result_vreg as u64),
         false -> {}
@@ -1316,7 +1456,7 @@ machine run_cse_on_blocks(
     };
 }
 
-machine run_address_cse_on_function_with_bufs(
+machine run_address_cse_on_function_with_scratch(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
@@ -1326,12 +1466,13 @@ machine run_address_cse_on_function_with_bufs(
     blk_len: u64,
     param_count: u64,
     func_inst_count: u64,
+    ref_cap: u64,
+    vreg_cap: u64,
+    user_cap: u64,
+    max_block_insts: u64,
     allow_addr: bool8,
     allow_mat_i64: bool8,
-    core: @mutable CoreBufs,
-    vregs: @mutable VregBufs,
-    split_bufs: @mutable SplitBufs,
-    cse_bufs: @mutable BlockCseBufs
+    scratch: @mutable AddressCseScratch
 )
     requires blk_start_idx <= si_blocks.length
         && blk_len <= si_blocks.length - blk_start_idx
@@ -1340,25 +1481,46 @@ machine run_address_cse_on_function_with_bufs(
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    let insts: @mutable [|regs|::InstRec] = |vm_pages|::as_mut_slice::<|regs|::InstRec>(@mutable core.insts);
-    let orig_indices: @mutable [u64] = |vm_pages|::as_mut_slice::<u64>(@mutable core.orig_indices);
-    let lit_facts: @mutable [|cse|::ImageAddrLiteralFact] = |vm_pages|::as_mut_slice::<|cse|::ImageAddrLiteralFact>(@mutable core.lit_facts);
-    let refs: @mutable [|regs|::Reference] = |vm_pages|::as_mut_slice::<|regs|::Reference>(@mutable core.refs);
-    let facts: @mutable [|regs|::RegisterFacts] = |vm_pages|::as_mut_slice::<|regs|::RegisterFacts>(@mutable vregs.facts);
-    let vreg_meta: @mutable [|cse|::VregMeta] = |vm_pages|::as_mut_slice::<|cse|::VregMeta>(@mutable vregs.vreg_meta);
-    let extra_defs: @mutable [u8] = |vm_pages|::as_mut_slice::<u8>(@mutable vregs.extra_defs);
-    let repl_map: @mutable [u64] = |vm_pages|::as_mut_slice::<u64>(@mutable vregs.repl_map);
-    let cands: @mutable [|los|::CandState] = |vm_pages|::as_mut_slice::<|los|::CandState>(@mutable split_bufs.cands);
-    let users: @mutable [|los|::SplitUser] = |vm_pages|::as_mut_slice::<|los|::SplitUser>(@mutable split_bufs.users);
-    let seen: @mutable [|cse|::SeenEntry] = |vm_pages|::as_mut_slice::<|cse|::SeenEntry>(@mutable cse_bufs.seen);
-    let delete_flags: @mutable [bool8] = |vm_pages|::as_mut_slice::<bool8>(@mutable cse_bufs.delete_flags);
-    let prov_moves: @mutable [|cse|::ProvMove] = |vm_pages|::as_mut_slice::<|cse|::ProvMove>(@mutable cse_bufs.prov_moves);
-    let interner: @mutable [|cse|::LiteralContentInternerEntry] = |vm_pages|::as_mut_slice::<|cse|::LiteralContentInternerEntry>(@mutable cse_bufs.interner);
-    let preserved: @mutable [|cse|::PreservedImageOwner] = |vm_pages|::as_mut_slice::<|cse|::PreservedImageOwner>(@mutable cse_bufs.preserved);
+    let insts_all: @mutable [|regs|::InstRec] = |dynamic_buffer|::as_mut_slice::<|regs|::InstRec>(@mutable scratch.insts);
+    let orig_all: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.orig_indices);
+    let lit_all: @mutable [|cse|::ImageAddrLiteralFact] = |dynamic_buffer|::as_mut_slice::<|cse|::ImageAddrLiteralFact>(@mutable scratch.lit_facts);
+    let refs_all: @mutable [|regs|::Reference] = |dynamic_buffer|::as_mut_slice::<|regs|::Reference>(@mutable scratch.refs);
+    let facts_all: @mutable [|regs|::RegisterFacts] = |dynamic_buffer|::as_mut_slice::<|regs|::RegisterFacts>(@mutable scratch.facts);
+    let meta_all: @mutable [|cse|::VregMeta] = |dynamic_buffer|::as_mut_slice::<|cse|::VregMeta>(@mutable scratch.vreg_meta);
+    let extra_all: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.extra_defs);
+    let repl_all: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.repl_map);
+    let cands_all: @mutable [|los|::CandState] = |dynamic_buffer|::as_mut_slice::<|los|::CandState>(@mutable scratch.cands);
+    let users_all: @mutable [|los|::SplitUser] = |dynamic_buffer|::as_mut_slice::<|los|::SplitUser>(@mutable scratch.users);
+    let seen_all: @mutable [|cse|::SeenEntry] = |dynamic_buffer|::as_mut_slice::<|cse|::SeenEntry>(@mutable scratch.seen);
+    let del_all: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable scratch.delete_flags);
+    let prov_all: @mutable [|cse|::ProvMove] = |dynamic_buffer|::as_mut_slice::<|cse|::ProvMove>(@mutable scratch.prov_moves);
+    let intern_all: @mutable [|cse|::LiteralContentInternerEntry] = |dynamic_buffer|::as_mut_slice::<|cse|::LiteralContentInternerEntry>(@mutable scratch.interner);
+    let pres_all: @mutable [|cse|::PreservedImageOwner] = |dynamic_buffer|::as_mut_slice::<|cse|::PreservedImageOwner>(@mutable scratch.preserved);
 
-    match func_inst_count <= insts.length && func_inst_count <= orig_indices.length && func_inst_count <= lit_facts.length && facts.length == extra_defs.length {
+    let need_split: bool8 = allow_addr && program.target_arch == |selected_ir|::SEL_ARCH_AARCH64;
+    let bounds_ok: bool8 = func_inst_count <= insts_all.length && func_inst_count <= orig_all.length && func_inst_count <= lit_all.length && ref_cap <= refs_all.length
+        && vreg_cap <= facts_all.length && vreg_cap <= meta_all.length && vreg_cap <= extra_all.length && vreg_cap <= repl_all.length && max_block_insts <= seen_all.length
+        && max_block_insts <= del_all.length && max_block_insts <= prov_all.length && max_block_insts <= intern_all.length && max_block_insts <= pres_all.length
+        && (!need_split || (vreg_cap <= cands_all.length && user_cap <= users_all.length));
+
+    match bounds_ok {
         false -> {},
         true -> {
+            let insts: @mutable [|regs|::InstRec] = @mutable insts_all[..func_inst_count];
+            let orig_indices: @mutable [u64] = @mutable orig_all[..func_inst_count];
+            let lit_facts: @mutable [|cse|::ImageAddrLiteralFact] = @mutable lit_all[..func_inst_count];
+            let refs: @mutable [|regs|::Reference] = @mutable refs_all[..ref_cap];
+            let facts: @mutable [|regs|::RegisterFacts] = @mutable facts_all[..vreg_cap];
+            let vreg_meta: @mutable [|cse|::VregMeta] = @mutable meta_all[..vreg_cap];
+            let extra_defs: @mutable [u8] = @mutable extra_all[..vreg_cap];
+            let repl_map: @mutable [u64] = @mutable repl_all[..vreg_cap];
+            let seen: @mutable [|cse|::SeenEntry] = @mutable seen_all[..max_block_insts];
+            let delete_flags: @mutable [bool8] = @mutable del_all[..max_block_insts];
+            let prov_moves: @mutable [|cse|::ProvMove] = @mutable prov_all[..max_block_insts];
+            let interner: @mutable [|cse|::LiteralContentInternerEntry] = @mutable intern_all[..max_block_insts];
+            let preserved: @mutable [|cse|::PreservedImageOwner] = @mutable pres_all[..max_block_insts];
+
+            clear_vreg_scratch(vreg_meta, extra_defs, 0u64);
             let param_refs: u64 = emit_param_refs(refs, 0u64, 0u64, param_count);
             let populated: PopulateState = populate_func_blocks(
                 program,
@@ -1387,15 +1549,15 @@ machine run_address_cse_on_function_with_bufs(
                         false -> {},
                         true -> {
                             apply_extra_defs(facts, @extra_defs[..], 0u64);
-                            match allow_addr && program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                            match need_split && vreg_cap <= cands_all.length && user_cap <= users_all.length {
                                 true -> {
                                     let split_changed: bool8 = |los|::split_aarch64_large_address_offsets(
                                         translate_arch_for_split(program.target_arch),
                                         @mutable insts[..func_inst_count],
                                         func_inst_count,
                                         @facts[..],
-                                        cands,
-                                        users
+                                        @mutable cands_all[..vreg_cap],
+                                        @mutable users_all[..user_cap]
                                     );
                                     match split_changed {
                                         true -> apply_split_changes(program, si_instructions, @insts[..], @orig_indices[..], 0u64, func_inst_count),
@@ -1440,7 +1602,8 @@ machine run_address_cse_on_function(
     si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
     si_arg_vregs: @[u64],
     allow_addr: bool8,
-    allow_mat_i64: bool8
+    allow_mat_i64: bool8,
+    scratch: @mutable AddressCseScratch
 )
     reaches |vm|::OsPageMemory
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
@@ -1487,57 +1650,28 @@ machine run_address_cse_on_function(
                         false -> 1u64
                     };
                     let user_cap: u64 = metrics.func_inst_count * 2u64;
-                    match allocate_core_bufs(metrics.func_inst_count, ref_cap) {
-                        CoreBufsOutcome::Failed -> {},
-                        CoreBufsOutcome::Ready { bufs as raw_core } -> {
-                            mutable core: CoreBufs = move raw_core;
-                            match allocate_vreg_bufs(vreg_cap) {
-                                VregBufsOutcome::Failed -> release_core_bufs(move core),
-                                VregBufsOutcome::Ready { bufs as raw_vregs } -> {
-                                    mutable vregs: VregBufs = move raw_vregs;
-                                    match allocate_split_bufs(vreg_cap, user_cap) {
-                                        SplitBufsOutcome::Failed -> {
-                                            release_vreg_bufs(move vregs);
-                                            release_core_bufs(move core);
-                                        },
-                                        SplitBufsOutcome::Ready { bufs as raw_split } -> {
-                                            mutable split_bufs: SplitBufs = move raw_split;
-                                            match allocate_block_cse_bufs(metrics.max_block_insts) {
-                                                BlockCseBufsOutcome::Failed -> {
-                                                    release_split_bufs(move split_bufs);
-                                                    release_vreg_bufs(move vregs);
-                                                    release_core_bufs(move core);
-                                                },
-                                                BlockCseBufsOutcome::Ready { bufs as raw_cse } -> {
-                                                    mutable cse_bufs: BlockCseBufs = move raw_cse;
-                                                    run_address_cse_on_function_with_bufs(
-                                                        program,
-                                                        si_blocks,
-                                                        si_instructions,
-                                                        si_terminators,
-                                                        si_arg_vregs,
-                                                        blk_start,
-                                                        blk_len,
-                                                        param_count,
-                                                        metrics.func_inst_count,
-                                                        allow_addr,
-                                                        allow_mat_i64,
-                                                        @mutable core,
-                                                        @mutable vregs,
-                                                        @mutable split_bufs,
-                                                        @mutable cse_bufs
-                                                    );
-                                                    release_block_cse_bufs(move cse_bufs);
-                                                    release_split_bufs(move split_bufs);
-                                                    release_vreg_bufs(move vregs);
-                                                    release_core_bufs(move core);
-                                                }
-                                            };
-                                        }
-                                    };
-                                }
-                            };
-                        }
+                    let need_split: bool8 = allow_addr && program.target_arch == |selected_ir|::SEL_ARCH_AARCH64;
+                    match ensure_address_cse_scratch(scratch, metrics.func_inst_count, ref_cap, vreg_cap, need_split, user_cap, metrics.max_block_insts) {
+                        false -> {},
+                        true ->
+                            run_address_cse_on_function_with_scratch(
+                                program,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_arg_vregs,
+                                blk_start,
+                                blk_len,
+                                param_count,
+                                metrics.func_inst_count,
+                                ref_cap,
+                                vreg_cap,
+                                user_cap,
+                                metrics.max_block_insts,
+                                allow_addr,
+                                allow_mat_i64,
+                                scratch
+                            )
                     };
                 }
             };
@@ -1555,7 +1689,8 @@ public machine run_address_cse_functions(
     function_index: u64,
     function_limit: u64,
     allow_addr: bool8,
-    allow_mat_i64: bool8
+    allow_mat_i64: bool8,
+    scratch: @mutable AddressCseScratch
 )
     reaches |vm|::OsPageMemory
     requires function_index <= function_limit && function_limit <= si_functions.length
@@ -1577,7 +1712,8 @@ public machine run_address_cse_functions(
                 si_terminators,
                 si_arg_vregs,
                 allow_addr,
-                allow_mat_i64
+                allow_mat_i64,
+                scratch
             );
             run_address_cse_functions(
                 program,
@@ -1589,7 +1725,8 @@ public machine run_address_cse_functions(
                 function_index + 1u64,
                 function_limit,
                 allow_addr,
-                allow_mat_i64
+                allow_mat_i64,
+                scratch
             )
         }
     };

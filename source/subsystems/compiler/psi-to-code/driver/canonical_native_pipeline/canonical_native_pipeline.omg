@@ -248,16 +248,10 @@ machine copy_pcc_capture_bytes(
     idx: u64
 )
     requires idx <= src.length && src.length <= dst.length
-    terminates by src.length - idx
     reaches none
 {
-    match idx < src.length {
-        true -> {
-            dst[idx] = src[idx];
-            copy_pcc_capture_bytes(src, dst, idx + 1u64)
-        },
-        false -> {}
-    };
+    let remaining: u64 = src.length - idx;
+    _ = |dynamic_buffer|::copy_bytes_range(src, dst, idx, idx, remaining);
 }
 
 const ABI_UNKNOWN: u8 = 0u8;
@@ -1537,16 +1531,16 @@ machine ensure_emit_for_streamed_function(
             let pending_slots: u64 = state.slot_call_count;
             let pending_calls: u64 = state.call_patch_count;
             let branches: u64 = function_blocks * 2u64 + 1u64;
-            let graph_ok: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable fn_scratch.block_ids, function_blocks) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+            let graph_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable fn_scratch.block_ids, function_blocks) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
                 @mutable fn_scratch.block_offsets,
                 function_blocks
-            ) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable fn_scratch.flags_dead_after_cache, function_blocks) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable fn_scratch.flags_dead_after_cache, function_blocks) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
                 @mutable fn_scratch.patch_text_offsets,
                 branches
-            ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable fn_scratch.patch_target_blocks, branches) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable fn_scratch.patch_target_blocks, branches) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
                 @mutable fn_scratch.patch_kinds,
                 branches
-            ) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable fn_scratch.patch_cond_codes, branches);
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable fn_scratch.patch_cond_codes, branches);
             match !graph_ok || op_bytes > max_u64 - fn_bytes || op_bytes + fn_bytes > max_u64 - BATCH_TEXT_HEADROOM || pending_text > max_u64 - (op_bytes + fn_bytes + BATCH_TEXT_HEADROOM)
                     || pending_slots > max_u64 - external_calls || pending_calls > max_u64 - direct_calls {
                 true -> false,

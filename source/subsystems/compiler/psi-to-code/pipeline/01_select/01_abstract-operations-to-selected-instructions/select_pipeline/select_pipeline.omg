@@ -1402,7 +1402,13 @@ machine lookup_callee(
                         use_input_types: true
                     }
                 },
-                false -> scan_input(callee_functions, machine_id, 0)
+                false -> {
+                    let bhit: CalleeLookup = binary_search_input(callee_functions, machine_id, 0u64, callee_functions.length);
+                    match bhit.found {
+                        true -> bhit,
+                        false -> scan_input(callee_functions, machine_id, 0)
+                    }
+                }
             },
         false ->
             match machine_id > 0u64 && machine_id <= function_count && machine_id <= functions.length && functions[machine_id - 1u64].row.machine_id == machine_id
@@ -1421,6 +1427,48 @@ machine lookup_callee(
             }
     };
     outcome
+
+    machine binary_search_input(
+        rows: @[|abstract_ir|::AdmittedFunctionInput],
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> CalleeLookup
+        requires lo <= hi && hi <= rows.length
+        terminates by hi - lo
+    {
+        let outcome: CalleeLookup = match lo >= hi {
+            true -> CalleeLookup { .. },
+            false -> {
+                let half: u64 = (hi - lo) / 2u64;
+                match half < hi - lo {
+                    false -> CalleeLookup { .. },
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match mid >= lo && mid < hi && mid < rows.length {
+                            false -> CalleeLookup { .. },
+                            true -> {
+                                let mid_id: u64 = rows[mid].machine_id;
+                                match {
+                                    mid_id == target ->
+                                        CalleeLookup {
+                                            found: true,
+                                            param_span: rows[mid].parameter_types,
+                                            result_span: rows[mid].result_fields,
+                                            result_structural_type: rows[mid].result_structural_type,
+                                            use_input_types: true
+                                        },
+                                    mid_id < target -> binary_search_input(rows, target, mid + 1u64, hi),
+                                    _ -> binary_search_input(rows, target, lo, mid)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 
     machine scan_input(
         rows: @[|abstract_ir|::AdmittedFunctionInput],
@@ -10538,7 +10586,7 @@ public machine select_slices(
         true -> scalar_types.count,
         false -> callee_types.count
     };
-    let outcome: u32 = match scalar_types.count > scalar_type_bytes.length || callee_types.count > callee_type_bytes.length || !|dynamic_buffer|::resize_zeroed_in_place::<|record|::Field>(
+    let outcome: u32 = match scalar_types.count > scalar_type_bytes.length || callee_types.count > callee_type_bytes.length || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|record|::Field>(
             record_storage,
             length
         ) {

@@ -41,7 +41,7 @@ public data Encoding [copy] {
     copy_form: u8;
 }
 
-public data Tile {
+public data Tile [copy] {
     operands: [Operands; TILE_SIZE];
     rows: [Encoding; TILE_SIZE];
     left_loads: [Encoding; TILE_SIZE];
@@ -63,7 +63,7 @@ data Shape [copy] {
 
 // Each shape has an independent write cursor. Last groups execute all
 // sixteen lanes, but scatter only the occupied prefix.
-data Columns {
+data Columns [copy] {
     opcode: |simd|::Lanes<u32, 16>;
     first: |simd|::Lanes<u32, 16>;
     second: |simd|::Lanes<u32, 16>;
@@ -72,7 +72,7 @@ data Columns {
     count: u64;
 }
 
-data Groups {
+public data Groups [copy] {
     registers: Columns;
     immediates: Columns;
     comparisons: Columns;
@@ -792,6 +792,7 @@ machine resolve_operands(
 // their groups. A live compare must survive a following MOV of zero.
 public machine encode_tile(
     tile: @mutable Tile,
+    groups: @mutable Groups,
     instructions: @[|bound|::BoundInstructionEntry],
     arch: u8,
     spill_count: u64,
@@ -800,7 +801,14 @@ public machine encode_tile(
     flags_dead_at_end: bool8,
     allow_xor_zero: bool8
 ) -> bool8 {
-    mutable groups: Groups;
+    groups.registers.count = 0u64;
+    groups.immediates.count = 0u64;
+    groups.comparisons.count = 0u64;
+    groups.memory.count = 0u64;
+    groups.copies.count = 0u64;
+    groups.left_loads.count = 0u64;
+    groups.right_loads.count = 0u64;
+    groups.result_stores.count = 0u64;
     let x86: bool8 = arch == |bound|::BOUND_ARCH_X86_64;
     let outcome: bool8 = match {
         !x86 && arch != |bound|::BOUND_ARCH_AARCH64 -> false,
@@ -808,7 +816,7 @@ public machine encode_tile(
         x86 && (start > events.length || instructions.length > events.length - start) -> false,
         _ -> {
             let scratch: |bound|::SpillRegisters = |bound|::spill_registers(arch);
-            collect(tile, @mutable groups, instructions, x86, scratch, spill_count, events, start, flags_dead_at_end, allow_xor_zero, 0)
+            collect(tile, groups, instructions, x86, scratch, spill_count, events, start, flags_dead_at_end, allow_xor_zero, 0)
         }
     };
     outcome

@@ -73,6 +73,7 @@ data AdmitState {
     binding_count: u64;
     argument_count: u64;
     literal_count: u64;
+    has_direct_call: bool8;
     entry: |publication|::AdmittedEntry;
 }
 
@@ -767,6 +768,12 @@ machine lower_operation_entry(
                         source_operation.result_scalar_type,
                         source_operation.has_immediate
                     );
+                    match operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                        true -> {
+                            state.has_direct_call = true;
+                        },
+                        false -> {}
+                    };
                     let is_call: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
                     let frame: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS;
                     let literal: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
@@ -4182,7 +4189,7 @@ public machine admit_single_function_with_inlines(
                                     queue_fns[0u64] = target_function;
                                     queue_depths[0u64] = 0u64;
                                     mutable admitted_count: u64 = 1u64;
-                                    let inline_status: u32 = match allow_inlining && out_functions.length > 1u64 {
+                                    let inline_status: u32 = match allow_inlining && state.has_direct_call && out_functions.length > 1u64 {
                                         false -> |abstract_ir|::ADMIT_OK,
                                         true ->
                                             admit_inline_bfs(
@@ -4231,7 +4238,7 @@ public machine admit_single_function_with_inlines(
                                                 target_operation_count: target_op_count,
                                                 admitted_function_count: admitted_count
                                             },
-                                        |proof|::order_accepted_facts(@mutable out_facts[..fact_count]) != |proof|::ATTACH_OK ->
+                                        fact_count > 1u64 && |proof|::order_accepted_facts(@mutable out_facts[..fact_count]) != |proof|::ATTACH_OK ->
                                             SingleFunctionAdmitResult {
                                                 status: fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_OBLIGATION, input.entry_machine_id),
                                                 target_operation_count: target_op_count,
