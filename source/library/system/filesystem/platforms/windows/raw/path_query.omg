@@ -14,6 +14,30 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 // caller buffers both return errors. Encodes UTF-16 directly into the caller's
 // output slice without allocating a 96 KiB intermediate UTF-8 stack buffer.
 
+machine windows_canonicalize_open_with_capacity<const Capacity: u64>(
+    raw_path: @[u8],
+    output: @mutable [u8]
+) -> i32
+    requires Capacity > 0
+    reaches |authority|::FilesystemMetadataQuery
+    blocks?
+{
+    mutable wide: [u16; Capacity];
+    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
+    wide[Capacity - 1] = 0;
+    let outcome: i32 = match count > 0 {
+        true -> {
+            let handle: i64 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::open_attributes::<Capacity>(@wide, 128, 7, 0, 3, 34603008, 0);
+            match handle != 0 && handle != -1 {
+                true -> blocks? windows_canonicalize_query_and_close(handle, output),
+                false -> |control|::windows_filesystem_native_failure_i32()
+            }
+        },
+        false -> -87
+    };
+    outcome
+}
+
 machine windows_filesystem_native_canonicalize(
     path: @[u8] in |paths|::Path,
     output: @mutable [u8]
@@ -22,54 +46,9 @@ machine windows_filesystem_native_canonicalize(
     blocks?
 {
     let raw_path: @[u8] = path as - |paths|::Path;
-    transition raw_path.length < 2048 {
-        true -> blocks? windows_canonicalize_open_small(raw_path, output),
-        false -> blocks? windows_canonicalize_open_large(raw_path, output)
-    }
-}
-
-machine windows_canonicalize_open_small(
-    raw_path: @[u8],
-    output: @mutable [u8]
-) -> i32
-    reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
-    mutable wide: [u16; 2048];
-    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
-    wide[2047] = 0;
-    let outcome: i32 = match count > 0 {
-        true -> {
-            let handle: i64 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::open_attributes::<2048>(@wide, 128, 7, 0, 3, 34603008, 0);
-            match handle != 0 && handle != -1 {
-                true -> blocks? windows_canonicalize_query_and_close(handle, output),
-                false -> (|control|::windows_filesystem_native_failure_i32())
-            }
-        },
-        false -> (-87)
-    };
-    outcome
-}
-
-machine windows_canonicalize_open_large(
-    raw_path: @[u8],
-    output: @mutable [u8]
-) -> i32
-    reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
-    mutable wide: [u16; 32768];
-    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
-    wide[32767] = 0;
-    let outcome: i32 = match count > 0 {
-        true -> {
-            let handle: i64 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::open_attributes::<32768>(@wide, 128, 7, 0, 3, 34603008, 0);
-            match handle != 0 && handle != -1 {
-                true -> blocks? windows_canonicalize_query_and_close(handle, output),
-                false -> (|control|::windows_filesystem_native_failure_i32())
-            }
-        },
-        false -> (-87)
+    let outcome: i32 = match raw_path.length < 2048 {
+        true -> blocks? windows_canonicalize_open_with_capacity::<2048>(raw_path, output),
+        false -> blocks? windows_canonicalize_open_with_capacity::<32768>(raw_path, output)
     };
     outcome
 }
@@ -82,12 +61,13 @@ machine windows_canonicalize_query_and_close(
     reaches |authority|::FilesystemMetadataQuery
     blocks?
 {
-    let result: i32 = blocks? windows_canonical_query(handle, output);
+    let query_result: i32 = blocks? windows_canonical_query(handle, output);
     let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(handle));
-    transition result != 0 {
-        true -> (result),
-        false -> (released)
-    }
+    let outcome: i32 = match query_result != 0 {
+        true -> query_result,
+        false -> released
+    };
+    outcome
 }
 
 machine windows_canonical_query(
@@ -102,11 +82,12 @@ machine windows_canonical_query(
     // units only when GetFinalPathNameByHandleW reports required >= 2048.
     mutable resolved: [u16; 2048];
     let characters: u32 = blocks? |path_query_native|::WindowsFilesystemPathIo::final_path::<2048>(handle, @mutable resolved, 2048, 0);
-    transition {
-        characters == 0 -> (|control|::windows_filesystem_native_failure_i32()),
+    let outcome: i32 = match {
+        characters == 0 -> |control|::windows_filesystem_native_failure_i32(),
         characters < 2048 -> windows_encode_canonical_direct(@resolved[0..(characters as u64)], output),
         _ -> blocks? windows_canonical_query_large(handle, output)
-    }
+    };
+    outcome
 }
 
 machine windows_canonical_query_large(
@@ -120,11 +101,12 @@ machine windows_canonical_query_large(
     // An extended-length Win32 path permits up to 32,767 UTF-16 units plus its terminator.
     mutable resolved: [u16; 32768];
     let characters: u32 = blocks? |path_query_native|::WindowsFilesystemPathIo::final_path::<32768>(handle, @mutable resolved, 32768, 0);
-    transition {
-        characters == 0 -> (|control|::windows_filesystem_native_failure_i32()),
+    let outcome: i32 = match {
+        characters == 0 -> |control|::windows_filesystem_native_failure_i32(),
         characters < 32768 -> windows_encode_canonical_direct(@resolved[0..(characters as u64)], output),
-        _ -> (-122)
-    }
+        _ -> -122
+    };
+    outcome
 }
 
 // Validate UTF-16 and check exact UTF-8 byte length + trailing NUL before
@@ -135,11 +117,27 @@ machine windows_encode_canonical_direct(
     output: @mutable [u8]
 ) -> i32 {
     let needed: i64 = measure_utf8_len(units, 0, 0, units.length);
-    transition {
-        needed < 0 -> (-1113),
-        output.length > 0 && (needed as u64) < output.length -> write_validated(units, output, needed as u64),
-        _ -> (-122)
-    }
+    let outcome: i32 = match {
+        needed < 0 -> -1113,
+        output.length > 0 && (needed as u64) < output.length -> {
+            let needed_length: u64 = needed as u64;
+            match |utf16|::to_utf8(units, @mutable output[0..needed_length]) {
+                |utf16|::Conversion::Ok { length } ->
+                    match length == needed_length {
+                        true -> {
+                            output[needed_length] = 0;
+                            0
+                        },
+                        false -> -31
+                    },
+                |utf16|::Conversion::InsufficientStorage { .. } -> -122,
+                |utf16|::Conversion::InvalidEncoding -> -1113,
+                |utf16|::Conversion::Overflow -> -31
+            }
+        },
+        _ -> -122
+    };
+    outcome
 
     machine measure_utf8_len(
         units: @[u16],
@@ -167,33 +165,10 @@ machine windows_encode_canonical_direct(
         };
         transition {
             position == units.length -> total as i64,
-            position >= units.length || fuel == 0 || total > 1048576 -> (-1),
+            position >= units.length || fuel == 0 || total > 1048576 -> -1,
             width >= 1 && width <= 3 -> measure_utf8_len(units, position + 1, total + width, fuel - 1),
             width == 4 && position + 1 < units.length -> measure_utf8_len(units, position + 2, total + 4, fuel - 1),
-            _ -> (-1)
+            _ -> -1
         }
-    }
-
-    machine write_validated(
-        units: @[u16],
-        output: @mutable [u8],
-        needed: u64
-    ) -> i32
-        requires needed < output.length
-    {
-        let outcome: i32 = match |utf16|::to_utf8(units, @mutable output[0..needed]) {
-            |utf16|::Conversion::Ok { length } ->
-                match length == needed {
-                    true -> {
-                        output[needed] = 0;
-                        0
-                    },
-                    false -> (-31)
-                },
-            |utf16|::Conversion::InsufficientStorage { .. } -> (-122),
-            |utf16|::Conversion::InvalidEncoding -> (-1113),
-            |utf16|::Conversion::Overflow -> (-31)
-        };
-        outcome
     }
 }

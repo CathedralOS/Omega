@@ -23,63 +23,47 @@ machine linux_posix_decode_metadata_fields(
     nlink: u64,
     ino: u64,
     dev: u64,
-    uid: u32,
-    gid: u32,
+    user_id: u32,
+    group_id: u32,
     rdev: u64,
-    blocks: i64,
-    blksize: i64,
+    block_count: i64,
+    block_size: i64,
     size: i64,
     mtime: i64,
     atime: i64,
     ctime: i64
 ) -> |filesystem|::MetadataResult {
-    transition blocks >= 0 && blksize >= 0 {
-        true -> decode(mode, nlink, ino, dev, uid, gid, rdev, blocks, blksize, size, mtime, atime, ctime),
-        _ -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }
-    }
-
-    machine decode(
-        mode: u32,
-        nlink: u64,
-        ino: u64,
-        dev: u64,
-        user_id: u32,
-        group_id: u32,
-        rdev: u64,
-        block_count: i64,
-        block_size: i64,
-        size: i64,
-        mtime: i64,
-        atime: i64,
-        ctime: i64
-    ) -> |filesystem|::MetadataResult
-        requires block_count >= 0 && block_size >= 0
-    {
-        // Linux stat has reserved words where Darwin stores a birth timestamp.
-        let details: |filesystem|::PosixMetadata = |filesystem|::PosixMetadata {
-            mode: mode,
-            ino: ino,
-            dev: dev,
-            uid: user_id,
-            gid: group_id,
-            rdev: rdev,
-            blocks: |numeric|::narrow_i64_to_u64_exact(block_count),
-            blksize: |numeric|::narrow_i64_to_u64_exact(block_size)
-        };
-        let metadata: |filesystem|::Metadata = |filesystem|::Metadata {
-            length: size,
-            kind: |adapter|::posix_metadata_kind(mode),
-            permissions: |filesystem|::Permissions::Posix { mode: mode & 4095 },
-            nlink: nlink,
-            posix: |filesystem|::PosixMetadataResult::Ok { details: details },
-            windows_identity: |filesystem|::WindowsIdentityResult::Error { kind: |filesystem|::ErrorKind::Unsupported },
-            modified_secs: mtime,
-            accessed_secs: atime,
-            creation_time: |filesystem|::TimestampResult::Error { kind: |filesystem|::ErrorKind::Unsupported },
-            changed_secs: ctime
-        };
-        |filesystem|::MetadataResult::Ok { meta: metadata }
-    }
+    let outcome: |filesystem|::MetadataResult = match block_count >= 0 && block_size >= 0 {
+        false -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> {
+            // Linux stat has reserved words where Darwin stores a birth timestamp.
+            let details: |filesystem|::PosixMetadata = |filesystem|::PosixMetadata {
+                mode: mode,
+                ino: ino,
+                dev: dev,
+                uid: user_id,
+                gid: group_id,
+                rdev: rdev,
+                blocks: |numeric|::narrow_i64_to_u64_exact(block_count),
+                blksize: |numeric|::narrow_i64_to_u64_exact(block_size)
+            };
+            |filesystem|::MetadataResult::Ok {
+                meta: |filesystem|::Metadata {
+                    length: size,
+                    kind: |adapter|::posix_metadata_kind(mode),
+                    permissions: |filesystem|::Permissions::Posix { mode: mode & 4095 },
+                    nlink: nlink,
+                    posix: |filesystem|::PosixMetadataResult::Ok { details: details },
+                    windows_identity: |filesystem|::WindowsIdentityResult::Error { kind: |filesystem|::ErrorKind::Unsupported },
+                    modified_secs: mtime,
+                    accessed_secs: atime,
+                    creation_time: |filesystem|::TimestampResult::Error { kind: |filesystem|::ErrorKind::Unsupported },
+                    changed_secs: ctime
+                }
+            }
+        }
+    };
+    outcome
 }
 
 machine linux_posix_directory_kind_from_mode(

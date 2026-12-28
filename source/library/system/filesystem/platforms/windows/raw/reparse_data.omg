@@ -23,60 +23,37 @@ machine windows_reparse_target_span(
 ) -> ReparseTargetSpan {
     let extent: u64 = |numeric|::widen_u16_to_u64(data.data_length);
     let outcome: ReparseTargetSpan = match returned >= 8 && returned <= 16384 && extent + 8 <= |numeric|::widen_u32_to_u64(returned) {
-        true -> kind(data, extent),
-        false -> fail(-31)
+        false -> failed(-31),
+        true ->
+            match data.tag {
+                2684354572 ->
+                    match extent >= 12 {
+                        false -> failed(-31),
+                        true -> {
+                            let flags: u32 = |numeric|::widen_u16_to_u32(data.rest[0]) | (|numeric|::widen_u16_to_u32(data.rest[1]) << 16);
+                            match flags <= 1 {
+                                true -> decode_span(data, extent, 12, 2, flags == 1),
+                                false -> failed(-50)
+                            }
+                        }
+                    },
+                2684354563 ->
+                    match extent >= 8 {
+                        true -> decode_span(data, extent, 8, 0, false),
+                        false -> failed(-31)
+                    },
+                _ -> failed(-50)
+            }
     };
     outcome
 
-    machine fail(
+    machine failed(
         code: i64
     ) -> ReparseTargetSpan {
         ReparseTargetSpan { status: code, start: 0, units: 0, rewrite_nt_prefix: false }
     }
 
-    machine kind(
-        data: @|reparse_native|::WindowsNativeReparseData,
-        extent: u64
-    ) -> ReparseTargetSpan {
-        transition data.tag {
-            2684354572 -> symbolic(data, extent),
-            2684354563 -> mount(data, extent),
-            _ -> fail(-50)
-        }
-    }
-
-    machine mount(
-        data: @|reparse_native|::WindowsNativeReparseData,
-        extent: u64
-    ) -> ReparseTargetSpan {
-        transition extent >= 8 {
-            true -> span(data, extent, 8, 0, false),
-            false -> fail(-31)
-        }
-    }
-
-    machine symbolic(
-        data: @|reparse_native|::WindowsNativeReparseData,
-        extent: u64
-    ) -> ReparseTargetSpan {
-        transition extent >= 12 {
-            true -> flags(data, extent),
-            false -> fail(-31)
-        }
-    }
-
-    machine flags(
-        data: @|reparse_native|::WindowsNativeReparseData,
-        extent: u64
-    ) -> ReparseTargetSpan {
-        let flags: u32 = |numeric|::widen_u16_to_u32(data.rest[0]) | (|numeric|::widen_u16_to_u32(data.rest[1]) << 16);
-        transition flags <= 1 {
-            true -> span(data, extent, 12, 2, flags == 1),
-            false -> fail(-50)
-        }
-    }
-
-    machine span(
+    machine decode_span(
         data: @|reparse_native|::WindowsNativeReparseData,
         extent: u64,
         header: u64,
@@ -87,73 +64,57 @@ machine windows_reparse_target_span(
     {
         let offset: u64 = |numeric|::widen_u16_to_u64(data.substitute_offset);
         let length: u64 = |numeric|::widen_u16_to_u64(data.substitute_length);
-        transition extent >= header && header <= 12 && offset % 2 == 0 && length > 0 && length % 2 == 0 && offset + length <= extent - header {
-            true -> units(data, base, offset, length, relative),
-            false -> fail(-31)
-        }
+        let outcome: ReparseTargetSpan = match extent >= header && header <= 12 && offset % 2 == 0 && length > 0 && length % 2 == 0 && offset + length <= extent - header {
+            false -> failed(-31),
+            true -> {
+                let start: u64 = base + offset / 2;
+                let count: u64 = length / 2;
+                match start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start {
+                    false -> failed(-31),
+                    true ->
+                        match has_no_nul(data, start, count, 0, count) {
+                            false -> failed(-31),
+                            true ->
+                                match relative {
+                                    true -> ReparseTargetSpan {
+                                            status: 0,
+                                            start: start,
+                                            units: count,
+                                            rewrite_nt_prefix: false
+                                        },
+                                    false ->
+                                        match count > 4 && start <= 8180 && data.rest[start] == 92 && data.rest[start + 1] == 63 && data.rest[start + 2] == 63
+                                                && data.rest[start + 3] == 92 {
+                                            true -> ReparseTargetSpan {
+                                                    status: 0,
+                                                    start: start,
+                                                    units: count,
+                                                    rewrite_nt_prefix: true
+                                                },
+                                            false -> failed(-50)
+                                        }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
     }
 
-    machine units(
-        data: @|reparse_native|::WindowsNativeReparseData,
-        base: u64,
-        offset: u64,
-        length: u64,
-        relative: bool8
-    ) -> ReparseTargetSpan
-        requires base <= 2 && offset <= 65535 && length <= 65535
-    {
-        let start: u64 = base + offset / 2;
-        let count: u64 = length / 2;
-        transition start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start {
-            true -> validate_no_nul(data, start, count, relative, 0, count),
-            false -> fail(-31)
-        }
-    }
-
-    machine validate_no_nul(
+    machine has_no_nul(
         data: @|reparse_native|::WindowsNativeReparseData,
         start: u64,
         count: u64,
-        relative: bool8,
         position: u64,
         remaining: u64
-    ) -> ReparseTargetSpan
+    ) -> bool8
         requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && position <= count && remaining == count - position
         terminates by remaining
     {
         transition {
-            position >= count || remaining == 0 -> finish(data, start, count, relative),
-            data.rest[start + position] == 0 -> fail(-31),
-            _ -> validate_no_nul(data, start, count, relative, position + 1, remaining - 1)
+            position >= count || remaining == 0 -> true,
+            data.rest[start + position] == 0 -> false,
+            _ -> has_no_nul(data, start, count, position + 1, remaining - 1)
         }
-    }
-
-    machine finish(
-        data: @|reparse_native|::WindowsNativeReparseData,
-        start: u64,
-        count: u64,
-        relative: bool8
-    ) -> ReparseTargetSpan
-        requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start
-    {
-        let outcome: ReparseTargetSpan = match relative {
-            true -> ReparseTargetSpan {
-                    status: 0,
-                    start: start,
-                    units: count,
-                    rewrite_nt_prefix: false
-                },
-            false ->
-                match count > 4 && start <= 8180 && data.rest[start] == 92 && data.rest[start + 1] == 63 && data.rest[start + 2] == 63 && data.rest[start + 3] == 92 {
-                    true -> ReparseTargetSpan {
-                            status: 0,
-                            start: start,
-                            units: count,
-                            rewrite_nt_prefix: true
-                        },
-                    false -> fail(-50)
-                }
-        };
-        outcome
     }
 }

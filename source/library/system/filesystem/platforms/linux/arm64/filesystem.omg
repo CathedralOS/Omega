@@ -38,51 +38,6 @@ data LinuxArm64StatView [copy] {
     scratch_tail: [u8; 16];
 }
 
-machine linux_arm64_posix_decode_metadata(
-    filesystem: @mutable |adapter|::PosixFilesystem
-) -> |filesystem|::MetadataResult satisfies |raw_filesystem_host|::PosixFilesystemTarget::decode_metadata {
-    let stat: @LinuxArm64StatView = @filesystem.stat_buf as @LinuxArm64StatView;
-    |linux_fs|::linux_posix_decode_metadata_fields(
-        stat.value.mode,
-        stat.value.nlink as u64,
-        stat.value.ino,
-        stat.value.dev,
-        stat.value.uid,
-        stat.value.gid,
-        stat.value.rdev,
-        stat.value.blocks,
-        stat.value.blksize as i64,
-        stat.value.size,
-        stat.value.mtime,
-        stat.value.atime,
-        stat.value.ctime
-    )
-}
-
-machine linux_arm64_posix_permission_bits(
-    filesystem: @|adapter|::PosixFilesystem
-) -> u32 satisfies |raw_filesystem_host|::PosixFilesystemTarget::permission_bits {
-    let stat: @LinuxArm64StatView = @filesystem.stat_buf as @LinuxArm64StatView;
-    stat.value.mode & 4095
-}
-
-machine linux_arm64_posix_decode_directory_kind(
-    filesystem: @mutable |adapter|::PosixFilesystem
-) -> |adapter|::PosixDirectoryKind satisfies |raw_filesystem_host|::PosixFilesystemTarget::decode_directory_kind {
-    let stat: @LinuxArm64StatView = @filesystem.stat_buf as @LinuxArm64StatView;
-    |linux_fs|::linux_posix_directory_kind_from_mode(stat.value.mode)
-}
-
-machine linux_arm64_posix_directory_open_flags(
-) -> i32 satisfies |raw_filesystem_host|::PosixFilesystemTarget::directory_open_flags {
-    16384
-}
-
-machine linux_arm64_posix_directory_descent_flags(
-) -> i32 satisfies |raw_filesystem_host|::PosixFilesystemTarget::directory_descent_flags {
-    49152
-}
-
 // The linux_arm64 record layouts and constants. system's Build selects them for linux_arm64.
 LinuxArm64PosixFilesystemTarget satisfies |raw_filesystem_host|::PosixFilesystemTarget {
     machine encode_open_options(
@@ -98,7 +53,22 @@ LinuxArm64PosixFilesystemTarget satisfies |raw_filesystem_host|::PosixFilesystem
     ) -> |filesystem|::MetadataResult
         reaches none
     {
-        linux_arm64_posix_decode_metadata(filesystem)
+        let stat: @LinuxArm64StatView = @filesystem.stat_buf as @LinuxArm64StatView;
+        |linux_fs|::linux_posix_decode_metadata_fields(
+            stat.value.mode,
+            stat.value.nlink as u64,
+            stat.value.ino,
+            stat.value.dev,
+            stat.value.uid,
+            stat.value.gid,
+            stat.value.rdev,
+            stat.value.blocks,
+            stat.value.blksize as i64,
+            stat.value.size,
+            stat.value.mtime,
+            stat.value.atime,
+            stat.value.ctime
+        )
     }
 
     machine permission_bits(
@@ -106,7 +76,8 @@ LinuxArm64PosixFilesystemTarget satisfies |raw_filesystem_host|::PosixFilesystem
     ) -> u32
         reaches none
     {
-        linux_arm64_posix_permission_bits(filesystem)
+        let stat: @LinuxArm64StatView = @filesystem.stat_buf as @LinuxArm64StatView;
+        stat.value.mode & 4095
     }
 
     machine decode_directory_kind(
@@ -114,7 +85,8 @@ LinuxArm64PosixFilesystemTarget satisfies |raw_filesystem_host|::PosixFilesystem
     ) -> |adapter|::PosixDirectoryKind
         reaches none
     {
-        linux_arm64_posix_decode_directory_kind(filesystem)
+        let stat: @LinuxArm64StatView = @filesystem.stat_buf as @LinuxArm64StatView;
+        |linux_fs|::linux_posix_directory_kind_from_mode(stat.value.mode)
     }
 
     machine metadata_no_follow_flag(
@@ -151,14 +123,14 @@ LinuxArm64PosixFilesystemTarget satisfies |raw_filesystem_host|::PosixFilesystem
     ) -> i32
         reaches none
     {
-        linux_arm64_posix_directory_open_flags()
+        16384
     }
 
     machine directory_descent_flags(
     ) -> i32
         reaches none
     {
-        linux_arm64_posix_directory_descent_flags()
+        49152
     }
 
     machine error_kind(

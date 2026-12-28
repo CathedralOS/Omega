@@ -23,29 +23,21 @@ machine windows_removal_attributes(
     blocks?
 {
     let file: i64 in |metadata_native|::WindowsDiskFileOrAbsent = blocks? |classifier|::windows_classify_metadata_disk_file(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
-    transition (file as - |metadata_native|::WindowsDiskFileOrAbsent) != 0 {
-        true -> blocks? query(file),
-        false -> failed()
-    }
-
-    machine query(
-        file: i64 in |metadata_native|::WindowsDiskFileOrAbsent
-    ) -> WindowsRemovalAttributes
-        requires (file as - |metadata_native|::WindowsDiskFileOrAbsent) != 0
-        blocks?
-    {
-        mutable information: |metadata_native|::WindowsNativeFileAttributeTagInfo;
-        let succeeded: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::attribute_tag(file, 9, @mutable information, 8);
-        transition succeeded != 0 {
-            true -> (WindowsRemovalAttributes::Value { attributes: information.attributes }),
-            false -> failed()
+    let outcome: WindowsRemovalAttributes = match (file as - |metadata_native|::WindowsDiskFileOrAbsent) != 0 {
+        false ->
+            WindowsRemovalAttributes::Error {
+                code: |removal_completion|::windows_removal_error(|windows_native_io|::WindowsFilesystemIo::c_get_last_error())
+            },
+        true -> {
+            mutable information: |metadata_native|::WindowsNativeFileAttributeTagInfo;
+            match (blocks? |metadata_native|::WindowsFilesystemMetadataIo::attribute_tag(file, 9, @mutable information, 8)) != 0 {
+                true -> WindowsRemovalAttributes::Value { attributes: information.attributes },
+                false ->
+                    WindowsRemovalAttributes::Error {
+                        code: |removal_completion|::windows_removal_error(|windows_native_io|::WindowsFilesystemIo::c_get_last_error())
+                    }
+            }
         }
-    }
-
-    machine failed(
-    ) -> WindowsRemovalAttributes {
-        WindowsRemovalAttributes::Error {
-            code: |removal_completion|::windows_removal_error(|windows_native_io|::WindowsFilesystemIo::c_get_last_error())
-        }
-    }
+    };
+    outcome
 }

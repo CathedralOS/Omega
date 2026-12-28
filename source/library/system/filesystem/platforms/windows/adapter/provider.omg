@@ -2,11 +2,13 @@ use filesystem/filesystem.omg;
 use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/windows/adapter/copy.omg;
 use filesystem/platforms/windows/adapter/directory.omg;
+use filesystem/platforms/windows/adapter/errors.omg;
 use filesystem/platforms/windows/adapter/handles.omg;
 use filesystem/platforms/windows/adapter/locking.omg;
 use filesystem/platforms/windows/adapter/metadata.omg;
 use filesystem/platforms/windows/adapter/paths.omg as filesystem_paths;
 use filesystem/platforms/windows/adapter/sequences.omg;
+use filesystem/platforms/windows/filesystem_host.omg as windows_filesystem;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Windows implementation of the portable `Filesystem` service, built on
@@ -19,7 +21,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::OpenResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         blocks? |handles|::windows_filesystem_create(path)
     }
 
@@ -27,15 +30,27 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::OpenResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
-        blocks? |handles|::windows_filesystem_create_new(path)
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        blocks? |handles|::windows_filesystem_open_with(
+            path,
+            |filesystem|::OpenOptions {
+                read: true,
+                write: true,
+                append: false,
+                truncate: false,
+                create: false,
+                create_new: true
+            }
+        )
     }
 
     machine open(
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::OpenResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         blocks? |handles|::windows_filesystem_open(path)
     }
 
@@ -43,8 +58,19 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::OpenResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
-        blocks? |handles|::windows_filesystem_append(path)
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        blocks? |handles|::windows_filesystem_open_with(
+            path,
+            |filesystem|::OpenOptions {
+                read: false,
+                write: false,
+                append: true,
+                truncate: false,
+                create: false,
+                create_new: false
+            }
+        )
     }
 
     machine read(
@@ -53,7 +79,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         count: u64
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentRead {
+        reaches |authority|::FilesystemContentRead
+    {
         blocks? |handles|::windows_filesystem_read(file, buffer, count)
     }
 
@@ -62,14 +89,16 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         bytes: @[u8]
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         blocks? |handles|::windows_filesystem_write(file, bytes)
     }
 
     machine close(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
-        blocks? {
+        blocks?
+    {
         blocks? |handles|::windows_filesystem_close(file)
     }
 
@@ -79,7 +108,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         blocks? |sequences|::windows_filesystem_write_all(path, bytes)
     }
 
@@ -89,7 +119,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         count: u64
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         blocks? |sequences|::windows_filesystem_read_all(path, buffer, count)
     }
 
@@ -101,7 +132,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::IoResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
+    {
         blocks? |copy|::windows_filesystem_copy(from, to, buffer, capacity)
     }
 
@@ -109,23 +141,38 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> bool8
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
-        blocks? |metadata|::windows_filesystem_exists(path)
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        let outcome: bool8 = match blocks? |metadata|::windows_filesystem_metadata_path(path, false) {
+            |filesystem|::MetadataResult::Ok { .. } -> true,
+            _ -> false
+        };
+        outcome
     }
 
     machine try_exists(
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::ExistsResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
-        blocks? |metadata|::windows_filesystem_try_exists(path)
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        let outcome: |filesystem|::ExistsResult = match blocks? |metadata|::windows_filesystem_metadata_path(path, false) {
+            |filesystem|::MetadataResult::Ok { .. } -> |filesystem|::ExistsResult::Yes,
+            |filesystem|::MetadataResult::Error { kind } ->
+                match kind {
+                    |filesystem|::ErrorKind::NotFound -> |filesystem|::ExistsResult::No,
+                    _ -> |filesystem|::ExistsResult::Error { kind: kind }
+                }
+        };
+        outcome
     }
 
     machine metadata_path(
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::MetadataResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         blocks? |metadata|::windows_filesystem_metadata_path(path, false)
     }
 
@@ -133,7 +180,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::MetadataResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         blocks? |metadata|::windows_filesystem_metadata_path(path, true)
     }
 
@@ -141,31 +189,35 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemNamespaceMutation {
-        blocks? |filesystem_paths|::windows_filesystem_remove(path)
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::delete_file(path))
     }
 
     machine create_dir(
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
-        blocks? |filesystem_paths|::windows_filesystem_create_dir(path)
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::create_directory(path))
     }
 
     machine remove_dir(
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemNamespaceMutation {
-        blocks? |filesystem_paths|::windows_filesystem_remove_dir(path)
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::remove_directory(path))
     }
 
     machine create_dir_all(
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
+    {
         blocks? |filesystem_paths|::windows_filesystem_create_dir_all(path)
     }
 
@@ -174,8 +226,19 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::EmptyResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? |directory|::windows_filesystem_read_dir_is_empty(path)
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
+        let outcome: |filesystem|::EmptyResult = match blocks? |windows_filesystem|::WindowsFilesystemHost::directory_has_entry(path) {
+            |windows_filesystem|::WindowsDirectoryCountResult::Error { code } ->
+                |filesystem|::EmptyResult::Error { kind: |errors|::windows_filesystem_error(code) },
+            |windows_filesystem|::WindowsDirectoryCountResult::Count { count } ->
+                match count {
+                    0 -> |filesystem|::EmptyResult::Empty,
+                    1 -> |filesystem|::EmptyResult::NonEmpty,
+                    _ -> |filesystem|::EmptyResult::Error { kind: |filesystem|::ErrorKind::Other }
+                }
+        };
+        outcome
     }
 
     machine set_permissions(
@@ -183,8 +246,16 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         perms: |filesystem|::Permissions
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation {
-        blocks? |metadata|::windows_filesystem_set_permissions(path, perms)
+        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+    {
+        let outcome: |filesystem|::UnitResult = match perms {
+            |filesystem|::Permissions::Default ->
+                |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::set_path_readonly(path, false)),
+            |filesystem|::Permissions::Readonly { value } ->
+                |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::set_path_readonly(path, value)),
+            |filesystem|::Permissions::Posix { .. } -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
+        };
+        outcome
     }
 
     // Windows creation needs file/directory intent; this portable contract
@@ -194,7 +265,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         link: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
     }
 
@@ -204,8 +276,9 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         count: u64
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
-        blocks? |filesystem_paths|::windows_filesystem_read_link(path, buffer, count)
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        |errors|::windows_filesystem_transferred(blocks? |windows_filesystem|::WindowsFilesystemHost::read_link(path, buffer, count), count)
     }
 
     machine set_file_permissions(
@@ -213,7 +286,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         perms: |filesystem|::Permissions
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+    {
         blocks? |metadata|::windows_filesystem_set_file_permissions(file, perms)
     }
 
@@ -222,8 +296,9 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         to: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemNamespaceMutation {
-        blocks? |filesystem_paths|::windows_filesystem_rename(from, to)
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::rename_file(from, to))
     }
 
     machine set_len(
@@ -231,14 +306,16 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         length: i64
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+    {
         blocks? |handles|::windows_filesystem_set_length(file, length)
     }
 
     machine sync(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
-        blocks? {
+        blocks?
+    {
         blocks? |handles|::windows_filesystem_sync(file)
     }
 
@@ -246,14 +323,16 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     machine sync_data(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
-        blocks? {
+        blocks?
+    {
         blocks? |handles|::windows_filesystem_sync(file)
     }
 
     machine try_clone(
         file: |filesystem|::File
     ) -> |filesystem|::OpenResult
-        blocks? {
+        blocks?
+    {
         |handles|::windows_filesystem_clone(file)
     }
 
@@ -264,7 +343,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         gid: i32
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataMutation
+    {
         |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
     }
 
@@ -274,7 +354,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         gid: i32
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataMutation
+    {
         |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
     }
 
@@ -284,7 +365,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         gid: i32
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataMutation
+    {
         |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
     }
 
@@ -292,7 +374,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         file: |filesystem|::File
     ) -> |filesystem|::MetadataResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         blocks? |metadata|::windows_filesystem_metadata(file)
     }
 
@@ -301,7 +384,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         options: |filesystem|::OpenOptions
     ) -> |filesystem|::OpenResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         blocks? |handles|::windows_filesystem_open_with(path, options)
     }
 
@@ -309,12 +393,17 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::OpenDirResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         let opened: |directory|::WindowsDirectoryOpening = blocks? |directory|::windows_filesystem_open_dir(path);
         transition opened {
-            |directory|::WindowsDirectoryOpening::Error { kind } -> (|filesystem|::OpenDirResult::Error { kind: kind }),
+            |directory|::WindowsDirectoryOpening::Error { kind } -> |filesystem|::OpenDirResult::Error { kind: kind },
             |directory|::WindowsDirectoryOpening::Ok { directory } ->
-                (|filesystem|::OpenDirResult::Ok { directory: |filesystem|::ReadDir { cursor: (move directory) as + |filesystem|::DirectoryCursor::Open } })
+                |filesystem|::OpenDirResult::Ok {
+                    directory: |filesystem|::ReadDir {
+                        cursor: (move directory) as + |filesystem|::DirectoryCursor::Open
+                    }
+                }
         }
     }
 
@@ -323,7 +412,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         mutable state: |directory|::WindowsDirectoryCursorState = |directory|::WindowsDirectoryCursorState {
             handle: directory_stream.cursor.handle,
             offset: directory_stream.cursor.offset,
@@ -343,7 +433,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     machine close_dir(
         directory: |filesystem|::ReadDir
     ) -> |filesystem|::UnitResult
-        blocks? {
+        blocks?
+    {
         let file: |filesystem|::File = |filesystem|::File { handle: directory.cursor.handle };
         let |filesystem|::ReadDir { cursor } = move directory;
         blocks? |handles|::windows_filesystem_close(file)
@@ -354,8 +445,14 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::IoResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration {
-        blocks? |directory|::windows_filesystem_read_dir_count(path)
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
+    {
+        let outcome: |filesystem|::IoResult = match blocks? |windows_filesystem|::WindowsFilesystemHost::directory_count(path) {
+            |windows_filesystem|::WindowsDirectoryCountResult::Count { count } -> |filesystem|::IoResult::Ok { count: count },
+            |windows_filesystem|::WindowsDirectoryCountResult::Error { code } ->
+                |filesystem|::IoResult::Error { kind: |errors|::windows_filesystem_error(code) }
+        };
+        outcome
     }
 
     machine read_dir_nth(
@@ -364,8 +461,9 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? |directory|::windows_filesystem_read_dir_nth(path, count)
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
+        |directory|::windows_filesystem_decode_entry_result(blocks? |windows_filesystem|::WindowsFilesystemHost::directory_nth(path, count))
     }
 
     machine remove_dir_all(
@@ -373,8 +471,9 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? |filesystem_paths|::windows_filesystem_remove_dir_all(path)
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
+        |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::remove_tree(path))
     }
 
     machine read_at(
@@ -384,7 +483,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         offset: i64
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentRead {
+        reaches |authority|::FilesystemContentRead
+    {
         blocks? |handles|::windows_filesystem_read_at(file, buffer, count, offset)
     }
 
@@ -394,7 +494,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         offset: i64
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         blocks? |handles|::windows_filesystem_write_at(file, bytes, offset)
     }
 
@@ -403,8 +504,9 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         link: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemNamespaceMutation {
-        blocks? |filesystem_paths|::windows_filesystem_hard_link(original, link)
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::hard_link(original, link))
     }
 
     machine set_times(
@@ -413,7 +515,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         modified: i64
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataMutation
+    {
         blocks? |metadata|::windows_filesystem_set_times(file, accessed, modified)
     }
 
@@ -422,42 +525,48 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         buffer: @mutable [u8]
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
-        blocks? |filesystem_paths|::windows_filesystem_canonicalize(path, buffer)
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::canonicalize(path, buffer))
     }
 
     machine lock(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
-        blocks? {
-        blocks? |locking|::windows_filesystem_lock(file)
+        blocks?
+    {
+        |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, true, false))
     }
 
     machine lock_shared(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
-        blocks? {
-        blocks? |locking|::windows_filesystem_lock_shared(file)
+        blocks?
+    {
+        |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, false, false))
     }
 
     machine try_lock(
         file: |filesystem|::File
     ) -> |filesystem|::TryLockResult
-        blocks? {
-        blocks? |locking|::windows_filesystem_try_lock(file)
+        blocks?
+    {
+        |locking|::windows_filesystem_try_lock_result(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, true, true))
     }
 
     machine try_lock_shared(
         file: |filesystem|::File
     ) -> |filesystem|::TryLockResult
-        blocks? {
-        blocks? |locking|::windows_filesystem_try_lock_shared(file)
+        blocks?
+    {
+        |locking|::windows_filesystem_try_lock_result(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, false, true))
     }
 
     machine unlock(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
-        blocks? {
-        blocks? |locking|::windows_filesystem_unlock(file)
+        blocks?
+    {
+        |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::unlock_file(file.handle))
     }
 }

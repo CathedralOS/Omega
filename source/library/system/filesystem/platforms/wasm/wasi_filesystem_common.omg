@@ -1,0 +1,364 @@
+use filesystem/filesystem.omg;
+use filesystem/filesystem_host.omg as paths;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+// Shared package-private WASI path, buffer, result-mapping, and directory-enumeration
+// helpers used by both WASI Preview 1 (`wasm32_wasi`/`wasm64_wasi`) and WASI Preview 2
+// (`wasm32_wasi_p2`) filesystem providers.
+
+data WasiPathCopy [copy] {
+    ok: bool8;
+    len: u32;
+}
+
+machine address_fits_u32(
+    raw_address: u64
+) -> bool8
+    ensures result == (raw_address != 0u64 && raw_address <= 4294967295u64)
+{
+    raw_address != 0u64 && raw_address <= 4294967295u64
+}
+
+machine flag_bit_u32(
+    enabled: bool8,
+    bit_mask: u32
+) -> u32
+    ensures result == 0u32 || result == bit_mask
+{
+    let outcome: u32 = match enabled {
+        true -> bit_mask,
+        false -> 0u32
+    };
+    outcome
+}
+
+machine min_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64
+    ensures result <= left_value, result <= right_value
+{
+    let outcome: u64 = match left_value < right_value {
+        true -> left_value,
+        false -> right_value
+    };
+    outcome
+}
+
+machine clamped_chunk_length(
+    requested_count: u64,
+    buffer_length: u64,
+    maximum_chunk: u64
+) -> u64
+    ensures result <= requested_count, result <= buffer_length, result <= maximum_chunk
+{
+    min_u64(min_u64(requested_count, buffer_length), maximum_chunk)
+}
+
+machine strip_path_prefix(
+    raw_path: @[u8]
+) -> @[u8] {
+    let initial_offset: u64 = match raw_path.length >= 2u64 && raw_path[0u64] == 46u8 && raw_path[1u64] == 47u8 {
+        true -> 2u64,
+        false -> 0u64
+    };
+    strip_leading_slashes(raw_path, initial_offset)
+
+    machine strip_leading_slashes(
+        path_bytes: @[u8],
+        offset: u64
+    ) -> @[u8]
+        requires offset <= path_bytes.length
+        terminates by path_bytes.length - offset
+    {
+        transition offset < path_bytes.length && path_bytes[offset] == 47u8 {
+            true -> strip_leading_slashes(path_bytes, offset + 1u64),
+            false -> path_bytes[offset..path_bytes.length]
+        }
+    }
+}
+
+machine copy_path_into_buffer<const Capacity: u64>(
+    buffer: @mutable [u8; Capacity],
+    path: @[u8] in |paths|::Path,
+    maximum_length: u64
+) -> WasiPathCopy
+    requires Capacity >= 1u64, maximum_length <= Capacity, maximum_length <= 4294967295u64
+    ensures result.len as u64 <= maximum_length
+{
+    let trimmed: @[u8] = strip_path_prefix(path as - |paths|::Path);
+    let outcome: WasiPathCopy = match {
+        trimmed.length == 0u64 && maximum_length >= 1u64 -> {
+            buffer[0u64] = 46u8;
+            WasiPathCopy { ok: true, len: 1u32 }
+        },
+        trimmed.length == 0u64 || trimmed.length > maximum_length -> WasiPathCopy { ok: false, len: 0u32 },
+        _ -> {
+            copy_path_bytes(buffer, trimmed, 0u64, trimmed.length);
+            WasiPathCopy { ok: true, len: trimmed.length as u32 }
+        }
+    };
+    outcome
+
+    machine copy_path_bytes(
+        buffer: @mutable [u8; Capacity],
+        source: @[u8],
+        index: u64,
+        byte_count: u64
+    )
+        requires index <= byte_count, byte_count <= source.length, byte_count <= Capacity
+        terminates by byte_count - index
+    {
+        match index < byte_count {
+            true -> {
+                buffer[index] = source[index];
+            },
+            false -> {}
+        };
+        transition index < byte_count {
+            true -> copy_path_bytes(buffer, source, index + 1u64, byte_count),
+            false -> {}
+        }
+    }
+}
+
+machine copy_slice_to_4k(
+    destination: @mutable [u8; 4096],
+    source: @[u8],
+    index: u64,
+    byte_count: u64
+)
+    requires index <= byte_count
+    terminates by byte_count - index
+{
+    match index < byte_count && index < source.length && index < 4096u64 {
+        true -> {
+            destination[index] = source[index];
+        },
+        false -> {}
+    };
+    transition index < byte_count && index < source.length && index < 4096u64 {
+        true -> copy_slice_to_4k(destination, source, index + 1u64, byte_count),
+        false -> {}
+    }
+}
+
+machine copy_4k_to_slice(
+    destination: @mutable [u8],
+    source: @[u8; 4096],
+    index: u64,
+    byte_count: u64
+)
+    requires index <= byte_count
+    terminates by byte_count - index
+{
+    match index < byte_count && index < destination.length && index < 4096u64 {
+        true -> {
+            destination[index] = source[index];
+        },
+        false -> {}
+    };
+    transition index < byte_count && index < destination.length && index < 4096u64 {
+        true -> copy_4k_to_slice(destination, source, index + 1u64, byte_count),
+        false -> {}
+    }
+}
+
+machine copy_raw_path_to_slice(
+    path: @[u8] in |paths|::Path,
+    destination: @mutable [u8]
+) -> |filesystem|::UnitResult {
+    let raw_path: @[u8] = path as - |paths|::Path;
+    let outcome: |filesystem|::UnitResult = match raw_path.length > destination.length {
+        true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        false -> {
+            copy_bytes(raw_path, destination, 0u64);
+            |filesystem|::UnitResult::Ok
+        }
+    };
+    outcome
+
+    machine copy_bytes(
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64
+    )
+        requires index <= source.length, source.length <= destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+            },
+            false -> {}
+        };
+        transition index < source.length {
+            true -> copy_bytes(source, destination, index + 1u64),
+            false -> {}
+        }
+    }
+}
+
+machine metadata_to_exists_result(
+    metadata_result: |filesystem|::MetadataResult
+) -> |filesystem|::ExistsResult {
+    let outcome: |filesystem|::ExistsResult = match metadata_result {
+        |filesystem|::MetadataResult::Ok { .. } -> |filesystem|::ExistsResult::Yes,
+        |filesystem|::MetadataResult::Error { kind } ->
+            match kind {
+                |filesystem|::ErrorKind::NotFound -> |filesystem|::ExistsResult::No,
+                _ -> |filesystem|::ExistsResult::Error { kind: kind }
+            }
+    };
+    outcome
+}
+
+machine exists_result_to_bool(
+    exists_result: |filesystem|::ExistsResult
+) -> bool8 {
+    let outcome: bool8 = match exists_result {
+        |filesystem|::ExistsResult::Yes -> true,
+        _ -> false
+    };
+    outcome
+}
+
+machine ignore_already_exists(
+    directory_result: |filesystem|::UnitResult
+) -> |filesystem|::UnitResult {
+    let outcome: |filesystem|::UnitResult = match directory_result {
+        |filesystem|::UnitResult::Ok -> |filesystem|::UnitResult::Ok,
+        |filesystem|::UnitResult::Error { kind } ->
+            match kind {
+                |filesystem|::ErrorKind::AlreadyExists -> |filesystem|::UnitResult::Ok,
+                _ -> |filesystem|::UnitResult::Error { kind: kind }
+            }
+    };
+    outcome
+}
+
+data WasiDirStream {
+    handle: u64;
+    records: [u8; 1024];
+    offset: u64;
+    length: u64;
+    position: i64;
+    finished: bool8;
+}
+
+trait WasiDirectoryStreamOps {
+    machine open_stream(
+        path: @[u8] in |paths|::Path
+    ) -> |filesystem|::OpenResult
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration;
+
+    machine next_entry(
+        stream: @mutable WasiDirStream
+    ) -> |filesystem|::DirEntryResult
+        blocks?
+        terminates?
+        reaches |authority|::DirectoryEnumeration;
+
+    machine close_stream(
+        handle: u64
+    ) -> |filesystem|::UnitResult
+        blocks?
+        reaches none;
+}
+
+machine wasi_dir_is_empty<const Ops: WasiDirectoryStreamOps>(
+    path: @[u8] in |paths|::Path
+) -> |filesystem|::EmptyResult
+    blocks?
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+{
+    let outcome: |filesystem|::EmptyResult = match blocks? Ops::open_stream(path) {
+        |filesystem|::OpenResult::Error { kind } -> |filesystem|::EmptyResult::Error { kind: kind },
+        |filesystem|::OpenResult::Ok { file } -> {
+            mutable stream: WasiDirStream = WasiDirStream { handle: file.handle, .. };
+            let next: |filesystem|::DirEntryResult = blocks? Ops::next_entry(@mutable stream);
+            let _closed: |filesystem|::UnitResult = blocks? Ops::close_stream(file.handle);
+            match next {
+                |filesystem|::DirEntryResult::Error { kind } -> |filesystem|::EmptyResult::Error { kind: kind },
+                |filesystem|::DirEntryResult::End -> |filesystem|::EmptyResult::Empty,
+                |filesystem|::DirEntryResult::Ok { .. } -> |filesystem|::EmptyResult::NonEmpty
+            }
+        }
+    };
+    outcome
+}
+
+machine wasi_dir_count<const Ops: WasiDirectoryStreamOps>(
+    path: @[u8] in |paths|::Path
+) -> |filesystem|::IoResult
+    blocks?
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
+{
+    let outcome: |filesystem|::IoResult = match blocks? Ops::open_stream(path) {
+        |filesystem|::OpenResult::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+        |filesystem|::OpenResult::Ok { file } -> {
+            mutable stream: WasiDirStream = WasiDirStream { handle: file.handle, .. };
+            let counted: |filesystem|::IoResult = blocks? count_entries(@mutable stream, 0u64);
+            let _closed: |filesystem|::UnitResult = blocks? Ops::close_stream(file.handle);
+            counted
+        }
+    };
+    outcome
+
+    machine count_entries(
+        stream: @mutable WasiDirStream,
+        total_count: u64
+    ) -> |filesystem|::IoResult
+        blocks?
+        terminates?
+        reaches |authority|::DirectoryEnumeration
+    {
+        let next: |filesystem|::DirEntryResult = blocks? Ops::next_entry(stream);
+        transition next {
+            |filesystem|::DirEntryResult::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+            |filesystem|::DirEntryResult::Ok { .. } if total_count < 18446744073709551615u64 -> blocks? count_entries(stream, total_count + 1u64),
+            _ -> |filesystem|::IoResult::Ok { count: total_count }
+        }
+    }
+}
+
+machine wasi_dir_nth<const Ops: WasiDirectoryStreamOps>(
+    path: @[u8] in |paths|::Path,
+    target_index: u64
+) -> |filesystem|::DirEntryResult
+    blocks?
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+{
+    let outcome: |filesystem|::DirEntryResult = match blocks? Ops::open_stream(path) {
+        |filesystem|::OpenResult::Error { kind } -> |filesystem|::DirEntryResult::Error { kind: kind },
+        |filesystem|::OpenResult::Ok { file } -> {
+            mutable stream: WasiDirStream = WasiDirStream { handle: file.handle, .. };
+            let selected: |filesystem|::DirEntryResult = blocks? scan_until(@mutable stream, target_index, 0u64);
+            let _closed: |filesystem|::UnitResult = blocks? Ops::close_stream(file.handle);
+            selected
+        }
+    };
+    outcome
+
+    machine scan_until(
+        stream: @mutable WasiDirStream,
+        target_index: u64,
+        current_index: u64
+    ) -> |filesystem|::DirEntryResult
+        blocks?
+        terminates?
+        reaches |authority|::DirectoryEnumeration
+    {
+        let next: |filesystem|::DirEntryResult = blocks? Ops::next_entry(stream);
+        transition next {
+            |filesystem|::DirEntryResult::Ok { entry } if current_index == target_index -> |filesystem|::DirEntryResult::Ok { entry: entry },
+            |filesystem|::DirEntryResult::Ok { .. } if current_index < 18446744073709551615u64 -> blocks? scan_until(stream, target_index, current_index + 1u64),
+            |filesystem|::DirEntryResult::Error { kind } -> |filesystem|::DirEntryResult::Error { kind: kind },
+            _ -> |filesystem|::DirEntryResult::End
+        }
+    }
+}

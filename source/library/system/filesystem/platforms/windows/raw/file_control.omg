@@ -17,10 +17,11 @@ machine windows_file_control_completion(
     status: i32,
     released: i32
 ) -> i32 {
-    transition status != 0 {
-        true -> (status),
-        false -> (released)
-    }
+    let outcome: i32 = match status != 0 {
+        true -> status,
+        false -> released
+    };
+    outcome
 }
 
 machine windows_filesystem_native_set_file_length(
@@ -30,42 +31,24 @@ machine windows_filesystem_native_set_file_length(
     reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
     blocks?
 {
-    transition length >= 0 {
-        true -> blocks? pin(handle, length),
-        false -> (-87)
-    }
-
-    machine pin(
-        handle: u64,
-        length: i64
-    ) -> i32
-        blocks?
-    {
-        let duplicate: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
-        transition duplicate != 0 {
-            true -> blocks? update(duplicate, length),
-            false -> failed()
+    let outcome: i32 = match length >= 0 {
+        false -> -87,
+        true -> {
+            let duplicate: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
+            match duplicate != 0 {
+                false -> |control|::windows_filesystem_native_failure_i32(),
+                true -> {
+                    let input: |file_control_native|::WindowsNativeFileEndOfFileInfo = |file_control_native|::WindowsNativeFileEndOfFileInfo { length: length };
+                    let raw: i64 = |numeric|::narrow_u64_to_i64_wrapping(duplicate);
+                    let succeeded: i32 = blocks? |file_control_native|::WindowsFilesystemFileControlIo::end_of_file(raw, 6, @input, 8);
+                    let status: i32 = |control|::windows_filesystem_native_completion_status(succeeded);
+                    let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(duplicate);
+                    windows_file_control_completion(status, released)
+                }
+            }
         }
-    }
-
-    machine failed(
-    ) -> i32 {
-        |control|::windows_filesystem_native_failure_i32()
-    }
-
-    machine update(
-        duplicate: u64,
-        length: i64
-    ) -> i32
-        blocks?
-    {
-        let input: |file_control_native|::WindowsNativeFileEndOfFileInfo = |file_control_native|::WindowsNativeFileEndOfFileInfo { length: length };
-        let raw: i64 = |numeric|::narrow_u64_to_i64_wrapping(duplicate);
-        let succeeded: i32 = blocks? |file_control_native|::WindowsFilesystemFileControlIo::end_of_file(raw, 6, @input, 8);
-        let status: i32 = |control|::windows_filesystem_native_completion_status(succeeded);
-        let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(duplicate);
-        windows_file_control_completion(status, released)
-    }
+    };
+    outcome
 }
 
 machine windows_filesystem_native_set_handle_readonly(
@@ -76,24 +59,36 @@ machine windows_filesystem_native_set_handle_readonly(
     blocks?
 {
     let duplicate: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
-    transition duplicate != 0 {
-        true -> blocks? update(duplicate, readonly),
-        false -> failed()
-    }
+    let outcome: i32 = match duplicate != 0 {
+        true -> blocks? windows_set_readonly_owned(duplicate, readonly),
+        false -> |control|::windows_filesystem_native_failure_i32()
+    };
+    outcome
+}
 
-    machine failed(
-    ) -> i32 {
-        |control|::windows_filesystem_native_failure_i32()
-    }
-
-    machine update(
-        duplicate: u64,
-        readonly: bool8
-    ) -> i32
-        blocks?
-    {
-        blocks? windows_set_readonly_owned(duplicate, readonly)
-    }
+machine windows_set_path_readonly_with_capacity<const Capacity: u64>(
+    raw_path: @[u8],
+    readonly: bool8
+) -> i32
+    requires Capacity > 0
+    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+    blocks?
+{
+    mutable wide: [u16; Capacity];
+    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
+    wide[Capacity - 1] = 0;
+    let outcome: i32 = match count > 0 {
+        true -> {
+            let raw: i64 = blocks? |file_control_native|::WindowsFilesystemFileControlIo::open_attributes::<Capacity>(@wide, 384, 7, 0, 3, 34603008, 0);
+            let handle: u64 = |control|::windows_filesystem_native_normalize_handle(raw);
+            match handle != 0 {
+                true -> blocks? windows_set_readonly_owned(handle, readonly),
+                false -> |control|::windows_filesystem_native_failure_i32()
+            }
+        },
+        false -> -87
+    };
+    outcome
 }
 
 machine windows_filesystem_native_set_path_readonly(
@@ -104,56 +99,9 @@ machine windows_filesystem_native_set_path_readonly(
     blocks?
 {
     let raw_path: @[u8] = path as - |paths|::Path;
-    transition raw_path.length < 2048 {
-        true -> blocks? windows_set_path_readonly_small(raw_path, readonly),
-        false -> blocks? windows_set_path_readonly_large(raw_path, readonly)
-    }
-}
-
-machine windows_set_path_readonly_small(
-    raw_path: @[u8],
-    readonly: bool8
-) -> i32
-    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-    blocks?
-{
-    mutable wide: [u16; 2048];
-    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
-    wide[2047] = 0;
-    let outcome: i32 = match count > 0 {
-        true -> {
-            let raw: i64 = blocks? |file_control_native|::WindowsFilesystemFileControlIo::open_attributes::<2048>(@wide, 384, 7, 0, 3, 34603008, 0);
-            let handle: u64 = |control|::windows_filesystem_native_normalize_handle(raw);
-            match handle != 0 {
-                true -> blocks? windows_set_readonly_owned(handle, readonly),
-                false -> |control|::windows_filesystem_native_failure_i32()
-            }
-        },
-        false -> (-87)
-    };
-    outcome
-}
-
-machine windows_set_path_readonly_large(
-    raw_path: @[u8],
-    readonly: bool8
-) -> i32
-    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-    blocks?
-{
-    mutable wide: [u16; 32768];
-    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
-    wide[32767] = 0;
-    let outcome: i32 = match count > 0 {
-        true -> {
-            let raw: i64 = blocks? |file_control_native|::WindowsFilesystemFileControlIo::open_attributes::<32768>(@wide, 384, 7, 0, 3, 34603008, 0);
-            let handle: u64 = |control|::windows_filesystem_native_normalize_handle(raw);
-            match handle != 0 {
-                true -> blocks? windows_set_readonly_owned(handle, readonly),
-                false -> |control|::windows_filesystem_native_failure_i32()
-            }
-        },
-        false -> (-87)
+    let outcome: i32 = match raw_path.length < 2048 {
+        true -> blocks? windows_set_path_readonly_with_capacity::<2048>(raw_path, readonly),
+        false -> blocks? windows_set_path_readonly_with_capacity::<32768>(raw_path, readonly)
     };
     outcome
 }
@@ -178,73 +126,39 @@ machine windows_update_readonly(
     blocks?
 {
     let classified: i64 in |metadata_native|::WindowsDiskFileOrAbsent = blocks? |classifier|::windows_classify_metadata_disk_file(handle);
-    transition (classified as - |metadata_native|::WindowsDiskFileOrAbsent) != 0 {
-        true -> blocks? query(classified, readonly),
-        false -> failed()
-    }
-
-    machine failed(
-    ) -> i32 {
-        |control|::windows_filesystem_native_failure_i32()
-    }
-
-    machine query(
-        handle: i64 in |metadata_native|::WindowsDiskFileOrAbsent,
-        readonly: bool8
-    ) -> i32
-        requires (handle as - |metadata_native|::WindowsDiskFileOrAbsent) != 0
-        blocks?
-    {
-        mutable current: |metadata_native|::WindowsNativeFileBasicInfo;
-        let succeeded: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::basic(handle, 0, @mutable current, 40);
-        // The classifier authorizes the typed query. The setter accepts the
-        // ordinary HANDLE contract and reports incompatible objects as errors.
-        transition succeeded != 0 {
-            true -> blocks? select(handle as - |metadata_native|::WindowsDiskFileOrAbsent, current.attributes, readonly),
-            false -> failed()
+    let outcome: i32 = match (classified as - |metadata_native|::WindowsDiskFileOrAbsent) != 0 {
+        false -> |control|::windows_filesystem_native_failure_i32(),
+        true -> {
+            mutable current: |metadata_native|::WindowsNativeFileBasicInfo;
+            let query_ok: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::basic(classified, 0, @mutable current, 40);
+            // The classifier authorizes the typed query. The setter accepts the
+            // ordinary HANDLE contract and reports incompatible objects as errors.
+            match query_ok != 0 {
+                false -> |control|::windows_filesystem_native_failure_i32(),
+                true -> {
+                    let cleared: u32 = current.attributes & 4294967294;
+                    let updated_attributes: u32 = match readonly {
+                        true -> (current.attributes & 4294967167) | 1,
+                        false ->
+                            match cleared == 0 {
+                                true -> 128,
+                                false -> cleared
+                            }
+                    };
+                    let input: |metadata_native|::WindowsNativeFileBasicInfo = |metadata_native|::WindowsNativeFileBasicInfo {
+                        creation_ticks: 0,
+                        access_ticks: 0,
+                        write_ticks: 0,
+                        change_ticks: 0,
+                        attributes: updated_attributes,
+                        padding: 0
+                    };
+                    let raw: i64 = classified as - |metadata_native|::WindowsDiskFileOrAbsent;
+                    let set_ok: i32 = blocks? |file_control_native|::WindowsFilesystemFileControlIo::basic(raw, 0, @input, 40);
+                    |control|::windows_filesystem_native_completion_status(set_ok)
+                }
+            }
         }
-    }
-
-    machine select(
-        handle: i64,
-        attributes: u32,
-        readonly: bool8
-    ) -> i32
-        blocks?
-    {
-        transition readonly {
-            true -> blocks? update(handle, (attributes & 4294967167) | 1),
-            false -> blocks? writable(handle, attributes & 4294967294)
-        }
-    }
-
-    machine writable(
-        handle: i64,
-        attributes: u32
-    ) -> i32
-        blocks?
-    {
-        transition attributes == 0 {
-            true -> blocks? update(handle, 128),
-            false -> blocks? update(handle, attributes)
-        }
-    }
-
-    machine update(
-        handle: i64,
-        attributes: u32
-    ) -> i32
-        blocks?
-    {
-        let input: |metadata_native|::WindowsNativeFileBasicInfo = |metadata_native|::WindowsNativeFileBasicInfo {
-            creation_ticks: 0,
-            access_ticks: 0,
-            write_ticks: 0,
-            change_ticks: 0,
-            attributes: attributes,
-            padding: 0
-        };
-        let succeeded: i32 = blocks? |file_control_native|::WindowsFilesystemFileControlIo::basic(handle, 0, @input, 40);
-        |control|::windows_filesystem_native_completion_status(succeeded)
-    }
+    };
+    outcome
 }

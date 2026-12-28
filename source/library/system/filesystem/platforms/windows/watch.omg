@@ -105,35 +105,22 @@ machine translate(
     }
 }
 
-machine open_watch_dir_small(
+machine open_watch_dir_with_capacity<const Capacity: u64>(
     raw_path: @[u8]
 ) -> u64
+    requires Capacity > 0
     blocks?
     reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 {
-    mutable wide: [u16; 2048];
+    mutable wide: [u16; Capacity];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
-    wide[2047] = 0;
-    transition count > 0 {
+    wide[Capacity - 1] = 0;
+    let outcome: u64 = match count > 0 {
         // FILE_LIST_DIRECTORY, share all, OPEN_EXISTING, BACKUP_SEMANTICS | OVERLAPPED.
-        true -> blocks? |windows_watch_io|::Events::open::<2048>(@wide, 1, 7, 0, 3, 1107296256, 0),
+        true -> blocks? |windows_watch_io|::Events::open::<Capacity>(@wide, 1, 7, 0, 3, 1107296256, 0),
         false -> 0
-    }
-}
-
-machine open_watch_dir_large(
-    raw_path: @[u8]
-) -> u64
-    blocks?
-    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
-{
-    mutable wide: [u16; 32768];
-    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
-    wide[32767] = 0;
-    transition count > 0 {
-        true -> blocks? |windows_watch_io|::Events::open::<32768>(@wide, 1, 7, 0, 3, 1107296256, 0),
-        false -> 0
-    }
+    };
+    outcome
 }
 
 public Notifications satisfies |watch|::DirectoryChanges {
@@ -147,8 +134,8 @@ public Notifications satisfies |watch|::DirectoryChanges {
         let handle: u64 = match raw_path.length != 0 {
             true ->
                 match raw_path.length < 2048 {
-                    true -> blocks? open_watch_dir_small(raw_path),
-                    false -> blocks? open_watch_dir_large(raw_path)
+                    true -> blocks? open_watch_dir_with_capacity::<2048>(raw_path),
+                    false -> blocks? open_watch_dir_with_capacity::<32768>(raw_path)
                 },
             false -> 0
         };
