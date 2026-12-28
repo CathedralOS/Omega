@@ -103,6 +103,15 @@ WindowsPages satisfies |pages|::NativePages {
         false
     }
 
+    machine disable_huge_pages(
+        base: u64,
+        length: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        true
+    }
+
     machine page_size(
     ) -> u64
         reaches |virtual_memory|::OsPageMemory

@@ -1,5 +1,6 @@
 use {system}/virtual_memory/virtual_memory.omg;
 use {build_entry}/activation/decode_storage.omg as decode;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {compiler_facade}/publication/build_publication.omg;
 // Join the suspended Build to an admitted Product entry. The caller keeps
@@ -417,10 +418,11 @@ machine resume_checked_with_roots(
     let count: u64 = execution.dependencies.call_count;
     let names: u64 = vm.waiting.summary.identity_count;
     let identity_rows: @[|prefix|::IdentitySlot] = |decode|::identities(decoded);
+    let catalog_tables: @[|catalog|::ModuleCatalogTables] = |decode|::tables_slice(decoded);
     let imports: u64 = author.import_count;
     let used: u64 = author.used as u64;
     let outcome: Outcome = match {
-        count == 0 || count > calls.length || names > identity_rows.length -> refuse_with(vm, 1u8),
+        count == 0 || count > calls.length || names > identity_rows.length || catalog_tables.length == 0u64 -> refuse_with(vm, 1u8),
         imports > author.imports.length || used > author.members.length || author.tables.text.count != 1 -> refuse_with(vm, 2u8),
         (author.tables.text.sources[0].text_len as u64) != build.source.len -> refuse_with(vm, 3u8),
         _ -> {
@@ -460,7 +462,7 @@ machine resume_checked_with_roots(
                 size == 0 || size > rows.length -> refuse_with(vm, 10u8 +| prepared.detail),
                 !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable session_buffers.query_payload, response_bytes(member, @rows)) ->
                     refuse_with(vm, 7u8),
-                !|named|::admit(source, member, artifact, @identity_rows[..names], @execution.tables, catalog_buffers, @mutable execution.dependencies, vm) ->
+                !|named|::admit(source, member, artifact, @identity_rows[..names], @catalog_tables[0], catalog_buffers, @mutable execution.dependencies, vm) ->
                     refuse_with(vm, 5u8),
                 _ -> {
                     let binding_ok: bool8 = match execution.dependencies.request_binding_ready {
@@ -505,7 +507,7 @@ machine resume_checked_with_roots(
                                 pool,
                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable session_buffers.query_payload),
                                 @identity_rows[..names],
-                                @execution.tables,
+                                @catalog_tables[0],
                                 catalog_buffers,
                                 vm
                             )

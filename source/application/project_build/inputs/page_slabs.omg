@@ -138,6 +138,134 @@ public machine release_reusable_slabs(
     };
 }
 
+machine replace_packed_block(
+    slot: @mutable |packed|::Block,
+    replacement: |packed|::Block
+) -> |packed|::Block
+    reaches none
+{
+    let previous: |packed|::Block = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine replace_resolved_buffer(
+    slot: @mutable |pages|::PageBuffer<|resolver|::ResolvedPage>,
+    replacement: |pages|::PageBuffer<|resolver|::ResolvedPage>
+) -> |pages|::PageBuffer<|resolver|::ResolvedPage>
+    reaches none
+{
+    let previous: |pages|::PageBuffer<|resolver|::ResolvedPage> = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine replace_typed_pages(
+    slot: @mutable |typing|::TypedBatch,
+    replacement: |typing|::TypedBatch
+) -> |typing|::TypedBatch
+    reaches none
+{
+    let previous: |typing|::TypedBatch = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine replace_prepared_pages(
+    slot: @mutable |preparation|::PreparedBatch,
+    replacement: |preparation|::PreparedBatch
+) -> |preparation|::PreparedBatch
+    reaches none
+{
+    let previous: |preparation|::PreparedBatch = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine release_additional_in_place(
+    slot: @mutable |packed|::Block
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {},
+        |packed|::BlockCreateOutcome::Ok { block } -> {
+            let previous: |packed|::Block = replace_packed_block(slot, move block);
+            release_parsed(move previous);
+        }
+    };
+}
+
+machine release_bindings_in_place(
+    slot: @mutable |pages|::PageBuffer<|resolver|::ResolvedPage>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |views|::empty_bindings() {
+        |pages|::ZeroedAllocation::Failed -> {},
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            let previous: |pages|::PageBuffer<|resolver|::ResolvedPage> = replace_resolved_buffer(slot, move storage);
+            |pages|::release_plain::<|resolver|::ResolvedPage>(move previous);
+        }
+    };
+}
+
+machine release_typed_in_place(
+    slot: @mutable |typing|::TypedBatch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |typing|::create_batch() {
+        |typing|::BatchAllocation::Failed -> {},
+        |typing|::BatchAllocation::Ready { storage } -> {
+            let previous: |typing|::TypedBatch = replace_typed_pages(slot, move storage);
+            |typing|::release_batch(move previous);
+        }
+    };
+}
+
+machine release_prepared_in_place(
+    slot: @mutable |preparation|::PreparedBatch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |preparation|::create_batch() {
+        |preparation|::BatchAllocation::Failed -> {},
+        |preparation|::BatchAllocation::Ready { storage } -> {
+            let previous: |preparation|::PreparedBatch = replace_prepared_pages(slot, move storage);
+            |preparation|::release_batch(move previous);
+        }
+    };
+}
+
+// Release Stage 00..04 frontend tables (packed syntax, resolved pages, typed
+// batches, prepared batches, scratch syntax/batches, and decode scratch) while
+// preserving source byte pools and `scratch.sources` for reporting and emission.
+public machine release_frontend_slabs(
+    slabs: @mutable PageStorage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    release_additional_in_place(@mutable slabs.additional);
+    release_bindings_in_place(@mutable slabs.additional_bindings);
+    release_typed_in_place(@mutable slabs.typed_pages);
+    release_prepared_in_place(@mutable slabs.prepared_pages);
+    |views|::release_scratch_frontend(@mutable slabs.scratch);
+    |decode|::release_in_place(@mutable slabs.dec_scratch);
+}
+
+public machine release_frontend_slabs_if(
+    release_now: bool8,
+    slabs: @mutable PageStorage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match release_now {
+        true -> release_frontend_slabs(slabs),
+        false -> {}
+    };
+}
+
 public machine release_project(
     slabs: ProjectStorage
 )
@@ -649,7 +777,10 @@ public machine allocate_emission(
 {
     let outcome: EmissionAllocation = match |pages|::allocate_zeroed::<|executable|::Workspace>(1u64) {
         |pages|::ZeroedAllocation::Failed -> EmissionAllocation::Failed,
-        |pages|::ZeroedAllocation::Ready { storage } -> EmissionAllocation::Ready { storage: move storage }
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            _ = |pages|::advise_no_huge_pages::<|executable|::Workspace>(@storage);
+            EmissionAllocation::Ready { storage: move storage }
+        }
     };
     outcome
 }

@@ -711,6 +711,11 @@ public machine check_page(
     }
 }
 
+data InlineOperandScratch {
+    facts: [u32; 512];
+    stack: [Pending; 64];
+}
+
 // The type checker supplies its selected call-target column. At parse time
 // that column is empty, leaving built-in operations indistinguishable from
 // operations that will need a user-defined machine.
@@ -720,14 +725,20 @@ public machine check_operands(
 ) -> Violation
     reaches |vm|::OsPageMemory
 {
+    let expr_count: u64 = tables.expressions.count;
+    let limit: u64 = tables.type_references.count +| tables.type_references.argument_count +| tables.type_references.constraint_count +| (tables.expressions.static_count as u64) +| 2;
     let checked: Violation = match {
         tables.statements.dispatches.used.count == 0 -> clean(),
+        expr_count <= 512u64 && limit <= 64u64 -> {
+            mutable inline_scratch: InlineOperandScratch = InlineOperandScratch { .. };
+            fold(@tables.expressions, @tables.type_references, selected, @mutable inline_scratch.stack[..limit], @mutable inline_scratch.facts[..expr_count], 0);
+            subjects(tables, @inline_scratch.facts[..expr_count], 0)
+        },
         _ ->
-            match |dyn|::allocate_zeroed::<u32>(tables.expressions.count) {
+            match |dyn|::allocate_zeroed::<u32>(expr_count) {
                 |dyn|::CreateOutcome::Failed -> Violation { kind: Kind::Storage, .. },
                 |dyn|::CreateOutcome::Ok { buffer } -> {
                     mutable facts: |dyn|::DynamicBuffer<u32> = move buffer;
-                    let limit: u64 = tables.type_references.count +| tables.type_references.argument_count +| tables.type_references.constraint_count +| (tables.expressions.static_count as u64) +| 2;
                     let result_issue: Violation = match |dyn|::allocate_zeroed::<Pending>(limit) {
                         |dyn|::CreateOutcome::Failed -> Violation { kind: Kind::Storage, .. },
                         |dyn|::CreateOutcome::Ok { buffer as pending } -> {

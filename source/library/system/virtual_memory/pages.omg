@@ -89,6 +89,12 @@ boundary trait NativePages {
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory;
 
+    machine disable_huge_pages(
+        base: u64,
+        length: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory;
+
     machine page_size(
     ) -> u64
         reaches |virtual_memory|::OsPageMemory;
@@ -731,6 +737,19 @@ machine init_checked<T>(
             tail: move right,
             ticket: move ticket
         }
+    }
+}
+
+// Keep large sparse demand-paged arenas (>= 2 MiB) on 4 KiB pages under
+// Linux `THP=always` without adding `madvise` authority to isolated tests.
+public machine advise_no_huge_pages<T>(
+    buffer: @PageBuffer<T>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition buffer.byte_length >= 2097152u64 && (buffer.base as u64) != 0u64 {
+        true -> NativePages::disable_huge_pages(buffer.base as u64, buffer.byte_length),
+        false -> true
     }
 }
 

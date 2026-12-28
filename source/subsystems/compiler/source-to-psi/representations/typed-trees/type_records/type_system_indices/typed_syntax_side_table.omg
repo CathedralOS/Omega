@@ -6887,6 +6887,10 @@ machine argument_edges(
     outcome
 }
 
+data ClosedDependenciesInline {
+    words: [u64; 512];
+}
+
 // A canonical row has no earlier equivalent. Walk only its dependencies
 // from high IDs to low IDs. Visiting the highest pending bit first coalesces
 // shared children before we check them, even for a diamond-shaped graph.
@@ -6899,15 +6903,24 @@ machine closed_dependencies(
     reaches |virtual_memory|::OsPageMemory
     requires limit > 0 && limit <= MAX_TYPES
 {
-    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u64>((limit + 63u64) / 64u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> false,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-            mutable words: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
-            let pending: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable words);
-            let valid: bool8 = enqueue(pending, limit, limit) && visit(resolved, pool, pending, limit, limit, boundary);
-            |dynamic_buffer|::release::<u64>(move words);
-            valid
-        }
+    let needed_words: u64 = (limit + 63u64) / 64u64;
+    let outcome: bool8 = match needed_words <= 512u64 {
+        true -> {
+            mutable inline_words: ClosedDependenciesInline = ClosedDependenciesInline { .. };
+            let pending: @mutable [u64] = @mutable inline_words.words[..needed_words];
+            enqueue(pending, limit, limit) && visit(resolved, pool, pending, limit, limit, boundary)
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(needed_words) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable words: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+                    let pending: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable words);
+                    let valid: bool8 = enqueue(pending, limit, limit) && visit(resolved, pool, pending, limit, limit, boundary);
+                    |dynamic_buffer|::release::<u64>(move words);
+                    valid
+                }
+            }
     };
     outcome
 

@@ -1030,6 +1030,14 @@ public machine capacity<T [copy]>(
     buffer.run.count
 }
 
+public machine advise_no_huge_pages<T [copy]>(
+    buffer: @DynamicBuffer<T>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |pages|::advise_no_huge_pages::<T>(@buffer.run)
+}
+
 public machine as_slice<'view, T [copy]>(
     buffer: @'view DynamicBuffer<T>
 ) -> @'view [T]

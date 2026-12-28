@@ -1373,6 +1373,7 @@ machine execute_targets(
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<BatchWorkspace> = move owned;
+            _ = |vm_pages|::advise_no_huge_pages::<BatchWorkspace>(@storage);
             let outcome: |request_outcome|::CompilerRequestOutcome = blocks? execute_targets_with_storage(
                 entry,
                 directory,
@@ -1898,6 +1899,7 @@ machine compile_batch(
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_storage } -> {
                                             mutable storage: |dynamic_buffer|::DynamicBuffer<u8> = move owned_storage;
+                                            _ = |dynamic_buffer|::advise_no_huge_pages::<u8>(@storage);
                                             let built_storage: |request_outcome|::CompilerRequestOutcome = blocks? compile_batch_in_storage(
                                                 artifact,
                                                 identity_slots,
@@ -2012,7 +2014,7 @@ machine batch_windows(
     let retain: bool8 = request.mode in |compile|::ProjectBuildModeKind::EmitPsi;
     let outcome: BatchWindows = match {
         request.input.saved || !project.loaded -> BatchWindows { .. },
-        project.roots.free_build_machine_count == 0 && request.mode in |compile|::ProjectBuildModeKind::Check && !request.verify -> BatchWindows { .. },
+        request.mode in |compile|::ProjectBuildModeKind::Check && !request.verify && !request.tests && !request.compare_tests -> BatchWindows { .. },
         _ ->
             BatchWindows {
                 artifact_end: |executable|::MAX_ARTIFACT_BYTES,

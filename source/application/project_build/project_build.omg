@@ -5074,10 +5074,12 @@ machine visit_children_with_workspace(
                 },
                 |dynamic_buffer|::GrowOutcome::Ok { buffer as sized } -> {
                     mutable child_artifact: |dynamic_buffer|::DynamicBuffer<u8> = move sized;
+                    _ = |dynamic_buffer|::advise_no_huge_pages::<u8>(@child_artifact);
                     let visited: bool8 = match |vm_pages|::allocate_zeroed::<|frontend|::ApplicationPublicationWorkspace>(1u64) {
                         |vm_pages|::ZeroedAllocation::Failed -> fail_child(command, path, "virtual memory allocation failed"),
                         |vm_pages|::ZeroedAllocation::Ready { storage as owned_pub } -> {
                             mutable child_pub: |vm_pages|::PageBuffer<|frontend|::ApplicationPublicationWorkspace> = move owned_pub;
+                            _ = |vm_pages|::advise_no_huge_pages::<|frontend|::ApplicationPublicationWorkspace>(@child_pub);
                             let child_pubs: @mutable [|frontend|::ApplicationPublicationWorkspace] = |vm_pages|::as_mut_slice::<|frontend|::ApplicationPublicationWorkspace>(@mutable child_pub);
                             let ok: bool8 = match child_pubs.length == 1u64 {
                                 true ->
@@ -7372,6 +7374,9 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
                 product_checked
             )
     };
+    // Product 00..04 frontend tables are no longer read once Stage 05/06 checking
+    // and entry selection finish; keep source byte pools and `scratch.sources`.
+    |page_slabs|::release_frontend_slabs(page_slabs);
     outcome
 }
 
@@ -8919,6 +8924,93 @@ machine is_named_package_activation(
     matched
 }
 
+machine run_build_root_with_artifact(
+    plan: @|planner|::SelectedStage,
+    plan_request: |planner|::BuildPlanRequest,
+    project: @mutable Project,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    build_pubs: @mutable [|frontend|::ApplicationPublicationWorkspace],
+    artifact_buf: @mutable [u8],
+    slabs: @mutable |page_slabs|::ProjectStorage,
+    display_path: @[u8],
+    root: @[u8],
+    manifest_path: @[u8],
+    logical_path: @[u8],
+    inventory: @|capture|::Inventory,
+    directory: @|output|::Directory,
+    request: |compile|::ProjectBuildRequest,
+    buffers: @mutable BuildBuffers
+) -> BuildRootOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let step: BuildRootOutcome = match artifact_buf.length == 0u64 {
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                    BuildRootOutcome {
+                        ok: false,
+                        outcome: |plan_core|::BuildInputResult::Capacity,
+                        selected: false,
+                        admission: |local|::Admission::NotApplication
+                    }
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_artifact } -> {
+                    mutable temp_artifact: |dynamic_buffer|::DynamicBuffer<u8> = move owned_artifact;
+                    _ = |dynamic_buffer|::advise_no_huge_pages::<u8>(@temp_artifact);
+                    let inner: BuildRootOutcome = blocks? run_build_root_and_admit_in_slice(
+                        plan,
+                        plan_request,
+                        project,
+                        subject_bytes,
+                        library_bytes,
+                        workspace,
+                        build_pubs,
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable temp_artifact),
+                        slabs,
+                        display_path,
+                        root,
+                        manifest_path,
+                        logical_path,
+                        inventory,
+                        directory,
+                        request,
+                        buffers
+                    );
+                    |dynamic_buffer|::release::<u8>(move temp_artifact);
+                    inner
+                }
+            },
+        false ->
+            blocks? run_build_root_and_admit_in_slice(
+                plan,
+                plan_request,
+                project,
+                subject_bytes,
+                library_bytes,
+                workspace,
+                build_pubs,
+                artifact_buf,
+                slabs,
+                display_path,
+                root,
+                manifest_path,
+                logical_path,
+                inventory,
+                directory,
+                request,
+                buffers
+            )
+    };
+    step
+}
+
 machine run_build_root_and_admit(
     plan: @|planner|::SelectedStage,
     plan_request: |planner|::BuildPlanRequest,
@@ -8956,7 +9048,8 @@ machine run_build_root_and_admit(
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as owned_pub } -> {
             mutable build_pub: |vm_pages|::PageBuffer<|frontend|::ApplicationPublicationWorkspace> = move owned_pub;
-            let step: BuildRootOutcome = blocks? run_build_root_and_admit_in_slice(
+            _ = |vm_pages|::advise_no_huge_pages::<|frontend|::ApplicationPublicationWorkspace>(@build_pub);
+            let step: BuildRootOutcome = blocks? run_build_root_with_artifact(
                 plan,
                 plan_request,
                 project,
@@ -9232,6 +9325,7 @@ public machine plan_target(
                         false -> {}
                     };
                     blocks? build_returned_product(
+                        batch,
                         project,
                         subject_bytes,
                         library_bytes,
@@ -9310,6 +9404,7 @@ public machine plan_target(
 // Consume the returned Build once, run any requested tests, then
 // publish the bound application only after successful tests.
 machine build_returned_product(
+    batch: bool8,
     project: @mutable Project,
     subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
@@ -9355,6 +9450,7 @@ machine build_returned_product(
     let selected_outcome: bool8 = match {
         plan_request.check_only && !app_request.is_successor && !testing && is_named_package && project.execution.dependencies.host.roots.committed == 0 ->
             blocks? check_package_with_dependencies(
+                batch,
                 project,
                 subject_bytes,
                 library_bytes,
@@ -9476,6 +9572,10 @@ machine build_returned_product(
                         },
                         false -> {}
                     };
+                    // Root and child Build interpreter decode tables are no longer read once
+                    // dependency acquisition finishes; unmap them before Product compilation.
+                    |decode|::release_in_place(@mutable slabs.root.dec_scratch);
+                    |decode|::release_in_place(@mutable slabs.child.dec_scratch);
                     let prep_t0: u64 = match project.timings.enabled && children_ok {
                         true -> |time_host|::TimeHost::monotonic_ticks(),
                         false -> 0u64
@@ -9514,6 +9614,7 @@ machine build_returned_product(
                                 @mutable slabs.bound_checked
                             )
                     };
+                    |page_slabs|::release_frontend_slabs_if(!batch, @mutable slabs.root);
                     let prep_t1: u64 = match project.timings.enabled && children_ok {
                         true -> |time_host|::TimeHost::monotonic_ticks(),
                         false -> 0u64
@@ -9593,9 +9694,27 @@ machine build_returned_product(
     selected_outcome
 }
 
+machine release_package_build_slabs(
+    batch: bool8,
+    slabs: @mutable |page_slabs|::ProjectStorage,
+    buffers: @mutable BuildBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |page_slabs|::release_reusable_slabs(@mutable slabs.child);
+    |build_sources|::release_build_prelude_in_place(@mutable buffers.build_prelude);
+    |installed|::release_session_catalog_buffers(@mutable buffers.root_session);
+    |installed|::release_session_catalog_buffers(@mutable buffers.child_session);
+    |decode|::release_in_place(@mutable slabs.root.dec_scratch);
+    |page_slabs|::release_frontend_slabs_if(!batch, @mutable slabs.root);
+}
+
 // Check a Package product whose Build registered dependencies (and optionally
 // services, providers, or natives) without requiring an executable entry.
 machine check_package_with_dependencies(
+    batch: bool8,
     project: @mutable Project,
     subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
@@ -9686,6 +9805,7 @@ machine check_package_with_dependencies(
                         !|build_sources|::capture_services(@project.build_inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), @workspace.parsed.roots, @mutable project.child.query.inputs.packages, @mutable buffers.child_packages, first_service) ->
                             fail_child(command, display_path, "invalid dependency service import"),
                         _ -> {
+                            release_package_build_slabs(batch, slabs, buffers);
                             match !project.product.absent && project.product.path_len == 0 {
                                 true -> blocks? |subject|::retain(inventory, prefix, @mutable project.product, subject_bytes),
                                 false -> {}
@@ -9812,6 +9932,7 @@ machine check_package_with_dependencies(
                     @mutable slabs.bound_checked
                 );
                 project.bound.slot.owner = target;
+                |page_slabs|::release_frontend_slabs(@mutable slabs.query);
                 match check {
                     |plan_core|::SourceCheck::Finished { outcome as checked_outcome,.. } -> {
                         let problem: @[u8] = source_check_error(checked_outcome);

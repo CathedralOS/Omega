@@ -1,4 +1,5 @@
 use {build_entry}/activation/decode_storage.omg as decode;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {system}/time/time_host.omg;
 use {compiler_foundation}/native_bindings.omg as native;
@@ -372,6 +373,44 @@ machine execute_saved_checked(
     outcome
 }
 
+machine read_saved_catalog(
+    artifact_bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    scratch: @mutable RunScratch,
+    dec_scratch: @mutable |decode|::Storage,
+    catalog_buffers: @mutable |storage|::CatalogBuffers
+) -> |module_inspection|::ModuleInspection
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |vm_pages|::advise_no_huge_pages::<|module_catalog|::ModuleCatalogTables>(@dec_scratch.tables);
+    let catalog_tables: @mutable [|module_catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|module_catalog|::ModuleCatalogTables>(@mutable dec_scratch.tables);
+    let outcome: |module_inspection|::ModuleInspection = match catalog_tables.length == 0u64 {
+        true -> |module_inspection|::ModuleInspection::InvalidCatalog { status: 0u8, failed_section: 0u8, failed_offset: 0u64 },
+        false ->
+            |engine|::read_catalog_for_execution(
+                artifact_bytes,
+                limits,
+                |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
+                @mutable scratch.runtime.metadata,
+                @mutable catalog_tables[0],
+                catalog_buffers
+            )
+    };
+    outcome
+}
+
+machine saved_expanded_length(
+    dec_scratch: @|decode|::Storage
+) -> u64 {
+    let catalog_tables: @[|module_catalog|::ModuleCatalogTables] = |decode|::tables_slice(dec_scratch);
+    let outcome: u64 = match catalog_tables.length == 0u64 {
+        true -> 0u64,
+        false -> catalog_tables[0].expanded.layout.length
+    };
+    outcome
+}
+
 machine execute_saved_with_catalog(
     path: @[u8],
     artifact_bytes: @[u8],
@@ -390,15 +429,9 @@ machine execute_saved_with_catalog(
     terminates?
 {
     let length: u64 = artifact_bytes.length;
-    let outcome: i32 = match |engine|::read_catalog_for_execution(
-            artifact_bytes,
-            limits,
-            |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
-            |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
-            @mutable scratch.runtime.metadata,
-            @mutable scratch.runtime.tables,
-            catalog_buffers
-        ) {
+    let inspection: |module_inspection|::ModuleInspection = read_saved_catalog(artifact_bytes, limits, scratch, dec_scratch, catalog_buffers);
+    let expanded_length: u64 = saved_expanded_length(@$dec_scratch);
+    let outcome: i32 = match inspection {
         |module_inspection|::ModuleInspection::Module { summary } -> {
             let sem_start: u64 = summary.sections.semantic_start;
             let semantic_length: u64 = summary.sections.semantic_len;
@@ -409,7 +442,7 @@ machine execute_saved_with_catalog(
                     semantic_length,
                     length,
                     artifact_capacity
-                ) && sem_start <= length && semantic_length <= length - sem_start && summary.expanded_length == scratch.runtime.tables.expanded.layout.length {
+                ) && sem_start <= length && semantic_length <= length - sem_start && summary.expanded_length == expanded_length {
                 false -> {
                     |stderr|::ErrorConsole::write_line("compilation failed");
                     |stderr|::ErrorConsole::write_line("  error: unmatched proof obligation seal or malformed semantic section");
@@ -1033,52 +1066,66 @@ machine launch_guest(
     let name: @[u8] = |targets|::profile_target_name(target);
     let outcome: |engine|::RunEvent = match program {
         GuestProgram::Published { publication, linux_cli } -> {
-            interpreter.cpu_observations = cpu_observations(target, false);
-            |engine|::execute_compilation(
-                linux_cli,
-                spans,
-                bytes,
-                material,
-                published,
-                artifact,
-                publication.fingerprint,
-                publication.entry_machine_id,
-                name,
-                budget,
-                |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
-                |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
-                @mutable scratch.runtime.metadata,
-                @mutable scratch.runtime.tables,
-                catalog_buffers,
-                interpreter
-            )
+            _ = |vm_pages|::advise_no_huge_pages::<|module_catalog|::ModuleCatalogTables>(@dec_scratch.tables);
+            let catalog_tables: @mutable [|module_catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|module_catalog|::ModuleCatalogTables>(@mutable dec_scratch.tables);
+            match catalog_tables.length == 0u64 {
+                true -> |engine|::RunEvent::Unavailable,
+                false -> {
+                    interpreter.cpu_observations = cpu_observations(target, false);
+                    |engine|::execute_compilation(
+                        linux_cli,
+                        spans,
+                        bytes,
+                        material,
+                        published,
+                        artifact,
+                        publication.fingerprint,
+                        publication.entry_machine_id,
+                        name,
+                        budget,
+                        |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
+                        @mutable scratch.runtime.metadata,
+                        @mutable catalog_tables[0],
+                        catalog_buffers,
+                        interpreter
+                    )
+                }
+            }
         },
         GuestProgram::Saved { limits, contained } -> {
-            let slot: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(target);
-            let cli_schema: @[u8] = match slot.exists && slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
-                true -> |targets|::entry_slot_boundary_schema(slot),
-                false -> ""
-            };
-            interpreter.cpu_observations = cpu_observations(target, contained);
-            |engine|::execute_artifact(
-                artifact,
-                limits,
-                manifest,
-                contained,
-                name,
-                cli_schema,
-                spans,
-                bytes,
-                budget,
-                |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
-                |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
-                @mutable scratch.runtime.metadata,
-                @mutable scratch.runtime.tables,
-                catalog_buffers,
-                material,
-                reviewed,
-                interpreter
-            )
+            _ = |vm_pages|::advise_no_huge_pages::<|module_catalog|::ModuleCatalogTables>(@dec_scratch.tables);
+            let catalog_tables: @mutable [|module_catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|module_catalog|::ModuleCatalogTables>(@mutable dec_scratch.tables);
+            match catalog_tables.length == 0u64 {
+                true -> |engine|::RunEvent::Unavailable,
+                false -> {
+                    let slot: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(target);
+                    let cli_schema: @[u8] = match slot.exists && slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
+                        true -> |targets|::entry_slot_boundary_schema(slot),
+                        false -> ""
+                    };
+                    interpreter.cpu_observations = cpu_observations(target, contained);
+                    |engine|::execute_artifact(
+                        artifact,
+                        limits,
+                        manifest,
+                        contained,
+                        name,
+                        cli_schema,
+                        spans,
+                        bytes,
+                        budget,
+                        |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
+                        @mutable scratch.runtime.metadata,
+                        @mutable catalog_tables[0],
+                        catalog_buffers,
+                        material,
+                        reviewed,
+                        interpreter
+                    )
+                }
+            }
         }
     };
     outcome
@@ -1157,14 +1204,11 @@ machine execute_guest(
                                 guest,
                                 @mutable interpreter
                             );
-                            let event: |engine|::RunEvent = blocks? |streams|::finish(
-                                @active,
-                                first_event,
-                                artifact,
-                                @scratch.runtime.tables,
-                                catalog_buffers,
-                                @mutable interpreter
-                            );
+                            let catalog_tables: @[|module_catalog|::ModuleCatalogTables] = |decode|::tables_slice(@$dec_scratch);
+                            let event: |engine|::RunEvent = match catalog_tables.length == 0u64 {
+                                true -> |engine|::RunEvent::Unavailable,
+                                false -> blocks? |streams|::finish(@active, first_event, artifact, @catalog_tables[0], catalog_buffers, @mutable interpreter)
+                            };
                             |mounts|::finish(move active);
                             |storage|::release_interpreter_state(move interpreter);
                             execution_result(event, target)

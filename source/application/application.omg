@@ -142,6 +142,7 @@ public machine run()
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<CommandWorkspace> = move owned;
+            _ = |vm_pages|::advise_no_huge_pages::<CommandWorkspace>(@storage);
             blocks? dispatch(|vm_pages|::as_mut_slice::<CommandWorkspace>(@mutable storage));
             |vm_pages|::release_plain::<CommandWorkspace>(move storage);
         }

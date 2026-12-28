@@ -57,7 +57,18 @@ LinuxArm64Pages satisfies |pages|::NativePages {
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        false
+        // MADV_DONTNEED restores demand-zero pages on private anonymous mappings.
+        |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::madvise(base, length, 4) == 0
+    }
+
+    machine disable_huge_pages(
+        base: u64,
+        length: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        // MADV_NOHUGEPAGE (15) keeps large sparse demand-paged arenas on 4 KiB pages.
+        |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::madvise(base, length, 15i32) == 0
     }
 
     machine page_size(
@@ -77,10 +88,20 @@ LinuxArm64Pages satisfies |pages|::NativePages {
         reaches |virtual_memory|::OsPageMemory
     {
         let mapped: i64 = |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::mmap(0, length, 0, 34, -1, 0);
-        transition mapped > 0 {
-            true -> mapped as u64,
+        let outcome: u64 = match mapped > 0 {
+            true -> {
+                let base: u64 = mapped as u64;
+                match length >= 2097152u64 {
+                    true -> {
+                        let _advised: i64 = |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::madvise(base, length, 15i32);
+                    },
+                    false -> {}
+                };
+                base
+            },
             false -> 0
-        }
+        };
+        outcome
     }
 
     machine writable(
