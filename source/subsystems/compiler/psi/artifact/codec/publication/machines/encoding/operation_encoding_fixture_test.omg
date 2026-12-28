@@ -1,0 +1,168 @@
+// Shared test helpers for extended and packed/descriptor operation encoding tests.
+
+use {psi_declaration_encoding}/error.omg as declaration_error;
+use {psi_declaration_encoding}/declarations/places.omg as declaration_places;
+use {psi_declaration_encoding}/tags.omg as declaration_tags;
+use {psi_declaration_encoding}/wire.omg as declaration_wire;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body/operation_kinds.omg as operation_decode;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body/body_fields.omg as machine_body_fields;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contracts;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use {psi_artifact_wire}/verification/operation_evidence.omg;
+use publication/canonical_publish.omg;
+use publication/machines/encoding/extended_operation_encoding.omg;
+
+public machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine reset_extended_encoding_input(
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) {
+    |canonical_publish|::reset_publish_input(input);
+    input.path_seg_count = 1u64;
+    input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |declaration_places|::SEG_FIELD, field_index: 2u32, .. };
+    input.struct_id_count = 2u64;
+    input.struct_ids[0] = 41u64;
+    input.struct_ids[1] = 42u64;
+}
+
+public machine reset_packed_encoding_input(
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) {
+    |canonical_publish|::reset_publish_input(input);
+    input.path_seg_count = 1u64;
+    input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |declaration_places|::SEG_FIELD, field_index: 1u32, .. };
+    input.struct_id_count = 2u64;
+    input.struct_ids[0] = 51u64;
+    input.struct_ids[1] = 52u64;
+    // Arg 0: SharedBorrow (empty path, 13B)
+    input.struct_args[0] = |canonical_publish|::PublishedStructArg {
+        place_id: 10u64,
+        access: |declaration_tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    // Arg 1: MutableBorrow (empty path, 13B)
+    input.struct_args[1] = |canonical_publish|::PublishedStructArg {
+        place_id: 11u64,
+        access: |declaration_tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    // Arg 2: WriteOnlyBorrow (empty path, 13B)
+    input.struct_args[2] = |canonical_publish|::PublishedStructArg {
+        place_id: 12u64,
+        access: |declaration_tags|::ACCESS_WRITE_ONLY_BORROW,
+        ..
+    };
+    // Arg 3: SharedBorrow with 1 field segment (13 + 5 = 18B)
+    input.struct_args[3] = |canonical_publish|::PublishedStructArg {
+        place_id: 13u64,
+        access: |declaration_tags|::ACCESS_SHARED_BORROW,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input.struct_arg_count = 4u64;
+}
+
+public machine verify_operation_decode_exact(
+    encoded_bytes: @[u8],
+    encoded_length: u64
+) -> bool8 {
+    let outcome: bool8 = match encoded_length <= encoded_bytes.length {
+        false -> false,
+        true -> {
+            mutable reader: |declaration_wire|::WireReader = |declaration_wire|::WireReader { offset: 0u64 };
+            mutable selected: |machine_body_catalog|::DescriptorSpan = |machine_body_catalog|::DescriptorSpan { .. };
+            mutable edges: [u64; 1];
+            let formals: [|callable_contracts|::CallableContractRow; 0] = [];
+            let descriptors: [|callable_contracts|::MachineDescriptorRow; 0] = [];
+            mutable values: [|operation_evidence|::ValueSlot; 0] = [];
+            let keys: [|semantic_prefix|::IdentitySlot; 0] = [];
+            mutable sites: |operation_evidence|::SiteMatches = |operation_evidence|::SiteMatches { .. };
+            mutable goals: [|operation_evidence|::GoalLink; 0] = [];
+            let result: |machine_body_fields|::OperationResult = |machine_body_fields|::OperationResult { .. };
+            let status: u8 = |operation_decode|::decode_operation_kind(
+                @mutable reader,
+                @encoded_bytes[0u64..encoded_length],
+                @mutable selected,
+                @mutable edges[..],
+                |machine_body_catalog|::CallableScope::Detached,
+                @formals[..],
+                @descriptors[..],
+                @mutable values[..],
+                @keys[..],
+                @mutable sites,
+                1u64,
+                @mutable goals[..],
+                result
+            );
+            status == |declaration_error|::CODEC_OK && reader.offset == encoded_length
+        }
+    };
+    outcome
+}
+
+public machine require_extended_round_trip(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    artifact: @mutable [u8],
+    operation: |canonical_publish|::PublishedStructOp,
+    expected_length: u64
+)
+    crashes? Trap
+{
+    require_ok(input.path_seg_count <= |canonical_publish|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canonical_publish|::CANONICAL_MAX_STRUCT_IDS
+        && input.struct_arg_count <= |canonical_publish|::CANONICAL_MAX_STRUCT_ARGS && expected_length >= 1u64 && expected_length <= artifact.length);
+    let valid: bool8 = |extended_operation_encoding|::is_extended_struct_op_tag(operation.op_tag) && |extended_operation_encoding|::validate_extended_struct_op(
+        input,
+        operation
+    );
+    mutable writer: |declaration_wire|::WireWriter = |declaration_wire|::WireWriter {
+        offset: 0u64,
+        role: |declaration_wire|::ROLE_CLOSED_PUBLICATION
+    };
+    let encode_status: u8 = |extended_operation_encoding|::encode_struct_op_extended(input, artifact, @mutable writer, operation);
+    mutable short_writer: |declaration_wire|::WireWriter = |declaration_wire|::WireWriter {
+        offset: 0u64,
+        role: |declaration_wire|::ROLE_CLOSED_PUBLICATION
+    };
+    let short_status: u8 = |extended_operation_encoding|::encode_struct_op_extended(
+        input,
+        @mutable artifact[0u64..expected_length - 1u64],
+        @mutable short_writer,
+        operation
+    );
+    let truncated_ok: bool8 = short_status == |declaration_error|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64;
+    require_ok(valid && encode_status == |declaration_error|::CODEC_OK && writer.offset == expected_length && artifact[0] == operation.op_tag
+        && truncated_ok && verify_operation_decode_exact(@artifact[..], expected_length));
+}
+
+public machine require_extended_rejected(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    artifact: @mutable [u8],
+    operation: |canonical_publish|::PublishedStructOp
+)
+    crashes? Trap
+{
+    require_ok(input.path_seg_count <= |canonical_publish|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canonical_publish|::CANONICAL_MAX_STRUCT_IDS
+        && input.struct_arg_count <= |canonical_publish|::CANONICAL_MAX_STRUCT_ARGS && artifact.length >= 2u64);
+    artifact[0] = 0xAAu8;
+    artifact[1] = 0xBBu8;
+    mutable writer: |declaration_wire|::WireWriter = |declaration_wire|::WireWriter {
+        offset: 0u64,
+        role: |declaration_wire|::ROLE_CLOSED_PUBLICATION
+    };
+    let valid: bool8 = |extended_operation_encoding|::validate_extended_struct_op(input, operation);
+    let encode_status: u8 = |extended_operation_encoding|::encode_struct_op_extended(input, artifact, @mutable writer, operation);
+    require_ok(!valid && encode_status != |declaration_error|::CODEC_OK && writer.offset == 0u64 && artifact[0] == 0xAAu8 && artifact[1] == 0xBBu8);
+}

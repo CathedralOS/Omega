@@ -1,0 +1,529 @@
+// Shared wire-encoding, semantic-prefix, publication-metadata, evidence-seal,
+// and envelope-wrapping test fixtures for `module_inspection_test.omg` and
+// `module_psi_report_test.omg`.
+
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use {psi_declaration_encoding}/wire.omg as declaration_wire;
+use {psi_declaration_encoding}/error.omg as declaration_error;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
+use {psi_artifact_wire}/verification/operation_evidence.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as oracle_synthesis;
+use {psi_publication_records}/published_entry.omg;
+use {psi_publication_records}/machine_provenance.omg;
+use {omega_record_storage}/limits.omg as record_limits;
+use {omega_record_storage}/writer.omg as record_writer;
+use {omega_source_text}/source_text.omg;
+use envelope.omg as artifact_envelope;
+use tests/fixtures/entry/program.omg as entry_fixture;
+
+public machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine slices_equal(
+    left_slice: @[u8],
+    right_slice: @[u8]
+) -> bool8 {
+    transition left_slice.length == right_slice.length {
+        false -> false,
+        true -> compare_bytes(left_slice, right_slice, 0u64)
+    }
+
+    machine compare_bytes(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        index: u64
+    ) -> bool8
+        requires left_bytes.length == right_bytes.length && index <= left_bytes.length
+        terminates by left_bytes.length - index
+    {
+        transition {
+            index == left_bytes.length -> true,
+            left_bytes[index] != right_bytes[index] -> false,
+            _ -> compare_bytes(left_bytes, right_bytes, index + 1u64)
+        }
+    }
+}
+
+public machine put_u8(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    value: u8
+)
+    crashes? Trap
+{
+    require_ok(|declaration_wire|::write_u8(writer, target, value) == |declaration_error|::CODEC_OK);
+}
+
+public machine put_bool(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    value: bool8
+)
+    crashes? Trap
+{
+    require_ok(|declaration_wire|::write_bool(writer, target, value) == |declaration_error|::CODEC_OK);
+}
+
+public machine put_u16(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    value: u16
+)
+    crashes? Trap
+{
+    require_ok(|declaration_wire|::write_u16(writer, target, value) == |declaration_error|::CODEC_OK);
+}
+
+public machine put_u32(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    value: u32
+)
+    crashes? Trap
+{
+    require_ok(|declaration_wire|::write_u32(writer, target, value) == |declaration_error|::CODEC_OK);
+}
+
+public machine put_u64(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    value: u64
+)
+    crashes? Trap
+{
+    require_ok(|declaration_wire|::write_u64(writer, target, value) == |declaration_error|::CODEC_OK);
+}
+
+public machine put_id(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    value: u64
+)
+    crashes? Trap
+{
+    require_ok(|declaration_wire|::write_id(writer, target, value) == |declaration_error|::CODEC_OK);
+}
+
+public machine put_bytes(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    raw_bytes: @[u8]
+)
+    crashes? Trap
+{
+    require_ok(|declaration_wire|::write_bytes(writer, target, raw_bytes) == |declaration_error|::CODEC_OK);
+}
+
+public machine put_string(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    text: @[u8]
+)
+    crashes? Trap
+{
+    require_ok(|declaration_wire|::write_string(writer, target, text) == |declaration_error|::CODEC_OK);
+}
+
+public machine put_zero_u32_list(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    remaining_lists: u64
+)
+    terminates by remaining_lists
+    crashes? Trap
+{
+    match remaining_lists == 0u64 {
+        true -> {},
+        false -> {
+            put_u32(writer, target, 0u32);
+            put_zero_u32_list(writer, target, remaining_lists - 1u64)
+        }
+    };
+}
+
+public machine put_domain(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    domain_id: u64,
+    identity: u32
+)
+    crashes? Trap
+{
+    put_id(writer, target, domain_id);
+    put_id(writer, target, domain_id);
+    put_bytes(writer, target, "\0\0");
+    put_u32(writer, target, identity);
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 3u32);
+    put_bytes(writer, target, "\0\0\0\0\0");
+}
+
+public machine put_parameter(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    sign_tag: u8
+)
+    crashes? Trap
+{
+    put_id(writer, target, 1u64);
+    put_u8(writer, target, 2u8);
+    put_u8(writer, target, sign_tag);
+    put_bytes(writer, target, "\x20\0\0\0\0\0\0\0\0\0");
+}
+
+public machine put_contract_declaration_header(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    contract_id: u64,
+    with_declaration: bool8
+)
+    crashes? Trap
+{
+    put_id(writer, target, contract_id); // 1. id
+    put_bool(writer, target, with_declaration); // 2. declaration
+    match with_declaration {
+        true -> {
+            put_u32(writer, target, 1u32); // machine
+            put_u32(writer, target, 0u32); // state
+            put_u32(writer, target, 1u32); // semantic_declaration
+            put_u32(writer, target, 0u32); // parameter_types
+            put_u32(writer, target, 1u32); // callable
+            put_u32(writer, target, 0u32); // result_type
+            let declaration_digest: [u8; 32] = |entry_fixture|::sample_digest(0x33u8);
+            put_bytes(writer, target, @declaration_digest[..]); // non-zero contract_digest
+            put_bytes(writer, target, "\0\0\0"); // may_suspend, may_block, extensions
+        },
+        false -> {}
+    };
+    put_bool(writer, target, false); // 3. selected_application
+}
+
+public machine put_minimal_machine_contract(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    contract_id: u64,
+    with_declaration: bool8,
+    parameter_sign: u8
+)
+    crashes? Trap
+{
+    put_contract_declaration_header(writer, target, contract_id, with_declaration);
+    match parameter_sign == 0u8 {
+        true -> put_zero_u32_list(writer, target, 3u64),
+        false -> {
+            put_u32(writer, target, 1u32);
+            put_parameter(writer, target, parameter_sign);
+            put_u32(writer, target, 1u32);
+            put_u8(writer, target, |callable_contract|::PARAMETER_KIND_SCALAR);
+            put_u32(writer, target, 0u32);
+        }
+    };
+    put_u8(writer, target, |callable_contract|::MACHINE_RESULT_UNIT); // 7. result
+    put_bool(writer, target, false); // 8. result_lifetimes
+    put_u32(writer, target, 0u32); // 9. entry_claims
+    put_bytes(writer, target, "\0\0\0\0\0\0\0\0\0\0\0"); // 10..20. eleven false flags
+    put_zero_u32_list(writer, target, 2u64); // 21..22. published_service_ceiling, synchronous_entries
+    put_bool(writer, target, false); // 23. published_writes
+    put_u8(writer, target, |callable_contract|::TERMINATION_NO_GUARANTEE); // 24. termination
+    put_zero_u32_list(writer, target, 11u64); // 25..35. claims, crash_routes, formals, requires, ensures
+}
+
+public machine put_safety_operation(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    operation_id: u64,
+    result_value_id: u64,
+    obligation_id: u64,
+    safety_tag: u8
+)
+    crashes? Trap
+{
+    put_id(writer, target, operation_id);
+    put_bytes(writer, target, "\0\0\x01"); // optional reach=None, contract=None, result=Scalar
+    put_id(writer, target, result_value_id);
+    put_bytes(writer, target, "\x02\x02\x20\0\0\0\0\0\0\0\0\0"); // u32 ValueDeclaration
+    put_u8(writer, target, safety_tag);
+    put_id(writer, target, 1u64);
+    match safety_tag == |structural_operation_encode|::OP_INTEGER_EXACT_CAST {
+        true -> {},
+        false -> put_id(writer, target, 3u64)
+    };
+    put_id(writer, target, obligation_id);
+    put_u8(writer, target, 0u8); // trailing optional suspension crossing
+}
+
+// Writes the shared 6-identity prefix (`main`, `ServiceA`, `Address`, `Borrow`,
+// `EntryDecl`, `EntryApp`), entry machine, target `linux_x86_64`, and empty
+// prelude lists into `target`, advancing `writer` and returning the identity-table end offset.
+public machine write_non_scalar_semantic_prelude(
+    target: @mutable [u8],
+    writer: @mutable |declaration_wire|::WireWriter,
+    entry_machine_id: u64
+) -> u64
+    crashes? Trap
+{
+    let identity_text: @[u8] = "mainServiceAAddressBorrowEntryDeclEntryApp";
+    let live_identities: [|semantic_prefix|::IdentitySlot; 6] = [
+        |semantic_prefix|::IdentitySlot { start: 0u64, end: 4u64 },
+        |semantic_prefix|::IdentitySlot { start: 4u64, end: 12u64 },
+        |semantic_prefix|::IdentitySlot { start: 12u64, end: 19u64 },
+        |semantic_prefix|::IdentitySlot { start: 19u64, end: 25u64 },
+        |semantic_prefix|::IdentitySlot { start: 25u64, end: 34u64 },
+        |semantic_prefix|::IdentitySlot { start: 34u64, end: 42u64 }
+    ];
+    let prefix_write: |codec_bytes|::WriteResult = |semantic_prefix|::write_identity_table(target, identity_text, @live_identities[..]);
+    require_ok(prefix_write.ok);
+    writer.offset = prefix_write.next_pos;
+    require_ok(|semantic_prefix|::write_entry(target, writer, |semantic_prefix|::CallableEntry::Machine { id: entry_machine_id }));
+    put_zero_u32_list(writer, target, 11u64);
+    put_bool(writer, target, true);
+    put_string(writer, target, "linux_x86_64");
+    put_zero_u32_list(writer, target, 8u64);
+    put_bytes(writer, target, "\0\0");
+    put_zero_u32_list(writer, target, 8u64);
+    prefix_write.next_pos
+}
+
+// Writes Stage 3 (3 structural types: record, Address(64), shared borrow -> type:7)
+// and Stage 4 (referent type:7, identity=1).
+public machine put_non_scalar_types_and_referent(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_u32(writer, target, 3u32);
+    put_bytes(
+        writer,
+        target,
+        "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
+    );
+    put_bytes(writer, target, "\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x07");
+    put_id(writer, target, 7u64);
+    put_u8(writer, target, 2u8);
+
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 7u64);
+    put_u32(writer, target, 1u32);
+    put_bytes(writer, target, "\0\0");
+}
+
+// Writes Stage 6 (`service:3` inherits from `service:1`, optional cycle `1 -> 3`,
+// concrete reach `[service:3]`, empty qualification changes and installation dependencies).
+public machine put_non_scalar_service_reach(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    with_service_cycle: bool8
+)
+    crashes? Trap
+{
+    put_u32(writer, target, 0u32); // qualification_changes
+    put_u32(writer, target, 2u32); // services
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 4u32);
+    match with_service_cycle {
+        true -> {
+            put_u32(writer, target, 1u32);
+            put_id(writer, target, 3u64);
+        },
+        false -> put_u32(writer, target, 0u32)
+    };
+    put_id(writer, target, 3u64);
+    put_u32(writer, target, 2u32);
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 1u32); // concrete_reach
+    put_id(writer, target, 3u64);
+    put_u32(writer, target, 0u32); // installation_dependencies
+}
+
+// Writes Stage 8 (`EntryDecl`/`EntryApp` service schema + `linux_x86_64` program
+// entry contract + 7 empty lists).
+public machine put_non_scalar_publication_schema(
+    writer: @mutable |declaration_wire|::WireWriter,
+    target: @mutable [u8],
+    zero_entry_digest: bool8
+)
+    crashes? Trap
+{
+    put_u32(writer, target, 1u32); // service_schemas
+    put_u32(writer, target, 5u32); // declaration ("EntryDecl")
+    put_u32(writer, target, 6u32); // application ("EntryApp")
+    put_u32(writer, target, 2u32); // trait_name
+    put_u32(writer, target, 1u32); // schema local identities
+    put_string(writer, target, "EntryApp");
+    put_bool(writer, target, false); // trait_package
+    put_u32(writer, target, 1u32); // receivers
+    put_u32(writer, target, 1u32); // receiver application
+    put_u32(writer, target, 1u32); // receiver trait_name
+    put_bool(writer, target, false); // receiver trait_package
+    put_zero_u32_list(writer, target, 4u64); // arguments, lifetimes, requirements, methods
+
+    put_u32(writer, target, 1u32); // program_entry_contracts
+    put_string(writer, target, "linux_x86_64");
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 5u32);
+    put_u32(writer, target, 6u32);
+    let entry_digest_byte: u8 = match zero_entry_digest {
+        true -> 0u8,
+        false -> 0x42u8
+    };
+    let entry_digest: [u8; 32] = |entry_fixture|::sample_digest(entry_digest_byte);
+    put_bytes(writer, target, @entry_digest[..]);
+    put_zero_u32_list(writer, target, 7u64);
+}
+
+public machine build_publication_metadata_bytes(
+    metadata: @mutable |published_entry|::PublishedEntryMetadata,
+    output_buffer: @mutable [u8],
+    include_entry_owner: bool8
+) -> u64
+    requires output_buffer.length >= 1024u64
+    ensures result <= 1024u64
+    crashes? Trap
+{
+    |published_entry|::pub_init(metadata, false);
+    let zero_span: |source_text|::SourceSpan = |source_text|::SourceSpan {
+        source_id: |source_text|::source_id_new(0u64),
+        span: |source_text|::span_new(0u64, 0u64)
+    };
+    require_ok(|machine_provenance|::prov_name(@mutable metadata.provenance, 1u64, "main", false, zero_span));
+    require_ok(|machine_provenance|::prov_name(@mutable metadata.provenance, 2u64, "helper", false, zero_span));
+    match include_entry_owner {
+        true -> {
+            let owner_row: |published_entry|::DeclarationOwnerRow = |published_entry|::DeclarationOwnerRow {
+                declaration: 5u32,
+                is_ok: true,
+                custody: |published_entry|::custody_simple(|published_entry|::CUSTODY_TOOLCHAIN),
+                err_msg: |machine_provenance|::text_span_empty()
+            };
+            require_ok(|published_entry|::pub_push_entry_custody(metadata, owner_row));
+        },
+        false -> {}
+    };
+    |published_entry|::pub_canonicalize(metadata);
+    mutable writer: |record_writer|::RecordWriter;
+    |record_writer|::rw_init(@mutable writer, |record_limits|::record_limits_default());
+    let status: |record_limits|::RecordStatus = |published_entry|::pub_write(metadata, @mutable writer, output_buffer);
+    require_ok(status.code == |record_limits|::REC_OK && writer.pos <= 1024u64);
+    writer.pos
+}
+
+public machine write_truth_raw_seal_payload(
+    identity: u64,
+    output_payload: @mutable [u8]
+) -> u64
+    crashes? Trap
+    ensures result > 0u64 && result <= output_payload.length
+{
+    mutable term_arena: |compact_terms|::CompactTermArena;
+    |compact_terms|::arena_reset(@mutable term_arena);
+    mutable proof_arena: |oracle_codec|::OracleProofArena;
+    |oracle_codec|::proof_arena_reset(@mutable proof_arena);
+    let truth_handle: u32 = |compact_terms|::make_prop_nullary(@mutable term_arena, |compact_terms|::PROP_TRUTH);
+    let root_handle: u32 = |oracle_codec|::proof_make_primitive(@mutable proof_arena, truth_handle, |oracle_synthesis|::PRIM_TRUTH);
+    let empty_handles: [u32; 0] = [];
+    let write_result: |oracle_codec|::SealPayloadWriteResult = |oracle_codec|::write_oracle_seal_payload(
+        @mutable term_arena,
+        @proof_arena,
+        truth_handle,
+        @empty_handles[..],
+        @empty_handles[..],
+        root_handle,
+        identity,
+        |oracle_codec|::PROOF_SYSTEM_MARKER_CANONICAL,
+        output_payload,
+        0u64
+    );
+    require_ok(write_result.ok && write_result.total_len > 0u64 && write_result.total_len <= output_payload.length);
+    write_result.total_len
+}
+
+public machine encode_psioevd_v3_section(
+    fingerprint: [u8; 32],
+    seals: @[|operation_evidence|::RawSealRecord],
+    payload_bytes: @[u8],
+    output_buffer: @mutable [u8]
+) -> u64
+    ensures result > 0u64 && result <= output_buffer.length
+    crashes? Trap
+{
+    let module_identity: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fingerprint };
+    mutable scratch_rows: [u8; 4096];
+    mutable page_scratch: |semantic_prefix|::PageScratch;
+    let written: u64 = |operation_evidence|::encode_psioevd_v3(
+        module_identity,
+        seals,
+        payload_bytes,
+        true,
+        output_buffer,
+        @mutable scratch_rows[..],
+        @mutable page_scratch.dictionary[..],
+        @mutable page_scratch.model[..],
+        @mutable page_scratch.stream[..]
+    );
+    require_ok(written > 0u64 && written <= output_buffer.length);
+    written
+}
+
+public machine compute_semantic_fingerprint(
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    semantic_bytes: @[u8]
+) -> [u8; 32] {
+    |digest_encoder|::dde_init(encoder, "psi-terminal-semantic-fingerprint\0");
+    |digest_encoder|::dde_bytes(encoder, semantic_bytes);
+    |digest_encoder|::dde_finish(encoder)
+}
+
+public machine wrap_v4_envelope(
+    semantic_bytes: @[u8],
+    fingerprint: [u8; 32],
+    has_debug: bool8,
+    has_publication: bool8,
+    publication_section: @[u8],
+    artifact_buffer: @mutable [u8]
+) -> u64
+    requires artifact_buffer.length >= 8192u64
+    ensures result <= 8192u64
+    crashes? Trap
+{
+    let identity: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fingerprint };
+    mutable optimization_record: |loading|::PsiOptimizationExecutionRecord = |loading|::opt_exec_record_empty();
+    optimization_record.input_semantic = identity;
+    optimization_record.output_semantic = identity;
+    let encoded_optimization: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(optimization_record);
+    let debug_bytes: [u8; 4] = "dbgm";
+    let debug_length: u64 = match has_debug {
+        true -> 4u64,
+        false -> 0u64
+    };
+    require_ok(encoded_optimization.len <= 111u64 && encoded_optimization.len <= encoded_optimization.bytes.length);
+    let encoded_artifact: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+        semantic_bytes,
+        @encoded_optimization.bytes[0u64..encoded_optimization.len],
+        has_debug,
+        @debug_bytes[0u64..debug_length],
+        has_publication,
+        publication_section,
+        artifact_buffer
+    );
+    require_ok(encoded_artifact.status == |artifact_envelope|::ENV_OK && encoded_artifact.written <= 8192u64);
+    encoded_artifact.written
+}
