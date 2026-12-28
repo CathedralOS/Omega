@@ -1066,54 +1066,45 @@ fn publish_access_lifecycles(
                 let method_signature = context.syntax.items.state_signature(req.signature);
                 method_signature.name.as_str(context.syntax) == "profile"
             };
+            let crate::read::access_views::ReadAccessLifecycleTarget::Resident {
+                extent_carrier,
+                schema,
+            } = lifecycle.target;
+            let Some((_, [mode])) = context.data_instances.find_by_record(extent_carrier) else {
+                return Err(malformed("access lifecycle lost its backing mode"));
+            };
             let mut profile_requirements = Vec::with_capacity(lifecycle.role_types.len());
             for &role_type in &lifecycle.role_types {
-                let mut specialized_ids: Vec<semantic_vocabulary::BoundaryMachineId> = context
+                // A role may serve several modes in one product. Bind the
+                // receipt to the specialization for this exact backing.
+                let mut ids = context
                     .specialized_boundary_methods
                     .iter()
-                    .filter(|method| {
-                        method.type_args.as_ref() == [role_type]
-                            && is_profile_supply_requirement(method.requirement)
+                    .filter_map(|method| {
+                        let [role, argument] = method.type_args.as_ref() else {
+                            return None;
+                        };
+                        if *role != role_type || !is_profile_supply_requirement(method.requirement)
+                        {
+                            return None;
+                        }
+                        let (actual, _) = context.canonicalize_generic_arg(*argument, &[], 0);
+                        (actual == *mode).then_some(method.boundary_id)
                     })
-                    .map(|method| method.boundary_id)
-                    .collect();
-                specialized_ids.sort_unstable();
-                specialized_ids.dedup();
-                let supply_id = match specialized_ids.as_slice() {
+                    .collect::<Vec<_>>();
+                ids.sort_unstable();
+                ids.dedup();
+                let supply_id = match ids.as_slice() {
                     [id] => *id,
-                    [_, _, ..] => {
+                    [] => {
                         return Err(malformed(
-                            "access lifecycle matched multiple ResourceProfileSupply::<Role>::profile boundaries",
+                            "access lifecycle has no profile boundary for its role and mode",
                         ));
                     }
-                    [] => {
-                        let mut fallback_ids: Vec<semantic_vocabulary::BoundaryMachineId> = context
-                            .lowered_requirements
-                            .iter()
-                            .filter(|entry| {
-                                is_profile_supply_requirement(entry.requirement)
-                                    && !context.specialized_boundary_methods.iter().any(|method| {
-                                        method.boundary_id == entry.boundary
-                                            && method.type_args.as_ref() != [role_type]
-                                    })
-                            })
-                            .map(|entry| entry.boundary)
-                            .collect();
-                        fallback_ids.sort_unstable();
-                        fallback_ids.dedup();
-                        match fallback_ids.as_slice() {
-                            [id] => *id,
-                            [] => {
-                                return Err(malformed(
-                                    "access lifecycle has no published ResourceProfileSupply::<Role>::profile boundary",
-                                ));
-                            }
-                            [_, _, ..] => {
-                                return Err(malformed(
-                                    "access lifecycle matched multiple ResourceProfileSupply::<Role>::profile boundaries",
-                                ));
-                            }
-                        }
+                    [_, _, ..] => {
+                        return Err(malformed(
+                            "access lifecycle matched multiple profile boundaries for its role and mode",
+                        ));
                     }
                 };
                 let supply_declaration = module
@@ -1125,10 +1116,6 @@ fn publish_access_lifecycles(
                     callable: supply_declaration.identity,
                 });
             }
-            let crate::read::access_views::ReadAccessLifecycleTarget::Resident {
-                extent_carrier,
-                schema,
-            } = lifecycle.target;
             if lifecycle.operation != TerminalAccessLifecycleOperation::View {
                 return Err(malformed(
                     "only borrowed view lifecycles are supported on backing ranges",

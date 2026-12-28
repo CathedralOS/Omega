@@ -16,13 +16,13 @@ data PhysicalRam {}
 data FramePool [linear] {
     free_base: address;
     free_length: u64;
-    free_region [erased]: |region|::Region<PhysicalRam, |region|::Unmapped, |region|::UnknownFill, free_base, free_length>
+    free_region [erased]: |region|::Region<PhysicalRam, |region|::Access::Unmapped, |region|::UnknownFill, free_base, free_length>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 data PhysicalFrame [linear] {
     base: address;
-    region [erased]: |region|::Region<PhysicalRam, |region|::Unmapped, |region|::UnknownFill, base, 4096u64>
+    region [erased]: |region|::Region<PhysicalRam, |region|::Access::Unmapped, |region|::UnknownFill, base, 4096u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
@@ -49,7 +49,7 @@ machine pop_frame(pool: FramePool) -> PopFrameOutcome {
             };
             let parts: |region|::VacantRegionParts<
                 PhysicalRam,
-                |region|::Unmapped,
+                |region|::Access::Unmapped,
                 |region|::UnknownFill,
                 free_base,
                 4096u64,
@@ -57,7 +57,7 @@ machine pop_frame(pool: FramePool) -> PopFrameOutcome {
                 remaining_length
             > = |region|::split_vacant::<
                 PhysicalRam,
-                |region|::Unmapped,
+                |region|::Access::Unmapped,
                 |region|::UnknownFill,
                 free_base,
                 free_length,
@@ -86,11 +86,11 @@ machine push_frame_adjacent(frame: PhysicalFrame, pool: FramePool) -> FramePool
     let { base as frame_base, region as frame_region } = frame;
     let { free_base, free_length, free_region } = pool;
     let total_length: u64 = free_length + 4096u64;
-    let merged: |region|::Region<PhysicalRam, |region|::Unmapped, |region|::UnknownFill, frame_base, total_length>
+    let merged: |region|::Region<PhysicalRam, |region|::Access::Unmapped, |region|::UnknownFill, frame_base, total_length>
         in |region|::Region::Backed & |region|::Region::Vacant = match free_length == 0u64 {
             true -> |region|::merge_vacant::<
                 PhysicalRam,
-                |region|::Unmapped,
+                |region|::Access::Unmapped,
                 |region|::UnknownFill,
                 frame_base,
                 4096u64,
@@ -101,7 +101,7 @@ machine push_frame_adjacent(frame: PhysicalFrame, pool: FramePool) -> FramePool
             >(move frame_region, move free_region),
             false -> |region|::merge_vacant::<
                 PhysicalRam,
-                |region|::Unmapped,
+                |region|::Access::Unmapped,
                 |region|::UnknownFill,
                 frame_base,
                 4096u64,
@@ -141,22 +141,22 @@ fn region_attenuation_and_address_space_separation_enforce_one_way_laws() {
 use {omega}/language/core/memory/region.omg as region;
 
 machine attenuate_and_merge(
-    left: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, 4096, 64>
+    left: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, 4096, 64>
         in |region|::Region::Backed & |region|::Region::Vacant,
-    right: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, 4160, 64>
+    right: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, 4160, 64>
         in |region|::Region::Backed & |region|::Region::Vacant
-) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, 4096, 128>
+) -> |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, 4096, 128>
     in |region|::Region::Backed & |region|::Region::Vacant
 {
-    let left_ro: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::ZeroFilled, 4096, 64>
+    let left_ro: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::ZeroFilled, 4096, 64>
         in |region|::Region::Backed & |region|::Region::Vacant =
         |region|::attenuate_read_only::<|region|::ActiveVirtual, |region|::ZeroFilled, 4096, 64>(move left);
-    let left_unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, 4096, 64>
+    let left_unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, 4096, 64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadOnly, 4096, 64>(move left_ro);
+        |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadOnly, 4096, 64>(move left_ro);
     |region|::merge_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadOnly,
+        |region|::Access::ReadOnly,
         |region|::UnknownFill,
         4096,
         64,
@@ -186,16 +186,16 @@ data ProcessA {}
 data ProcessB {}
 
 machine bad_merge(
-    left: |region|::Region<ProcessA, |region|::ReadWrite, |region|::UnknownFill, 4096, 64>
+    left: |region|::Region<ProcessA, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64>
         in |region|::Region::Backed & |region|::Region::Vacant,
-    right: |region|::Region<ProcessB, |region|::ReadWrite, |region|::UnknownFill, 4160, 64>
+    right: |region|::Region<ProcessB, |region|::Access::ReadWrite, |region|::UnknownFill, 4160, 64>
         in |region|::Region::Backed & |region|::Region::Vacant
-) -> |region|::Region<ProcessA, |region|::ReadWrite, |region|::UnknownFill, 4096, 128>
+) -> |region|::Region<ProcessA, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 128>
     in |region|::Region::Backed & |region|::Region::Vacant
 {
     |region|::merge_vacant::<
         ProcessA,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         4096,
         64,
@@ -222,16 +222,16 @@ machine main() {}
 use {omega}/language/core/memory/region.omg as region;
 
 machine bad_fill_merge(
-    left: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, 4096, 64>
+    left: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, 4096, 64>
         in |region|::Region::Backed & |region|::Region::Vacant,
-    right: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4160, 64>
+    right: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4160, 64>
         in |region|::Region::Backed & |region|::Region::Vacant
-) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, 4096, 128>
+) -> |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, 4096, 128>
     in |region|::Region::Backed & |region|::Region::Vacant
 {
     |region|::merge_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::ZeroFilled,
         4096,
         64,
@@ -260,9 +260,9 @@ use {omega}/language/core/memory/measure.omg as measure;
 use {omega}/language/core/proof/foundation.omg as proof;
 
 machine bad_escalate(
-    readonly: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, 4096, 64>
+    readonly: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, 4096, 64>
         in |region|::Region::Backed & |region|::Region::Vacant
-) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64>
+) -> |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64>
     in |region|::Region::Backed & |region|::Region::Vacant
     ensures |proof|::Identity::<|measure|::IntervalSet<|region|::ActiveVirtual>>(
         |region|::Backed::measure(old(@readonly)),
@@ -274,7 +274,7 @@ machine bad_escalate(
     )
 {
     let {} = readonly;
-    let forged: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64> =
+    let forged: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64> =
         |region|::Region {};
     forged as + |region|::Region::Backed + |region|::Region::Vacant
 }
@@ -301,9 +301,9 @@ use {omega}/language/core/memory/measure.omg as measure;
 use {omega}/language/core/proof/foundation.omg as proof;
 
 machine bad_forge_zeroed(
-    unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64>
+    unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64>
         in |region|::Region::Backed & |region|::Region::Vacant
-) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, 4096, 64>
+) -> |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, 4096, 64>
     in |region|::Region::Backed & |region|::Region::Vacant
     ensures |proof|::Identity::<|measure|::IntervalSet<|region|::ActiveVirtual>>(
         |region|::Backed::measure(old(@unknown)),
@@ -315,7 +315,7 @@ machine bad_forge_zeroed(
     )
 {
     let {} = unknown;
-    let forged: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, 4096, 64> =
+    let forged: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, 4096, 64> =
         |region|::Region {};
     forged as + |region|::Region::Backed + |region|::Region::Vacant
 }
@@ -340,16 +340,16 @@ machine main() {}
 use {omega}/language/core/memory/region.omg as region;
 
 machine bad_gap_merge(
-    left: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64>
+    left: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64>
         in |region|::Region::Backed & |region|::Region::Vacant,
-    right: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 8192, 64>
+    right: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 8192, 64>
         in |region|::Region::Backed & |region|::Region::Vacant
-) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 128>
+) -> |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 128>
     in |region|::Region::Backed & |region|::Region::Vacant
 {
     |region|::merge_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         4096,
         64,
@@ -386,7 +386,7 @@ data PageError [copy] { code: u64; }
 
 boundary trait PageRelease<Fill> {
     machine release(
-        mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, Fill, PageTicket>
+        mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, Fill, PageTicket>
     ) reaches none;
 }
 

@@ -28,10 +28,10 @@ public machine mask()
 }
 
 public machine forget<base: address, length: u64>(
-    storage: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant
-) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant
+    storage: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant
+) -> |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant
     reaches none {
-    |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move storage)
+    |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, base, length>(move storage)
 }
 
 public data Backing {}

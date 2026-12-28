@@ -3,7 +3,7 @@ use {omega}/language/core/memory/region.omg;
 data Span [linear] {
     base: address;
     length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length>;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length>;
 }
 
 machine keep(
@@ -16,7 +16,7 @@ machine main()
     crashes? Trap {
     let base_addr: address = 0;
     let byte_length: u64 = 3u64;
-    let backing: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base_addr, byte_length> = |region|::Region {};
+    let backing: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base_addr, byte_length> = |region|::Region {};
     let initial: Span = Span { base: base_addr, length: byte_length, region: move backing };
     let retained: Span = keep(move initial);
     let { base, length, region as r } = retained;

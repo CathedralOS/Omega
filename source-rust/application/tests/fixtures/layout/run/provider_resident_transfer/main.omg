@@ -22,7 +22,7 @@ public data BackingWindow [linear]
     requires |region|::no_wrap(self.base, self.length) {
     base: address;
     length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 data Extracted [linear] {
@@ -71,8 +71,8 @@ public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|
         let { base, length } = request;
         let outcome: |backing|::BackingOutcome<|region|::ActiveVirtual, BackingTicket, u64> = match base != 0 && length <= 1048576u64 && base <= 18446744073708503039 {
             true -> {
-                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
-                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
                 |backing|::BackingOutcome::Acquired {
                     mapping: |backing|::AcquiredRegion {
                         base: base,
@@ -90,7 +90,7 @@ public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|
 
 machine discard_window(window: BackingWindow) reaches none {
     let { base, length, region as r } = move window;
-    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw;
 }
 
@@ -125,8 +125,8 @@ machine main() crashes? Trap crashes? Abort {
             },
             |backing|::BackingOutcome::AcquiredZeroed { mapping } -> {
                 let { base, length, region as zeroed, ticket as _ } = move mapping;
-                let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
-                    |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+                let unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                    |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, base, length>(move zeroed);
                 let vacant: BackingWindow = BackingWindow { base: base, length: length, region: move unknown };
                 match vacant.base == addr && vacant.length == CAPACITY {
                     true -> run_exercise(move vacant, addr),
@@ -158,14 +158,14 @@ ensures result.base == vacant.base, result.length == vacant.length
 crashes? Trap {
     let { base, length, region as r } = move vacant;
     let initial: Word = Word { prefix: 11, value: Token { id: 17, guard: 101 }, suffix: 13 };
-    let seeded: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
+    let seeded: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
         |resident|::initialize::<|region|::UnknownFill, Word, base, length>(base, move r, initial);
     let moved_in: |resident|::MovedOut<|region|::ActiveVirtual, Word, base, length> =
         |resident|::move_out::<Word, base, length>(base, move seeded);
     let { value as staged_word, vacated as staged_vacant } = move moved_in;
     let transferred: Extracted = extract(move staged_word, length);
     let { assembled as updated_word, original, displaced, inspected_length } = move transferred;
-    let stored: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
+    let stored: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
         |resident|::initialize::<|region|::UnknownFill, Word, base, length>(base, move staged_vacant, move updated_word);
     let extracted: |resident|::MovedOut<|region|::ActiveVirtual, Word, base, length> =
         |resident|::move_out::<Word, base, length>(base, move stored);

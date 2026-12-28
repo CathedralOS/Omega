@@ -1691,6 +1691,11 @@ fn lower_single_machine(
                 ..
             } = statement
             {
+                if let (Some(expected), Some(actual)) = (signature.result, value.result)
+                    && let Some(detail) = lowerer.context.const_argument_mismatch(expected, actual)
+                {
+                    return Err(crate::reject(lowerer.machine_id, value.source, detail));
+                }
                 let (actual_domains_opt, is_borrow_referent) = if let Some(referent) =
                     expected_referent
                 {

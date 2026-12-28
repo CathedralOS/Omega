@@ -155,6 +155,27 @@ pub(in super::super) fn resolve_provider_application_type_args(
             continue;
         };
         if arg_op.structural_type.is_valid() {
+            if let Some(span) = arg_op.declaration
+                && let Some(crate::declaration_selection::product_operands::ProductOperandType::CanonicalConst(value)) =
+                    graph.types.try_get(arg_op.structural_type)
+                && let Some(application_identity::const_value::DecodedCanonicalConstValue::Variant {
+                    case_name, fields, type_name,
+                }) = value.decode_encoding()
+                && type_name == value.type_name && fields.is_empty()
+                && let Some(item) = root_index.item_by_span(span)
+                && let syntax_trees::item::Item::Data(data) = typed.ast.root_item(item)
+                && let Some(owner) = typed.resolved.item_symbol(&typed.dense_index, item)
+                && let Some(&(symbol, _, _)) = typed.resolved.all_variant_owners().iter().find(|&&(_, parent, ordinal)| {
+                    parent == owner && matches!(typed.ast.items.data_members(data.members).get(ordinal as usize),
+                        Some(syntax_trees::item::DataMember::Variant(case))
+                            if case.payload.is_empty() && case.name.as_str(&typed.ast) == case_name.as_ref())
+                })
+            {
+                type_arguments.push(typed.typed.type_pool.intern_data(symbol.raw()).raw());
+                type_arg_refs.push(syntax_trees::types::TypeReferenceHandle::invalid());
+                type_arg_domains.push(Vec::new());
+                continue;
+            }
             let (ty_raw, ref_handle, domains) =
                 resolve_provider_operand_type(typed, root_index, graph, arg_op.structural_type, 0);
             type_arguments.push(ty_raw);

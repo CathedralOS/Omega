@@ -53,15 +53,15 @@ data Pair {
 data Empty {}
 
 data VecRunResult<buf_a: address, buf_b: address> [linear] {
-    vac_a [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_a, 64u64>
+    vac_a [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_a, 64u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
-    vac_b [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_b, 128u64>
+    vac_b [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_b, 128u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
     sum: u64;
 }
 
 data ScratchRunResult<scratch: address> [linear] {
-    vac [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, scratch, 64u64>
+    vac [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, scratch, 64u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
     sum: u64;
 }
@@ -71,7 +71,7 @@ machine sum_pairs<base: address, count: u64>(
     runtime_count: u64,
     residents: @|each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         16u64,
@@ -81,7 +81,7 @@ machine sum_pairs<base: address, count: u64>(
 ) -> u64
     requires runtime_base == base, runtime_count == count, embed(base) % 8 == 0
     reaches none {
-    let slice: @[Pair] = |resident|::borrow_slice::<|region|::ReadWrite, |resident|::Movable, Pair, base, 16u64, count>(
+    let slice: @[Pair] = |resident|::borrow_slice::<|region|::Access::ReadWrite, |resident|::Movable, Pair, base, 16u64, count>(
         runtime_base,
         runtime_count,
         residents
@@ -117,7 +117,7 @@ machine update_second_pair<base: address, count: u64>(
     runtime_count: u64,
     residents: @mutable |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         16u64,
@@ -139,9 +139,9 @@ machine update_second_pair<base: address, count: u64>(
 machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
     runtime_a: address,
     runtime_b: address,
-    buf_a: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_a_addr, 64u64>
+    buf_a: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_a_addr, 64u64>
         in |region|::Region::Backed & |region|::Region::Vacant,
-    buf_b: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_b_addr, 128u64>
+    buf_b: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_b_addr, 128u64>
         in |region|::Region::Backed & |region|::Region::Vacant
 ) -> VecRunResult<buf_a_addr, buf_b_addr>
     requires runtime_a == buf_a_addr, runtime_b == buf_b_addr, embed(buf_a_addr) % 8 == 0, embed(buf_b_addr) % 8 == 0, |region|::no_wrap(buf_a_addr, 64u64), |region|::no_wrap(buf_b_addr, 128u64)
@@ -151,7 +151,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
     let tail_a: address = runtime_a + 32u64;
     let pa1: |region|::VacantRegionParts<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         buf_a_addr,
         16u64,
@@ -159,7 +159,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         48u64
     > = |region|::split_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         buf_a_addr,
         64u64,
@@ -171,7 +171,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
 
     let pa2: |region|::VacantRegionParts<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         slot1_a,
         16u64,
@@ -179,7 +179,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         32u64
     > = |region|::split_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         slot1_a,
         48u64,
@@ -189,14 +189,14 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
     >(move rem_48);
     let { left as slot1_reg, right as buf_a_spare } = pa2;
 
-    let r0: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_a_addr>
+    let r0: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_a_addr>
         in |resident|::Resident::Live<|resident|::Movable> =
         |resident|::initialize::<|region|::UnknownFill, Pair, buf_a_addr, 16u64>(
             runtime_a,
             move slot0_reg,
             Pair { left: 10u64, right: 20u64 }
         );
-    let r1: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot1_a>
+    let r1: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot1_a>
         in |resident|::Resident::Live<|resident|::Movable> =
         |resident|::initialize::<|region|::UnknownFill, Pair, slot1_a, 16u64>(
             slot1_a,
@@ -206,7 +206,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
 
     let e0: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_a_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_a_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_a_addr,
         16u64,
@@ -214,9 +214,9 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         1u64
     > in |each|::EachAt::Custody = |each|::from_one_at::<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_a_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_a_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_a_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_a_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_a_addr,
         16u64,
@@ -225,7 +225,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
     >(move r0);
     let e1: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_a_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_a_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_a_addr,
         16u64,
@@ -233,9 +233,9 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         2u64
     > in |each|::EachAt::Custody = |each|::from_one_at::<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_a_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_a_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot1_a>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot1_a>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_a_addr,
         16u64,
@@ -244,7 +244,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
     >(move r1);
     mutable vec_a: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_a_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_a_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_a_addr,
         16u64,
@@ -252,7 +252,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         2u64
     > in |each|::EachAt::Custody = |each|::merge_at::<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_a_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_a_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_a_addr,
         16u64,
@@ -273,7 +273,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
     let tail_b: address = runtime_b + 48u64;
     let pb1: |region|::VacantRegionParts<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         buf_b_addr,
         32u64,
@@ -281,7 +281,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         96u64
     > = |region|::split_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         buf_b_addr,
         128u64,
@@ -293,7 +293,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
 
     let pb2: |region|::VacantRegionParts<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         slot2_b,
         16u64,
@@ -301,7 +301,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         80u64
     > = |region|::split_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         slot2_b,
         96u64,
@@ -313,7 +313,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
 
     let moved_vec: |resident|::Relocated<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::ActiveVirtual,
         Pair,
         buf_a_addr,
@@ -322,7 +322,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         2u64,
         32u64
     > = |resident|::relocate::<
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         Pair,
         buf_a_addr,
@@ -333,7 +333,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
     >(runtime_a, runtime_b, 32u64, move vec_a, move dst_32);
     let { destination as vec_b_2, vacated_source as vacated_a_32 } = moved_vec;
 
-    let r2: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot2_b>
+    let r2: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot2_b>
         in |resident|::Resident::Live<|resident|::Movable> =
         |resident|::initialize::<|region|::UnknownFill, Pair, slot2_b, 16u64>(
             slot2_b,
@@ -342,7 +342,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         );
     let e2: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_b_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_b_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_b_addr,
         16u64,
@@ -350,9 +350,9 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         3u64
     > in |each|::EachAt::Custody = |each|::from_one_at::<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_b_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_b_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot2_b>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot2_b>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_b_addr,
         16u64,
@@ -361,7 +361,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
     >(move r2);
     let vec_b_3: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_b_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_b_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_b_addr,
         16u64,
@@ -369,7 +369,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         3u64
     > in |each|::EachAt::Custody = |each|::merge_at::<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_b_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_b_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_b_addr,
         16u64,
@@ -387,7 +387,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
     // Pop slot 2 via split + into_one + move_out, and retire [0, 2) via O(1) retire_plain.
     let split_b: |each|::EachAtParts<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_b_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_b_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_b_addr,
         16u64,
@@ -396,7 +396,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         3u64
     > = |each|::split_at::<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_b_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_b_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         buf_b_addr,
         16u64,
@@ -405,13 +405,13 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
         2u64
     >(move vec_b_3);
     let { left as prefix_2, right as last_1 } = split_b;
-    let popped_res: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot2_b>
+    let popped_res: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot2_b>
         in |resident|::Resident::Live<|resident|::Movable> =
         |each|::into_one_at::<
             |region|::ActiveVirtual,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, buf_b_addr>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, buf_b_addr>
                 in |resident|::Resident::Live<|resident|::Movable>,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot2_b>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot2_b>
                 in |resident|::Resident::Live<|resident|::Movable>,
             buf_b_addr,
             16u64,
@@ -427,14 +427,14 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
 
     let vacated_b_32: |region|::Region<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         buf_b_addr,
         32u64
     > in |region|::Region::Backed & |region|::Region::Vacant =
         |resident|::retire_plain::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |resident|::Movable,
             Pair,
             buf_b_addr,
@@ -443,21 +443,21 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
             32u64
         >(move prefix_2);
 
-    let merged_a: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_a_addr, 64u64>
+    let merged_a: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_a_addr, 64u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_a_addr, 32u64, tail_a, 32u64, buf_a_addr, 64u64>(
+        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_a_addr, 32u64, tail_a, 32u64, buf_a_addr, 64u64>(
             move vacated_a_32,
             move buf_a_spare
         );
-    let merged_b_48: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_b_addr, 48u64>
+    let merged_b_48: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_b_addr, 48u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_b_addr, 32u64, slot2_b, 16u64, buf_b_addr, 48u64>(
+        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_b_addr, 32u64, slot2_b, 16u64, buf_b_addr, 48u64>(
             move vacated_b_32,
             move vacated_slot2
         );
-    let merged_b: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_b_addr, 128u64>
+    let merged_b: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_b_addr, 128u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_b_addr, 48u64, tail_b, 80u64, buf_b_addr, 128u64>(
+        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_b_addr, 48u64, tail_b, 80u64, buf_b_addr, 128u64>(
             move merged_b_48,
             move buf_b_spare
         );
@@ -471,7 +471,7 @@ machine run_custom_vec_litmus<buf_a_addr: address, buf_b_addr: address>(
 
 machine run_scratch_zero_init_litmus<scratch_addr: address>(
     runtime_scratch: address,
-    scratch: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, scratch_addr, 64u64>
+    scratch: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, scratch_addr, 64u64>
         in |region|::Region::Backed & |region|::Region::Vacant
 ) -> ScratchRunResult<scratch_addr>
     requires runtime_scratch == scratch_addr, embed(scratch_addr) % 8 == 0, |region|::no_wrap(scratch_addr, 64u64)
@@ -480,7 +480,7 @@ machine run_scratch_zero_init_litmus<scratch_addr: address>(
     let scratch_tail_addr: address = runtime_scratch + 24u64;
     let ps1: |region|::VacantRegionParts<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         scratch_addr,
         16u64,
@@ -488,7 +488,7 @@ machine run_scratch_zero_init_litmus<scratch_addr: address>(
         48u64
     > = |region|::split_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         scratch_addr,
         64u64,
@@ -500,7 +500,7 @@ machine run_scratch_zero_init_litmus<scratch_addr: address>(
 
     let ps2: |region|::VacantRegionParts<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         bytes_addr,
         8u64,
@@ -508,7 +508,7 @@ machine run_scratch_zero_init_litmus<scratch_addr: address>(
         40u64
     > = |region|::split_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         bytes_addr,
         48u64,
@@ -521,7 +521,7 @@ machine run_scratch_zero_init_litmus<scratch_addr: address>(
     // Divisor refinement: `embed(scratch_addr) % 8 == 0 => embed(scratch_addr) % 4 == 0`.
     mutable u32_each: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u32, scratch_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u32, scratch_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         scratch_addr,
         4u64,
@@ -546,14 +546,14 @@ machine run_scratch_zero_init_litmus<scratch_addr: address>(
     let u32_sum: u64 = initial_zero +% (slice_u32[0u64] as u64) +% (slice_u32[2u64] as u64);
     let vacated_u32: |region|::Region<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         scratch_addr,
         16u64
     > in |region|::Region::Backed & |region|::Region::Vacant =
         |resident|::retire_plain::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |resident|::Movable,
             u32,
             scratch_addr,
@@ -564,7 +564,7 @@ machine run_scratch_zero_init_litmus<scratch_addr: address>(
 
     mutable u8_each: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u8, bytes_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, bytes_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         bytes_addr,
         1u64,
@@ -588,14 +588,14 @@ machine run_scratch_zero_init_litmus<scratch_addr: address>(
     let u8_sum: u64 = (bytes_mut[0u64] as u64) +% (bytes_mut[3u64] as u64) +% (bytes_mut[7u64] as u64);
     let vacated_u8: |region|::Region<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         bytes_addr,
         8u64
     > in |region|::Region::Backed & |region|::Region::Vacant =
         |resident|::retire_plain::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |resident|::Movable,
             u8,
             bytes_addr,
@@ -604,15 +604,15 @@ machine run_scratch_zero_init_litmus<scratch_addr: address>(
             8u64
         >(move u8_each);
 
-    let merged_s_24: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, scratch_addr, 24u64>
+    let merged_s_24: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, scratch_addr, 24u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, scratch_addr, 16u64, bytes_addr, 8u64, scratch_addr, 24u64>(
+        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, scratch_addr, 16u64, bytes_addr, 8u64, scratch_addr, 24u64>(
             move vacated_u32,
             move vacated_u8
         );
-    let merged_s: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, scratch_addr, 64u64>
+    let merged_s: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, scratch_addr, 64u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, scratch_addr, 24u64, scratch_tail_addr, 40u64, scratch_addr, 64u64>(
+        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, scratch_addr, 24u64, scratch_tail_addr, 40u64, scratch_addr, 64u64>(
             move merged_s_24,
             move scratch_tail
         );
@@ -625,7 +625,7 @@ machine run_scratch_zero_init_litmus<scratch_addr: address>(
 LitmusScope satisfies |resident|::StackRegionScope<256, Empty, u64> {
     machine run<base: address>(
         runtime_base: address,
-        arena: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 256u64>
+        arena: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 256u64>
             in |region|::Region::Backed & |region|::Region::Vacant,
         context: Empty
     ) -> |resident|::StackRegionReturn<base, 256u64, u64>
@@ -635,7 +635,7 @@ LitmusScope satisfies |resident|::StackRegionScope<256, Empty, u64> {
         let scratch_addr: address = runtime_base + 192u64;
         let p1: |region|::VacantRegionParts<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             base,
             64u64,
@@ -643,7 +643,7 @@ LitmusScope satisfies |resident|::StackRegionScope<256, Empty, u64> {
             192u64
         > = |region|::split_vacant::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             base,
             256u64,
@@ -655,7 +655,7 @@ LitmusScope satisfies |resident|::StackRegionScope<256, Empty, u64> {
 
         let p2: |region|::VacantRegionParts<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             buf_b_addr,
             128u64,
@@ -663,7 +663,7 @@ LitmusScope satisfies |resident|::StackRegionScope<256, Empty, u64> {
             64u64
         > = |region|::split_vacant::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             buf_b_addr,
             192u64,
@@ -681,15 +681,15 @@ LitmusScope satisfies |resident|::StackRegionScope<256, Empty, u64> {
             run_scratch_zero_init_litmus::<scratch_addr>(scratch_addr, move scratch);
         let { vac as vac_s, sum as scratch_sum } = scratch_res;
 
-        let merged_192: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_b_addr, 192u64>
+        let merged_192: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_b_addr, 192u64>
             in |region|::Region::Backed & |region|::Region::Vacant =
-            |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, buf_b_addr, 128u64, scratch_addr, 64u64, buf_b_addr, 192u64>(
+            |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, buf_b_addr, 128u64, scratch_addr, 64u64, buf_b_addr, 192u64>(
                 move vac_b,
                 move vac_s
             );
-        let merged_256: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 256u64>
+        let merged_256: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 256u64>
             in |region|::Region::Backed & |region|::Region::Vacant =
-            |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 64u64, buf_b_addr, 192u64, base, 256u64>(
+            |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 64u64, buf_b_addr, 192u64, base, 256u64>(
                 move vac_a,
                 move merged_192
             );
@@ -739,18 +739,18 @@ data Triple {
 }
 
 data BothVacated<src: address, dst: address> [linear, erased] {
-    src_reg [erased]: |region|::Region<ForeignSpace, |region|::ReadOnly, |region|::UnknownFill, src, 32u64>
+    src_reg [erased]: |region|::Region<ForeignSpace, |region|::Access::ReadOnly, |region|::UnknownFill, src, 32u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
-    dst_reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, dst, 32u64>
+    dst_reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, dst, 32u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 machine read_zeroed_readonly_and_relocate<src: address, dst: address>(
     runtime_src: address,
     runtime_dst: address,
-    ro_zeroed: |region|::Region<ForeignSpace, |region|::ReadOnly, |region|::ZeroFilled, src, 32u64>
+    ro_zeroed: |region|::Region<ForeignSpace, |region|::Access::ReadOnly, |region|::ZeroFilled, src, 32u64>
         in |region|::Region::Backed & |region|::Region::Vacant,
-    rw_dest: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, dst, 32u64>
+    rw_dest: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, dst, 32u64>
         in |region|::Region::Backed & |region|::Region::Vacant,
     foreign_active: @|region|::ActiveAddressSpace<ForeignSpace> in |region|::ActiveAddressSpace::Active,
     local_active: @|region|::ActiveAddressSpace<|region|::ActiveVirtual> in |region|::ActiveAddressSpace::Active
@@ -759,7 +759,7 @@ machine read_zeroed_readonly_and_relocate<src: address, dst: address>(
     reaches none {
     let adopted: |each|::EachAt<
         ForeignSpace,
-        |resident|::Resident<ForeignSpace, |region|::ReadOnly, u64, src>
+        |resident|::Resident<ForeignSpace, |region|::Access::ReadOnly, u64, src>
             in |resident|::Resident::Live<|resident|::Movable>,
         src,
         8u64,
@@ -767,7 +767,7 @@ machine read_zeroed_readonly_and_relocate<src: address, dst: address>(
         4u64
     > in |each|::EachAt::Custody = |resident|::adopt_zeroed::<
         ForeignSpace,
-        |region|::ReadOnly,
+        |region|::Access::ReadOnly,
         u64,
         src,
         8u64,
@@ -777,7 +777,7 @@ machine read_zeroed_readonly_and_relocate<src: address, dst: address>(
 
     let ro_slice: @[u64] = |resident|::borrow_slice_in::<
         ForeignSpace,
-        |region|::ReadOnly,
+        |region|::Access::ReadOnly,
         |resident|::Movable,
         u64,
         src,
@@ -788,7 +788,7 @@ machine read_zeroed_readonly_and_relocate<src: address, dst: address>(
 
     let relocated: |resident|::Relocated<
         ForeignSpace,
-        |region|::ReadOnly,
+        |region|::Access::ReadOnly,
         |region|::ActiveVirtual,
         u64,
         src,
@@ -798,7 +798,7 @@ machine read_zeroed_readonly_and_relocate<src: address, dst: address>(
         32u64
     > = |resident|::relocate_in::<
         ForeignSpace,
-        |region|::ReadOnly,
+        |region|::Access::ReadOnly,
         |region|::ActiveVirtual,
         |region|::UnknownFill,
         u64,
@@ -809,11 +809,11 @@ machine read_zeroed_readonly_and_relocate<src: address, dst: address>(
         32u64
     >(runtime_src, runtime_dst, 32u64, move adopted, move rw_dest, foreign_active, local_active);
     let { destination as local_each, vacated_source as vacated_ro } = relocated;
-    let vacated_dst: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, dst, 32u64>
+    let vacated_dst: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, dst, 32u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
         |resident|::retire_plain::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |resident|::Movable,
             u64,
             dst,
@@ -830,16 +830,16 @@ machine read_zeroed_readonly_and_relocate<src: address, dst: address>(
 // Non-power-of-two stride (24 bytes) on a 4096-byte zero-filled page leaves 16 bytes tail slack.
 machine adopt_and_retire_page_with_tail_slack<base: address>(
     runtime_base: address,
-    page: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, 4096u64>
+    page: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, 4096u64>
         in |region|::Region::Backed & |region|::Region::Vacant
-) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 4096u64>
+) -> |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 4096u64>
     in |region|::Region::Backed & |region|::Region::Vacant
     requires runtime_base == base, embed(base) % 8 == 0, |region|::no_wrap(base, 4096u64)
     reaches none {
     let tail_addr: address = runtime_base + 4080u64;
     let parts: |region|::VacantRegionParts<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::ZeroFilled,
         base,
         4080u64,
@@ -847,7 +847,7 @@ machine adopt_and_retire_page_with_tail_slack<base: address>(
         16u64
     > = |region|::split_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::ZeroFilled,
         base,
         4096u64,
@@ -859,7 +859,7 @@ machine adopt_and_retire_page_with_tail_slack<base: address>(
 
     let triples: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Triple, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Triple, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         24u64,
@@ -867,7 +867,7 @@ machine adopt_and_retire_page_with_tail_slack<base: address>(
         170u64
     > in |each|::EachAt::Custody = |resident|::adopt_zeroed::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         Triple,
         base,
         24u64,
@@ -875,18 +875,18 @@ machine adopt_and_retire_page_with_tail_slack<base: address>(
         4080u64
     >(move usable_4080);
 
-    let slice: @[Triple] = |resident|::borrow_slice::<|region|::ReadWrite, |resident|::Movable, Triple, base, 24u64, 170u64>(
+    let slice: @[Triple] = |resident|::borrow_slice::<|region|::Access::ReadWrite, |resident|::Movable, Triple, base, 24u64, 170u64>(
         runtime_base,
         170u64,
         @triples
     );
     let _peek: u64 = slice[169u64].third;
 
-    let retired_4080: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 4080u64>
+    let retired_4080: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 4080u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
         |resident|::retire_plain::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |resident|::Movable,
             Triple,
             base,
@@ -895,15 +895,15 @@ machine adopt_and_retire_page_with_tail_slack<base: address>(
             4080u64
         >(move triples);
 
-    let slack_unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, tail_addr, 16u64>
+    let slack_unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, tail_addr, 16u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, tail_addr, 16u64>(
+        |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, tail_addr, 16u64>(
             move slack_16
         );
 
     |region|::merge_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         base,
         4080u64,
@@ -917,9 +917,9 @@ machine adopt_and_retire_page_with_tail_slack<base: address>(
 data MultiSpaceRelocateInput [linear] {
     src: address;
     dst: address;
-    ro_zeroed [erased]: |region|::Region<ForeignSpace, |region|::ReadOnly, |region|::ZeroFilled, src, 32u64>
+    ro_zeroed [erased]: |region|::Region<ForeignSpace, |region|::Access::ReadOnly, |region|::ZeroFilled, src, 32u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
-    rw_dest [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, dst, 32u64>
+    rw_dest [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, dst, 32u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
@@ -954,13 +954,13 @@ machine check_read_zeroed_readonly_and_relocate(
 
 data ZeroPageInput [linear] {
     base: address;
-    page [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, 4096u64>
+    page [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, 4096u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 data UnknownPageOutput [linear] {
     base: address;
-    page [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 4096u64>
+    page [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 4096u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
@@ -968,7 +968,7 @@ machine check_adopt_and_retire_page_with_tail_slack(input: ZeroPageInput) -> Unk
     requires embed(input.base) % 8 == 0, |region|::no_wrap(input.base, 4096u64)
     reaches none {
     let { base, page } = input;
-    let out_page: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 4096u64>
+    let out_page: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 4096u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
         adopt_and_retire_page_with_tail_slack::<base>(base, move page);
     UnknownPageOutput {
@@ -994,7 +994,7 @@ use {omega}/language/core/memory/resident.omg as resident;
 
 data In [linear] {
     base: address;
-    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Unmapped, |region|::ZeroFilled, base, 16u64>
+    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::Unmapped, |region|::ZeroFilled, base, 16u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
@@ -1002,7 +1002,7 @@ data Out [linear] {
     base: address;
     res [erased]: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::Unmapped, u64, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::Unmapped, u64, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         8u64,
@@ -1017,14 +1017,14 @@ machine bad(input: In) -> Out
     let { base, reg } = input;
     let out: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::Unmapped, u64, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::Unmapped, u64, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         8u64,
         0u64,
         2u64
     > in |each|::EachAt::Custody =
-        |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Unmapped, u64, base, 8u64, 2u64, 16u64>(move reg);
+        |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::Unmapped, u64, base, 8u64, 2u64, 16u64>(move reg);
     Out { base: base, res: move out }
 }
 
@@ -1041,7 +1041,7 @@ use {omega}/language/core/memory/resident.omg as resident;
 
 data In [linear] {
     base: address;
-    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 16u64>
+    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 16u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
@@ -1049,7 +1049,7 @@ data Out [linear] {
     base: address;
     res [erased]: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         8u64,
@@ -1064,14 +1064,14 @@ machine bad(input: In) -> Out
     let { base, reg } = input;
     let out: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         8u64,
         0u64,
         2u64
     > in |each|::EachAt::Custody =
-        |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, u64, base, 8u64, 2u64, 16u64>(move reg);
+        |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base, 8u64, 2u64, 16u64>(move reg);
     Out { base: base, res: move out }
 }
 
@@ -1088,7 +1088,7 @@ use {omega}/language/core/memory/resident.omg as resident;
 
 data In [linear] {
     base: address;
-    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, 16u64>
+    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, 16u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
@@ -1096,7 +1096,7 @@ data Out [linear] {
     base: address;
     res [erased]: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         8u64,
@@ -1111,27 +1111,27 @@ machine bad(input: In) -> Out
     let { base, reg } = input;
     let first: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         8u64,
         0u64,
         2u64
     > in |each|::EachAt::Custody =
-        |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, u64, base, 8u64, 2u64, 16u64>(move reg);
-    let retired: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 16u64>
+        |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base, 8u64, 2u64, 16u64>(move reg);
+    let retired: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 16u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, u64, base, 8u64, 2u64, 16u64>(move first);
+        |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |resident|::Movable, u64, base, 8u64, 2u64, 16u64>(move first);
     let second: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         8u64,
         0u64,
         2u64
     > in |each|::EachAt::Custody =
-        |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, u64, base, 8u64, 2u64, 16u64>(move retired);
+        |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base, 8u64, 2u64, 16u64>(move retired);
     Out { base: base, res: move second }
 }
 
@@ -1150,7 +1150,7 @@ data PinnedRun [linear] {
     base: address;
     residents [erased]: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
             in |resident|::Resident::Live<|resident|::Pinned>,
         base,
         8u64,
@@ -1181,29 +1181,29 @@ data In [linear] {
     dst: address;
     residents [erased]: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, src>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, src>
             in |resident|::Resident::Live<|resident|::Pinned>,
         src,
         8u64,
         0u64,
         2u64
     > in |each|::EachAt::Custody;
-    dest [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, dst, 16u64>
+    dest [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, dst, 16u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 data Out [linear] {
     src: address;
     dst: address;
-    moved [erased]: |resident|::Relocated<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ActiveVirtual, u64, src, dst, 8u64, 2u64, 16u64>;
+    moved [erased]: |resident|::Relocated<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ActiveVirtual, u64, src, dst, 8u64, 2u64, 16u64>;
 }
 
 machine bad(input: In) -> Out
     requires embed(input.src) % 8 == 0, embed(input.dst) % 8 == 0, |region|::no_wrap(input.src, 16u64)
     reaches none {
     let { src, dst, residents, dest } = input;
-    let moved: |resident|::Relocated<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ActiveVirtual, u64, src, dst, 8u64, 2u64, 16u64> =
-        |resident|::relocate::<|region|::ReadWrite, |region|::UnknownFill, u64, src, dst, 8u64, 2u64, 16u64>(
+    let moved: |resident|::Relocated<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ActiveVirtual, u64, src, dst, 8u64, 2u64, 16u64> =
+        |resident|::relocate::<|region|::Access::ReadWrite, |region|::UnknownFill, u64, src, dst, 8u64, 2u64, 16u64>(
             src,
             dst,
             16u64,
@@ -1232,7 +1232,7 @@ data In [linear] {
     base: address;
     residents [erased]: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, LinearHandle, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, LinearHandle, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         8u64,
@@ -1243,7 +1243,7 @@ data In [linear] {
 
 data Out [linear] {
     base: address;
-    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 16u64>
+    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 16u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
@@ -1251,9 +1251,9 @@ machine bad(input: In) -> Out
     requires |region|::no_wrap(input.base, 16u64)
     reaches none {
     let { base, residents } = input;
-    let reg: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 16u64>
+    let reg: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 16u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, LinearHandle, base, 8u64, 2u64, 16u64>(
+        |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |resident|::Movable, LinearHandle, base, 8u64, 2u64, 16u64>(
             move residents
         );
     Out { base: base, reg: move reg }
@@ -1272,7 +1272,7 @@ use {omega}/language/core/memory/resident.omg as resident;
 
 data In [linear] {
     base: address;
-    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 16u64>
+    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 16u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
@@ -1280,7 +1280,7 @@ data Out [linear] {
     base: address;
     res [erased]: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, address, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, address, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         8u64,
@@ -1295,7 +1295,7 @@ machine bad(input: In) -> Out
     let { base, reg } = input;
     let res: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, address, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, address, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         8u64,
@@ -1323,13 +1323,13 @@ use {omega}/language/core/memory/resident.omg as resident;
 
 data In [linear] {
     base: address;
-    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 32u64>
+    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 32u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 data Out [linear] {
     base: address;
-    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 32u64>
+    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 32u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
@@ -1340,7 +1340,7 @@ machine bad(input: In) -> Out
     let bad_addr: address = base + 1u64;
     let parts: |region|::VacantRegionParts<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         base,
         1u64,
@@ -1348,7 +1348,7 @@ machine bad(input: In) -> Out
         31u64
     > = |region|::split_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         base,
         32u64,
@@ -1360,7 +1360,7 @@ machine bad(input: In) -> Out
     let tail_addr: address = bad_addr + 16u64;
     let parts2: |region|::VacantRegionParts<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         bad_addr,
         16u64,
@@ -1368,7 +1368,7 @@ machine bad(input: In) -> Out
         15u64
     > = |region|::split_vacant::<
         |region|::ActiveVirtual,
-        |region|::ReadWrite,
+        |region|::Access::ReadWrite,
         |region|::UnknownFill,
         bad_addr,
         31u64,
@@ -1379,7 +1379,7 @@ machine bad(input: In) -> Out
     let { left as unaligned_16, right as tail_15 } = parts2;
     let init: |each|::EachAt<
         |region|::ActiveVirtual,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, bad_addr>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, bad_addr>
             in |resident|::Resident::Live<|resident|::Movable>,
         bad_addr,
         8u64,
@@ -1390,20 +1390,20 @@ machine bad(input: In) -> Out
         16u64,
         move unaligned_16
     );
-    let retired: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, bad_addr, 16u64>
+    let retired: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, bad_addr, 16u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, u64, bad_addr, 8u64, 2u64, 16u64>(
+        |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |resident|::Movable, u64, bad_addr, 8u64, 2u64, 16u64>(
             move init
         );
-    let m1: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, bad_addr, 31u64>
+    let m1: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, bad_addr, 31u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, bad_addr, 16u64, tail_addr, 15u64, bad_addr, 31u64>(
+        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, bad_addr, 16u64, tail_addr, 15u64, bad_addr, 31u64>(
             move retired,
             move tail_15
         );
-    let merged: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 32u64>
+    let merged: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 32u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
-        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 1u64, bad_addr, 31u64, base, 32u64>(
+        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 1u64, bad_addr, 31u64, base, 32u64>(
             move prefix_1,
             move m1
         );

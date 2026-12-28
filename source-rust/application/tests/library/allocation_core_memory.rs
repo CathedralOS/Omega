@@ -103,7 +103,7 @@ public data VecPlainScope {}
 VecPlainScope satisfies |resident|::StackRegionScope<4096u64, Empty, u64> {
     machine run<base: address>(
         runtime_base: address,
-        backing: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 4096u64> in |region|::Region::Backed & |region|::Region::Vacant,
+        backing: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 4096u64> in |region|::Region::Backed & |region|::Region::Vacant,
         context: Empty
     ) -> |resident|::StackRegionReturn<base, 4096u64, u64>
         requires runtime_base == base, embed(base) % 8 == 0
@@ -151,7 +151,7 @@ public data VecFallibleScope {}
 VecFallibleScope satisfies |resident|::StackRegionScope<72u64, Empty, u64> {
     machine run<base: address>(
         runtime_base: address,
-        backing: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 72u64> in |region|::Region::Backed & |region|::Region::Vacant,
+        backing: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 72u64> in |region|::Region::Backed & |region|::Region::Vacant,
         context: Empty
     ) -> |resident|::StackRegionReturn<base, 72u64, u64>
         requires runtime_base == base, embed(base) % 8 == 0
@@ -206,7 +206,7 @@ public data VecLinearScope {}
 VecLinearScope satisfies |resident|::StackRegionScope<1024u64, Empty, u64> {
     machine run<base: address>(
         runtime_base: address,
-        backing: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 1024u64> in |region|::Region::Backed & |region|::Region::Vacant,
+        backing: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 1024u64> in |region|::Region::Backed & |region|::Region::Vacant,
         context: Empty
     ) -> |resident|::StackRegionReturn<base, 1024u64, u64>
         requires runtime_base == base, embed(base) % 8 == 0
@@ -256,7 +256,7 @@ public data RunScope {}
 RunScope satisfies |resident|::StackRegionScope<4096u64, Empty, u64> {
     machine run<base: address>(
         runtime_base: address,
-        backing: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 4096u64> in |region|::Region::Backed & |region|::Region::Vacant,
+        backing: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 4096u64> in |region|::Region::Backed & |region|::Region::Vacant,
         context: Empty
     ) -> |resident|::StackRegionReturn<base, 4096u64, u64>
         requires runtime_base == base, embed(base) % 8 == 0
@@ -294,7 +294,7 @@ public data OneRunAndAllocScope {}
 OneRunAndAllocScope satisfies |resident|::StackRegionScope<1024u64, Empty, u64> {
     machine run<base: address>(
         runtime_base: address,
-        backing: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 1024u64> in |region|::Region::Backed & |region|::Region::Vacant,
+        backing: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 1024u64> in |region|::Region::Backed & |region|::Region::Vacant,
         context: Empty
     ) -> |resident|::StackRegionReturn<base, 1024u64, u64>
         requires runtime_base == base, embed(base) % 8 == 0

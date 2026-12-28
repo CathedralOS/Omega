@@ -221,13 +221,13 @@ data Empty {}
 
 machine read_slot_pair<slot_addr: address>(
     runtime_addr: address,
-    res: @|resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot_addr>
+    res: @|resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot_addr>
         in |resident|::Resident::Live<|resident|::Movable>
 ) -> u64
     requires runtime_addr == slot_addr
     reaches none {
     let view: @Pair =
-        |resident|::borrow_resident::<|region|::ReadWrite, |resident|::Movable, Pair, slot_addr>(
+        |resident|::borrow_resident::<|region|::Access::ReadWrite, |resident|::Movable, Pair, slot_addr>(
             runtime_addr,
             res
         );
@@ -236,7 +236,7 @@ machine read_slot_pair<slot_addr: address>(
 
 machine bump_slot_pair<slot_addr: address>(
     runtime_addr: address,
-    res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot_addr>
+    res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot_addr>
         in |resident|::Resident::Live<|resident|::Movable>,
     delta: u8
 )
@@ -251,7 +251,7 @@ machine bump_slot_pair<slot_addr: address>(
 EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
     machine run<base: address>(
         runtime_base: address,
-        reg: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 8u64>
+        reg: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 8u64>
             in |region|::Region::Backed & |region|::Region::Vacant,
         context: Empty
     ) -> |resident|::StackRegionReturn<base, 8u64, u64>
@@ -260,7 +260,7 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
         let slot1_addr: address = runtime_base + 2u64;
         let split_a: |region|::VacantRegionParts<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             base,
             2u64,
@@ -268,7 +268,7 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
             6u64
         > = |region|::split_vacant::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             base,
             8u64,
@@ -281,7 +281,7 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
 
         let split_b: |region|::VacantRegionParts<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             slot1_addr,
             2u64,
@@ -289,7 +289,7 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
             4u64
         > = |region|::split_vacant::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             slot1_addr,
             6u64,
@@ -299,14 +299,14 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
         >(move rest_reg);
         let { left as reg1, right as tail_reg } = split_b;
 
-        let res0: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+        let res0: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
             in |resident|::Resident::Live<|resident|::Movable> =
             |resident|::initialize::<|region|::UnknownFill, Pair, base, 2u64>(
                 runtime_base,
                 move reg0,
                 Pair { left: 10u8, right: 20u8 }
             );
-        let res1: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot1_addr>
+        let res1: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot1_addr>
             in |resident|::Resident::Live<|resident|::Movable> =
             |resident|::initialize::<|region|::UnknownFill, Pair, slot1_addr, 2u64>(
                 slot1_addr,
@@ -317,7 +317,7 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
         // Insert both Residents into one contiguous EachAt<[0, 2)>.
         let e0: |each|::EachAt<
             SlotSpace,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                 in |resident|::Resident::Live<|resident|::Movable>,
             base,
             2u64,
@@ -325,9 +325,9 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
             1u64
         > in |each|::EachAt::Custody = |each|::from_one_at::<
             SlotSpace,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                 in |resident|::Resident::Live<|resident|::Movable>,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                 in |resident|::Resident::Live<|resident|::Movable>,
             base,
             2u64,
@@ -337,7 +337,7 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
 
         let e1: |each|::EachAt<
             SlotSpace,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                 in |resident|::Resident::Live<|resident|::Movable>,
             base,
             2u64,
@@ -345,9 +345,9 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
             2u64
         > in |each|::EachAt::Custody = |each|::from_one_at::<
             SlotSpace,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                 in |resident|::Resident::Live<|resident|::Movable>,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot1_addr>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot1_addr>
                 in |resident|::Resident::Live<|resident|::Movable>,
             base,
             2u64,
@@ -357,7 +357,7 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
 
         mutable all: |each|::EachAt<
             SlotSpace,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                 in |resident|::Resident::Live<|resident|::Movable>,
             base,
             2u64,
@@ -365,7 +365,7 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
             2u64
         > in |each|::EachAt::Custody = |each|::merge_at::<
             SlotSpace,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                 in |resident|::Resident::Live<|resident|::Movable>,
             base,
             2u64,
@@ -378,13 +378,13 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
         >(move e0, move e1);
 
         // Shared borrow of slot 0 and mutable borrow of slot 1 directly through EachAt.
-        let ref0: @|resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+        let ref0: @|resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
             in |resident|::Resident::Live<|resident|::Movable> =
             |each|::borrow_one_at::<
                 SlotSpace,
-                |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+                |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                     in |resident|::Resident::Live<|resident|::Movable>,
-                |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+                |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                     in |resident|::Resident::Live<|resident|::Movable>,
                 base,
                 2u64,
@@ -394,13 +394,13 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
                 base
             >(@all);
         let sum0: u64 = read_slot_pair::<base>(runtime_base, ref0);
-        let mut1: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot1_addr>
+        let mut1: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot1_addr>
             in |resident|::Resident::Live<|resident|::Movable> =
             |each|::borrow_one_mut_at::<
                 SlotSpace,
-                |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+                |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                     in |resident|::Resident::Live<|resident|::Movable>,
-                |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot1_addr>
+                |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot1_addr>
                     in |resident|::Resident::Live<|resident|::Movable>,
                 base,
                 2u64,
@@ -414,7 +414,7 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
         // Split EachAt, extract both Residents, move_out both values, merge back to Region.
         let parts: |each|::EachAtParts<
             SlotSpace,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                 in |resident|::Resident::Live<|resident|::Movable>,
             base,
             2u64,
@@ -423,7 +423,7 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
             2u64
         > = |each|::split_at::<
             SlotSpace,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                 in |resident|::Resident::Live<|resident|::Movable>,
             base,
             2u64,
@@ -433,13 +433,13 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
         >(move all);
         let { left as part0, right as part1 } = parts;
 
-        let out_res0: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+        let out_res0: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
             in |resident|::Resident::Live<|resident|::Movable> =
             |each|::into_one_at::<
                 SlotSpace,
-                |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+                |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                     in |resident|::Resident::Live<|resident|::Movable>,
-                |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+                |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                     in |resident|::Resident::Live<|resident|::Movable>,
                 base,
                 2u64,
@@ -448,13 +448,13 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
                 0u64,
                 base
             >(move part0);
-        let out_res1: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot1_addr>
+        let out_res1: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot1_addr>
             in |resident|::Resident::Live<|resident|::Movable> =
             |each|::into_one_at::<
                 SlotSpace,
-                |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+                |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
                     in |resident|::Resident::Live<|resident|::Movable>,
-                |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, slot1_addr>
+                |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, slot1_addr>
                     in |resident|::Resident::Live<|resident|::Movable>,
                 base,
                 2u64,
@@ -472,11 +472,11 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
             |resident|::move_out::<Pair, slot1_addr, 2u64>(slot1_addr, move out_res1);
         let { value as v1, vacated as vac1 } = moved1;
 
-        let merged_rest: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, slot1_addr, 6u64>
+        let merged_rest: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, slot1_addr, 6u64>
             in |region|::Region::Backed & |region|::Region::Vacant =
             |region|::merge_vacant::<
                 |region|::ActiveVirtual,
-                |region|::ReadWrite,
+                |region|::Access::ReadWrite,
                 |region|::UnknownFill,
                 slot1_addr,
                 2u64,
@@ -486,11 +486,11 @@ EachAtScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
                 6u64
             >(move vac1, move tail_reg);
 
-        let merged: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 8u64>
+        let merged: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 8u64>
             in |region|::Region::Backed & |region|::Region::Vacant =
             |region|::merge_vacant::<
                 |region|::ActiveVirtual,
-                |region|::ReadWrite,
+                |region|::Access::ReadWrite,
                 |region|::UnknownFill,
                 base,
                 2u64,
@@ -958,11 +958,11 @@ use {omega}/language/core/memory/resident.omg as resident;
 data SlotSpace {}
 
 machine illegal_unqualified_insert<base: address>(
-    unqualified: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+    unqualified: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
 ) {
     let e: |each|::EachAt<
         SlotSpace,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
             in |resident|::Resident::Live<|resident|::Movable>,
         base,
         8u64,
@@ -970,21 +970,21 @@ machine illegal_unqualified_insert<base: address>(
         1u64
     > in |each|::EachAt::Custody = |each|::from_one_at::<
         SlotSpace,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
             in |resident|::Resident::Live<|resident|::Movable>,
-        |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>,
+        |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>,
         base,
         8u64,
         0u64,
         1u64
     >(move unqualified);
-    let out: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+    let out: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
         in |resident|::Resident::Live<|resident|::Movable> =
         |each|::into_one_at::<
             SlotSpace,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
                 in |resident|::Resident::Live<|resident|::Movable>,
-            |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+            |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
                 in |resident|::Resident::Live<|resident|::Movable>,
             base,
             8u64,

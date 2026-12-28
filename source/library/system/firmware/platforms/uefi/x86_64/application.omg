@@ -264,7 +264,7 @@ machine discard_installed_image(
     reaches none
 {
     let { base, length, region as r, ticket as _ } = move image;
-    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed;
     let {} = raw;
 }
 
@@ -274,8 +274,8 @@ machine freeze_installed_image(
     reaches none
 {
     let { base, length, region as rw_vacant, ticket } = move image_grant;
-    let ro_vacant: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::attenuate_read_only::<|region|::ActiveVirtual, |region|::UnknownFill, base, length>(move rw_vacant);
-    let ro_occupied: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed = ro_vacant as - |region|::Region::Vacant;
+    let ro_vacant: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::attenuate_read_only::<|region|::ActiveVirtual, |region|::UnknownFill, base, length>(move rw_vacant);
+    let ro_occupied: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed = ro_vacant as - |region|::Region::Vacant;
     |firmware|::InstalledImageRegion {
         base: base,
         length: length,
@@ -299,12 +299,12 @@ machine wrap_initial_vacant(
 }
 
 machine forget_zeroed_root(
-    zeroed_root: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |firmware|::UefiRootTicket>
+    zeroed_root: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |firmware|::UefiRootTicket>
 ) -> |firmware|::UefiRootRegion
     reaches none
 {
     let { base, length, region as zeroed, ticket } = move zeroed_root;
-    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, base, length>(move zeroed);
     |backing|::AcquiredRegion {
         base: base,
         length: length,

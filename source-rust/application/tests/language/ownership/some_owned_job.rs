@@ -608,7 +608,7 @@ data RunContext [copy] {}
 RunScope satisfies |resident|::StackRegionScope<64u64, RunContext, bool8> {
     machine run<base: address>(
         runtime_base: address,
-        backing: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 64u64> in |region|::Region::Backed & |region|::Region::Vacant,
+        backing: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 64u64> in |region|::Region::Backed & |region|::Region::Vacant,
         context: RunContext
     ) -> |resident|::StackRegionReturn<base, 64u64, bool8>
         requires runtime_base == base, embed(base) % 8 == 0

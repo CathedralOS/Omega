@@ -54,6 +54,13 @@ executable Boolean check, and proving it never establishes `Backed` or any
 `Access` or `Fill` authority. See
 [counts and addresses](../language/counts_and_addresses.md).
 
+`Access` is a closed copyable sum. The mode is a compile-time argument, as
+in `Region<Space, Access::ReadOnly, Fill, base, length>`. The short case
+names below refer to that same declaration. A named constant evaluating
+to the same case identifies the same specialization. A case from another
+declaration, an integer and a user-defined marker cannot stand in for it.
+Selecting a case grants no backing, occupancy or mapping authority.
+
 Because `Backed` projects into `IntervalSet<AddressSpace>`, identical numeric
 addresses in distinct spaces—such as Process A virtual `0x1000`, Process B
 virtual `0x1000`, and `PhysicalRam` `0x1000`—live in distinct coordinate spaces

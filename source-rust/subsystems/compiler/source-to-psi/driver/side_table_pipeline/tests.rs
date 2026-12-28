@@ -3214,6 +3214,67 @@ fn provider_library_without_entry_fails_closed() {
 }
 
 #[test]
+fn case_index_on_an_explicit_constructor_preserves_the_selected_case() {
+    let source = r#"
+data Mode [copy] { case Off; case On; }
+data Range<const State: Mode> { n: u64; }
+machine read(value: Range<Mode::On>) -> u64 { value.n }
+machine main() -> u64 { read(Range::<Mode::On> { n: 17 }) }
+"#;
+    let artifact = publish_additive_portable(source, false).expect("same case in constructor");
+    assert_sealed_psi_artifact(&artifact);
+    let changed = source.replace("Range::<Mode::On>", "Range::<Mode::Off>");
+    let Err(diagnostics) = publish_additive_portable(&changed, false) else {
+        panic!("passed a differently indexed constructor");
+    };
+    assert!(format!("{diagnostics:?}").contains("State = Mode::On"));
+}
+
+#[test]
+fn case_index_checks_the_declared_sum_and_uses_the_evaluated_case() {
+    let source = r#"
+data Mode [copy] { case Off; case On; }
+data Other [copy] { case Off; case On; }
+const ENABLED: Mode = Mode::On;
+data Token<const State: Mode> [linear, erased] {}
+machine take(token: Token<Mode::On>) { let {} = move token; }
+machine main() -> u64 {
+    let t: Token<ENABLED> = Token {};
+    take(move t);
+    42
+}
+"#;
+    for arg in ["ENABLED", "Mode::On"] {
+        let program = source.replace("Token<ENABLED>", &format!("Token<{arg}>"));
+        let artifact = publish_additive_portable(&program, false)
+            .unwrap_or_else(|errors| panic!("{arg}: {errors:?}"));
+        assert_sealed_psi_artifact(&artifact);
+    }
+    let mismatch = source.replace("Token<ENABLED>", "Token<Mode::Off>");
+    assert!(publish_additive_portable(&mismatch, false).is_err());
+    let returning = source.replace(
+        "machine take(token: Token<Mode::On>) { let {} = move token; }",
+        "machine keep(token: Token<Mode::On>) -> Token<ENABLED> { move token }
+         machine take(token: Token<Mode::On>) { let {} = keep(move token); }",
+    );
+    let artifact = publish_additive_portable(&returning, false).expect("same case returned");
+    assert_sealed_psi_artifact(&artifact);
+    let changed = returning.replace("-> Token<ENABLED>", "-> Token<Mode::Off>");
+    let Err(diagnostics) = publish_additive_portable(&changed, false) else {
+        panic!("returned the wrong case");
+    };
+    assert!(format!("{diagnostics:?}").contains("State = Mode::Off"));
+    for arg in ["7", "Other::On", "true"] {
+        // Use the identical index at both sites to isolate carrier checking
+        // from ordinary argument compatibility.
+        let program = source
+            .replace("Token<ENABLED>", "Token<Mode::On>")
+            .replace("Token<Mode::On>", &format!("Token<{arg}>"));
+        assert!(publish_additive_portable(&program, false).is_err(), "{arg}");
+    }
+}
+
+#[test]
 fn qualified_const_generic_wrong_type_is_refused() {
     // Passing a `u64` const to a `const N: i32` parameter must still fail with TypeMismatch.
     let (neg_syntax, neg_sources) = parse_fixture_raw(
@@ -8560,7 +8621,7 @@ public data SlotBuffer<Value> [linear]
     base: address;
     count: u64;
     stride: u64;
-    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Value, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
 }
 
 public data SlotPair [linear] {
@@ -8666,7 +8727,7 @@ domain<T> T::Outbox;
 public data Backing [linear] {
     base: address;
     length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 data Run<P, T> [linear] {
@@ -9016,7 +9077,7 @@ public data PoolBuffer [linear]
     base: address;
     count: u64;
     stride: u64;
-    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, PoolState, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, PoolState, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
 }
 
 machine bump(pool: @mutable PoolState) -> u64
@@ -9075,7 +9136,7 @@ public data PoolBuffer [linear]
     base: address;
     count: u64;
     stride: u64;
-    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, PoolState, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, PoolState, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
 }
 
 machine bump(pool: @mutable PoolState) -> u64
@@ -9094,7 +9155,7 @@ reaches none {
     let count: u64 = pool_buffer.count;
     let stride: u64 = pool_buffer.stride;
     let pool_slice: @[PoolState] =
-        |resident|::borrow_slice::<|region|::ReadWrite, |resident|::Movable, PoolState, base, stride, count>(base, count, @pool_buffer.live);
+        |resident|::borrow_slice::<|region|::Access::ReadWrite, |resident|::Movable, PoolState, base, stride, count>(base, count, @pool_buffer.live);
     let _direct: u64 = match pool_slice.length >= 1u64 {
         true -> bump(@mutable pool_slice[0u64]),
         false -> 0u64
@@ -9128,7 +9189,7 @@ public data PoolBuffer [linear]
     base: address;
     count: u64;
     stride: u64;
-    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, PoolState, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, PoolState, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
 }
 
 machine bump_two(first: @mutable PoolState, second: @mutable PoolState) -> u64

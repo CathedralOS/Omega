@@ -643,12 +643,12 @@ machine storage_probe() {{
     ) {{
         |backing|::BackingOutcome::Acquired {{ mapping }} -> {{
             let {{ base, length, region as r, ticket as _ }} = move mapping;
-            let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+            let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
             let {{}} = raw;
         }},
         |backing|::BackingOutcome::AcquiredZeroed {{ mapping }} -> {{
             let {{ base, length, region as r, ticket as _ }} = move mapping;
-            let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+            let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
             let {{}} = raw;
         }},
         |backing|::BackingOutcome::Failed {{ reason as _ }} -> {{}}

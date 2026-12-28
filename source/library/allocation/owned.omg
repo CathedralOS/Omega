@@ -29,8 +29,8 @@ public data ResidentOwner<Pool, T> [linear]
     align: u64;
     tail_base: address;
     tail_length: u64;
-    resident [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>;
-    tail [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, tail_base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant;
+    resident [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>;
+    tail [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, tail_base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 public data ResidentOutcome<Pool, T> {
@@ -62,9 +62,9 @@ machine establish_checked<Pool, T>(
         true -> base,
         false -> ((base as u64) + element_size) as address
     };
-    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, element_size, tail_base, tail_length>(move whole);
+    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length, element_size, tail_base, tail_length>(move whole);
     let { left, right } = move parts;
-    let live: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, T, base, element_size>(
+    let live: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, T, base, element_size>(
         base,
         move left,
         move value
@@ -109,7 +109,7 @@ public machine borrow_resident<'view, Pool, T>(
     reaches none
 {
     let base: address = owner.base;
-    |resident|::borrow_resident::<|region|::ReadWrite, |resident|::Movable, T, base>(base, @owner.resident)
+    |resident|::borrow_resident::<|region|::Access::ReadWrite, |resident|::Movable, T, base>(base, @owner.resident)
 }
 
 public machine borrow_resident_mut<'view, Pool, T>(
@@ -139,7 +139,7 @@ public machine retire_resident<Pool, T>(
     let element_size: u64 = size_of::<T>();
     let moved: |resident|::MovedOut<|region|::ActiveVirtual, T, base, element_size> = |resident|::move_out::<T, base, element_size>(base, move live);
     let { value, vacated } = move moved;
-    let whole: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length, base, length>(
+    let whole: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length, base, length>(
         move vacated,
         move tail
     );
@@ -160,8 +160,8 @@ public data Owned<'lifetime, Backing, Rights, Reclamation, T> [linear]
     align: u64;
     tail_base: address;
     tail_length: u64;
-    resident [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>;
-    tail [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, tail_base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant;
+    resident [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>;
+    tail [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, tail_base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 public data OwnedOutcome<'lifetime, Backing, Rights, Reclamation, T> {
@@ -189,9 +189,9 @@ machine establish_owned_checked<'lifetime, Backing, Rights, Reclamation, T>(
         true -> base,
         false -> ((base as u64) + element_size) as address
     };
-    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, element_size, tail_base, tail_length>(move whole);
+    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length, element_size, tail_base, tail_length>(move whole);
     let { left, right } = move parts;
-    let live: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, T, base, element_size>(
+    let live: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, T, base, element_size>(
         base,
         move left,
         move value
@@ -238,7 +238,7 @@ public machine borrow<'view, 'lifetime, Backing, Rights, Reclamation, T>(
     reaches none
 {
     let base: address = owner.base;
-    |resident|::borrow_resident::<|region|::ReadWrite, |resident|::Movable, T, base>(base, @owner.resident)
+    |resident|::borrow_resident::<|region|::Access::ReadWrite, |resident|::Movable, T, base>(base, @owner.resident)
 }
 
 public machine borrow_mut<'view, 'lifetime, Backing, Rights, Reclamation, T>(
@@ -270,7 +270,7 @@ public machine retire<'lifetime, Backing, Rights, Reclamation, T>(
     let element_size: u64 = size_of::<T>();
     let moved: |resident|::MovedOut<|region|::ActiveVirtual, T, base, element_size> = |resident|::move_out::<T, base, element_size>(base, move live);
     let { value, vacated } = move moved;
-    let whole: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length, base, length>(
+    let whole: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length, base, length>(
         move vacated,
         move tail
     );

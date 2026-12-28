@@ -293,54 +293,31 @@ fn validate_core_resident_access(
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
-            "core memory resident operation lost its Access type parameter",
+            "core memory resident operation lost its access parameter",
         ));
     };
-    let Some(access_type_id) = type_arguments
-        .get(access_idx)
-        .copied()
-        .and_then(TypeId::new)
-    else {
+    let selected = type_arguments.get(access_idx).and_then(|&argument| {
+        let (super::super::context::CanonicalGenericArg::Raw(raw), _) =
+            context.canonicalize_generic_arg(argument, &[], 0)
+        else {
+            return None;
+        };
+        context.nullary_index_case(raw)
+    });
+    let Some((owner, case)) = selected else {
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
-            "core memory resident operation requires a closed Access type argument",
+            "core memory resident operation requires a closed access case",
         ));
     };
-    let Some(row) = context.typed.type_pool.row(access_type_id) else {
-        return Err(crate::reject(
-            bootstrap_machine,
-            call_source,
-            "core memory resident Access type argument has no concrete type row",
-        ));
-    };
-    if row.kind != typed_trees::side_table::TypeKind::Data {
-        return Err(crate::reject(
-            bootstrap_machine,
-            call_source,
-            "core memory resident operation requires ReadOnly or ReadWrite access",
-        ));
-    }
-    let Some(item_handle) = context.item_for_symbol(row.data_first) else {
-        return Err(crate::reject(
-            bootstrap_machine,
-            call_source,
-            "core memory resident Access type argument has no declaration",
-        ));
-    };
-    let Item::Data(data_def) = context.syntax.items.item(item_handle) else {
-        return Err(crate::reject(
-            bootstrap_machine,
-            call_source,
-            "core memory resident operation requires ReadOnly or ReadWrite access",
-        ));
-    };
+    // The sealed resident intrinsics can address only mapped core storage.
+    // Resolve the actual case declaration, including forwarded constants.
     let is_core_region = context
         .sources
-        .and_then(|sources| sources.bundled_core_file(data_def.name.source_span().source_id))
+        .and_then(|sources| sources.bundled_core_file(owner.name.source_span().source_id))
         == Some(language_core::bundled_files::BundledFile::CoreRegion);
-    let name = data_def.name.as_str(context.syntax);
-    if !is_core_region || !matches!(name, "ReadOnly" | "ReadWrite") {
+    if !is_core_region || !matches!(case.name.as_str(context.syntax), "ReadOnly" | "ReadWrite") {
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
@@ -1610,7 +1587,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                                 call_source,
                                 &machine_decl,
                                 &type_args,
-                                "Access",
+                                "Mode",
                             )?;
                         }
                         Intrinsic::CoreResidentAdoptZeroed => {
@@ -1620,7 +1597,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                                 call_source,
                                 &machine_decl,
                                 &type_args,
-                                "Access",
+                                "Mode",
                             )?;
                             validate_core_resident_zero_valid_value(
                                 context,
@@ -1648,7 +1625,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                                 call_source,
                                 &machine_decl,
                                 &type_args,
-                                "Access",
+                                "Mode",
                             )?;
                             validate_core_resident_plain_value(
                                 context,
@@ -1819,7 +1796,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                                 _ => extent_carrier,
                             };
                         let view_ref = type_arg_refs.first().copied().unwrap_or_default();
-                        if type_args.len() == 2
+                        if matches!(type_args.len(), 2 | 3)
                             && let Some(view_ty_id) =
                                 typed_trees::side_table::TypeId::new(type_args[0])
                             && let Some(crate::body::ValueType::Record(view_carrier, ..)) = context

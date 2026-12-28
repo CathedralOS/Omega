@@ -649,10 +649,21 @@ impl<'a> SideTableContext<'a> {
                         None
                     };
                     if let Some(symbol) = argument_symbol
-                        && let Some(tp_index) = machine_tparams.iter().position(|parameter| {
-                            self.resolved.parameter_symbol(parameter.name.source_span())
-                                == Some(symbol)
-                        })
+                        && let Some(tp_index) = self
+                            .boundary_method
+                            .and_then(|signature| {
+                                self.boundary_extent_index(
+                                    signature,
+                                    symbol,
+                                    spec_type_arguments.len(),
+                                )
+                            })
+                            .or_else(|| {
+                                machine_tparams.iter().position(|parameter| {
+                                    self.resolved.parameter_symbol(parameter.name.source_span())
+                                        == Some(symbol)
+                                })
+                            })
                         && let Some(&concrete_raw) = spec_type_arguments.get(tp_index)
                     {
                         instance_arguments.push(concrete_raw);

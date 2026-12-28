@@ -30,10 +30,10 @@ fn assert_denied(source: &str, domain: &str) {
 fn a_vacancy_removed_from_the_region_type_can_be_restored_to_the_same_region() {
     let source = r#"use {omega}/language/core/memory/region.omg as region;
 machine carry(
-    original: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant
-) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant
+    original: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant
+) -> |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant
 {
-    let storage: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed =
+    let storage: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed =
         original as = |region|::Region::Backed - |region|::Region::Vacant;
     storage as = |region|::Region::Backed + |region|::Region::Vacant
 }
@@ -44,8 +44,8 @@ machine main() {}
 
     let bare = source
         .replace(
-            "original: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant",
-            "original: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed",
+            "original: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant",
+            "original: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed",
         )
         .replace(
             "original as = |region|::Region::Backed - |region|::Region::Vacant;",
@@ -58,14 +58,14 @@ machine main() {}
 fn an_erased_vacancy_cannot_be_restored_on_another_region() {
     let source = r#"use {omega}/language/core/memory/region.omg as region;
 data Pair [linear, erased] {
-    first [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed;
-    second [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 8192, 64u64> in |region|::Region::Backed & |region|::Region::Vacant;
+    first [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed;
+    second [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 8192, 64u64> in |region|::Region::Backed & |region|::Region::Vacant;
 }
 machine carry(
-    vacant: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant,
-    other: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 8192, 64u64> in |region|::Region::Backed
+    vacant: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant,
+    other: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 8192, 64u64> in |region|::Region::Backed
 ) -> Pair {
-    let erased: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed =
+    let erased: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed =
         vacant as = |region|::Region::Backed - |region|::Region::Vacant;
     Pair { first: erased, second: other as = |region|::Region::Backed + |region|::Region::Vacant }
 }

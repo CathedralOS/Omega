@@ -14,7 +14,7 @@ public data Word {
 public data BackingWindow [linear] {
     base: address;
     length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 boundary trait NativeAllocation {
@@ -40,7 +40,7 @@ machine discard_window(
 )
     reaches none {
     let { base, length, region as r } = move window;
-    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw;
 }
 
@@ -65,8 +65,8 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let capacity: u64 = CAPACITY;
-        let forged_raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, raw_address, capacity> = |region|::Region {};
-        let forged_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, raw_address, capacity> in |region|::Region::Backed & |region|::Region::Vacant = forged_raw as + |region|::Region::Backed + |region|::Region::Vacant;
+        let forged_raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, raw_address, capacity> = |region|::Region {};
+        let forged_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, raw_address, capacity> in |region|::Region::Backed & |region|::Region::Vacant = forged_raw as + |region|::Region::Backed + |region|::Region::Vacant;
         let window: BackingWindow = BackingWindow {
             base: raw_address,
             length: capacity,
@@ -89,7 +89,7 @@ machine main()
         match align > 0u64 && (base as u64) % align == 0u64 && (second_base as u64) % align == 0u64 {
             true -> {
                 let half: u64 = 32u64;
-                let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, half, second_base, half> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, half, second_base, half>(move r);
+                let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, half, second_base, half> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length, half, second_base, half>(move r);
                 let { left, right } = move parts;
                 let first_in: BackingWindow = BackingWindow { base: base, length: half, region: move left };
                 let second_in: BackingWindow = BackingWindow { base: second_base, length: half, region: move right };
@@ -98,7 +98,7 @@ machine main()
                 done(move first, move second)
             },
             false -> {
-                let raw_discard: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+                let raw_discard: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
                 let {} = raw_discard;
                 bad()
             }
@@ -145,9 +145,9 @@ machine exercise(
     let slack_len: u64 = length - word_size;
     lemma_no_wrap_lt(base, word_size, length);
     let slack_base: address = ((base as u64) + word_size) as address;
-    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, word_size, slack_base, slack_len> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, word_size, slack_base, slack_len>(move r);
+    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, word_size, slack_base, slack_len> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length, word_size, slack_base, slack_len>(move r);
     let { left as cell_region, right as slack } = move parts;
-    mutable resident_cell: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, Word, base, word_size>(
+    mutable resident_cell: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, Word, base, word_size>(
         base,
         move cell_region,
         Word { prefix: 101u64, value: 17u64, suffix: 103u64 }
@@ -160,7 +160,7 @@ machine exercise(
         move resident_cell
     );
     let { value, vacated } = move extracted;
-    let restored: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, word_size, slack_base, slack_len, base, length>(
+    let restored: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, word_size, slack_base, slack_len, base, length>(
         move vacated,
         move slack
     );

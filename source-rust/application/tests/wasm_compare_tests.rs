@@ -843,7 +843,7 @@ reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap
 }
 
 machine exercise_bump(
-    raw: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |vm|::OsPageTicket>
+    raw: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |vm|::OsPageTicket>
 )
 reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap
 {
@@ -854,8 +854,8 @@ reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap
         },
         true -> {
             let { base, length, region as r, ticket } = move raw;
-            let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
-                |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move r);
+            let unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, base, length>(move r);
             let vacant: |bump_mem|::VacantStorage = |ext|::Extent {
                 base: base,
                 length: length,

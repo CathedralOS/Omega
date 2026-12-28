@@ -21,7 +21,7 @@ data CursorSlot [linear]
 {
     base: address;
     length: u64;
-    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, 0u64, 1u64> in |each|::EachAt::Custody;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, 0u64, 1u64> in |each|::EachAt::Custody;
     ticket: |virtual_memory|::OsPageTicket;
 }
 
@@ -69,12 +69,12 @@ machine update_cursor_words(
 
 machine retire_cursor_slot(
     slot: CursorSlot
-) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
     requires slot.length == 8u64
     reaches none
 {
     let { base, length, live, ticket } = move slot;
-    let retired: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, u64, base, 8u64, 1u64, length>(move live);
+    let retired: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |resident|::Movable, u64, base, 8u64, 1u64, length>(move live);
     |backing|::AcquiredRegion {
         base: base,
         length: length,
@@ -126,7 +126,7 @@ public AlphaBootstrapVirtualMemory satisfies |virtual_memory|::VirtualMemoryHost
                             |virtual_memory|::VirtualMemoryResult::Failed { code: -12i32 }
                         },
                         true -> {
-                            let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, 0u64, 1u64> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, u64, base, 8u64, 1u64, length>(move region_handle);
+                            let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, 0u64, 1u64> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base, 8u64, 1u64, length>(move region_handle);
                             mutable slot: CursorSlot = CursorSlot {
                                 base: base,
                                 length: length,
@@ -149,7 +149,7 @@ public AlphaBootstrapVirtualMemory satisfies |virtual_memory|::VirtualMemoryHost
     }
 
     machine deallocate(
-        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
     )
         reaches |virtual_memory|::OsPageMemory
     {

@@ -152,8 +152,8 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
         let { base, length } = request;
         let outcome: |backing|::BackingOutcome<|region|::ActiveVirtual, |firmware|::UefiRootTicket, u64> = match length <= 1048576u64 && base <= 18446744073708503039 {
             true -> {
-                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
-                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
                     raw as + |region|::Region::Backed + |region|::Region::Vacant;
                 |backing|::BackingOutcome::Acquired {
                     mapping: |backing|::AcquiredRegion {
@@ -179,11 +179,11 @@ public ReturningApp satisfies |firmware|::UefiApplicationEntry {
       crashes? Trap crashes? Abort
     {
         let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
-        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_length> =
+        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, image_base, image_length> =
             image_region as - |region|::Region::Backed;
         let {} = raw_image_region;
         let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move initial_storage;
-        let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+        let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
             storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
         let {} = raw_storage_region;
         transition image_base != 0
@@ -204,11 +204,11 @@ machine semantic_entry(
     storage: |firmware|::UefiRootRegion
 ) crashes Abort {
     let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
-    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
+    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, image_base, image_length> =
         image_region as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw_image_region;
     let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move storage;
-    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
         storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw_storage_region;
     crash Abort;
@@ -512,8 +512,8 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
         let { base, length } = request;
         let outcome: |backing|::BackingOutcome<|region|::ActiveVirtual, |firmware|::UefiRootTicket, u64> = match length <= 1048576u64 && base <= 18446744073708503039 {
             true -> {
-                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
-                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
                     raw as + |region|::Region::Backed + |region|::Region::Vacant;
                 |backing|::BackingOutcome::Acquired {
                     mapping: |backing|::AcquiredRegion {
@@ -539,11 +539,11 @@ public ReturningApp satisfies |firmware|::UefiApplicationEntry {
       crashes? Trap crashes? Abort
     {
         let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
-        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_length> =
+        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, image_base, image_length> =
             image_region as - |region|::Region::Backed;
         let {} = raw_image_region;
         let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move initial_storage;
-        let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+        let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
             storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
         let {} = raw_storage_region;
         // Verify exact trimmed image grant [0x100000, 0x110000), separate initial
@@ -898,7 +898,7 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
         console.mode = 0x300048;
         let image_base: address = 0x100000;
         let image_len: u64 = 0x10000u64;
-        let raw_image: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_len> = |region|::Region {};
+        let raw_image: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, image_base, image_len> = |region|::Region {};
         let fake_image: |firmware|::InstalledImageRegion = |firmware|::InstalledImageRegion {
             base: image_base,
             length: image_len,
@@ -907,7 +907,7 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
         };
         let storage_base: address = 0x200000;
         let storage_len: u64 = 0x10000u64;
-        let raw_storage: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_len> = |region|::Region {};
+        let raw_storage: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, storage_base, storage_len> = |region|::Region {};
         let fake_storage: |firmware|::InitialVacantRegion = |firmware|::InitialVacantRegion {
             base: storage_base,
             length: storage_len,
@@ -924,11 +924,11 @@ machine semantic_entry(
     storage: |firmware|::UefiRootRegion
 ) crashes Abort {
     let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
-    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
+    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, image_base, image_length> =
         image_region as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw_image_region;
     let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move storage;
-    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
         storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw_storage_region;
     crash Abort;
@@ -963,11 +963,11 @@ machine semantic_entry(
     storage: |firmware|::UefiRootRegion
 ) crashes Abort {
     let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
-    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
+    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, image_base, image_length> =
         image_region as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw_image_region;
     let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move storage;
-    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
         storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw_storage_region;
     crash Abort;
@@ -983,17 +983,17 @@ use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 
 machine discard_root(root: |firmware|::UefiRootRegion) reaches none {
     let { base, length, region as r, ticket as _ } = move root;
-    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> =
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> =
         r as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw;
 }
 
 machine forget_zeroed_root(
-    zeroed_root: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |firmware|::UefiRootTicket>
+    zeroed_root: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |firmware|::UefiRootTicket>
 ) -> |firmware|::UefiRootRegion reaches none {
     let { base, length, region as zeroed, ticket } = move zeroed_root;
-    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
-        |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+        |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, base, length>(move zeroed);
     |backing|::AcquiredRegion {
         base: base,
         length: length,
@@ -1060,9 +1060,9 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
             console.enable_cursor = 0x300040;
             console.mode = 0x300048;
             let { base as image_base, length as image_length, region as rw_vacant, ticket as image_ticket } = move image_grant;
-            let ro_vacant: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_length> in |region|::Region::Backed & |region|::Region::Vacant =
+            let ro_vacant: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, image_base, image_length> in |region|::Region::Backed & |region|::Region::Vacant =
                 |region|::attenuate_read_only::<|region|::ActiveVirtual, |region|::UnknownFill, image_base, image_length>(move rw_vacant);
-            let ro_occupied: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_length> in |region|::Region::Backed =
+            let ro_occupied: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, image_base, image_length> in |region|::Region::Backed =
                 ro_vacant as - |region|::Region::Vacant;
             let installed_image: |firmware|::InstalledImageRegion = |firmware|::InstalledImageRegion {
                 base: image_base,
@@ -1205,8 +1205,8 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
         let { base, length } = request;
         let outcome: |backing|::BackingOutcome<|region|::ActiveVirtual, |firmware|::UefiRootTicket, u64> = match length <= 1048576u64 && base <= 18446744073708503039 {
             true -> {
-                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
-                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
                     raw as + |region|::Region::Backed + |region|::Region::Vacant;
                 |backing|::BackingOutcome::Acquired {
                     mapping: |backing|::AcquiredRegion {
@@ -1230,11 +1230,11 @@ public ReturningApp satisfies |firmware|::UefiApplicationEntry {
         console_output: @|firmware|::EfiTextOutputProtocol
     ) reaches |process|::StandardOutput crashes? Trap crashes? Abort {
         let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
-        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_length> =
+        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, image_base, image_length> =
             image_region as - |region|::Region::Backed;
         let {} = raw_image_region;
         let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move initial_storage;
-        let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+        let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
             storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
         let {} = raw_storage_region;
         let _p: address = console_output.output_string;
@@ -1246,11 +1246,11 @@ machine semantic_entry(
     storage: |firmware|::UefiRootRegion
 ) crashes Abort {
     let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
-    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
+    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, image_base, image_length> =
         image_region as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw_image_region;
     let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move storage;
-    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
         storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw_storage_region;
     crash Abort;

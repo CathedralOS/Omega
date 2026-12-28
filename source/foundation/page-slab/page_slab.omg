@@ -16,7 +16,7 @@ public data Extent [linear]
 {
     base: address;
     length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 public data ZeroedExtent [linear]
@@ -24,7 +24,7 @@ public data ZeroedExtent [linear]
 {
     base: address;
     length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 public data ZeroedExtentParts [linear] {
@@ -39,7 +39,7 @@ public machine forget_zeroed(
     reaches none
 {
     let { base, length, region as zeroed } = move extent;
-    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, base, length>(move zeroed);
     Extent { base: base, length: length, region: move unknown }
 }
 
@@ -57,7 +57,7 @@ public machine split_zeroed_extent(
     let rest_length: u64 = length - requested;
     let outcome: ZeroedExtentParts = match requested == length {
         true -> {
-            let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, requested, base, rest_length>(move whole_region);
+            let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, length, requested, base, rest_length>(move whole_region);
             let { left, right } = move parts;
             ZeroedExtentParts {
                 taken: ZeroedExtent { base: base, length: requested, region: move left },
@@ -67,7 +67,7 @@ public machine split_zeroed_extent(
         false ->
             match requested == 0u64 {
                 true -> {
-                    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, requested, base, rest_length>(move whole_region);
+                    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, length, requested, base, rest_length>(move whole_region);
                     let { left, right } = move parts;
                     ZeroedExtentParts {
                         taken: ZeroedExtent { base: base, length: requested, region: move left },
@@ -76,7 +76,7 @@ public machine split_zeroed_extent(
                 },
                 false -> {
                     let rest_base: address = base + requested;
-                    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, requested, rest_base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, requested, rest_base, rest_length>(move whole_region);
+                    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, requested, rest_base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, length, requested, rest_base, rest_length>(move whole_region);
                     let { left, right } = move parts;
                     ZeroedExtentParts {
                         taken: ZeroedExtent { base: base, length: requested, region: move left },
@@ -115,7 +115,7 @@ public machine merge_extents(
         false -> left_base
     };
     let merged_length: u64 = left_length + right_length;
-    let combined: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, merged_base, merged_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, left_base, left_length, right_base, right_length, merged_base, merged_length>(
+    let combined: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, merged_base, merged_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, left_base, left_length, right_base, right_length, merged_base, merged_length>(
         move left_region,
         move right_region
     );
@@ -134,7 +134,7 @@ public data Run<T> [linear]
     count: u64;
     stride: u64;
     byte_length [erased]: u64;
-    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
 }
 
 public data RunParts<T> [linear] {
@@ -307,7 +307,7 @@ public machine empty_at_address<T>(
     reaches none
 {
     let element_stride: u64 = size_of::<T>();
-    let empty_live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, 0u64> in |each|::EachAt::Custody = |each|::empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64>();
+    let empty_live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, 0u64> in |each|::EachAt::Custody = |each|::empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64>();
     Run {
         base: base,
         count: 0u64,
@@ -324,7 +324,7 @@ public machine retire_empty<T>(
     reaches none
 {
     let { base, count, stride, live } = move run;
-    |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count>(move live);
+    |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count>(move live);
 }
 
 public machine as_slice<'backing, T>(
@@ -336,7 +336,7 @@ public machine as_slice<'backing, T>(
     let base: address = run.base;
     let count: u64 = run.count;
     let stride: u64 = run.stride;
-    |resident|::borrow_slice::<|region|::ReadWrite, |resident|::Movable, T, base, stride, count>(base, count, @run.live)
+    |resident|::borrow_slice::<|region|::Access::ReadWrite, |resident|::Movable, T, base, stride, count>(base, count, @run.live)
 }
 
 public machine as_mut_slice<'backing, T>(
@@ -362,7 +362,7 @@ public machine adopt_zeroed<T>(
     let { base, length, region as zeroed } = move storage;
     let element_stride: u64 = size_of::<T>();
     lemma_no_wrap_eq(base, length, count, element_stride);
-    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, count> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, T, base, element_stride, count, length>(move zeroed);
+    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, count> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base, element_stride, count, length>(move zeroed);
     Run {
         base: base,
         count: count,
@@ -380,7 +380,7 @@ public machine retire_plain<T>(
 {
     let { base, count, stride, live } = move run;
     let byte_length: u64 = count * size_of::<T>();
-    let vacated: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, T, base, stride, count, byte_length>(move live);
+    let vacated: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |resident|::Movable, T, base, stride, count, byte_length>(move live);
     Extent { base: base, length: byte_length, region: move vacated }
 }
 
@@ -398,12 +398,12 @@ public machine split<T>(
     let left_bytes: u64 = cut * size_of::<T>();
     let right_count: u64 = count - cut;
     let right_bytes: u64 = total_bytes - left_bytes;
-    let split_parts: |each|::EachAtParts<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, cut, count> = |each|::split_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count, cut>(move live);
+    let split_parts: |each|::EachAtParts<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, cut, count> = |each|::split_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count, cut>(move live);
     let { left as left_live, right as right_unshifted } = move split_parts;
     let outcome: RunParts<T> = match cut < count {
         false -> {
-            |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, cut, count>(move right_unshifted);
-            let empty_right: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, 0u64> in |each|::EachAt::Custody = |each|::empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64>();
+            |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, cut, count>(move right_unshifted);
+            let empty_right: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, 0u64> in |each|::EachAt::Custody = |each|::empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64>();
             RunParts {
                 left: Run {
                     base: base,
@@ -426,7 +426,7 @@ public machine split<T>(
             lemma_mul_lt(cut, count, stride, left_bytes, total_bytes);
             lemma_no_wrap_lt(base, left_bytes, total_bytes);
             let right_base: address = base + left_bytes;
-            let right_live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, right_base> in |resident|::Resident::Live<|resident|::Movable>, right_base, stride, 0u64, right_count> in |each|::EachAt::Custody = |each|::shift_left_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, right_base> in |resident|::Resident::Live<|resident|::Movable>, base, right_base, stride, cut, count, cut, 0u64, right_count>(move right_unshifted);
+            let right_live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, right_base> in |resident|::Resident::Live<|resident|::Movable>, right_base, stride, 0u64, right_count> in |each|::EachAt::Custody = |each|::shift_left_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, right_base> in |resident|::Resident::Live<|resident|::Movable>, base, right_base, stride, cut, count, cut, 0u64, right_count>(move right_unshifted);
             RunParts {
                 left: Run {
                     base: base,
@@ -1172,7 +1172,7 @@ public machine release_hetero8<A, B, C, D, E, F, G, H>(
     let prefix: Extent = retire_chunk8::<A, B, C, D, E, F, G, H>(move tree);
     let whole: Extent = merge_extents(move prefix, move tail_slack);
     let { base, length, region as raw_r } = move whole;
-    |virtual_memory|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> {
+    |virtual_memory|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> {
         base: base,
         length: length,
         region: move raw_r,
@@ -1411,7 +1411,7 @@ public machine deallocate_extent(
     reaches |virtual_memory|::OsPageMemory
 {
     let { base, length, region as raw_r } = move whole;
-    |virtual_memory|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> {
+    |virtual_memory|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> {
         base: base,
         length: length,
         region: move raw_r,

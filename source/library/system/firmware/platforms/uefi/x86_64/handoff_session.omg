@@ -21,6 +21,7 @@
 use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/types/reflect.omg;
 use calling/calling.omg as abi;
 use calling/platforms/uefi/x86_64/calling.omg as uefi_calling;
@@ -542,14 +543,14 @@ public machine free_pool<'p>(
 // Post-exit physical RAM grant chain (`uefi_entry.md#returning-uefi-firmware-services`):
 // `GetMemoryMap` -> `EfiMemoryMapSnapshot` -> `ExitBootServices` ->
 // `BootServicesExited` + `EfiMemoryMapSnapshot in Finalized` -> `BackedRange`.
-public domain |backing|::BackedRange::EfiPostExitRam access |layout|::IssuedBy<|reflect|::callable(EfiPostExitRamProvider::claim_ram_backing)>;
+public domain |backing|::BackedRange<|region|::Access::ReadWrite>::EfiPostExitRam access |layout|::IssuedBy<|reflect|::callable(EfiPostExitRamProvider::claim_ram_backing)>;
 
 public boundary trait EfiPostExitRamProvider {
     machine claim_ram_backing<'e, 'm>(
         exited: @'e |session|::BootServicesExited in Exited,
         snapshot: @'m EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Finalized,
         descriptor_index: u64
-    ) -> |backing|::BackedRange
+    ) -> |backing|::BackedRange<|region|::Access::ReadWrite>
         requires descriptor_index < snapshot.map_size / snapshot.descriptor_size
         ensures result in EfiPostExitRam
         reaches none
@@ -557,7 +558,7 @@ public boundary trait EfiPostExitRamProvider {
         crashes? Abort;
 
     machine release_ram_backing(
-        ram: |backing|::BackedRange in EfiPostExitRam
+        ram: |backing|::BackedRange<|region|::Access::ReadWrite> in EfiPostExitRam
     )
         reaches none;
 }
@@ -566,7 +567,7 @@ public machine claim_post_exit_ram_backing<'e, 'm>(
     exited: @'e |session|::BootServicesExited in Exited,
     snapshot: @'m EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Finalized,
     descriptor_index: u64
-) -> |backing|::BackedRange in EfiPostExitRam
+) -> |backing|::BackedRange<|region|::Access::ReadWrite> in EfiPostExitRam
     requires descriptor_index < snapshot.map_size / snapshot.descriptor_size
     reaches none
     invokes EfiPostExitRamProvider
@@ -579,7 +580,7 @@ public machine claim_post_exit_ram_backing<'e, 'm>(
 // Post-exit physical-mode survival of `EfiSystemTable` and
 // `EfiRuntimeServicesTable` (`EfiRuntimeServicesData`, UEFI 2.11 §4.3, §7.4,
 // §8.4) up to the one-shot linear `SetVirtualAddressMap` phase boundary.
-public domain |backing|::BackedRange::EfiPostExitRuntimeServicesTableBacking access |layout|::IssuedBy<|reflect|::callable(EfiPostExitRuntimeBackings::runtime_services_backing)>;
+public domain |backing|::BackedRange<|region|::Access::ReadWrite>::EfiPostExitRuntimeServicesTableBacking access |layout|::IssuedBy<|reflect|::callable(EfiPostExitRuntimeBackings::runtime_services_backing)>;
 
 public domain |tables|::EfiRuntimeServicesFields::EfiPostExitRuntimeServicesTableProvenance access |layout|::IssuedBy<|reflect|::callable(view_post_exit_runtime_services_table)>;
 
@@ -587,7 +588,7 @@ public boundary trait EfiPostExitRuntimeBackings {
     machine runtime_services_backing<'r, 'st>(
         runtime: @'r |session|::EfiRuntimeServicesSession in PhysicalMode,
         system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |backing|::BackedRange
+    ) -> |backing|::BackedRange<|region|::Access::ReadWrite>
         requires system_table.runtime_services != 0u64
         ensures result in EfiPostExitRuntimeServicesTableBacking, embed(result.base) == embed(system_table.runtime_services), result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
         reaches none
@@ -595,7 +596,7 @@ public boundary trait EfiPostExitRuntimeBackings {
         crashes? Abort;
 
     machine release_runtime_services_backing(
-        storage: |backing|::BackedRange in EfiPostExitRuntimeServicesTableBacking
+        storage: |backing|::BackedRange<|region|::Access::ReadWrite> in EfiPostExitRuntimeServicesTableBacking
     )
         reaches none;
 }
@@ -630,7 +631,7 @@ public machine post_exit_system_table_runtime_services<'v, 'r>(
 public machine post_exit_runtime_services_backing<'r, 'st>(
     runtime: @'r |session|::EfiRuntimeServicesSession in PhysicalMode,
     system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-) -> |backing|::BackedRange in EfiPostExitRuntimeServicesTableBacking
+) -> |backing|::BackedRange<|region|::Access::ReadWrite> in EfiPostExitRuntimeServicesTableBacking
     requires system_table.runtime_services != 0u64
     ensures embed(result.base) == embed(system_table.runtime_services), result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
     reaches none
@@ -642,9 +643,9 @@ public machine post_exit_runtime_services_backing<'r, 'st>(
 }
 
 public machine view_post_exit_runtime_services_table<'storage>(
-    storage: @'storage |backing|::BackedRange in EfiPostExitRuntimeServicesTableBacking
+    storage: @'storage |backing|::BackedRange<|region|::Access::ReadWrite> in EfiPostExitRuntimeServicesTableBacking
 ) -> |layout|::AccessOutcome<@'storage |tables|::EfiRuntimeServicesTable in |table_views|::EfiRuntimeServicesFirmwareTable & EfiPostExitRuntimeServicesTableProvenance, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    let outcome: |layout|::AccessOutcome<@'storage |tables|::EfiRuntimeServicesTable in |table_views|::EfiRuntimeServicesFirmwareTable, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> = |access|::view_backing::<|tables|::EfiRuntimeServicesTable in |table_views|::EfiRuntimeServicesFirmwareTable, |table_views|::EfiFirmwareTableRole>(storage as - EfiPostExitRuntimeServicesTableBacking);
+    let outcome: |layout|::AccessOutcome<@'storage |tables|::EfiRuntimeServicesTable in |table_views|::EfiRuntimeServicesFirmwareTable, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> = |access|::view_backing::<|tables|::EfiRuntimeServicesTable in |table_views|::EfiRuntimeServicesFirmwareTable, |table_views|::EfiFirmwareTableRole, |region|::Access::ReadWrite>(storage as - EfiPostExitRuntimeServicesTableBacking);
     transition outcome {
         |layout|::AccessOutcome::Ready { view } ->
             |layout|::AccessOutcome::Ready {
@@ -660,7 +661,7 @@ public machine view_post_exit_runtime_services_table<'storage>(
 // relocation and no second `SetVirtualAddressMap` call can compile.
 public machine set_virtual_address_map(
     runtime: |session|::EfiRuntimeServicesSession in PhysicalMode,
-    rt_backing: |backing|::BackedRange in EfiPostExitRuntimeServicesTableBacking,
+    rt_backing: |backing|::BackedRange<|region|::Access::ReadWrite> in EfiPostExitRuntimeServicesTableBacking,
     memory_map_size: u64,
     descriptor_size: u64,
     descriptor_version: u32,
@@ -683,7 +684,7 @@ public machine set_virtual_address_map(
     }
 
     machine invoke_relocation(
-        rt_backing: @|backing|::BackedRange in EfiPostExitRuntimeServicesTableBacking,
+        rt_backing: @|backing|::BackedRange<|region|::Access::ReadWrite> in EfiPostExitRuntimeServicesTableBacking,
         memory_map_size: u64,
         descriptor_size: u64,
         descriptor_version: u32,
