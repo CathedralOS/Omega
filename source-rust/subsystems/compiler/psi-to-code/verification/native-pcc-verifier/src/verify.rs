@@ -868,6 +868,8 @@ fn verify_x86_64_function(
     let mut previous_span_was_verified_epilogue = false;
     let mut current_body_span: Option<usize> = None;
     let mut body_span_sp_delta = 0i64;
+    let mut body_span_temp_save = BodySpanTempCalleeSave::default();
+    let mut protected_temp_save_spans: Vec<(u32, u32)> = Vec::new();
 
     for record_index in 0..decoded_insns.len() {
         let record = &decoded_insns[record_index];
@@ -885,8 +887,19 @@ fn verify_x86_64_function(
                     actual_delta: body_span_sp_delta,
                 });
             }
+            if let Some(err) = body_span_temp_save.first_dirty_error(machine_id) {
+                return Err(err);
+            }
+            if body_span_temp_save.had_temp_clobber {
+                let prev_span = op_spans[prev_body_span];
+                protected_temp_save_spans.push((
+                    prev_span.code_offset,
+                    prev_span.code_offset + prev_span.code_len,
+                ));
+            }
             current_body_span = None;
             body_span_sp_delta = 0;
+            body_span_temp_save.reset();
         }
 
         // Finish previous epilogue span when transitioning to a new span.
@@ -1038,6 +1051,7 @@ fn verify_x86_64_function(
             if current_body_span != Some(record.span_index) {
                 current_body_span = Some(record.span_index);
                 body_span_sp_delta = 0;
+                body_span_temp_save.reset();
             }
             // 1. Body instructions must keep RSP balanced within every OpSpan.
             //    `TemporaryBytesV1` spans (e.g. `pushfq; pop`, `push; popfq`, or
@@ -1091,16 +1105,152 @@ fn verify_x86_64_function(
                     actual_delta: body_span_sp_delta,
                 });
             }
-            // 2. Body instructions must never clobber an unsaved callee-saved register.
+            // 2. Body instructions must never clobber an unsaved callee-saved register,
+            //    except when saved into an unmodified volatile GPR at span entry and
+            //    restored via a full 64-bit move on every path before exiting the OpSpan.
             let unsaved_callee_gpr = abi_callee_gpr & !expected_callee_gpr;
-            let clobbered_gpr = insn.gpr_writes & unsaved_callee_gpr;
-            if clobbered_gpr != 0 {
-                return Err(NativePccError::CalleeSavedRegisterClobbered {
-                    machine_id,
-                    offset: record.offset,
-                    register: clobbered_gpr.trailing_zeros() as u8,
-                    is_vector: false,
-                });
+            let insn_start = record.offset as usize;
+            let insn_end_usize = insn_start + usize::from(insn.len);
+            let insn_bytes = &code_bytes[insn_start..insn_end_usize];
+            let span_end = span.code_offset + span.code_len;
+            let mov64_pair = decode_x86_mov_r64_r64(insn_bytes);
+
+            let mut recorded_entry_save_for: Option<u8> = None;
+            let mut restored_callee_reg: Option<u8> = None;
+
+            if let Some((dst_reg, src_reg)) = mov64_pair {
+                if !body_span_temp_save.seen_branch
+                    && body_span_temp_save.dirty_mask == 0
+                    && dst_reg != src_reg
+                    && dst_reg != X86_REG_RSP
+                    && (unsaved_callee_gpr & gpr_bit(src_reg)) != 0
+                    && (unsaved_callee_gpr & gpr_bit(dst_reg)) == 0
+                    && body_span_temp_save.saved_in[usize::from(src_reg)].is_none()
+                    && !body_span_temp_save.saved_in.contains(&Some(dst_reg))
+                {
+                    body_span_temp_save.saved_in[usize::from(src_reg)] = Some(dst_reg);
+                    body_span_temp_save.used_temp_save = true;
+                    recorded_entry_save_for = Some(src_reg);
+                } else if (unsaved_callee_gpr & gpr_bit(dst_reg)) != 0
+                    && insn.gpr_writes == gpr_bit(dst_reg)
+                    && body_span_temp_save.saved_in[usize::from(dst_reg)] == Some(src_reg)
+                    && record.offset >= body_span_temp_save.max_dirty_branch_target
+                {
+                    body_span_temp_save.dirty_mask &= !gpr_bit(dst_reg);
+                    body_span_temp_save.saved_in[usize::from(dst_reg)] = None;
+                    restored_callee_reg = Some(dst_reg);
+                }
+            }
+
+            if restored_callee_reg.is_none() {
+                let mut clobbered_gpr = insn.gpr_writes & unsaved_callee_gpr;
+                while clobbered_gpr != 0 {
+                    let reg = clobbered_gpr.trailing_zeros() as u8;
+                    clobbered_gpr &= clobbered_gpr - 1;
+                    if body_span_temp_save.saved_in[usize::from(reg)].is_some() {
+                        if (body_span_temp_save.dirty_mask & gpr_bit(reg)) == 0 {
+                            body_span_temp_save.first_dirty_offset[usize::from(reg)] =
+                                record.offset;
+                        }
+                        body_span_temp_save.dirty_mask |= gpr_bit(reg);
+                        body_span_temp_save.had_temp_clobber = true;
+                    } else {
+                        return Err(NativePccError::CalleeSavedRegisterClobbered {
+                            machine_id,
+                            offset: record.offset,
+                            register: reg,
+                            is_vector: false,
+                        });
+                    }
+                }
+            }
+
+            // Writing the volatile holding register invalidates its saved backup; if the
+            // backed callee-saved register is already dirty, fail closed immediately.
+            for reg_idx in 0..16usize {
+                if recorded_entry_save_for == Some(reg_idx as u8) {
+                    continue;
+                }
+                if let Some(hold_reg) = body_span_temp_save.saved_in[reg_idx]
+                    && (insn.gpr_writes & gpr_bit(hold_reg)) != 0
+                {
+                    if (body_span_temp_save.dirty_mask & gpr_bit(reg_idx as u8)) != 0 {
+                        return Err(NativePccError::CalleeSavedRegisterClobbered {
+                            machine_id,
+                            offset: record.offset,
+                            register: reg_idx as u8,
+                            is_vector: false,
+                        });
+                    }
+                    body_span_temp_save.saved_in[reg_idx] = None;
+                }
+            }
+
+            // Control flow while an unsaved callee-saved register is temporarily dirty is
+            // permitted ONLY for strictly forward internal branches within the same OpSpan.
+            if is_control_flow
+                && (body_span_temp_save.dirty_mask != 0 || body_span_temp_save.used_temp_save)
+            {
+                body_span_temp_save.seen_branch = true;
+                match insn.kind {
+                    X86InsnKind::JumpRel | X86InsnKind::CondJumpRel => {
+                        let Some(rel) = insn.rel_branch_target else {
+                            if let Some(err) = body_span_temp_save.first_dirty_error(machine_id) {
+                                return Err(err);
+                            }
+                            return Err(NativePccError::InvalidBranchTarget {
+                                machine_id,
+                                offset: record.offset,
+                                target_offset: -1,
+                            });
+                        };
+                        let target =
+                            i64::from(record.offset) + i64::from(insn.len) + i64::from(rel);
+                        let strictly_forward_in_span =
+                            target > i64::from(record.offset) && target < i64::from(span_end);
+                        if body_span_temp_save.dirty_mask != 0 {
+                            if !strictly_forward_in_span {
+                                return Err(body_span_temp_save
+                                    .first_dirty_error(machine_id)
+                                    .expect("dirty_mask non-zero"));
+                            }
+                            let target_u32 = target as u32;
+                            if target_u32 > body_span_temp_save.max_dirty_branch_target {
+                                body_span_temp_save.max_dirty_branch_target = target_u32;
+                            }
+                        } else if body_span_temp_save.had_temp_clobber
+                            && target <= i64::from(record.offset)
+                        {
+                            return Err(NativePccError::InvalidBranchTarget {
+                                machine_id,
+                                offset: record.offset,
+                                target_offset: target,
+                            });
+                        }
+                    }
+                    X86InsnKind::CallRel
+                    | X86InsnKind::CallIndirect
+                    | X86InsnKind::JumpIndirect
+                    | X86InsnKind::Return
+                    | X86InsnKind::Trap
+                    | X86InsnKind::Syscall => {
+                        if let Some(err) = body_span_temp_save.first_dirty_error(machine_id) {
+                            return Err(err);
+                        }
+                    }
+                    X86InsnKind::Nop
+                    | X86InsnKind::Push { .. }
+                    | X86InsnKind::Pop { .. }
+                    | X86InsnKind::StackAdjust { .. }
+                    | X86InsnKind::StackProbeTouch
+                    | X86InsnKind::Move
+                    | X86InsnKind::Lea
+                    | X86InsnKind::Alu
+                    | X86InsnKind::VectorOrFloat
+                    | X86InsnKind::FenceOrSystem
+                    | X86InsnKind::StringOp
+                    | X86InsnKind::Atomic => {}
+                }
             }
             let unsaved_callee_vec = abi_callee_vec & !expected_callee_vec;
             let clobbered_vec = insn.vec_writes & unsaved_callee_vec;
@@ -1143,15 +1293,62 @@ fn verify_x86_64_function(
     emitted_psi_ops.sort_unstable();
     emitted_psi_ops.dedup();
 
-    if let Some(prev_body_span) = current_body_span
-        && body_span_sp_delta != 0
-    {
-        return Err(NativePccError::StackPointerUnbalanced {
-            machine_id,
-            offset: op_spans[prev_body_span].code_offset,
-            expected_delta: 0,
-            actual_delta: body_span_sp_delta,
-        });
+    if let Some(prev_body_span) = current_body_span {
+        if body_span_sp_delta != 0 {
+            return Err(NativePccError::StackPointerUnbalanced {
+                machine_id,
+                offset: op_spans[prev_body_span].code_offset,
+                expected_delta: 0,
+                actual_delta: body_span_sp_delta,
+            });
+        }
+        if let Some(err) = body_span_temp_save.first_dirty_error(machine_id) {
+            return Err(err);
+        }
+        if body_span_temp_save.had_temp_clobber {
+            let prev_span = op_spans[prev_body_span];
+            protected_temp_save_spans.push((
+                prev_span.code_offset,
+                prev_span.code_offset + prev_span.code_len,
+            ));
+        }
+    }
+
+    // Forbid any external or backward branch from jumping into the interior of a
+    // self-contained register-preserving OpSpan (which would bypass its entry save).
+    if !protected_temp_save_spans.is_empty() {
+        for record in &decoded_insns {
+            if matches!(
+                record.insn.kind,
+                X86InsnKind::JumpRel | X86InsnKind::CondJumpRel
+            ) && let Some(rel) = record.insn.rel_branch_target
+            {
+                let span = op_spans[record.span_index];
+                let is_tail_call_jump = (span.flags & OP_SPAN_FLAG_TAIL_CALL) != 0
+                    && record.insn.kind == X86InsnKind::JumpRel;
+                if is_tail_call_jump {
+                    continue;
+                }
+                let target = i64::from(record.offset) + i64::from(record.insn.len) + i64::from(rel);
+                if target >= 0 && target < i64::from(code_len) {
+                    let target_u32 = target as u32;
+                    for &(span_start, span_end) in &protected_temp_save_spans {
+                        if target_u32 > span_start && target_u32 < span_end {
+                            let internal_forward = record.offset >= span_start
+                                && record.offset < span_end
+                                && target_u32 > record.offset;
+                            if !internal_forward {
+                                return Err(NativePccError::InvalidBranchTarget {
+                                    machine_id,
+                                    offset: record.offset,
+                                    target_offset: target,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // If the very last span was an epilogue (missing return/tail call), fail closed!
@@ -1366,6 +1563,70 @@ fn verify_x86_64_function(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Decodes a strict 64-bit register-to-register `mov dst, src` (`REX.W` with `0x89`/`0x8b`,
+/// `mod == 0b11`, `REX.X == 0`). Rejects 32-bit moves (which zero-extend and destroy the high
+/// 32 bits of a preserved 64-bit register).
+fn decode_x86_mov_r64_r64(bytes: &[u8]) -> Option<(u8, u8)> {
+    if bytes.len() != 3 {
+        return None;
+    }
+    let rex = bytes[0];
+    if (rex & 0xf8) != 0x48 {
+        return None;
+    }
+    let modrm = bytes[2];
+    if (modrm >> 6) != 3 {
+        return None;
+    }
+    let reg_field = ((rex & 0x04) << 1) | ((modrm >> 3) & 7);
+    let rm_field = ((rex & 0x01) << 3) | (modrm & 7);
+    match bytes[1] {
+        0x89 => Some((rm_field, reg_field)),
+        0x8b => Some((reg_field, rm_field)),
+        _ => None,
+    }
+}
+
+/// Tracks fail-closed intra-`OpSpan` register-transparent callee-saved GPR preservation
+/// (such as x86-64 `CpuFeatureProbe`: `mov r11, rbx; ... cpuid ...; mov rbx, r11`).
+///
+/// Every unsaved callee-saved GPR modified inside a single body `OpSpan` must be:
+/// 1. Saved at span entry via a full 64-bit `mov volatile_gpr, callee_gpr` before any
+///    internal branch or write to that register,
+/// 2. Held in an unmodified volatile GPR across all intervening instructions,
+/// 3. Never left dirty across any external control flow or backward branch, and
+/// 4. Restored via a full 64-bit `mov callee_gpr, volatile_gpr` at or after the farthest
+///    forward branch target taken while dirty, before the `OpSpan` exits.
+#[derive(Default)]
+struct BodySpanTempCalleeSave {
+    saved_in: [Option<u8>; 16],
+    dirty_mask: u16,
+    first_dirty_offset: [u32; 16],
+    max_dirty_branch_target: u32,
+    seen_branch: bool,
+    used_temp_save: bool,
+    had_temp_clobber: bool,
+}
+
+impl BodySpanTempCalleeSave {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn first_dirty_error(&self, machine_id: u64) -> Option<NativePccError> {
+        if self.dirty_mask == 0 {
+            return None;
+        }
+        let reg = self.dirty_mask.trailing_zeros() as u8;
+        Some(NativePccError::CalleeSavedRegisterClobbered {
+            machine_id,
+            offset: self.first_dirty_offset[usize::from(reg)],
+            register: reg,
+            is_vector: false,
+        })
+    }
+}
+
 fn finalize_x86_epilogue(
     machine_id: u64,
     offset: u32,
