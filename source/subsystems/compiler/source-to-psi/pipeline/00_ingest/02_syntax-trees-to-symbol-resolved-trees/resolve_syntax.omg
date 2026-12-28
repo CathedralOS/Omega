@@ -3275,16 +3275,24 @@ machine resolve_predicate_facts(
                     let value: |relocation|::PageHandle = match fact {
                         |machines|::ProofFact::Expression { value } -> value,
                         |machines|::ProofFact::Membership { test } -> {
-                            match stack.postcondition_owner != 0 {
+                            // A predicate written as a standalone fact must preserve the
+                            // same variant symbol as the expression form. Other ensures
+                            // memberships still need the deferred domain checker.
+                            let postcondition: bool8 = stack.postcondition_owner != 0u32;
+                            let target: u32 = match postcondition && (stack.deferred_guarantee || test.domain_arguments.count != 0u32) {
+                                true -> SYMBOL_NONE,
+                                false -> |declarations|::select_membership(source, tables, test.domain, resolved)
+                            };
+                            let variant: bool8 = target != SYMBOL_NONE && target <= resolved.symbol_count && |resolved_syntax_side_table|::symbol_kind_get(
+                                resolved,
+                                (target -1u32) as u64
+                            ) == KIND_VARIANT;
+                            match postcondition && !variant {
                                 true -> {
                                     stack.deferred_guarantee = true;
                                 },
                                 false -> {
-                                    |resolved_syntax_side_table|::fact_syms_set(
-                                        resolved,
-                                        slot,
-                                        |declarations|::select_membership(source, tables, test.domain, resolved)
-                                    );
+                                    |resolved_syntax_side_table|::fact_syms_set(resolved, slot, target);
                                     |enqueue|::enqueue_handle_slice(
                                         |types|::tref_arguments_slice(@tables.type_references),
                                         test.domain_arguments,

@@ -353,7 +353,7 @@ machine visit(
                                     slot
                                 ) {
                                 true ->
-                                    |pb_bool|::retain_machine_domain(
+                                    |pb_bool|::retain_machine_membership(
                                         tables,
                                         resolved,
                                         typed,
@@ -1045,7 +1045,7 @@ public machine collect(
                                 true -> |typed_syntax_side_table|::membership_domains_get(typed, id - 1),
                                 false -> |resolved_syntax_side_table|::expr_syms_get(resolved, id - 1)
                             };
-                            |pb_bool|::retain_machine_domain(
+                            |pb_bool|::retain_machine_membership(
                                 tables,
                                 resolved,
                                 typed,

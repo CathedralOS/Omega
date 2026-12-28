@@ -1,0 +1,23 @@
+data Allocation<T> {
+    case Failed;
+    case Ok(value: T);
+}
+
+machine reject<T>(
+) -> Allocation<T>
+    ensures result in Allocation::Failed
+{
+    Allocation::<T>::Failed
+}
+
+machine forward<T>(
+) -> Allocation<T>
+    ensures result in Allocation::Failed
+{
+    reject::<T>()
+}
+
+machine main() {
+    _ = forward::<u8>();
+    _ = forward::<u64>();
+}
