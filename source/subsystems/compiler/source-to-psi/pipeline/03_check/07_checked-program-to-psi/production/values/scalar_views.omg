@@ -18,7 +18,7 @@ machine shared(
     let target: u32 = |types|::type_data_a(@typed.pool, ty);
     let outcome: u32 = match {
         |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, ty) != |types|::REF_ACCESS_SHARED -> 0,
-        |types|::type_data_c(@typed.pool, ty) != 0 || !|storage|::fixed_integer(typed, target) -> 0,
+        |types|::type_data_c(@typed.pool, ty) != 0 || (!|storage|::fixed_integer(typed, target) && !|storage|::fixed_float(typed, target)) -> 0,
         _ -> target
     };
     outcome
@@ -179,10 +179,15 @@ public machine read(
                                     let source: u32 = |lowered_program|::insts_at(program, origin).type_id as u32;
                                     let from: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, source);
                                     let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-                                    match |storage|::fixed_integer(typed, source) && from.width == to.width && |scalar|::same_type(
+                                    match (|storage|::fixed_integer(typed, source) || |storage|::fixed_float(typed, source)) && from.width == to.width
+                                            && |scalar|::same_type(from, |value_bindings|::unpack_scalar_type(carriers[origin])) && publish(
+                                            input,
+                                            op,
+                                            value,
+                                            remap[origin],
                                             from,
-                                            |value_bindings|::unpack_scalar_type(carriers[origin])
-                                        ) && publish(input, op, value, remap[origin], from, to) {
+                                            to
+                                        ) {
                                         true -> ReadResult { value: value +| 1, next_op: op +| 5, .. },
                                         false -> refused
                                     }

@@ -247,6 +247,18 @@ machine write_structural_types(
                                     spec.has_target_access,
                                     spec.target_access
                                 ),
+                            |stype|::TAG_ATOMIC_CELL -> {
+                                let atomic_tag_status: u8 = |decl_wire|::write_u8(writer, @mutable scratch.encode_arena[..], |stype|::TAG_ATOMIC_CELL);
+                                match atomic_tag_status == |decl_err|::CODEC_OK {
+                                    true ->
+                                        |sfield|::encode_field_type(
+                                            writer,
+                                            @mutable scratch.encode_arena[..],
+                                            |sfield|::FieldType::Atomic { value: spec.primitive_scalar }
+                                        ),
+                                    false -> atomic_tag_status
+                                }
+                            },
                             19u8 -> |decl_wire|::write_u8(writer, @mutable scratch.encode_arena[..], |stype|::TAG_OPAQUE),
                             _ -> |decl_err|::CODEC_ERR_INVALID_TAG
                         }

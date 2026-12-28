@@ -12895,6 +12895,125 @@ public machine test_affine_sum_fixed_array_publication_and_refusal(
     require_ok(|canon|::push_fixed_array(@mutable buffers.input, 3u64, 2u64, 0u64, 1u64) == 0u64);
 }
 
+public trait AtomicCellPublishTests {
+    machine run(
+        buffers: @mutable PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+public machine test_atomic_cell_publication_and_refusal(
+    buffers: @mutable PublishTestBufs
+)
+    satisfies AtomicCellPublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let ty_bool: |scalar|::ScalarType = |scalar|::boolean_type();
+    let ty_u64: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let ty_u128: |scalar|::ScalarType = |scalar|::unsigned_type(128u16);
+    let ty_u32: |scalar|::ScalarType = |scalar|::unsigned_type(32u16);
+    let ty_i128: |scalar|::ScalarType = |scalar|::signed_type(128u16);
+    let ty_f64: |scalar|::ScalarType = |scalar|::float_type(64u16);
+    let ty_addr: |scalar|::ScalarType = |scalar|::address_type();
+    let wire_u64: |places|::ScalarTypeWire = |canon|::publication_type(ty_u64);
+    let wire_u32: |places|::ScalarTypeWire = |canon|::publication_type(ty_u32);
+
+    // Positive: AtomicBool, AtomicU64, and AtomicU128 intern to distinct TAG_ATOMIC_CELL types.
+    let id_bool: u64 = |canon|::atomic_cell_type(@mutable buffers.input, ty_bool);
+    let id_u64: u64 = |canon|::atomic_cell_type(@mutable buffers.input, ty_u64);
+    let id_u128: u64 = |canon|::atomic_cell_type(@mutable buffers.input, ty_u128);
+    require_ok(id_bool == 1u64 && id_u64 == 2u64 && id_u128 == 3u64);
+    require_ok(|canon|::atomic_cell_type(@mutable buffers.input, ty_u64) == id_u64);
+    require_ok(buffers.input.structural_types[1].shape_tag == |stype|::TAG_ATOMIC_CELL);
+    require_ok(buffers.input.structural_types[1].multiplicity == |decl_tags|::MULTIPLICITY_AFFINE);
+    require_ok(buffers.input.structural_types[1].has_type_coordinate);
+
+    // Negative twins: non-atomic residents (address, f64, i128) fail closed.
+    require_ok(|canon|::atomic_cell_type(@mutable buffers.input, ty_addr) == 0u64);
+    require_ok(|canon|::atomic_cell_type(@mutable buffers.input, ty_f64) == 0u64);
+    require_ok(|canon|::atomic_cell_type(@mutable buffers.input, ty_i128) == 0u64);
+
+    // Positive: reference to AtomicU64, [AtomicU64; 4], and record holding FieldType::Atomic publish cleanly.
+    let ref_atomic: u64 = |canon|::reference_type(@mutable buffers.input, id_u64, |decl_tags|::ACCESS_SHARED_BORROW);
+    require_ok(ref_atomic == 4u64);
+    let arr_atomic: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, id_u64, |canon|::NominalSequence::Array { length: 4u64 });
+    require_ok(arr_atomic == 5u64);
+
+    let rec_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::Counter");
+    let field_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "count");
+    let machine_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::main");
+    require_ok(rec_name < |canon|::CANONICAL_MAX_NAMES && field_name < |canon|::CANONICAL_MAX_NAMES && machine_name < |canon|::CANONICAL_MAX_NAMES);
+    buffers.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: field_name,
+        name_len: 5u64,
+        field_type: |sfield|::FieldType::Atomic { value: wire_u64 },
+        inline_carrier: id_u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT
+    };
+    buffers.input.structural_field_count = 1u64;
+    let rec_slot: u64 = buffers.input.structural_type_count;
+    require_ok(rec_slot == 5u64);
+    buffers.input.structural_types[rec_slot] = |canon|::PublishedStructuralTypeSpec {
+        id: rec_slot + 1u64,
+        name_start: rec_name,
+        name_len: 13u64,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    buffers.input.structural_type_count = rec_slot + 1u64;
+
+    // Seed a minimal entry machine so publish_canonical_psiart_v4 validates structural identities and emits sections.
+    let unit_v: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() };
+    buffers.input.blocks.count = 1u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
+    };
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(17u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: machine_name,
+        name_len: 10u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: unit_v,
+        ..
+    };
+    buffers.input.machine_count = 1u64;
+    require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+
+    // Negative twin: FieldType::Atomic missing its inline_carrier fails closed.
+    buffers.input.structural_fields[0].inline_carrier = 0u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    // Negative twin: FieldType::Atomic scalar wire mismatching inline_carrier fails closed.
+    buffers.input.structural_fields[0].inline_carrier = id_u64;
+    buffers.input.structural_fields[0].field_type = |sfield|::FieldType::Atomic { value: wire_u32 };
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    buffers.input.structural_fields[0].field_type = |sfield|::FieldType::Atomic { value: wire_u64 };
+    require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+
+    // Positive + negative twin for declare_parameter_place: advances structural_param_count without touching structural_place_count.
+    let places_before: u64 = buffers.input.structural_place_count;
+    let params_before: u64 = buffers.input.structural_param_count;
+    require_ok(params_before < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS);
+    require_ok(|canon|::declare_parameter_place(@mutable buffers.input, 0u64, id_u64, |decl_tags|::ACCESS_SHARED_BORROW, false) != 0u64);
+    require_ok(buffers.input.structural_place_count == places_before && buffers.input.structural_param_count == params_before + 1u64);
+    require_ok(buffers.input.structural_params[params_before].place_id == 0u64 && buffers.input.structural_params[params_before].structural_type == id_u64);
+    buffers.input.structural_param_count = |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS;
+    require_ok(|canon|::declare_parameter_place(@mutable buffers.input, 0u64, id_u64, |decl_tags|::ACCESS_SHARED_BORROW, false) == 0u64);
+}
+
 public data DispatchTestBufs {
     publication: PublishTestBufs;
     artifact: [u8; |canon|::CANONICAL_MAX_ARTIFACT_BYTES];

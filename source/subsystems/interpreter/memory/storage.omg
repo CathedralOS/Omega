@@ -10819,7 +10819,7 @@ public machine create_catalog_buffers(
 ) -> CatalogBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    create_catalog_buffers_with_capacity(|catalog|::MAX_STRUCTURAL_TYPES, |catalog|::MAX_MACHINES, |catalog|::MAX_CALLING_POLICY_REQUESTS)
+    create_catalog_buffers_with_capacity(|publish|::CANONICAL_MAX_STRUCTURAL_TYPES, |catalog|::MAX_MACHINES, |catalog|::MAX_CALLING_POLICY_REQUESTS)
 }
 
 public machine ensure_catalog_structural_capacity(

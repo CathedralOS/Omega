@@ -270,7 +270,11 @@ machine declare_machines(
             let return_is_valid: bool8 = return_is_unit || |storage|::value_scalar(return_scalar_type);
             match {
                 routes.invalid -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
-                !return_is_valid -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
+                !return_is_valid ->
+                    match workspace.input.exhausted {
+                        true -> |publisher|::CANONICAL_PUB_CAPACITY,
+                        false -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE
+                    },
                 shape.referent != 0 && lowered_machine.param_count == 0 -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
                 _ -> {
                     let name_result: |storage|::Name = |storage|::push_declaration_path(resolved, lowered_machine.sym_id, @mutable workspace.input);
@@ -322,13 +326,9 @@ machine declare_machines(
                                     ),
                                 false -> |publisher|::CANONICAL_PUB_CAPACITY
                             };
-                            let result_place: u64 = match shape.storage != 0 && parameters_error == |publisher|::CANONICAL_PUB_OK {
-                                true -> |canonical_publish|::push_result_place(@mutable workspace.input),
-                                false -> 0
-                            };
+                            let result_place: u64 = 0;
                             match {
                                 parameters_error != |publisher|::CANONICAL_PUB_OK -> parameters_error,
-                                shape.storage != 0 && result_place == 0 -> |publisher|::CANONICAL_PUB_CAPACITY,
                                 workspace.input.param_count < first_parameter || workspace.input.structural_param_count < first_storage || workspace.input.machine_param_order_count < first_order ->
                                     |publisher|::CANONICAL_PUB_INVALID_OPERAND,
                                 _ -> {
@@ -502,6 +502,7 @@ machine translate_machines(
             let lowered_machine: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, machine_slot);
             let machine_id: u64 = destination + 1u64;
             workspace.diagnostic_machine = machine_slot +| 1u64;
+            workspace.diagnostic_symbol = lowered_machine.sym_id;
             workspace.diagnostic_inst = 0u64;
             let spec: |canonical_publish|::PublishedMachineSpec = workspace.input.machines[destination];
             let declared_mask: u8 = spec.promises.crash_mask;
@@ -829,7 +830,7 @@ machine storage_parameter(
                 |storage|::Declaration::Unsupported -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
                 |storage|::Declaration::Full -> |publisher|::CANONICAL_PUB_CAPACITY,
                 |storage|::Declaration::Ready { id } -> {
-                    let place: u64 = |canonical_publish|::push_parameter_place(@mutable workspace.input, first, id, access, local.is_mutable);
+                    let place: u64 = |canonical_publish|::declare_parameter_place(@mutable workspace.input, first, id, access, local.is_mutable);
                     |arenas_mod|::set_local_places(arenas, slot, |projection|::Place { id: place, storage: id, access: access,.. });
                     match place == 0 {
                         true -> |publisher|::CANONICAL_PUB_CAPACITY,

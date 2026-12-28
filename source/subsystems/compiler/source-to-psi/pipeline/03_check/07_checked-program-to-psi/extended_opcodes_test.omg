@@ -14,6 +14,9 @@ use production/publication/structure/machines.omg;
 use production/publication/structure/instructions.omg;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_operations.omg;
+use applied_storage.omg as applications;
+use production/storage_types.omg as storage;
+use production/values/scalar_views.omg;
 use production/machines/machine_results.omg;
 use production/values/collection_views.omg;
 use {wire}/numerics/intrinsics.omg as ni;
@@ -22,6 +25,8 @@ use production/publication/places/atomic_access.omg;
 use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_artifact_codec}/publication/machines/encoding/extended_operation_encoding.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
@@ -64,7 +69,7 @@ machine make_types(
         },
         |typed_table|::LoweredTypesCreateOutcome::Ok { types as owned } -> {
             mutable types: |typed_table|::LoweredTypes = move owned;
-            _ = |typed_table|::ensure_type_pool_capacity(@mutable types.pool, 32u64);
+            _ = |typed_table|::ensure_type_pool_capacity(@mutable types.pool, 64u64);
             move types
         }
     };
@@ -80,7 +85,11 @@ machine make_publication(
         |resolved_table|::PublicationCreateOutcome::Failed -> {
             crash Trap;
         },
-        |resolved_table|::PublicationCreateOutcome::Ok { publication as owned } -> move owned
+        |resolved_table|::PublicationCreateOutcome::Ok { publication as owned } -> {
+            mutable pub_out: |resolved_table|::Publication = move owned;
+            _ = |resolved_table|::ensure_publication_symbol_capacity(@mutable pub_out, 16u64);
+            move pub_out
+        }
     };
     outcome
 }
@@ -122,7 +131,7 @@ machine make_arenas(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: |arenas_mod|::Stage07TranslationArenas = match |arenas_mod|::create(32u64, 8u64, 32u64, 4u64, 4u64, 3u64) {
+    let outcome: |arenas_mod|::Stage07TranslationArenas = match |arenas_mod|::create(64u64, 8u64, 64u64, 4u64, 4u64, 3u64) {
         |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1336,6 +1345,510 @@ public machine address_const_and_slice_view_length()
         ..
     };
     check(|collection_views|::declared_element(@types.pool, 24u32, wrong_access, @arenas.storage_types, @workspace.input) == 0u64);
+
+    |arenas_mod|::release(move arenas);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+public machine float_address_referents_and_multi_lifetime_records()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    // 1. fixed_storage_scalar admits f32, f64, and address; refuses untyped/non-scalar builtins.
+    check(|applications|::fixed_storage_scalar(|typed_table|::TYPE_F32) == |typed_table|::TYPE_F32);
+    check(|applications|::fixed_storage_scalar(|typed_table|::TYPE_F64) == |typed_table|::TYPE_F64);
+    check(|applications|::fixed_storage_scalar(|typed_table|::TYPE_ADDRESS) == |typed_table|::TYPE_ADDRESS);
+    check(|applications|::fixed_storage_scalar(|typed_table|::TYPE_UNTYPED_INT) == |typed_table|::TYPE_NONE);
+    check(|applications|::fixed_storage_scalar(|typed_table|::TYPE_UNIT) == |typed_table|::TYPE_NONE);
+    check(|applications|::fixed_storage_scalar(|typed_table|::TYPE_NEVER) == |typed_table|::TYPE_NONE);
+    check(|applications|::fixed_storage_scalar(|typed_table|::TYPE_NONE) == |typed_table|::TYPE_NONE);
+
+    // 2. fixed_float / scalar_referent / storage::declare / machine_results::describe / scalar_slice.
+    check(|storage|::fixed_float(@types, |typed_table|::TYPE_F32));
+    check(|storage|::fixed_float(@types, |typed_table|::TYPE_F64));
+    check(!|storage|::fixed_float(@types, |typed_table|::TYPE_U64));
+    check(!|storage|::fixed_float(@types, |typed_table|::TYPE_ADDRESS));
+    check(|storage|::scalar_referent(@types, |typed_table|::TYPE_F32));
+    check(|storage|::scalar_referent(@types, |typed_table|::TYPE_F64));
+    check(|storage|::scalar_referent(@types, |typed_table|::TYPE_ADDRESS));
+    check(!|storage|::scalar_referent(@types, |typed_table|::TYPE_UNTYPED_INT));
+    check(!|storage|::scalar_referent(@types, |typed_table|::TYPE_UNIT));
+
+    check(|storage|::declare(@resolved, @types, @program, |typed_table|::TYPE_F32, true, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Ready);
+    check(|storage|::declare(@resolved, @types, @program, |typed_table|::TYPE_F64, true, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Ready);
+    check(|storage|::declare(@resolved, @types, @program, |typed_table|::TYPE_ADDRESS, true, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Ready);
+    check(|storage|::declare(@resolved, @types, @program, |typed_table|::TYPE_UNTYPED_INT, true, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Unsupported);
+    check(|storage|::declare(@resolved, @types, @program, |typed_table|::TYPE_UNIT, true, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Unsupported);
+
+    // Seed builtin fixed-integer pool entries used by fixed_integer() and borrowed scalar/slice types in slots 18..30.
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U32, |typed_table|::TY_KIND_INT, 0u32, 32u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    types.pool.count = 32u32;
+    seed_pool_type(@mutable types, 18u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_F32, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 19u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_F64, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_ADDRESS, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_F32, 0u32);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_F64, 0u32);
+    seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_REFERENCE, 21u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_REFERENCE, 22u32, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 25u32, |typed_table|::TY_KIND_REFERENCE, 22u32, |typed_table|::REF_ACCESS_WRITE_ONLY);
+    seed_pool_type(@mutable types, 26u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_U32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 27u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_F32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 28u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_F64, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 29u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_U64, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 30u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_ADDRESS, |typed_table|::REF_ACCESS_SHARED);
+
+    let mut_f32_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        18u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(mut_f32_shape.storage != 0u64 && mut_f32_shape.referent != 0u64);
+    let mut_f64_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        19u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(mut_f64_shape.storage != 0u64 && mut_f64_shape.referent != 0u64);
+    let mut_addr_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        20u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(mut_addr_shape.storage != 0u64 && mut_addr_shape.referent != 0u64);
+
+    check(|collection_views|::scalar_slice(@types.pool, 23u32));
+    check(|collection_views|::scalar_slice(@types.pool, 24u32));
+    let slice_f32_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        23u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(slice_f32_shape.storage != 0u64);
+    let mut_slice_f64_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        24u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(mut_slice_f64_shape.storage != 0u64);
+    // Negative twin: @write [f64] fails closed.
+    let write_slice_f64_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        25u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(write_slice_f64_shape.storage == 0u64 && write_slice_f64_shape.referent == 0u64);
+
+    // 3. scalar_views bit-view casts: @u32 as @f32 and @f64 as @u64 succeed; width mismatch & @address fail closed.
+    reset_workspace(@mutable workspace);
+    _ = |lowered_program|::append_local(@mutable program, 1u32, |typed_table|::TYPE_U32, true, false);
+    _ = |lowered_program|::append_local(@mutable program, 2u32, |typed_table|::TYPE_F64, true, false);
+    _ = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_PARAM, |typed_table|::TYPE_U32, 1u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_BORROW, 26u32, 1u32, |typed_table|::REF_ACCESS_SHARED, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_CAST, 27u32, 2u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_DEREF, |typed_table|::TYPE_F32, 3u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_PARAM, |typed_table|::TYPE_F64, 2u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_BORROW, 28u32, 5u32, |typed_table|::REF_ACCESS_SHARED, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_CAST, 29u32, 6u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_DEREF, |typed_table|::TYPE_U64, 7u32, 0u32, 0u64);
+    // Slot 8 (inst 9): negative width-mismatch cast @u32 -> @f64.
+    _ = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_CAST, 28u32, 2u32, 0u32, 0u64);
+
+    mutable places: [|projection|::Place; 12];
+    mutable remap: [u64; 12];
+    mutable carriers: [u16; 12];
+    remap[0] = 1u64;
+    carriers[0] = |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U32);
+    remap[4] = 2u64;
+    carriers[4] = |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_F64);
+
+    check(|scalar_views|::handles(@types, |lowered_program|::insts_at(@program, 1u64)));
+    check(|scalar_views|::handles(@types, |lowered_program|::insts_at(@program, 2u64)));
+    check(|scalar_views|::handles(@types, |lowered_program|::insts_at(@program, 3u64)));
+    check(|scalar_views|::retain(@types, @program, 1u64, 0u64, 0u64, 2u64, @mutable places[..]));
+    check(|scalar_views|::retain(@types, @program, 2u64, 0u64, 0u64, 2u64, @mutable places[..]));
+    let f32_read: |scalar_views|::ReadResult = |scalar_views|::read(
+        @types,
+        @program,
+        3u64,
+        0u64,
+        @mutable places[..],
+        @remap[..],
+        @carriers[..],
+        1u64,
+        10u64,
+        @mutable workspace.input
+    );
+    check(f32_read.value == 11u64 && f32_read.next_op == 6u64);
+
+    check(|scalar_views|::handles(@types, |lowered_program|::insts_at(@program, 5u64)));
+    check(|scalar_views|::handles(@types, |lowered_program|::insts_at(@program, 6u64)));
+    check(|scalar_views|::handles(@types, |lowered_program|::insts_at(@program, 7u64)));
+    check(|scalar_views|::retain(@types, @program, 5u64, 0u64, 0u64, 2u64, @mutable places[..]));
+    check(|scalar_views|::retain(@types, @program, 6u64, 0u64, 0u64, 2u64, @mutable places[..]));
+    let u64_read: |scalar_views|::ReadResult = |scalar_views|::read(
+        @types,
+        @program,
+        7u64,
+        0u64,
+        @mutable places[..],
+        @remap[..],
+        @carriers[..],
+        6u64,
+        12u64,
+        @mutable workspace.input
+    );
+    check(u64_read.value == 13u64 && u64_read.next_op == 11u64);
+
+    // Negative twin: @u32 as @f64 (32 != 64) fails closed in retain.
+    check(!|scalar_views|::retain(@types, @program, 8u64, 0u64, 0u64, 2u64, @mutable places[..]));
+    // Negative twin: @address has no target-independent bit width, so shared bit-view refuses OP_BORROW(@address).
+    check(!|scalar_views|::handles(
+        @types,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            type_id: 30u32,
+            arg_a: 1u32,
+            arg_b: |typed_table|::REF_ACCESS_SHARED,
+            ..
+        }
+    ));
+
+    // 4. applied_storage::is_record accepts multi-lifetime records and fails closed on mismatch or stray args.
+    resolved.symbol_count = 3u32;
+    _ = |resolved_table|::set_data_lifetime_count(@mutable resolved, 0u64, 2u32);
+    _ = |typed_table|::set_data_parameters(@mutable types, 0u64, |typed_table|::DataParameters { arguments: 0u32, lifetimes: 2u32 });
+    _ = |resolved_table|::set_data_lifetime_count(@mutable resolved, 1u64, 3u32);
+    _ = |typed_table|::set_data_parameters(@mutable types, 1u64, |typed_table|::DataParameters { arguments: 0u32, lifetimes: 3u32 });
+    _ = |resolved_table|::set_data_lifetime_count(@mutable resolved, 2u64, 2u32);
+    _ = |typed_table|::set_data_parameters(@mutable types, 2u64, |typed_table|::DataParameters { arguments: 0u32, lifetimes: 1u32 });
+
+    _ = |typed_table|::ensure_type_pool_capacity(@mutable types.pool, 40u64);
+    types.pool.count = 36u32;
+    // Type 31: valid 2-lifetime generic instance (sym 1, data_c = 0).
+    seed_pool_type(@mutable types, 31u32, |typed_table|::TY_KIND_GENERIC_INSTANCE, 1u32, 0u32);
+    // Type 32: valid 3-lifetime generic instance (sym 2, data_c = 0).
+    seed_pool_type(@mutable types, 32u32, |typed_table|::TY_KIND_GENERIC_INSTANCE, 2u32, 0u32);
+    // Type 33: negative twin — resolved/typed lifetime count mismatch (sym 3: 2 != 1).
+    seed_pool_type(@mutable types, 33u32, |typed_table|::TY_KIND_GENERIC_INSTANCE, 3u32, 0u32);
+    // Type 34: negative twin — bare TY_KIND_DATA for a 2-lifetime record (sym 1).
+    seed_pool_type(@mutable types, 34u32, |typed_table|::TY_KIND_DATA, 1u32, 0u32);
+    // Type 35: negative twin — stray non-zero data_c on 0-type-param 2-lifetime record (sym 1).
+    seed_pool_type(@mutable types, 35u32, |typed_table|::TY_KIND_GENERIC_INSTANCE, 1u32, 0u32);
+    let data_cs: @mutable [u32] = |typed_table|::pool_data_c_mut_slice(@mutable types.pool);
+    match 34u64 < data_cs.length {
+        true -> {
+            data_cs[34u64] = 1u32;
+        },
+        false -> {}
+    };
+
+    check(|applications|::is_record(@resolved, @types, 31u32));
+    check(|applications|::is_record(@resolved, @types, 32u32));
+    check(!|applications|::is_record(@resolved, @types, 33u32));
+    check(!|applications|::is_record(@resolved, @types, 34u32));
+    check(!|applications|::is_record(@resolved, @types, 35u32));
+
+    |arenas_mod|::release(move arenas);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+machine seed_u8_at(
+    slice: @mutable [u8],
+    idx: u64,
+    value: u8
+) {
+    match idx < slice.length {
+        true -> {
+            slice[idx] = value;
+        },
+        false -> {}
+    };
+}
+
+machine seed_u32_at(
+    slice: @mutable [u32],
+    idx: u64,
+    value: u32
+) {
+    match idx < slice.length {
+        true -> {
+            slice[idx] = value;
+        },
+        false -> {}
+    };
+}
+
+machine seed_field_at(
+    slice: @mutable [|lowered_program|::SourceField],
+    idx: u64,
+    value: |lowered_program|::SourceField
+) {
+    match idx < slice.length {
+        true -> {
+            slice[idx] = value;
+        },
+        false -> {}
+    };
+}
+
+machine seed_record_symbol(
+    resolved: @mutable |resolved_table|::Publication,
+    typed: @mutable |typed_table|::LoweredTypes,
+    symbol_id: u32,
+    parent: u32,
+    kind: u8,
+    name: @[u8],
+    multiplicity: u8,
+    lifetimes: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let idx: u64 = (symbol_id as u64) -| 1u64;
+    let name_id: u32 = |resolved_table|::intern_name(@mutable resolved.names, name);
+    seed_u8_at(|resolved_table|::symbol_kind_mut_slice(resolved), idx, kind);
+    seed_u32_at(|resolved_table|::symbol_parent_mut_slice(resolved), idx, parent);
+    seed_u32_at(|resolved_table|::symbol_name_mut_slice(resolved), idx, name_id);
+    seed_u8_at(|resolved_table|::multiplicity_mut_slice(resolved), idx, multiplicity);
+    _ = |resolved_table|::set_data_lifetime_count(resolved, idx, lifetimes);
+    _ = |typed_table|::set_data_parameters(typed, idx, |typed_table|::DataParameters { arguments: 0u32, lifetimes: lifetimes });
+}
+
+public machine bucket2_interned_scalars_and_atomics()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    seed_pool_type(@mutable types, |typed_table|::TYPE_BOOL, |typed_table|::TY_KIND_BOOL, 0u32, 1u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U8, |typed_table|::TY_KIND_INT, 0u32, 8u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_F64, |typed_table|::TY_KIND_FLOAT, 0u32, 64u32);
+    types.pool.length_count = 1u32;
+    _ = |typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 4u64 });
+
+    // 1. Interned fixed-width storage scalars (bool8, u128, i128) + negative twins (bool16, u256, f16).
+    types.pool.count = 40u32;
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_BOOL, 0u32, 8u32);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_INT, 0u32, 128u32);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_INT, 1u32, 128u32);
+    seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_BOOL, 0u32, 16u32);
+    seed_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_INT, 0u32, 256u32);
+    seed_pool_type(@mutable types, 25u32, |typed_table|::TY_KIND_FLOAT, 0u32, 16u32);
+
+    check(|applications|::is_fixed_storage_scalar(@types.pool, 20u32));
+    check(|applications|::is_fixed_storage_scalar(@types.pool, 21u32));
+    check(|applications|::is_fixed_storage_scalar(@types.pool, 22u32));
+    check(!|applications|::is_fixed_storage_scalar(@types.pool, 23u32));
+    check(!|applications|::is_fixed_storage_scalar(@types.pool, 24u32));
+    check(!|applications|::is_fixed_storage_scalar(@types.pool, 25u32));
+
+    // Slice views over u128, bool8, and invalid u256.
+    seed_pool_type(@mutable types, 26u32, |typed_table|::TY_KIND_SLICE, 21u32, 0u32);
+    seed_pool_type(@mutable types, 27u32, |typed_table|::TY_KIND_SLICE, 20u32, 0u32);
+    seed_pool_type(@mutable types, 28u32, |typed_table|::TY_KIND_SLICE, 24u32, 0u32);
+    seed_pool_type(@mutable types, 29u32, |typed_table|::TY_KIND_REFERENCE, 26u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 30u32, |typed_table|::TY_KIND_REFERENCE, 27u32, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 31u32, |typed_table|::TY_KIND_REFERENCE, 28u32, |typed_table|::REF_ACCESS_SHARED);
+
+    check(|collection_views|::scalar_slice(@types.pool, 29u32));
+    check(|collection_views|::scalar_slice(@types.pool, 30u32));
+    check(!|collection_views|::scalar_slice(@types.pool, 31u32));
+    let u128_slice_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        29u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    let bool8_mut_slice_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        30u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(u128_slice_shape.storage != 0u64 && bool8_mut_slice_shape.storage != 0u64);
+
+    // 2. AtomicCell declarations, @Atomic<u64> return shape, [Atomic<u64>; 4], and fail-closed negative twins.
+    seed_pool_type(@mutable types, 32u32, |typed_table|::TY_KIND_ATOMIC, |typed_table|::TYPE_BOOL, 0u32);
+    seed_pool_type(@mutable types, 33u32, |typed_table|::TY_KIND_ATOMIC, |typed_table|::TYPE_U64, 0u32);
+    seed_pool_type(@mutable types, 34u32, |typed_table|::TY_KIND_ATOMIC, 21u32, 0u32);
+    seed_pool_type(@mutable types, 35u32, |typed_table|::TY_KIND_ATOMIC, |typed_table|::TYPE_ADDRESS, 0u32);
+    seed_pool_type(@mutable types, 36u32, |typed_table|::TY_KIND_ATOMIC, |typed_table|::TYPE_F64, 0u32);
+    seed_pool_type(@mutable types, 37u32, |typed_table|::TY_KIND_ATOMIC, 22u32, 0u32);
+    seed_pool_type(@mutable types, 38u32, |typed_table|::TY_KIND_REFERENCE, 33u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 39u32, |typed_table|::TY_KIND_ARRAY, 33u32, 1u32);
+
+    check(|storage|::declare(@resolved, @types, @program, 32u32, false, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Ready);
+    let d_au64: |storage|::Declaration = |storage|::declare(@resolved, @types, @program, 33u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    check(|storage|::declare(@resolved, @types, @program, 34u32, false, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Ready);
+    check(|storage|::declare(@resolved, @types, @program, 39u32, false, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Ready);
+    let au64_id: u64 = match d_au64 {
+        |storage|::Declaration::Ready { id } -> id,
+        _ -> 0u64
+    };
+    let au64_ok: bool8 = match au64_id > 0u64 && au64_id <= workspace.input.structural_types.length {
+        true -> workspace.input.structural_types[au64_id - 1u64].shape_tag == |stype|::TAG_ATOMIC_CELL,
+        false -> false
+    };
+    check(au64_ok);
+
+    let ref_atomic_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        38u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(ref_atomic_shape.storage != 0u64 && ref_atomic_shape.referent == au64_id);
+
+    check(|storage|::declare(@resolved, @types, @program, 35u32, false, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Unsupported);
+    check(|storage|::declare(@resolved, @types, @program, 36u32, false, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Unsupported);
+    check(|storage|::declare(@resolved, @types, @program, 37u32, false, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Unsupported);
+
+    |arenas_mod|::release(move arenas);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+public machine bucket1_bucket2_stored_views_and_capacity()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U8, |typed_table|::TY_KIND_INT, 0u32, 8u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    types.pool.length_count = 2u32;
+    _ = |typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 4u64 });
+    _ = |typed_table|::set_pool_length_at(@mutable types.pool, 1u64, |typed_table|::FixedArrayLength::Literal { value: 3u64 });
+    types.pool.count = 48u32;
+
+    seed_pool_type(@mutable types, 40u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32);
+    seed_pool_type(@mutable types, 41u32, |typed_table|::TY_KIND_REFERENCE, 40u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 42u32, |typed_table|::TY_KIND_REFERENCE, 40u32, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 43u32, |typed_table|::TY_KIND_ARRAY, 41u32, 1u32);
+    seed_pool_type(@mutable types, 44u32, |typed_table|::TY_KIND_DATA, 1u32, 0u32);
+    seed_pool_type(@mutable types, 45u32, |typed_table|::TY_KIND_GENERIC_INSTANCE, 4u32, 0u32);
+    seed_pool_type(@mutable types, 46u32, |typed_table|::TY_KIND_GENERIC_INSTANCE, 6u32, 0u32);
+    seed_pool_type(@mutable types, 47u32, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_U64, 2u32);
+
+    // Positive: [@[u8]; 4] fixed array of byte views succeeds.
+    check(|storage|::declare(@resolved, @types, @program, 43u32, false, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Ready);
+
+    resolved.symbol_count = 8u32;
+    seed_record_symbol(@mutable resolved, @mutable types, 1u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Check", 1u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 2u32, 1u32, |resolved_table|::KIND_FIELD, "name", 1u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 3u32, 1u32, |resolved_table|::KIND_FIELD, "buf", 1u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 4u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "BadForeign", 1u8, 1u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 5u32, 4u32, |resolved_table|::KIND_FIELD, "bad", 1u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 6u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "Capture", 1u8, 2u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 7u32, 6u32, |resolved_table|::KIND_FIELD, "inner", 1u8, 0u32);
+
+    _ = |typed_table|::set_sym_type(@mutable types, 1u64, 41u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 2u64, 42u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 4u64, 41u32);
+    _ = |resolved_table|::set_stored_view_owner(@mutable resolved, 4u64, 99u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 6u64, 44u32);
+
+    check(|lowered_program|::ensure_fields_len(@mutable program, 4u64));
+    seed_field_at(|lowered_program|::fields_mut_slice(@mutable program), 0u64, |lowered_program|::SourceField { symbol: 2u32, type_id: 41u32,.. });
+    seed_field_at(|lowered_program|::fields_mut_slice(@mutable program), 1u64, |lowered_program|::SourceField { symbol: 3u32, type_id: 42u32,.. });
+    seed_field_at(|lowered_program|::fields_mut_slice(@mutable program), 2u64, |lowered_program|::SourceField { symbol: 5u32, type_id: 41u32,.. });
+    seed_field_at(|lowered_program|::fields_mut_slice(@mutable program), 3u64, |lowered_program|::SourceField { symbol: 7u32, type_id: 44u32,.. });
+    program.field_count = 4u64;
+    |lowered_program|::set_record_at(@mutable program, 0u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lowered_program|::set_record_at(@mutable program, 3u64, |lowered_program|::SourceRecord::Fields { first: 2u32, count: 1u32 });
+    |lowered_program|::set_record_at(@mutable program, 5u64, |lowered_program|::SourceRecord::Fields { first: 3u32, count: 1u32 });
+
+    // Positive: Check with elided-lifetime @[u8] (ByteSequence + inline_carrier) and @mutable [u8] (Structural + inline_carrier == 0).
+    let d_check: |storage|::Declaration = |storage|::declare(@resolved, @types, @program, 44u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    let check_id: u64 = match d_check {
+        |storage|::Declaration::Ready { id } -> id,
+        _ -> 0u64
+    };
+    let check_fields_ok: bool8 = match check_id > 0u64 && check_id <= workspace.input.structural_types.length {
+        true -> {
+            let check_spec: |codec|::PublishedStructuralTypeSpec = workspace.input.structural_types[check_id - 1u64];
+            let first_field: u64 = check_spec.first_field;
+            match check_spec.field_count == 2u64 && first_field < workspace.input.structural_fields.length - 1u64 {
+                true ->
+                    workspace.input.structural_fields[first_field].field_type in |sfield|::FieldType::ByteSequence && workspace.input.structural_fields[first_field].inline_carrier != 0u64
+                        && workspace.input.structural_fields[first_field + 1u64].field_type in |sfield|::FieldType::Structural && workspace.input.structural_fields[first_field + 1u64].inline_carrier == 0u64,
+                false -> false
+            }
+        },
+        false -> false
+    };
+    check(check_fields_ok);
+
+    // Negative twin: foreign stored_view_owner fails closed.
+    check(|storage|::declare(@resolved, @types, @program, 45u32, false, @mutable arenas.storage_types, @mutable workspace.input) in |storage|::Declaration::Unsupported);
+
+    // Positive: multi-lifetime nested record conservatively sets has_erased_lifetimes = true.
+    let d_cap: |storage|::Declaration = |storage|::declare(@resolved, @types, @program, 46u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    let cap_id: u64 = match d_cap {
+        |storage|::Declaration::Ready { id } -> id,
+        _ -> 0u64
+    };
+    let cap_erased: bool8 = match cap_id > 0u64 && cap_id <= workspace.input.structural_types.length {
+        true -> workspace.input.structural_types[cap_id - 1u64].has_erased_lifetimes,
+        false -> false
+    };
+    check(cap_erased);
+
+    // Declaration::Full marks input.exhausted so callers report CANONICAL_PUB_CAPACITY rather than UNSUPPORTED_TYPE.
+    workspace.input.exhausted = false;
+    workspace.input.structural_type_count = workspace.input.structural_types.length;
+    let d_full: |storage|::Declaration = |storage|::declare(@resolved, @types, @program, 47u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    check(d_full in |storage|::Declaration::Full && workspace.input.exhausted);
 
     |arenas_mod|::release(move arenas);
     |lowered_program|::lowered_program_release(move program);

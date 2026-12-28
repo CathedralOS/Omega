@@ -59,7 +59,7 @@ public machine describe(
     let supported_reference_target: bool8 = |applied|::is_record(resolved, typed, target) || |storage|::scalar_referent(typed, target) || |types|::type_kind(
         @typed.pool,
         target
-    ) == |types|::TY_KIND_ARRAY;
+    ) == |types|::TY_KIND_ARRAY || |types|::type_kind(@typed.pool, target) == |types|::TY_KIND_ATOMIC;
     let slice_view_access: bool8 = wire_access == |tags|::ACCESS_SHARED_BORROW || wire_access == |tags|::ACCESS_MUTABLE_BORROW;
     let outcome: Shape = match {
         erased -> plain,

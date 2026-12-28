@@ -105,9 +105,9 @@ public const CANONICAL_MAX_CONTRACT_ENSURES: u64 = 65536u64;
 // The system Build uses 125 distinct import width triples. Each needs
 // two sum declarations, seven cases and thirteen fields, plus shared
 // byte arrays and the remaining program types.
-public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = |catalog|::MAX_STRUCTURAL_TYPES;
+public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = 32768u64;
 public const CANONICAL_MAX_STRUCTURAL_REQUIREMENT_BYTES: u64 = 1048576;
-public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 65536u64;
+public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 131072u64;
 public const CANONICAL_MAX_RECORD_FIELDS: u64 = 256u64;
 public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 32768u64;
 public const CANONICAL_MAX_STRUCTURAL_REFERENTS: u64 = 2048u64;
@@ -136,7 +136,7 @@ public const CANONICAL_MAX_RANK_VALUES: u64 = 8192u64;
 public const CANONICAL_MAX_RANK_TUPLE_WIDTH: u64 = 8u64;
 public const CANONICAL_MAX_EXTERNAL_EXITS: u64 = 2048u64;
 
-public const CANONICAL_MAX_MACHINE_PARAM_ORDER: u64 = 262144u64;
+public const CANONICAL_MAX_MACHINE_PARAM_ORDER: u64 = 524288u64;
 // These tables span the module. A native import constructs both the
 // locator and its wrapper. The string literals also occupy places.
 // A borrowed field copy needs a place and result too. It can
@@ -2444,6 +2444,131 @@ machine is_valid_scalar_wire(
     outcome
 }
 
+// Per encoding.md, atomic cells admit Boolean, non-address 8/16/32/64-bit
+// signed or unsigned integers, and unqualified u128.
+public machine is_valid_atomic_scalar_wire(
+    scalar: |places|::ScalarTypeWire
+) -> bool8 {
+    let width: u16 = scalar.width_bits;
+    let standard_width: bool8 = width == 8u16 || width == 16u16 || width == 32u16 || width == 64u16;
+    let bool_wire: |places|::ScalarTypeWire = publication_type(|scalar|::boolean_type());
+    let outcome: bool8 = match {
+        scalar.contract_id != 0u64 -> false,
+        scalar.tag == |places|::SCALAR_BOOLEAN -> same_scalar_wire(scalar, bool_wire),
+        scalar.tag == |places|::SCALAR_INTEGER && (scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED) ->
+            standard_width || (scalar.sub_tag == |places|::INT_WIRE_UNSIGNED && width == 128u16),
+        _ -> false
+    };
+    outcome
+}
+
+public machine valid_atomic_carrier(
+    input: @CanonicalPublishInput,
+    owner: u64,
+    link: u64,
+    value: |places|::ScalarTypeWire
+) -> bool8 {
+    let outcome: bool8 = match {
+        link == 0u64 || link >= owner || link > input.structural_type_count || link > input.structural_types.length -> false,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[link - 1u64];
+            row.id == link && row.shape_tag == |stype|::TAG_ATOMIC_CELL && same_scalar_wire(row.primitive_scalar, value)
+        }
+    };
+    outcome
+}
+
+public machine atomic_cell_type(
+    input: @mutable CanonicalPublishInput,
+    scalar: |scalar|::ScalarType
+) -> u64 {
+    let wire_scalar: |places|::ScalarTypeWire = publication_type(scalar);
+    let outcome: u64 = match is_valid_atomic_scalar_wire(wire_scalar) {
+        false -> 0u64,
+        true -> intern_atomic_cell(input, wire_scalar, 0u64)
+    };
+    outcome
+
+    machine atomic_cell_spelling(
+        output: @mutable [u8],
+        writer: @mutable |identity|::Writer,
+        wire_scalar: |places|::ScalarTypeWire
+    ) {
+        |identity|::append(output, writer, "named(name(Atomic");
+        match {
+            wire_scalar.tag == |places|::SCALAR_BOOLEAN -> |identity|::append(output, writer, "Bool"),
+            wire_scalar.tag == |places|::SCALAR_INTEGER && wire_scalar.sub_tag == |places|::INT_WIRE_SIGNED -> {
+                |identity|::append(output, writer, "I");
+                |identity|::decimal(output, writer, wire_scalar.width_bits as u64);
+            },
+            wire_scalar.tag == |places|::SCALAR_INTEGER && wire_scalar.sub_tag == |places|::INT_WIRE_UNSIGNED -> {
+                |identity|::append(output, writer, "U");
+                |identity|::decimal(output, writer, wire_scalar.width_bits as u64);
+            },
+            _ -> {
+                writer.ok = false;
+            }
+        };
+        |identity|::append(output, writer, "))");
+    }
+
+    machine intern_atomic_cell(
+        input: @mutable CanonicalPublishInput,
+        wire_scalar: |places|::ScalarTypeWire,
+        slot: u64
+    ) -> u64
+        requires slot <= CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by CANONICAL_MAX_STRUCTURAL_TYPES - slot
+    {
+        let outcome: u64 = match {
+            slot >= input.structural_types.length -> {
+                input.exhausted = true;
+                0u64
+            },
+            slot == input.structural_type_count -> {
+                mutable text: [u8; 40];
+                mutable writer: |identity|::Writer = |identity|::start();
+                atomic_cell_spelling(@mutable text[..], @mutable writer, wire_scalar);
+                let used: u64 = writer.length;
+                match writer.ok && used > 0u64 && used <= text.length {
+                    false -> 0u64,
+                    true -> {
+                        let start: u64 = push_name_bytes(input, @text[0..used]);
+                        match start < CANONICAL_MAX_NAMES {
+                            false -> {
+                                input.exhausted = true;
+                                0u64
+                            },
+                            true -> {
+                                input.structural_types[slot] = PublishedStructuralTypeSpec {
+                                    id: slot + 1u64,
+                                    name_start: start,
+                                    name_len: used,
+                                    has_type_coordinate: true,
+                                    multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+                                    owns_linear_claim: false,
+                                    no_code_affine_cleanup: true,
+                                    descriptor_cleanup: true,
+                                    has_erased_lifetimes: false,
+                                    shape_tag: |stype|::TAG_ATOMIC_CELL,
+                                    primitive_scalar: wire_scalar,
+                                    ..
+                                };
+                                input.structural_type_count = slot + 1u64;
+                                slot + 1u64
+                            }
+                        }
+                    }
+                }
+            },
+            input.structural_types[slot].shape_tag == |stype|::TAG_ATOMIC_CELL && same_scalar_wire(input.structural_types[slot].primitive_scalar, wire_scalar) ->
+                input.structural_types[slot].id,
+            _ -> intern_atomic_cell(input, wire_scalar, slot + 1u64)
+        };
+        outcome
+    }
+}
+
 // A byte sequence can be the referent of a slice parameter or a
 // descriptor value. Only the descriptor carries its own access.
 machine valid_borrowed_byte_view(
@@ -2867,7 +2992,11 @@ machine scalar_spelling(
     scalar_type: |scalar|::ScalarType
 ) {
     match {
-        |scalar|::is_boolean(scalar_type) -> |identity|::append(output, writer, "bool"),
+        scalar_type.tag == |places|::SCALAR_BOOLEAN -> |identity|::append(output, writer, "bool"),
+        scalar_type.tag == |places|::SCALAR_BOOLEAN_BITS && scalar_type.width > 0u16 && scalar_type.width <= 4096u16 -> {
+            |identity|::append(output, writer, "bool");
+            |identity|::decimal(output, writer, scalar_type.width as u64);
+        },
         |scalar|::same_type(scalar_type, |scalar|::address_type()) -> |identity|::append(output, writer, "address"),
         scalar_type.tag == |places|::SCALAR_IEEE_FLOAT && scalar_type.width == 32 -> |identity|::append(output, writer, "f32"),
         scalar_type.tag == |places|::SCALAR_IEEE_FLOAT && scalar_type.width == 64 -> |identity|::append(output, writer, "f64"),
@@ -2911,18 +3040,24 @@ public machine nominal_sequence_type(
     };
     let slot: u64 = input.structural_type_count;
     let outcome: u64 = match {
-        element == 0 || element > slot || slot >= input.structural_types.length -> 0,
+        slot >= input.structural_types.length -> {
+            input.exhausted = true;
+            0
+        },
+        element == 0 || element > slot -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[element - 1];
             // Scalar storage already holds the complete named coordinate.
             // Only slices use this path. Fixed scalar arrays are interned by extent.
             let primitive: bool8 = slice && row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && is_valid_scalar_wire(row.primitive_scalar) && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
                 && !row.has_target_access;
+            let nominal_element: bool8 = row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT || row.shape_tag == |stype|::TAG_SUM
+                || row.shape_tag == |stype|::TAG_FIXED_ARRAY || row.shape_tag == |stype|::TAG_BYTE_SEQUENCE || row.shape_tag == |stype|::TAG_REFERENCE
+                || row.shape_tag == |stype|::TAG_ELEMENT_VIEW || row.shape_tag == |stype|::TAG_ATOMIC_CELL || row.shape_tag == |stype|::TAG_OPAQUE;
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
             match {
-                row.id != element || (!primitive && row.shape_tag != |stype|::TAG_RECORD_PACKED && row.shape_tag != |stype|::TAG_SUM && row.shape_tag != |stype|::TAG_FIXED_ARRAY) ->
-                    0,
+                row.id != element || (!primitive && !nominal_element) -> 0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
                     let name_start: u64 = input.name_len;
@@ -3533,6 +3668,42 @@ public machine push_parameter_place(
     outcome
 }
 
+// Record a forward signature's structural parameter without consuming a
+// wave-local `structural_places` slot. Each body wave allocates its own place
+// coordinates through `bind_parameter_place`.
+public machine declare_parameter_place(
+    input: @mutable CanonicalPublishInput,
+    first: u64,
+    storage: u64,
+    access: u8,
+    is_mutable: bool8
+) -> u64 {
+    let at: u64 = input.structural_param_count;
+    let slot: u64 = storage -| 1;
+    let outcome: u64 = match {
+        storage == 0 || slot >= input.structural_type_count || slot >= input.structural_types.length -> 0,
+        input.structural_types[slot].id != storage -> 0,
+        !has_room(input, at, input.structural_params.length) -> 0,
+        first > at || at >= input.structural_params.length -> 0,
+        _ -> {
+            let position: u32 = (at -| first) as u32;
+            let multiplicity: u8 = parameter_multiplicity(access, input.structural_types[slot].multiplicity);
+            input.structural_params[at] = PublishedStructuralParam {
+                place_id: 0,
+                position: position,
+                structural_type: storage,
+                multiplicity: multiplicity,
+                access: access,
+                is_mutable: is_mutable,
+                ..
+            };
+            input.structural_param_count = at + 1;
+            at + 1
+        }
+    };
+    outcome
+}
+
 // A forward signature owns its parameter record before its body wave starts.
 // Allocate the corresponding place in this wave's body coordinates.
 public machine bind_parameter_place(
@@ -3724,13 +3895,18 @@ public machine reference_type(
     let slot: u64 = input.structural_type_count;
     let outcome: u64 = match {
         access != |decl_tags|::ACCESS_SHARED_BORROW && access != |decl_tags|::ACCESS_MUTABLE_BORROW && access != |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> 0,
-        target == 0 || target > slot || slot >= input.structural_types.length -> 0,
+        slot >= input.structural_types.length -> {
+            input.exhausted = true;
+            0
+        },
+        target == 0 || target > slot -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[target -1];
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
-            let valid_target: bool8 = row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR || row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM
-                || row.shape_tag == |stype|::TAG_FIXED_ARRAY;
+            let valid_target: bool8 = row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR || row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT
+                || row.shape_tag == |stype|::TAG_SUM || row.shape_tag == |stype|::TAG_FIXED_ARRAY || row.shape_tag == |stype|::TAG_ATOMIC_CELL
+                || row.shape_tag == |stype|::TAG_OPAQUE || row.shape_tag == |stype|::TAG_BYTE_SEQUENCE || row.shape_tag == |stype|::TAG_ELEMENT_VIEW;
             match {
                 row.id != target || !valid_target -> 0,
                 row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && primitive_cell(input, target).tag == 0 -> 0,
@@ -3845,7 +4021,8 @@ machine primitive_cell(
                 row.id != storage || row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR || row.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
                 cell.contract_id != 0 || !is_valid_scalar_wire(cell) -> invalid,
                 cell.tag == |places|::SCALAR_BOOLEAN && !same_scalar_wire(cell, publication_type(|scalar|::boolean_type())) -> invalid,
-                cell.tag == |places|::SCALAR_INTEGER && cell.sub_tag != |places|::INT_WIRE_SIGNED && cell.sub_tag != |places|::INT_WIRE_UNSIGNED -> invalid,
+                cell.tag == |places|::SCALAR_INTEGER && cell.sub_tag != |places|::INT_WIRE_SIGNED && cell.sub_tag != |places|::INT_WIRE_UNSIGNED && cell.sub_tag != |places|::INT_WIRE_ADDRESS ->
+                    invalid,
                 _ -> cell
             }
         }
@@ -3859,7 +4036,7 @@ machine scalar_cell_width(
 ) -> u16 {
     let cell: |places|::ScalarTypeWire = primitive_cell(input, storage);
     transition {
-        cell.tag == |places|::SCALAR_INTEGER -> cell.width_bits,
+        cell.tag == |places|::SCALAR_INTEGER && (cell.sub_tag == |places|::INT_WIRE_SIGNED || cell.sub_tag == |places|::INT_WIRE_UNSIGNED) -> cell.width_bits,
         cell.tag == |places|::SCALAR_IEEE_FLOAT && cell.sub_tag == |places|::FLOAT_BINARY32 -> 32,
         cell.tag == |places|::SCALAR_IEEE_FLOAT && cell.sub_tag == |places|::FLOAT_BINARY64 -> 64,
         _ -> 0
