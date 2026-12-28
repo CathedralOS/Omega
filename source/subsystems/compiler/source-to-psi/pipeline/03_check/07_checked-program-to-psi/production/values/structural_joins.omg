@@ -374,6 +374,12 @@ public machine receive(
                 !partition(entries, roots.inherited, @marks[..], slot, @mutable kept, @mutable retired, 0) -> false,
                 retired.count != 0 && !settle_span(input, blocks, @entries[..], split, retired.count, blocks[target].incoming) -> false,
                 _ -> {
+                    match place.id > 0u64 && place.id <= marks.length {
+                        true -> {
+                            marks[place.id - 1u64].affine_discardable = |cleanup|::is_affine_discardable_type(input, storage);
+                        },
+                        false -> {}
+                    };
                     entries[start] = place.id as u32;
                     roots.inherited = kept;
                     roots.received_place = place.id;

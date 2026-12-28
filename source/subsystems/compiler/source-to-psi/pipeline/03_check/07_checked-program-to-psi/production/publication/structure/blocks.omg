@@ -340,8 +340,12 @@ machine translate_block(
                                     program,
                                     lowered_block.term_target_true,
                                     jump_type
-                                ))) || !|cleanup|::carry(@workspace.input, @roots, @mutable arenas.ownership, target_block) || (!structural && source_first_struct < workspace.input.struct_op_count
-                                    && !|cleanup|::jump_discards(@mutable workspace.input, @mutable arenas.ownership, source_first_operation, output_block_slot)) {
+                                ))) || (!structural && source_first_struct < workspace.input.struct_op_count && !|cleanup|::jump_discards(
+                                    @mutable workspace.input,
+                                    @mutable arenas.ownership,
+                                    source_first_operation,
+                                    output_block_slot
+                                )) || !|cleanup|::carry(@mutable workspace.input, @roots, @mutable arenas.ownership, output_block_slot, target_block) {
                                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                                 false ->
                                     finish_jump_exit(

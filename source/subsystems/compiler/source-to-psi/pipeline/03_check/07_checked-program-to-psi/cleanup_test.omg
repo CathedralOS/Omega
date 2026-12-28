@@ -300,9 +300,9 @@ public machine jump_transfer_twins()
     mutable flow: |cleanup|::ParameterFlow = make_flow();
     input.struct_arg_count = 1;
     let seeded: bool8 = seed_roots(@mutable flow);
-    let accepted: bool8 = |cleanup|::carry(@input, @roots, @mutable flow, 1);
+    let accepted: bool8 = |cleanup|::carry(@mutable input, @roots, @mutable flow, 0u64, 1);
     input.struct_arg_count = 2;
-    let rejected: bool8 = !|cleanup|::carry(@input, @roots, @mutable flow, 1);
+    let rejected: bool8 = !|cleanup|::carry(@mutable input, @roots, @mutable flow, 1u64, 1);
     |cleanup|::release(move flow);
     check(seeded && accepted && rejected);
 }
@@ -449,7 +449,7 @@ public machine projected_move_through_join()
     mutable flow: |cleanup|::ParameterFlow = make_flow();
     let left: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
     let right: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_arg: 1, .. };
-    check(|cleanup|::carry(@input, @left, @mutable flow, 1));
+    check(|cleanup|::carry(@mutable input, @left, @mutable flow, 0u64, 1));
     input.path_segs[1] = input.path_segs[0];
     input.path_seg_count = 2;
     input.struct_args[1] = input.struct_args[0];
@@ -459,9 +459,9 @@ public machine projected_move_through_join()
     input.struct_ops[1].first_a = 1;
     input.struct_op_count = 2;
     input.path_segs[1].u64_a = 3;
-    check(!|cleanup|::carry(@input, @right, @mutable flow, 1));
+    check(!|cleanup|::carry(@mutable input, @right, @mutable flow, 1u64, 1));
     input.path_segs[1].u64_a = 2;
-    check(|cleanup|::carry(@input, @right, @mutable flow, 1));
+    check(|cleanup|::carry(@mutable input, @right, @mutable flow, 1u64, 1));
     let successor: |cleanup|::BlockRoots = match flow.blocks.length > 0 {
         true -> |cleanup|::enter(@mutable flow, 0, 0, 2),
         false -> {
@@ -473,7 +473,7 @@ public machine projected_move_through_join()
     check(input.path_segs[2].u64_a == 3 && input.path_segs[3].u64_a == 1);
     input.struct_args[2] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
     input.struct_arg_count = 3;
-    check(!|cleanup|::carry(@input, @successor, @mutable flow, 1));
+    check(!|cleanup|::carry(@mutable input, @successor, @mutable flow, 2u64, 1));
     |cleanup|::release(move flow);
 }
 
@@ -644,8 +644,8 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
             input.struct_op_count = 2;
             input.op_count = 2;
             check(|cleanup|::index_transfers(@input, @mutable flow));
-            check(|cleanup|::carry(@input, @arm1_roots, @mutable flow, 4u64));
             check(|cleanup|::jump_discards(@mutable input, @mutable flow, 1u64, 1u64));
+            check(|cleanup|::carry(@mutable input, @arm1_roots, @mutable flow, 1u64, 4u64));
             check(input.cleanup_action_count == 1u64 && discard(input.cleanup_actions[0], 2u64));
             check(input.block_ext_count == 1u64 && input.block_exts[0].block_slot == 1u32 && input.block_exts[0].cleanup_count == 1u32);
 
@@ -655,7 +655,7 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(arm2_roots.inherited.count == 1u64);
-            check(|cleanup|::carry(@input, @arm2_roots, @mutable flow, 4u64));
+            check(|cleanup|::carry(@mutable input, @arm2_roots, @mutable flow, 2u64, 4u64));
 
             // Continuation (block index 3) settles inherited place 1 once on return.
             let join_roots: |cleanup|::BlockRoots = match 3u64 < flow.blocks.length {
@@ -667,13 +667,13 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
             check(input.cleanup_action_count == 2u64 && discard(input.cleanup_actions[1], 1u64));
 
             // Negative twin 1: bare jump backedge to an already-emitted block fails closed.
-            check(!|cleanup|::carry(@input, @join_roots, @mutable flow, 4u64));
+            check(!|cleanup|::carry(@mutable input, @join_roots, @mutable flow, 3u64, 4u64));
 
-            // Negative twin 2: bare jump after consuming inherited place 1 fails closed.
+            // Negative twin 2: bare jump to an already-emitted block after consuming inherited place 1 fails closed.
             input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1u64, access: |tags|::ACCESS_OWNED, .. };
             input.struct_arg_count = 1u64;
             check(|cleanup|::index_transfers(@input, @mutable flow));
-            check(!|cleanup|::carry(@input, @arm2_roots, @mutable flow, 4u64));
+            check(!|cleanup|::carry(@mutable input, @arm2_roots, @mutable flow, 2u64, 4u64));
 
             // Negative twin 3: out-of-range branch target fails closed.
             check(!|cleanup|::branch_discards(@mutable input, @program, 0u64, 0u64, 0u64, 0u64, 9u64, 3u64, @entry_roots, @mutable flow));
@@ -753,7 +753,7 @@ public machine nested_affine_join_forwarded_carry_twins()
         ..
     };
     input.struct_arg_count = 1u64;
-    check(|cleanup|::carry(@input, @arm1_roots, @mutable flow, 4u64));
+    check(|cleanup|::carry(@mutable input, @arm1_roots, @mutable flow, 0u64, 4u64));
 
     // Positive 1: inner join directly forwards its received block parameter (place 2)
     // via the structural jump at arg slot 1. Outer inherited place 1 matches sibling arm 1.
@@ -772,7 +772,7 @@ public machine nested_affine_join_forwarded_carry_twins()
         received_place: 2u64,
         ..
     };
-    check(|cleanup|::carry(@input, @direct_forward_roots, @mutable flow, 4u64));
+    check(|cleanup|::carry(@mutable input, @direct_forward_roots, @mutable flow, 1u64, 4u64));
 
     // Positive 2: inner join wraps/consumes received place 2 via whole move at arg slot 1,
     // then forwards wrapper place 3 via structural jump at arg slot 2.
@@ -783,7 +783,7 @@ public machine nested_affine_join_forwarded_carry_twins()
         received_place: 2u64,
         ..
     };
-    check(|cleanup|::carry(@input, @wrapped_forward_roots, @mutable flow, 4u64));
+    check(|cleanup|::carry(@mutable input, @wrapped_forward_roots, @mutable flow, 2u64, 4u64));
 
     // Positive 3: inner join consumes received place 2 via whole move at arg slot 1
     // before a non-structural (unit match) jump to block 4.
@@ -793,7 +793,7 @@ public machine nested_affine_join_forwarded_carry_twins()
         received_place: 2u64,
         ..
     };
-    check(|cleanup|::carry(@input, @unit_consumed_roots, @mutable flow, 4u64));
+    check(|cleanup|::carry(@mutable input, @unit_consumed_roots, @mutable flow, 3u64, 4u64));
 
     // Negative twin 1: non-join block (`received_place == 0`) with an extra outer root
     // at slot 0 MUST fail closed even when place 2 was moved.
@@ -804,7 +804,7 @@ public machine nested_affine_join_forwarded_carry_twins()
         received_place: 0u64,
         ..
     };
-    check(!|cleanup|::carry(@input, @non_join_roots, @mutable flow, 4u64));
+    check(!|cleanup|::carry(@mutable input, @non_join_roots, @mutable flow, 4u64, 4u64));
 
     // Negative twin 2: received place 2 was NOT consumed (owned == 0, still live!) ->
     // MUST fail closed instead of leaking affine place 2.
@@ -817,7 +817,7 @@ public machine nested_affine_join_forwarded_carry_twins()
             crash Trap;
         }
     };
-    check(!|cleanup|::carry(@input, @direct_forward_roots, @mutable flow, 4u64));
+    check(!|cleanup|::carry(@mutable input, @direct_forward_roots, @mutable flow, 5u64, 4u64));
 
     // Negative twin 3: received place 2 was DOUBLE-MOVED inside this block (previous > first_arg) ->
     // MUST fail closed.
@@ -831,7 +831,7 @@ public machine nested_affine_join_forwarded_carry_twins()
         }
     };
     input.struct_arg_count = 2u64;
-    check(!|cleanup|::carry(@input, @direct_forward_roots, @mutable flow, 4u64));
+    check(!|cleanup|::carry(@mutable input, @direct_forward_roots, @mutable flow, 6u64, 4u64));
 
     // Negative twin 4: received place 2 had only a PARTIAL/PROJECTED field move (seg_count == 1 at slot 3) ->
     // residual fields still need cleanup, so MUST fail closed.
@@ -845,7 +845,7 @@ public machine nested_affine_join_forwarded_carry_twins()
         }
     };
     input.struct_arg_count = 3u64;
-    check(!|cleanup|::carry(@input, @direct_forward_roots, @mutable flow, 4u64));
+    check(!|cleanup|::carry(@mutable input, @direct_forward_roots, @mutable flow, 7u64, 4u64));
 
     |cleanup|::release(move flow);
 }
@@ -959,4 +959,220 @@ public machine projected_borrow_root_and_runtime_index_field_read_twins()
         bad_wire_first,
         |scalar|::ScalarValue { id: 10u64, scalar_type: |scalar|::unsigned_type(64) }
     ));
+}
+
+// Asymmetric consumption of inherited affine locals and affine parameters
+// across scalar/unit match arms must settle unconsumed arms on their jump
+// edges in both predecessor orders while failing closed on linear mismatches.
+public machine asymmetric_affine_join_settlement_twins()
+    satisfies CleanupTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Case 1 (Arm 1 consumes outer affine local place 1, Arm 2 does not; Arm 2 also has local temp place 2):
+    // Arm 2 must settle local temp place 2 FIRST, then inherited place 1 on its jump edge.
+    mutable input1: |codec|::CanonicalPublishInput;
+    record_type(@mutable input1);
+    input1.structural_place_count = 2u64;
+    input1.struct_op_results[0] = |codec|::PublishedStructOpResult {
+        place_id: 1u64,
+        structural_type: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input1.struct_op_results[1] = |codec|::PublishedStructOpResult {
+        place_id: 2u64,
+        structural_type: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input1.struct_op_result_count = 2u64;
+    input1.struct_ops[0] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_RECORD,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0u32,
+        ..
+    };
+    input1.struct_ops[1] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_RECORD,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 1u32,
+        ..
+    };
+    input1.struct_op_count = 1u64;
+    input1.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0u64, .. };
+    input1.ops[1] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 1u64, .. };
+    input1.op_count = 1u64;
+
+    match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program as mut_prog } -> {
+            mutable program: |ir|::LoweredProgram = move mut_prog;
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::LoweredBlock>(@mutable program.blocks, 4u64));
+            match program.blocks.length >= 4u64 {
+                true -> {
+                    let blocks: @mutable [|ir|::LoweredBlock] = |dynamic_buffer|::as_mut_slice::<|ir|::LoweredBlock>(@mutable program.blocks);
+                    blocks[0] = |ir|::LoweredBlock {
+                        terminator_kind: |ir|::TERM_BRANCH,
+                        term_target_true: 2u32,
+                        term_target_false: 3u32,
+                        ..
+                    };
+                    blocks[1] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_JUMP, term_target_true: 4u32, .. };
+                    blocks[2] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_JUMP, term_target_true: 4u32, .. };
+                    blocks[3] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN, .. };
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            program.block_count = 4u32;
+
+            mutable flow: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow, 4u64, 0u64));
+            let entry_roots: |cleanup|::BlockRoots = match 0u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::branch_discards(@mutable input1, @program, 0u64, 0u64, 0u64, 0u64, 2u64, 3u64, @entry_roots, @mutable flow));
+            check(input1.cleanup_action_count == 0u64);
+
+            // Arm 1 (block_slot=1) consumes place 1 via whole owned call arg.
+            let arm1_roots: |cleanup|::BlockRoots = match 1u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 1u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(arm1_roots.inherited.count == 1u64);
+            input1.struct_args[0] = |codec|::PublishedStructArg { place_id: 1u64, access: |tags|::ACCESS_OWNED, .. };
+            input1.struct_arg_count = 1u64;
+            check(|cleanup|::carry(@mutable input1, @arm1_roots, @mutable flow, 1u64, 4u64));
+            check(input1.cleanup_action_count == 0u64);
+
+            // Arm 2 (block_slot=2) establishes arm-local place 2 and does NOT consume place 1.
+            let arm2_roots: |cleanup|::BlockRoots = match 2u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 2u64, 0u64, 1u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(arm2_roots.inherited.count == 1u64);
+            input1.struct_op_count = 2u64;
+            input1.op_count = 2u64;
+            check(|cleanup|::jump_discards(@mutable input1, @mutable flow, 1u64, 2u64));
+            check(|cleanup|::carry(@mutable input1, @arm2_roots, @mutable flow, 2u64, 4u64));
+            check(input1.cleanup_action_count == 2u64);
+            check(discard(input1.cleanup_actions[0], 2u64) && discard(input1.cleanup_actions[1], 1u64));
+            check(input1.block_ext_count == 1u64 && input1.block_exts[0].block_slot == 2u32 && input1.block_exts[0].cleanup_count == 2u32);
+
+            // Join block 4 enters with zero inherited locals left to settle.
+            let join_roots: |cleanup|::BlockRoots = match 3u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 3u64, 0u64, 1u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(join_roots.inherited.count == 0u64);
+            check(|cleanup|::return_discards(@mutable input1, @join_roots, @mutable flow, 2u64, 2u64, 3u64, false));
+            check(input1.cleanup_action_count == 2u64);
+
+            // Case 2 (Reversed order: Arm 1 keeps place 1 live, Arm 2 consumes place 1):
+            // Arm 2 must retroactively attach DiscardRoot(place 1) onto Arm 1's jump edge!
+            mutable input2: |codec|::CanonicalPublishInput;
+            record_type(@mutable input2);
+            input2.structural_place_count = 1u64;
+            input2.struct_op_results[0] = |codec|::PublishedStructOpResult {
+                place_id: 1u64,
+                structural_type: 1u64,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                ..
+            };
+            input2.struct_op_result_count = 1u64;
+            input2.struct_ops[0] = |codec|::PublishedStructOp {
+                op_tag: |structural|::OP_ESTABLISH_RECORD,
+                result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+                result_idx: 0u32,
+                ..
+            };
+            input2.struct_op_count = 1u64;
+            input2.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0u64, .. };
+            input2.op_count = 1u64;
+
+            |cleanup|::release(move flow);
+            mutable flow2: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow2, 4u64, 0u64));
+            let entry2: |cleanup|::BlockRoots = match 0u64 < flow2.blocks.length {
+                true -> |cleanup|::enter(@mutable flow2, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::branch_discards(@mutable input2, @program, 0u64, 0u64, 0u64, 0u64, 2u64, 3u64, @entry2, @mutable flow2));
+            // Arm 1 does NOT consume place 1.
+            let rev_arm1: |cleanup|::BlockRoots = match 1u64 < flow2.blocks.length {
+                true -> |cleanup|::enter(@mutable flow2, 1u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::carry(@mutable input2, @rev_arm1, @mutable flow2, 1u64, 4u64));
+            check(input2.cleanup_action_count == 0u64);
+            // Arm 2 consumes place 1 -> retroactively settles place 1 on Arm 1 (block_slot=1)!
+            let rev_arm2: |cleanup|::BlockRoots = match 2u64 < flow2.blocks.length {
+                true -> |cleanup|::enter(@mutable flow2, 2u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            input2.struct_args[0] = |codec|::PublishedStructArg { place_id: 1u64, access: |tags|::ACCESS_OWNED, .. };
+            input2.struct_arg_count = 1u64;
+            check(|cleanup|::carry(@mutable input2, @rev_arm2, @mutable flow2, 2u64, 4u64));
+            check(input2.cleanup_action_count == 1u64 && discard(input2.cleanup_actions[0], 1u64));
+            check(input2.block_ext_count == 1u64 && input2.block_exts[0].block_slot == 1u32 && input2.block_exts[0].cleanup_count == 1u32);
+            let rev_join: |cleanup|::BlockRoots = match 3u64 < flow2.blocks.length {
+                true -> |cleanup|::enter(@mutable flow2, 3u64, 0u64, 1u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(rev_join.inherited.count == 0u64);
+
+            // Case 3 (Asymmetric affine machine parameter vs fail-closed linear machine parameter):
+            mutable input3: |codec|::CanonicalPublishInput;
+            record_type(@mutable input3);
+            input3.structural_place_count = 2u64;
+            input3.structural_params[0] = |codec|::PublishedStructuralParam {
+                place_id: 1u64,
+                structural_type: 1u64,
+                access: |tags|::ACCESS_OWNED,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                ..
+            };
+            input3.structural_param_count = 1u64;
+            |cleanup|::release(move flow2);
+            mutable flow3: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow3, 4u64, 0u64));
+            let p_arm1: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, first_arg: 0u64, .. };
+            input3.struct_args[0] = |codec|::PublishedStructArg { place_id: 1u64, access: |tags|::ACCESS_OWNED, .. };
+            input3.struct_arg_count = 1u64;
+            check(|cleanup|::carry(@mutable input3, @p_arm1, @mutable flow3, 1u64, 4u64));
+            let p_arm2: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, first_arg: 1u64, .. };
+            check(|cleanup|::carry(@mutable input3, @p_arm2, @mutable flow3, 2u64, 4u64));
+            check(input3.cleanup_action_count == 1u64 && discard(input3.cleanup_actions[0], 1u64));
+            check(input3.block_ext_count == 1u64 && input3.block_exts[0].block_slot == 2u32 && input3.block_exts[0].cleanup_count == 1u32);
+
+            // Negative twin: linear parameter consumed on only one arm MUST fail closed!
+            mutable input4: |codec|::CanonicalPublishInput;
+            record_type(@mutable input4);
+            input4.structural_types[0].multiplicity = |tags|::MULTIPLICITY_LINEAR;
+            input4.structural_place_count = 1u64;
+            input4.structural_params[0] = |codec|::PublishedStructuralParam {
+                place_id: 1u64,
+                structural_type: 1u64,
+                access: |tags|::ACCESS_OWNED,
+                multiplicity: |tags|::MULTIPLICITY_LINEAR,
+                ..
+            };
+            input4.structural_param_count = 1u64;
+            |cleanup|::release(move flow3);
+            mutable flow4: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow4, 4u64, 0u64));
+            input4.struct_args[0] = |codec|::PublishedStructArg { place_id: 1u64, access: |tags|::ACCESS_OWNED, .. };
+            input4.struct_arg_count = 1u64;
+            check(|cleanup|::carry(@mutable input4, @p_arm1, @mutable flow4, 1u64, 4u64));
+            check(!|cleanup|::carry(@mutable input4, @p_arm2, @mutable flow4, 2u64, 4u64));
+
+            |cleanup|::release(move flow4);
+            |ir|::lowered_program_release(move program);
+        }
+    };
 }
