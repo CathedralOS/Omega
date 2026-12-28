@@ -357,7 +357,16 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     };
     buffers.input.op_count = 3;
     buffers.input.blocks.rows[0].op_count = 3;
-    check(|canon|::record_progress(@mutable buffers.input, 1, 1, 0, 1));
+    let captured_callee: u64 = |canon|::last_direct_call_callee(@buffers.input);
+    check(captured_callee == 1u64);
+    // Deferred progress must fail closed on zero or mismatched emitted callee, and succeed
+    // with the exact captured callee even if `input.op_count` has moved on / been flushed.
+    check(!|canon|::record_deferred_progress(@mutable buffers.input, 1, 1, 0, 0u64, 1u64));
+    check(!|canon|::record_deferred_progress(@mutable buffers.input, 1, 1, 0, 2u64, 1u64));
+    buffers.input.op_count = 0;
+    check(!|canon|::record_progress(@mutable buffers.input, 1, 1, 0, 1));
+    check(|canon|::record_deferred_progress(@mutable buffers.input, 1, 1, 0, captured_callee, 1u64));
+    buffers.input.op_count = 3;
     check(publish(buffers));
     check_ordinal(buffers, 0);
     buffers.input.boundary_machines[0].source.path = member;

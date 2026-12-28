@@ -1526,7 +1526,8 @@ machine emit_machine_call(
                 |arenas_mod|::CallSite {
                     instruction: verdict.wave_instruction_base +| inst_slot,
                     machine_id: current.machine_id,
-                    ordinal: current.direct_calls
+                    ordinal: current.direct_calls,
+                    callee: |canonical_publish|::last_direct_call_callee(@workspace.input)
                 }
             )
         },

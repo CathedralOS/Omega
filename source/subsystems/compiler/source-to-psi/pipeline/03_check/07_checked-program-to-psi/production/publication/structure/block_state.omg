@@ -32,6 +32,7 @@ machine record_progress(
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     program: @|lowered_ir|::LoweredProgram,
     state: MachineBlockState,
+    emitted_callee: u64,
     site: |checked_verdict|::ProgressCall
 ) -> bool8 {
     let numbering: |machine_order|::Numbering = state.numbering;
@@ -44,11 +45,12 @@ machine record_progress(
             false,
         callee == 0 || callee > program.machine_count as u64 || |lowered_ir|::progress_at(program, caller - 1).may_diverge -> false,
         _ ->
-            |canonical_publish|::record_progress(
+            |canonical_publish|::record_deferred_progress(
                 input,
                 |machine_order|::published(numbering, component),
                 state.machine_id,
                 state.direct_calls,
+                emitted_callee,
                 |machine_order|::published(numbering, callee)
             )
     };

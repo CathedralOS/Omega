@@ -2586,6 +2586,16 @@ public machine direct_call_callee(
 
 // Tie the checked edge to the just-emitted direct call. Structural and
 // scalar calls share the exact target selection used by the summary.
+public machine last_direct_call_callee(
+    input: @CanonicalPublishInput
+) -> u64 {
+    let end: u64 = input.op_count;
+    transition end == 0 || end > input.ops.length {
+        true -> 0u64,
+        false -> direct_call_callee(input, input.ops[end - 1])
+    }
+}
+
 public machine record_progress(
     input: @mutable CanonicalPublishInput,
     component: u64,
@@ -2593,12 +2603,25 @@ public machine record_progress(
     ordinal: u64,
     callee: u64
 ) -> bool8 {
-    let end: u64 = input.op_count;
-    let outcome: bool8 = match end == 0 || end > input.ops.length || direct_call_callee(input, input.ops[end - 1]) != callee {
+    let emitted_callee: u64 = last_direct_call_callee(input);
+    record_deferred_progress(input, component, caller, ordinal, emitted_callee, callee)
+}
+
+// Tie a deferred progress edge recorded at wave finish to the exact direct
+// call target captured when the call op was emitted (even after later ops or
+// wave flushes advance/reset `input.ops`).
+public machine record_deferred_progress(
+    input: @mutable CanonicalPublishInput,
+    component: u64,
+    caller: u64,
+    ordinal: u64,
+    emitted_callee: u64,
+    callee: u64
+) -> bool8 {
+    transition emitted_callee == 0 || emitted_callee != callee {
         true -> false,
         false -> |recursive_calls|::record(@mutable input.recursion, component, caller, ordinal, callee)
-    };
-    outcome
+    }
 }
 
 public machine push_root_reach_dep_sorted(
