@@ -11,6 +11,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/types/types.omg;
 use types/type_declarations.omg;
+use types/values/value_destinations.omg as destinations;
 use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
@@ -1227,6 +1228,146 @@ public machine test_qualified_foreign_record_return_domain_cast_twins()
     assert_ok(|typed_syntax_side_table|::membership_domains_get(@typed, 1u64) == vacant_sym && |typed_syntax_side_table|::membership_domains_get(@typed, 2u64) == owned_sym);
     assert_ok(|typed_syntax_side_table|::expr_types_get(@typed, 1u64) == block_ty && |typed_syntax_side_table|::expr_types_get(@typed, 2u64) == block_ty);
     assert_ok(|typed_syntax_side_table|::type_ref_types_get(@typed, 0u64) == block_ty);
+
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_array_literal_fresh_truth_boolean_carrier_landing_twins()
+    satisfies SemanticFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = make_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = make_tables();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+
+    let bool8_type: u32 = |typed_syntax_side_table|::intern_boolean(@mutable typed.pool, 8u64);
+    let bool16_type: u32 = |typed_syntax_side_table|::intern_boolean(@mutable typed.pool, 16u64);
+    let array_bool8_type: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        bool8_type,
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 2u64 }
+    );
+    let array_u8_type: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TYPE_U8,
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 2u64 }
+    );
+
+    tables.expressions.count = 3u64;
+    tables.expressions.handle_count = 2u32;
+    |exprs|::expr_expression_handles_set(@mutable tables.expressions, 0u64, make_test_handle(0u64));
+    |exprs|::expr_expression_handles_set(@mutable tables.expressions, 1u64, make_test_handle(1u64));
+    let element_span: |relocation|::PageHandleSpan = make_test_span(0u64, 2u64);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::ArrayLiteral { elements: element_span });
+    |exprs|::expr_spans_set(@mutable tables.expressions, 0u64, |relocation|::SyntaxSourceSpan { span: |relocation|::SyntaxSpan { start: 1u32, end: 12u32 },.. });
+    |exprs|::expr_spans_set(
+        @mutable tables.expressions,
+        1u64,
+        |relocation|::SyntaxSourceSpan {
+            span: |relocation|::SyntaxSpan { start: 14u32, end: 19u32 },
+            ..
+        }
+    );
+    |exprs|::expr_spans_set(@mutable tables.expressions, 2u64, |relocation|::SyntaxSourceSpan { span: |relocation|::SyntaxSpan { start: 0u32, end: 20u32 },.. });
+
+    let name_node: |exprs|::ExpressionNode = |exprs|::ExpressionNode::Name { members: |relocation|::PageHandleSpan { .. }, extra: 0u32 };
+    let false_node: |exprs|::ExpressionNode = |exprs|::ExpressionNode::Boolean { value: false };
+    let true_node: |exprs|::ExpressionNode = |exprs|::ExpressionNode::Boolean { value: true };
+    let context: |work|::LocalTypeContext = |work|::LocalTypeContext { .. };
+    let parameters: [|machines|::StateParameterNode; 0] = [];
+
+    // Positive twin 1: `[stdout_open, false]` under `[bool8; 2]` via `finish_expression_type`
+    // lands the fresh truth literal to `bool8` and types the array literal as `[bool8; 2]`.
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, name_node);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, false_node);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, bool8_type);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 2u64, |typed_syntax_side_table|::TYPE_NONE);
+    |finish|::finish_expression_type(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @parameters[..],
+        |work|::ExprWorkItem {
+            handle: make_test_handle(2u64),
+            expected_type: array_bool8_type,
+            ..
+        },
+        @context,
+        @mutable typed
+    );
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+    assert_ok(|typed_syntax_side_table|::expr_types_get(@typed, 2u64) == array_bool8_type);
+    assert_ok(|typed_syntax_side_table|::expr_types_get(@typed, 1u64) == bool8_type);
+
+    // Positive twin 2: `[stdout_open, false]` with no enclosing expected type lands `false`
+    // to the concrete `bool8` element carrier established by the first element.
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, bool8_type);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_BOOL);
+    let forward_type: u32 = |destinations|::unify_array_elements(@tables, @resolved, element_span, |typed_syntax_side_table|::TYPE_NONE, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed) && forward_type == array_bool8_type);
+    assert_ok(|typed_syntax_side_table|::expr_types_get(@typed, 1u64) == bool8_type);
+
+    // Positive twin 3: `[false, stdout_open]` with no enclosing expected type promotes the
+    // earlier deferred fresh truth literal to `bool8` once the concrete carrier arrives.
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, false_node);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, name_node);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, bool8_type);
+    let reversed_type: u32 = |destinations|::unify_array_elements(@tables, @resolved, element_span, |typed_syntax_side_table|::TYPE_NONE, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed) && reversed_type == array_bool8_type);
+    assert_ok(|typed_syntax_side_table|::expr_types_get(@typed, 0u64) == bool8_type);
+
+    // Positive twin 4: `[false, true]` under `[bool8; 2]` lands every fresh truth element to `bool8`.
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, false_node);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, true_node);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_BOOL);
+    let literal_pair_type: u32 = |destinations|::unify_array_elements(@tables, @resolved, element_span, array_bool8_type, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed) && literal_pair_type == array_bool8_type);
+    assert_ok(|typed_syntax_side_table|::expr_types_get(@typed, 0u64) == bool8_type && |typed_syntax_side_table|::expr_types_get(@typed, 1u64) == bool8_type);
+
+    // Negative twin 1: non-fresh `TYPE_BOOL` binding after `bool8` must fail closed even under `[bool8; 2]`.
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, name_node);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, name_node);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, bool8_type);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_BOOL);
+    let fixed_after_bool8: u32 = |destinations|::unify_array_elements(@tables, @resolved, element_span, array_bool8_type, @mutable typed);
+    assert_ok(fixed_after_bool8 == |typed_syntax_side_table|::TYPE_NONE);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+    assert_ok(typed.refusal.evidence in |typed_syntax_side_table|::TypeEvidence::ArrayElement);
+    assert_ok(|typed_syntax_side_table|::expr_types_get(@typed, 1u64) == |typed_syntax_side_table|::TYPE_BOOL);
+    reset_refusal(@mutable typed);
+
+    // Negative twin 2: non-fresh `TYPE_BOOL` binding before `bool8` must not be deferred-promoted.
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, bool8_type);
+    let fixed_before_bool8: u32 = |destinations|::unify_array_elements(@tables, @resolved, element_span, |typed_syntax_side_table|::TYPE_NONE, @mutable typed);
+    assert_ok(fixed_before_bool8 == |typed_syntax_side_table|::TYPE_NONE);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+    assert_ok(|typed_syntax_side_table|::expr_types_get(@typed, 0u64) == |typed_syntax_side_table|::TYPE_BOOL);
+    reset_refusal(@mutable typed);
+
+    // Negative twin 3: distinct concrete boolean carriers (`bool8` vs `bool16`) must fail closed.
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, bool8_type);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, bool16_type);
+    let mixed_widths: u32 = |destinations|::unify_array_elements(@tables, @resolved, element_span, |typed_syntax_side_table|::TYPE_NONE, @mutable typed);
+    assert_ok(mixed_widths == |typed_syntax_side_table|::TYPE_NONE);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+    reset_refusal(@mutable typed);
+
+    // Negative twin 4: fresh truth literal with a non-boolean carrier (`[u8; 2]`) must fail closed.
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, name_node);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, false_node);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_U8);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_BOOL);
+    let non_bool_carrier: u32 = |destinations|::unify_array_elements(@tables, @resolved, element_span, array_u8_type, @mutable typed);
+    assert_ok(non_bool_carrier == |typed_syntax_side_table|::TYPE_NONE);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+    assert_ok(|typed_syntax_side_table|::expr_types_get(@typed, 1u64) == |typed_syntax_side_table|::TYPE_BOOL);
 
     |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
     |trees|::syntax_tree_tables_release(move tables);
