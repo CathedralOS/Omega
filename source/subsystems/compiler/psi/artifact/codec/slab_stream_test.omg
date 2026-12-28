@@ -849,3 +849,290 @@ public machine test_section6_rev4_stdlib_mapped_and_tier6a_reuse()
         @mutable account
     ).valid);
 }
+
+machine fill_large_machine_keys(
+    machines: @mutable [|ledger|::MachineKey],
+    include_identity_hash: bool8,
+    index: u64
+)
+    requires index <= machines.length && machines.length <= 1000000u64
+    terminates by machines.length - index
+{
+    match index == machines.length {
+        true -> {},
+        false -> {
+            let tag_a: u8 = ((index % 250u64) + 1u64) as u8;
+            let tag_b: u8 = (((index / 250u64) % 250u64) + 2u64) as u8;
+            let id_hash: [u8; 32] = match include_identity_hash {
+                true -> digest_tag((((index + 7u64) % 250u64) + 3u64) as u8),
+                false -> |loading|::bytes32_zero()
+            };
+            machines[index] = |ledger|::MachineKey {
+                abi_hash: digest_tag(tag_a),
+                content_sha256: digest_tag(tag_b),
+                identity_hash: id_hash
+            };
+            fill_large_machine_keys(machines, include_identity_hash, index + 1u64)
+        }
+    };
+}
+
+machine fill_u32_constant(
+    values: @mutable [u32],
+    value: u32,
+    index: u64
+)
+    requires index <= values.length
+    terminates by values.length - index
+{
+    match index == values.length {
+        true -> {},
+        false -> {
+            values[index] = value;
+            fill_u32_constant(values, value, index + 1u64)
+        }
+    };
+}
+
+// Verifies that Mode A modular columnar encoding, standalone Tier 3
+// `plan_modular_proof_reuse`, and caller-buffered
+// `plan_modular_proof_reuse_with_buffers` scale cleanly past the legacy 4,096
+// `MAX_LEDGER_MACHINES` cap (4,100 machines).
+public machine test_large_ledger_exceeds_4096_machines_modular_and_reuse()
+    satisfies SlabStreamTests::run
+    crashes? Trap
+{
+    let machine_count: u64 = 4100u64;
+    mutable enc: |digest_encoder|::DomainDigestEncoder;
+    let semantic: [u8; 12] = "PSITERM\0\x4a\x01\x8f\0";
+    let module: |loading|::TerminalPsiIdentity = semantic_identity(@mutable enc, @semantic[..]);
+    let compiler_id: [u8; 32] = digest_tag(33u8);
+    let decl_digest: [u8; 32] = digest_tag(44u8);
+
+    mutable machines: [|ledger|::MachineKey; 4100];
+    fill_large_machine_keys(@mutable machines[..], false, 0u64);
+
+    // Reverse ABI dependency edges: callee 0 is called by machines 2050 and 4099.
+    mutable abi_offsets: [u32; 4101];
+    abi_offsets[0u64] = 0u32;
+    fill_u32_constant(@mutable abi_offsets[..], 2u32, 1u64);
+    let abi_callers: [u32; 2] = [2050u32, 4099u32];
+
+    mutable empty_offsets: [u32; 4101];
+    let empty_callers: [u32; 0] = [];
+    let empty_bytes: [u8; 0] = [];
+
+    mutable raw_payload: [u8; 64];
+    let raw_len: u64 = encode_truth_raw_seal(9u64, @mutable raw_payload[..]);
+    let seals: [|oevd|::RawSealRecord; 3] = [
+        |oevd|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 1u64,
+            payload_offset: 0u64,
+            payload_len: raw_len
+        },
+        |oevd|::RawSealRecord {
+            machine_id: 2051u64,
+            obligation_id: 1u64,
+            payload_offset: 0u64,
+            payload_len: raw_len
+        },
+        |oevd|::RawSealRecord {
+            machine_id: 4100u64,
+            obligation_id: 1u64,
+            payload_offset: 0u64,
+            payload_len: raw_len
+        }
+    ];
+
+    mutable mod_buf: [u8; 327680];
+    let mod_enc: |ledger|::LedgerEncodeResult = |ledger|::encode_modular_columnar(
+        @empty_bytes[..],
+        module,
+        compiler_id,
+        decl_digest,
+        @machines[..],
+        @abi_offsets[..],
+        @abi_callers[..],
+        @empty_offsets[..],
+        @empty_callers[..],
+        @empty_bytes[..],
+        @seals[..],
+        @raw_payload[..raw_len],
+        @mutable mod_buf[..]
+    );
+    require_ok(mod_enc.ok && mod_enc.written > 0u64 && mod_enc.written <= 327680u64);
+    let mod_len: u64 = mod_enc.written;
+
+    // 1. Standalone `plan_modular_proof_reuse` (verifies BLAKE3 + unpacked body
+    //    + oracle proofs + Tier 3 16,384 delta buffers): ABI edit on slot 0
+    //    propagates to slots 0, 2050, and 4099 while 4,097 machines REUSE.
+    mutable verdicts: [u8; 4100];
+    mutable abi_edited: [|ledger|::MachineKey; 4100] = machines;
+    abi_edited[0u64].abi_hash = digest_tag(253u8);
+    mutable account: |closed|::LoadAccount = |closed|::LoadAccount { limit: 16777216u64, used: 0u64 };
+    let p_abi: |ledger|::ModularReusePlanResult = |ledger|::plan_modular_proof_reuse(
+        @mod_buf[..mod_len],
+        0u64,
+        @semantic[..],
+        compiler_id,
+        decl_digest,
+        @abi_edited[..],
+        @mutable verdicts[..],
+        @mutable account
+    );
+    require_ok(p_abi.valid && p_abi.machine_count == machine_count && p_abi.reused_count == 4097u64 && p_abi.recheck_abi_count == 3u64 && verdicts[0u64] == |delta|::DELTA_ADMIT_RECHECK_ABI
+        && verdicts[2050u64] == |delta|::DELTA_ADMIT_RECHECK_ABI && verdicts[4099u64] == |delta|::DELTA_ADMIT_RECHECK_ABI && verdicts[1u64] == |delta|::DELTA_ADMIT_REUSE);
+
+    // 2. Caller-buffered `plan_modular_proof_reuse_with_buffers` on body-only
+    //    edit at slot 0: slot 0 RECHECK_BODY, callers 2050 & 4099 REUSE.
+    mutable body_edited: [|ledger|::MachineKey; 4100] = machines;
+    body_edited[0u64].content_sha256 = digest_tag(252u8);
+    mutable buf_offsets: [u32; 4101];
+    mutable buf_callers: [u32; 4];
+    mutable buf_prev_abi: [u64; 4100];
+    mutable buf_next_abi: [u64; 4100];
+    mutable buf_prev_cnt: [[u8; 32]; 4100];
+    mutable buf_next_cnt: [[u8; 32]; 4100];
+    mutable buf_dirty: [u32; 4100];
+    account = |closed|::LoadAccount { limit: 16777216u64, used: 0u64 };
+    let p_buf: |ledger|::ModularReusePlanResult = |ledger|::plan_modular_proof_reuse_with_buffers(
+        @mod_buf[..mod_len],
+        0u64,
+        @semantic[..],
+        compiler_id,
+        decl_digest,
+        @body_edited[..],
+        @mutable verdicts[..],
+        @mutable buf_offsets[..],
+        @mutable buf_callers[..],
+        @mutable buf_prev_abi[..],
+        @mutable buf_next_abi[..],
+        @mutable buf_prev_cnt[..],
+        @mutable buf_next_cnt[..],
+        @mutable buf_dirty[..],
+        @mutable account
+    );
+    require_ok(p_buf.valid && p_buf.reused_count == 4099u64 && p_buf.recheck_body_count == 1u64 && verdicts[0u64] == |delta|::DELTA_ADMIT_RECHECK_BODY
+        && verdicts[2050u64] == |delta|::DELTA_ADMIT_REUSE && verdicts[4099u64] == |delta|::DELTA_ADMIT_REUSE);
+
+    // 3. Negative twins: undersized caller `rev_offsets` slice fails closed
+    //    before decompression, and stale compiler identity fails closed.
+    account = |closed|::LoadAccount { limit: 16777216u64, used: 0u64 };
+    require_ok(!|ledger|::plan_modular_proof_reuse_with_buffers(
+        @mod_buf[..mod_len],
+        0u64,
+        @semantic[..],
+        compiler_id,
+        decl_digest,
+        @body_edited[..],
+        @mutable verdicts[..],
+        @mutable buf_offsets[..100],
+        @mutable buf_callers[..],
+        @mutable buf_prev_abi[..],
+        @mutable buf_next_abi[..],
+        @mutable buf_prev_cnt[..],
+        @mutable buf_next_cnt[..],
+        @mutable buf_dirty[..],
+        @mutable account
+    ).valid);
+    account = |closed|::LoadAccount { limit: 16777216u64, used: 0u64 };
+    require_ok(!|ledger|::plan_modular_proof_reuse(
+        @mod_buf[..mod_len],
+        0u64,
+        @semantic[..],
+        digest_tag(254u8),
+        decl_digest,
+        @machines[..],
+        @mutable verdicts[..],
+        @mutable account
+    ).valid);
+}
+
+// Verifies that Mode B aligned stdlib mapped encoding, zero-copy
+// `open_mapped_stdlib_ledger`, and lazy `verify_mapped_stdlib_machine_seals`
+// scale cleanly past the legacy 4,096 `MAX_LEDGER_MACHINES` cap (4,100 machines).
+public machine test_large_ledger_exceeds_4096_machines_stdlib_mapped()
+    satisfies SlabStreamTests::run
+    crashes? Trap
+{
+    let machine_count: u64 = 4100u64;
+    mutable enc: |digest_encoder|::DomainDigestEncoder;
+    let semantic: [u8; 12] = "PSITERM\0\x4a\x01\x8f\0";
+    let module: |loading|::TerminalPsiIdentity = semantic_identity(@mutable enc, @semantic[..]);
+    let compiler_id: [u8; 32] = digest_tag(33u8);
+    let decl_digest: [u8; 32] = digest_tag(44u8);
+    let source_digest: [u8; 32] = digest_tag(55u8);
+
+    mutable machines: [|ledger|::MachineKey; 4100];
+    fill_large_machine_keys(@mutable machines[..], true, 0u64);
+
+    mutable abi_offsets: [u32; 4101];
+    abi_offsets[0u64] = 0u32;
+    fill_u32_constant(@mutable abi_offsets[..], 2u32, 1u64);
+    let abi_callers: [u32; 2] = [2050u32, 4099u32];
+
+    mutable empty_offsets: [u32; 4101];
+    let empty_callers: [u32; 0] = [];
+    let empty_bytes: [u8; 0] = [];
+
+    mutable raw_payload: [u8; 64];
+    let raw_len: u64 = encode_truth_raw_seal(9u64, @mutable raw_payload[..]);
+    let seals: [|oevd|::RawSealRecord; 3] = [
+        |oevd|::RawSealRecord {
+            machine_id: 1u64,
+            obligation_id: 1u64,
+            payload_offset: 0u64,
+            payload_len: raw_len
+        },
+        |oevd|::RawSealRecord {
+            machine_id: 2051u64,
+            obligation_id: 1u64,
+            payload_offset: 0u64,
+            payload_len: raw_len
+        },
+        |oevd|::RawSealRecord {
+            machine_id: 4100u64,
+            obligation_id: 1u64,
+            payload_offset: 0u64,
+            payload_len: raw_len
+        }
+    ];
+
+    mutable stdlib_buf: [u8; 655360];
+    let std_enc: |ledger|::LedgerEncodeResult = |ledger|::encode_stdlib_mapped(
+        @empty_bytes[..],
+        module,
+        compiler_id,
+        decl_digest,
+        source_digest,
+        @machines[..],
+        @abi_offsets[..],
+        @abi_callers[..],
+        @empty_offsets[..],
+        @empty_callers[..],
+        @empty_bytes[..],
+        @seals[..],
+        @raw_payload[..raw_len],
+        @mutable stdlib_buf[..]
+    );
+    require_ok(std_enc.ok && std_enc.written > 0u64 && std_enc.written <= 655360u64);
+    let std_len: u64 = std_enc.written;
+
+    mutable mapped_spans: [|ledger|::MappedMachineSealSpan; 4100];
+    let mapped_hdr: |ledger|::MappedStdlibLedgerHeader = |ledger|::open_mapped_stdlib_ledger(
+        @stdlib_buf[..std_len],
+        0u64,
+        module,
+        compiler_id,
+        source_digest,
+        @mutable mapped_spans[..]
+    );
+    require_ok(mapped_hdr.valid && mapped_hdr.machine_count == machine_count && mapped_spans[0u64].seal_count == 1u32 && mapped_spans[4099u64].seal_count == 1u32);
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100000u64, used: 0u64 };
+    require_ok(|ledger|::verify_mapped_stdlib_machine_seals(@stdlib_buf[..std_len], @mapped_hdr, mapped_spans[0u64], 0u64, @mutable work) in |ledger|::Status::Valid);
+    require_ok(|ledger|::verify_mapped_stdlib_machine_seals(@stdlib_buf[..std_len], @mapped_hdr, mapped_spans[4099u64], 4099u64, @mutable work) in |ledger|::Status::Valid);
+
+    // Negative twin: zero source digest refuses stdlib zero-copy open.
+    require_ok(!|ledger|::open_mapped_stdlib_ledger(@stdlib_buf[..std_len], 0u64, module, compiler_id, |loading|::bytes32_zero(), @mutable mapped_spans[..]).valid);
+}

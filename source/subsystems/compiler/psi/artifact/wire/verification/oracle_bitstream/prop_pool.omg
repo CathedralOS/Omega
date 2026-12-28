@@ -1,7 +1,9 @@
-// Shared open-addressed proposition byte pool (`PropositionBytePool`), decoded
-// proposition pool (`DecodedPropPool`), flat CSR single-pass encode/read scratch
-// workspaces, and zero-copy seal payload assembly for both Section 4 `PSIOEVD\0`
-// format 3 and Section 6 `PSIALN\0\0` revision 4.
+// Shared open-addressed proposition byte pool (`PropositionBytePool` and
+// slice-backed views up to `MAX_PROP_POOL_CAP = 1,048,575`), decoded
+// proposition pool (`DecodedPropPool` + constant-RAM streaming decoder), flat
+// CSR single-pass encode/read scratch workspaces, and zero-copy seal payload
+// assembly for both Section 4 `PSIOEVD\0` format 3 and Section 6 `PSIALN\0\0`
+// revision 4.
 // 1:1 Omega port of `source-rust/.../wire/src/verification/obligation_evidence/codec.rs`.
 
 use verification/oracle_bitstream/bitstream.omg as bits;
@@ -12,19 +14,40 @@ use {omega}/language/core/collections/byte_observation.omg as words;
 use {omega}/language/core/collections/slice.omg;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
 
+// Default small inline pool capacity inside `PropositionBytePool` / `DecodedPropPool`.
 public const PROP_POOL_CAP: u64 = 8192u64;
 const PROP_POOL_BUCKETS: u64 = 16384u64;
+// Maximum proposition pool capacity supported by slice-backed pools:
+// 20-bit `entry_index + 1` packed with 12-bit monotonic epoch in each `u32` bucket.
+public const MAX_PROP_POOL_CAP: u64 = 1048575u64;
+const BUCKET_INDEX_MASK: u32 = 1048575u32;
+const BUCKET_EPOCH_SHIFT: u32 = 20u32;
+const MAX_POOL_EPOCH: u32 = 4095u32;
+
 public const FLAT_SEAL_CAP: u64 = 8192u64;
 public const FLAT_HYP_IDX_CAP: u64 = 65536u64;
 const MAX_U32_U64: u64 = 4294967295u64;
 const MAX_U64: u64 = 18446744073709551615u64;
-const MAX_POOL_EPOCH: u32 = 65535u32;
+
+// Half of `CompactTermArena` is reserved for per-seal proof validation when
+// caching decoded pool proposition handles. Once headroom drops below these
+// thresholds, `decode_proposition_pool_slices` switches cleanly to
+// constant-RAM span-only streaming mode (`handles_cached = false`).
+const ARENA_SCALAR_HEADROOM: u64 = 4096u64;
+const ARENA_MATH_HEADROOM: u64 = 4096u64;
+const ARENA_PROP_HEADROOM: u64 = 4096u64;
+const ARENA_PROP_LIST_HEADROOM: u64 = 4096u64;
+const ARENA_FALLBACK_HEADROOM: u64 = 32768u64;
+
+public data PropositionPoolHeader [copy] {
+    count: u32;
+    epoch: u32;
+}
 
 // Open-addressed proposition byte pool with O(1) epoch reset:
-// each bucket packs `(epoch << 16) | (entry_index + 1)`. Since `PROP_POOL_CAP`
-// is 8,192 (<= 65,535), `entry_index + 1` fits in the low 16 bits and `epoch`
-// (1..=65,535) occupies the high 16 bits. Reset bumps `epoch` in O(1) and only
-// clears `buckets` on 16-bit wraparound.
+// each bucket packs `(epoch_12 << 20) | (entry_index + 1)`. Up to 1,048,575
+// entries fit in the low 20 bits and `epoch` (1..=4,095) occupies the high 12
+// bits. Reset bumps `epoch` in O(1) and only clears `buckets` on wraparound.
 public data PropositionBytePool {
     starts: [u32; PROP_POOL_CAP];
     lens: [u32; PROP_POOL_CAP];
@@ -38,6 +61,17 @@ public data PropPoolInternResult [copy] {
     index: u32;
 }
 
+public data PropPoolSliceInternResult [copy] {
+    ok: bool8;
+    full: bool8;
+    index: u32;
+}
+
+public data InternSummaryResult [copy] {
+    ok: bool8;
+    pool_full: bool8;
+}
+
 public data DecodedPropPool {
     handles: [u32; PROP_POOL_CAP];
     spans: [|oracle|::ByteSpan; PROP_POOL_CAP];
@@ -48,6 +82,12 @@ public data PropPoolDecodeResult [copy] {
     ok: bool8;
     count: u64;
     next: u64;
+    handles_cached: bool8;
+}
+
+public data ResolveSealHandlesResult [copy] {
+    ok: bool8;
+    goal_handle: u32;
 }
 
 public data AssembleSealResult [copy] {
@@ -72,16 +112,17 @@ public data ParsedSealSummary [copy] {
     literal_len: u32;
 }
 
-// Reusable caller-owned scratch for single-pass `PSIOEVD\0` v3 and modular
-// Section 6 `PSIALN\0\0` rev 4 encoding across machines.
-public data EvidenceEncodeScratch {
+// Non-pool scratch state for single-pass `PSIOEVD\0` v3 and modular Section 6
+// encoding; kept disjoint from `PropositionBytePool` so callers can borrow the
+// Tier 1 inline pool slices simultaneously without aliasing.
+public data EvidenceEncodeCore {
     arena: |terms|::CompactTermArena;
     prop_scratch: |prop_reader|::PropositionScratch;
-    pool: PropositionBytePool;
     summaries: [ParsedSealSummary; FLAT_SEAL_CAP];
     hyp_indices: [u32; FLAT_HYP_IDX_CAP];
     cached_count: u64;
     hyp_cursor: u64;
+    total_hyps: u64;
     total_pool_bytes: u64;
     total_bit_bytes: u64;
     total_lit_bytes: u64;
@@ -93,12 +134,19 @@ public data EvidenceEncodeScratch {
     prev_axioms: [u32; 256];
 }
 
-// Reusable caller-owned scratch for `PSIOEVD\0` v3 and modular Section 6
-// verification, hoisting per-seal `[u32; 256]` arrays out of hot loops.
-public data EvidenceReadScratch {
+// Reusable caller-owned scratch for single-pass `PSIOEVD\0` v3 and modular
+// Section 6 `PSIALN\0\0` rev 4 encoding across machines.
+public data EvidenceEncodeScratch {
+    core: EvidenceEncodeCore;
+    pool: PropositionBytePool;
+}
+
+// Non-pool scratch state for `PSIOEVD\0` v3 and modular Section 6 verification,
+// kept disjoint from `DecodedPropPool` so Tier 1 inline pool slices can be
+// borrowed alongside `core`.
+public data EvidenceReadCore {
     arena: |terms|::CompactTermArena;
     prop_scratch: |prop_reader|::PropositionScratch;
-    pool: DecodedPropPool;
     prev_assumptions: [u32; 256];
     prev_axioms: [u32; 256];
     cur_assumptions: [u32; 256];
@@ -107,16 +155,30 @@ public data EvidenceReadScratch {
     axiom_handles: [u32; 256];
 }
 
+// Reusable caller-owned scratch for `PSIOEVD\0` v3 and modular Section 6
+// verification, hoisting per-seal `[u32; 256]` arrays out of hot loops.
+public data EvidenceReadScratch {
+    core: EvidenceReadCore;
+    pool: DecodedPropPool;
+}
+
+public machine encode_core_reset(
+    core: @mutable EvidenceEncodeCore
+) {
+    |terms|::arena_reset(@mutable core.arena);
+    core.cached_count = 0u64;
+    core.hyp_cursor = 0u64;
+    core.total_hyps = 0u64;
+    core.total_pool_bytes = 0u64;
+    core.total_bit_bytes = 0u64;
+    core.total_lit_bytes = 0u64;
+}
+
 public machine encode_scratch_reset(
     scratch: @mutable EvidenceEncodeScratch
 ) {
-    |terms|::arena_reset(@mutable scratch.arena);
+    encode_core_reset(@mutable scratch.core);
     prop_pool_reset(@mutable scratch.pool);
-    scratch.cached_count = 0u64;
-    scratch.hyp_cursor = 0u64;
-    scratch.total_pool_bytes = 0u64;
-    scratch.total_bit_bytes = 0u64;
-    scratch.total_lit_bytes = 0u64;
 }
 
 // 8-byte word-chunked hash for `PropositionBytePool` probing. Pool indices are
@@ -136,140 +198,176 @@ machine hash_proposition_bytes(
         requires index <= slice.length
         terminates by slice.length - index
     {
-        let outcome: u64 = match {
-            slice.length >= 8u64 && index <= slice.length - 8u64 -> {
-                let word: u64 = |words|::load_u64_le(slice, index);
-                let next_acc: u64 = (accumulator ^ word) *% 0x9e3779b97f4a7c15u64;
-                hash_chunks(slice, index + 8u64, next_acc ^ (next_acc >> 29u64))
-            },
-            slice.length >= 4u64 && index <= slice.length - 4u64 -> {
-                let half_word: u64 = |words|::load_u32_le(slice, index) as u64;
-                let next_acc: u64 = (accumulator ^ half_word) *% 0x9e3779b97f4a7c15u64;
-                hash_chunks(slice, index + 4u64, next_acc ^ (next_acc >> 29u64))
-            },
-            index < slice.length -> {
-                let next_acc: u64 = (accumulator ^ (slice[index] as u64)) *% 0x00000100000001b3u64;
-                hash_chunks(slice, index + 1u64, next_acc)
-            },
-            _ -> accumulator
+        let outcome: u64 = match index == slice.length {
+            true -> accumulator,
+            false ->
+                match slice.length >= 8u64 && index <= slice.length - 8u64 {
+                    true -> {
+                        let word: u64 = |words|::load_u64_le(slice, index);
+                        let next_acc: u64 = (accumulator ^ word) *% 0x9e3779b97f4a7c15u64;
+                        hash_chunks(slice, index + 8u64, next_acc ^ (next_acc >> 29u64))
+                    },
+                    false ->
+                        match slice.length >= 4u64 && index <= slice.length - 4u64 {
+                            true -> {
+                                let half_word: u64 = |words|::load_u32_le(slice, index) as u64;
+                                let next_acc: u64 = (accumulator ^ half_word) *% 0x9e3779b97f4a7c15u64;
+                                hash_chunks(slice, index + 4u64, next_acc ^ (next_acc >> 29u64))
+                            },
+                            false -> {
+                                let next_acc: u64 = (accumulator ^ (slice[index] as u64)) *% 0x00000100000001b3u64;
+                                hash_chunks(slice, index + 1u64, next_acc)
+                            }
+                        }
+                }
         };
         outcome
+    }
+}
+
+public machine prop_pool_reset_slices(
+    header: @mutable PropositionPoolHeader,
+    buckets: @mutable [u32]
+) {
+    header.count = 0u32;
+    match header.epoch == 0u32 {
+        true -> {
+            // Fresh zero-initialized buckets already hold 0u32 in every slot.
+            header.epoch = 1u32;
+        },
+        false ->
+            match header.epoch >= MAX_POOL_EPOCH {
+                true -> {
+                    clear_buckets(buckets, 0u64);
+                    header.epoch = 1u32;
+                },
+                false -> {
+                    header.epoch = header.epoch + 1u32;
+                }
+            }
+    };
+
+    machine clear_buckets(
+        slots: @mutable [u32],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index
+    {
+        match index < slots.length {
+            false -> {},
+            true ->
+                match slots.length >= 4u64 && index <= slots.length - 4u64 {
+                    true -> {
+                        slots[index] = 0u32;
+                        slots[index + 1u64] = 0u32;
+                        slots[index + 2u64] = 0u32;
+                        slots[index + 3u64] = 0u32;
+                        clear_buckets(slots, index + 4u64)
+                    },
+                    false -> {
+                        slots[index] = 0u32;
+                        clear_buckets(slots, index + 1u64)
+                    }
+                }
+        };
     }
 }
 
 public machine prop_pool_reset(
     pool: @mutable PropositionBytePool
 ) {
-    pool.count = 0u32;
-    match {
-        pool.epoch == 0u32 -> {
-            // Fresh zero-initialized pool already has 0u32 in every bucket.
-            pool.epoch = 1u32;
-        },
-        pool.epoch >= MAX_POOL_EPOCH -> {
-            clear_buckets(@mutable pool.buckets[..], 0u64);
-            pool.epoch = 1u32;
-        },
-        _ -> {
-            pool.epoch = pool.epoch + 1u32;
-        }
-    };
-
-    machine clear_buckets(
-        buckets: @mutable [u32],
-        index: u64
-    )
-        requires index <= buckets.length
-        terminates by buckets.length - index
-    {
-        let next: u64 = match {
-            buckets.length >= 4u64 && index <= buckets.length - 4u64 -> {
-                buckets[index] = 0u32;
-                buckets[index + 1u64] = 0u32;
-                buckets[index + 2u64] = 0u32;
-                buckets[index + 3u64] = 0u32;
-                index + 4u64
-            },
-            index < buckets.length -> {
-                buckets[index] = 0u32;
-                index + 1u64
-            },
-            _ -> index
-        };
-        transition index == buckets.length {
-            true -> {},
-            false -> clear_buckets(buckets, next)
-        }
-    }
+    mutable header: PropositionPoolHeader = PropositionPoolHeader { count: pool.count, epoch: pool.epoch };
+    prop_pool_reset_slices(@mutable header, @mutable pool.buckets[..]);
+    pool.count = header.count;
+    pool.epoch = header.epoch;
 }
 
-public machine prop_pool_intern(
-    pool: @mutable PropositionBytePool,
+public machine prop_pool_intern_slices(
+    header: @mutable PropositionPoolHeader,
+    starts: @mutable [u32],
+    lens: @mutable [u32],
+    buckets: @mutable [u32],
     backing: @[u8],
     slice_start: u64,
     slice_len: u64
-) -> PropPoolInternResult {
-    let outcome: PropPoolInternResult = match {
-        slice_start > backing.length || slice_len > backing.length - slice_start || slice_start > MAX_U32_U64 || slice_len > MAX_U32_U64 ->
-            PropPoolInternResult { ok: false, index: 0u32 },
-        _ -> {
-            match pool.epoch == 0u32 {
+) -> PropPoolSliceInternResult {
+    let fail: PropPoolSliceInternResult = PropPoolSliceInternResult { ok: false, full: false, index: 0u32 };
+    let bucket_count: u64 = buckets.length;
+    let capacity: u64 = starts.length;
+    let invalid_args: bool8 = slice_start > backing.length || slice_len > backing.length - slice_start || slice_start > MAX_U32_U64 || slice_len > MAX_U32_U64
+        || bucket_count == 0u64 || (bucket_count & (bucket_count - 1u64)) != 0u64 || capacity != lens.length || capacity > MAX_PROP_POOL_CAP;
+    let outcome: PropPoolSliceInternResult = match invalid_args {
+        true -> fail,
+        false -> {
+            match header.epoch == 0u32 {
                 true -> {
-                    pool.epoch = 1u32;
+                    header.epoch = 1u32;
                 },
                 false -> {}
             };
-            let active_epoch: u32 = pool.epoch;
+            let active_epoch: u32 = header.epoch;
             let target: @[u8] = @backing[slice_start..slice_start + slice_len];
-            let initial_slot: u64 = hash_proposition_bytes(target) & (PROP_POOL_BUCKETS - 1u64);
-            probe(pool, active_epoch, backing, slice_start, slice_len, target, initial_slot, PROP_POOL_BUCKETS)
+            let mask: u64 = bucket_count - 1u64;
+            let initial_slot: u64 = hash_proposition_bytes(target) & mask;
+            probe(header, starts, lens, buckets, active_epoch, backing, slice_start, slice_len, target, initial_slot, mask, bucket_count)
         }
     };
     outcome
 
     machine probe(
-        pool: @mutable PropositionBytePool,
+        header: @mutable PropositionPoolHeader,
+        starts: @mutable [u32],
+        lens: @mutable [u32],
+        buckets: @mutable [u32],
         active_epoch: u32,
         backing: @[u8],
         slice_start: u64,
         slice_len: u64,
         target: @[u8],
         slot: u64,
+        mask: u64,
         remaining: u64
-    ) -> PropPoolInternResult
-        requires slot < PROP_POOL_BUCKETS && slice_start <= MAX_U32_U64 && slice_len <= MAX_U32_U64
+    ) -> PropPoolSliceInternResult
+        requires buckets.length > 0u64
+            && mask == buckets.length - 1u64
+            && slot < buckets.length
+            && starts.length == lens.length
+            && starts.length <= MAX_PROP_POOL_CAP
+            && slice_start <= MAX_U32_U64
+            && slice_len <= MAX_U32_U64
         terminates by remaining
     {
-        let outcome: PropPoolInternResult = match remaining == 0u64 {
-            true -> PropPoolInternResult { ok: false, index: 0u32 },
+        let outcome: PropPoolSliceInternResult = match remaining == 0u64 {
+            true -> PropPoolSliceInternResult { ok: false, full: true, index: 0u32 },
             false -> {
-                let stored: u32 = pool.buckets[slot];
-                let stored_epoch: u32 = stored >> 16u32;
+                let stored: u32 = buckets[slot];
+                let stored_epoch: u32 = stored >> BUCKET_EPOCH_SHIFT;
                 match stored_epoch != active_epoch {
                     true -> {
-                        let entry_index: u64 = pool.count as u64;
-                        match entry_index >= PROP_POOL_CAP {
-                            true -> PropPoolInternResult { ok: false, index: 0u32 },
+                        let entry_index: u64 = header.count as u64;
+                        match entry_index >= starts.length {
+                            true -> PropPoolSliceInternResult { ok: false, full: true, index: 0u32 },
                             false -> {
-                                pool.starts[entry_index] = slice_start as u32;
-                                pool.lens[entry_index] = slice_len as u32;
-                                pool.count = (entry_index + 1u64) as u32;
-                                pool.buckets[slot] = (active_epoch <<% 16u32) | (((entry_index + 1u64) as u32) & 65535u32);
-                                PropPoolInternResult { ok: true, index: entry_index as u32 }
+                                starts[entry_index] = slice_start as u32;
+                                lens[entry_index] = slice_len as u32;
+                                header.count = (entry_index + 1u64) as u32;
+                                buckets[slot] = (active_epoch <<% BUCKET_EPOCH_SHIFT) | (((entry_index + 1u64) as u32) & BUCKET_INDEX_MASK);
+                                PropPoolSliceInternResult { ok: true, full: false, index: entry_index as u32 }
                             }
                         }
                     },
                     false -> {
-                        let stored_plus_one: u32 = stored & 65535u32;
+                        let stored_plus_one: u32 = stored & BUCKET_INDEX_MASK;
                         match stored_plus_one == 0u32 {
-                            true -> PropPoolInternResult { ok: false, index: 0u32 },
+                            true -> PropPoolSliceInternResult { ok: false, full: false, index: 0u32 },
                             false -> {
                                 let existing_index: u64 = (stored_plus_one - 1u32) as u64;
-                                match existing_index >= PROP_POOL_CAP {
-                                    true -> PropPoolInternResult { ok: false, index: 0u32 },
+                                match existing_index >= starts.length {
+                                    true -> PropPoolSliceInternResult { ok: false, full: false, index: 0u32 },
                                     false -> {
-                                        let existing_start: u64 = pool.starts[existing_index] as u64;
-                                        let existing_len: u64 = pool.lens[existing_index] as u64;
+                                        let existing_start: u64 = starts[existing_index] as u64;
+                                        let existing_len: u64 = lens[existing_index] as u64;
                                         let matched: bool8 = match existing_len == slice_len && existing_start <= MAX_U64 - existing_len {
                                             false -> false,
                                             true -> {
@@ -281,22 +379,103 @@ public machine prop_pool_intern(
                                             }
                                         };
                                         match matched {
-                                            true -> PropPoolInternResult { ok: true, index: existing_index as u32 },
+                                            true -> PropPoolSliceInternResult { ok: true, full: false, index: existing_index as u32 },
                                             false ->
                                                 probe(
-                                                    pool,
+                                                    header,
+                                                    starts,
+                                                    lens,
+                                                    buckets,
                                                     active_epoch,
                                                     backing,
                                                     slice_start,
                                                     slice_len,
                                                     target,
-                                                    (slot + 1u64) & (PROP_POOL_BUCKETS - 1u64),
+                                                    (slot + 1u64) & mask,
+                                                    mask,
                                                     remaining - 1u64
                                                 )
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine prop_pool_intern(
+    pool: @mutable PropositionBytePool,
+    backing: @[u8],
+    slice_start: u64,
+    slice_len: u64
+) -> PropPoolInternResult {
+    mutable header: PropositionPoolHeader = PropositionPoolHeader { count: pool.count, epoch: pool.epoch };
+    let res: PropPoolSliceInternResult = prop_pool_intern_slices(
+        @mutable header,
+        @mutable pool.starts[..],
+        @mutable pool.lens[..],
+        @mutable pool.buckets[..],
+        backing,
+        slice_start,
+        slice_len
+    );
+    pool.count = header.count;
+    pool.epoch = header.epoch;
+    PropPoolInternResult { ok: res.ok, index: res.index }
+}
+
+public machine prop_pool_write_entries_slices(
+    pool_count: u64,
+    starts: @[u32],
+    lens: @[u32],
+    backing: @[u8],
+    output: @mutable [u8],
+    offset: u64
+) -> |bits|::UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    let outcome: |bits|::UlebWriteResult = match pool_count > starts.length || starts.length != lens.length || pool_count > MAX_PROP_POOL_CAP {
+        true -> |bits|::UlebWriteResult { ok: false, next: offset },
+        false -> {
+            let count_res: |bits|::UlebWriteResult = |bits|::write_uleb128(output, offset, pool_count);
+            match !count_res.ok {
+                true -> |bits|::UlebWriteResult { ok: false, next: offset },
+                false -> write_loop(starts, lens, backing, output, count_res.next, 0u64, pool_count)
+            }
+        }
+    };
+    outcome
+
+    machine write_loop(
+        starts: @[u32],
+        lens: @[u32],
+        backing: @[u8],
+        output: @mutable [u8],
+        cursor: u64,
+        index: u64,
+        count: u64
+    ) -> |bits|::UlebWriteResult
+        requires index <= count && count <= starts.length && starts.length == lens.length && cursor <= output.length
+        ensures !result.ok || result.next <= output.length
+        terminates by count - index
+    {
+        let outcome: |bits|::UlebWriteResult = match index == count {
+            true -> |bits|::UlebWriteResult { ok: true, next: cursor },
+            false -> {
+                let entry_start: u64 = starts[index] as u64;
+                let entry_len: u64 = lens[index] as u64;
+                match entry_start > backing.length || entry_len > backing.length - entry_start || entry_len > output.length - cursor {
+                    true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                    false -> {
+                        let copied: bool8 = |slice|::copy_bytes_range(backing, output, entry_start, cursor, entry_len);
+                        match !copied {
+                            true -> |bits|::UlebWriteResult { ok: false, next: cursor },
+                            false -> write_loop(starts, lens, backing, output, cursor + entry_len, index + 1u64, count)
                         }
                     }
                 }
@@ -314,50 +493,7 @@ public machine prop_pool_write_entries(
 ) -> |bits|::UlebWriteResult
     ensures !result.ok || result.next <= output.length
 {
-    let count: u64 = pool.count as u64;
-    let outcome: |bits|::UlebWriteResult = match count > PROP_POOL_CAP {
-        true -> |bits|::UlebWriteResult { ok: false, next: offset },
-        false -> {
-            let count_res: |bits|::UlebWriteResult = |bits|::write_uleb128(output, offset, count);
-            match !count_res.ok {
-                true -> |bits|::UlebWriteResult { ok: false, next: offset },
-                false -> write_loop(pool, backing, output, count_res.next, 0u64, count)
-            }
-        }
-    };
-    outcome
-
-    machine write_loop(
-        pool: @PropositionBytePool,
-        backing: @[u8],
-        output: @mutable [u8],
-        cursor: u64,
-        index: u64,
-        count: u64
-    ) -> |bits|::UlebWriteResult
-        requires index <= count && count <= PROP_POOL_CAP && cursor <= output.length
-        ensures !result.ok || result.next <= output.length
-        terminates by count - index
-    {
-        let outcome: |bits|::UlebWriteResult = match index == count {
-            true -> |bits|::UlebWriteResult { ok: true, next: cursor },
-            false -> {
-                let entry_start: u64 = pool.starts[index] as u64;
-                let entry_len: u64 = pool.lens[index] as u64;
-                match entry_start > backing.length || entry_len > backing.length - entry_start || entry_len > output.length - cursor {
-                    true -> |bits|::UlebWriteResult { ok: false, next: cursor },
-                    false -> {
-                        let copied: bool8 = |slice|::copy_bytes_range(backing, output, entry_start, cursor, entry_len);
-                        match !copied {
-                            true -> |bits|::UlebWriteResult { ok: false, next: cursor },
-                            false -> write_loop(pool, backing, output, cursor + entry_len, index + 1u64, count)
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
+    prop_pool_write_entries_slices(pool.count as u64, @pool.starts[..], @pool.lens[..], backing, output, offset)
 }
 
 // Parses raw slices from a canonical v3 `ObligationEvidenceSeal::payload`
@@ -392,77 +528,101 @@ public machine parse_raw_seal_parts_with_arena(
     outcome
 }
 
-// Interns goal, assumption, and axiom spans into `scratch.pool`, optionally
-// recording a flat `ParsedSealSummary` + `hyp_indices` CSR entry when within
-// `FLAT_SEAL_CAP` / `FLAT_HYP_IDX_CAP`.
-public machine intern_and_record_seal_summary(
-    scratch: @mutable EvidenceEncodeScratch,
+// Interns goal, assumption, and axiom spans into caller-supplied pool slices,
+// optionally recording a flat `ParsedSealSummary` + `hyp_indices` CSR entry
+// when within `FLAT_SEAL_CAP` / `FLAT_HYP_IDX_CAP`. Distinguishes `pool_full`
+// from malformed input so callers can escalate cleanly to a larger pool tier.
+public machine intern_and_record_seal_summary_slices(
+    core: @mutable EvidenceEncodeCore,
+    pool_header: @mutable PropositionPoolHeader,
+    pool_starts: @mutable [u32],
+    pool_lens: @mutable [u32],
+    pool_buckets: @mutable [u32],
     backing: @[u8],
     seal_index: u64,
     payload_offset: u64,
     raw: |oracle|::RawSealPartsResult
-) -> bool8 {
-    let outcome: bool8 = match payload_offset > backing.length || raw.goal_end == 0u64 || raw.goal_end > backing.length - payload_offset || raw.assumption_count > 256u64
-            || raw.axiom_count > 256u64 {
-        true -> false,
+) -> InternSummaryResult {
+    let outcome: InternSummaryResult = match payload_offset > backing.length || raw.goal_end == 0u64 || raw.goal_end > backing.length - payload_offset
+            || raw.assumption_count > 256u64 || raw.axiom_count > 256u64 {
+        true -> InternSummaryResult { ok: false, pool_full: false },
         false -> {
-            let before_goal_count: u32 = scratch.pool.count;
-            let goal_res: PropPoolInternResult = prop_pool_intern(@mutable scratch.pool, backing, payload_offset, raw.goal_end);
+            let before_goal_count: u32 = pool_header.count;
+            let goal_res: PropPoolSliceInternResult = prop_pool_intern_slices(
+                pool_header,
+                pool_starts,
+                pool_lens,
+                pool_buckets,
+                backing,
+                payload_offset,
+                raw.goal_end
+            );
             match !goal_res.ok {
-                true -> false,
+                true -> InternSummaryResult { ok: false, pool_full: goal_res.full },
                 false -> {
-                    match scratch.pool.count > before_goal_count && scratch.total_pool_bytes <= MAX_U64 - raw.goal_end {
+                    match pool_header.count > before_goal_count && core.total_pool_bytes <= MAX_U64 - raw.goal_end {
                         true -> {
-                            scratch.total_pool_bytes = scratch.total_pool_bytes + raw.goal_end;
+                            core.total_pool_bytes = core.total_pool_bytes + raw.goal_end;
                         },
                         false -> {}
                     };
                     let total_hyps: u64 = raw.assumption_count + raw.axiom_count;
-                    let can_cache: bool8 = seal_index == scratch.cached_count && seal_index < FLAT_SEAL_CAP && scratch.hyp_cursor <= FLAT_HYP_IDX_CAP
-                        && total_hyps <= FLAT_HYP_IDX_CAP - scratch.hyp_cursor && raw.bit_start <= MAX_U32_U64 && raw.bit_len <= MAX_U32_U64 && raw.literal_start <= MAX_U32_U64
+                    let can_cache: bool8 = seal_index == core.cached_count && seal_index < FLAT_SEAL_CAP && core.hyp_cursor <= FLAT_HYP_IDX_CAP
+                        && total_hyps <= FLAT_HYP_IDX_CAP - core.hyp_cursor && raw.bit_start <= MAX_U32_U64 && raw.bit_len <= MAX_U32_U64 && raw.literal_start <= MAX_U32_U64
                         && raw.literal_len <= MAX_U32_U64;
-                    let assump_start: u64 = scratch.hyp_cursor;
-                    let assump_ok: bool8 = intern_span_list_record(
-                        @mutable scratch.pool,
-                        @mutable scratch.total_pool_bytes,
+                    let assump_start: u64 = core.hyp_cursor;
+                    let assump_res: InternSummaryResult = intern_span_list_record(
+                        pool_header,
+                        pool_starts,
+                        pool_lens,
+                        pool_buckets,
+                        @mutable core.total_pool_bytes,
                         backing,
                         payload_offset,
-                        @scratch.assump_spans[..raw.assumption_count],
-                        @mutable scratch.hyp_indices[..],
+                        @core.assump_spans[..raw.assumption_count],
+                        @mutable core.hyp_indices[..],
                         assump_start,
                         can_cache,
                         0u64
                     );
                     let axiom_start: u64 = assump_start +| raw.assumption_count;
-                    let axiom_ok: bool8 = assump_ok && intern_span_list_record(
-                        @mutable scratch.pool,
-                        @mutable scratch.total_pool_bytes,
-                        backing,
-                        payload_offset,
-                        @scratch.axiom_spans[..raw.axiom_count],
-                        @mutable scratch.hyp_indices[..],
-                        axiom_start,
-                        can_cache,
-                        0u64
-                    );
-                    match !axiom_ok {
-                        true -> false,
+                    let axiom_res: InternSummaryResult = match assump_res.ok {
+                        true ->
+                            intern_span_list_record(
+                                pool_header,
+                                pool_starts,
+                                pool_lens,
+                                pool_buckets,
+                                @mutable core.total_pool_bytes,
+                                backing,
+                                payload_offset,
+                                @core.axiom_spans[..raw.axiom_count],
+                                @mutable core.hyp_indices[..],
+                                axiom_start,
+                                can_cache,
+                                0u64
+                            ),
+                        false -> assump_res
+                    };
+                    match !axiom_res.ok {
+                        true -> axiom_res,
                         false -> {
-                            match scratch.total_bit_bytes <= MAX_U64 - raw.bit_len {
+                            core.total_hyps = core.total_hyps +| total_hyps;
+                            match core.total_bit_bytes <= MAX_U64 - raw.bit_len {
                                 true -> {
-                                    scratch.total_bit_bytes = scratch.total_bit_bytes + raw.bit_len;
+                                    core.total_bit_bytes = core.total_bit_bytes + raw.bit_len;
                                 },
                                 false -> {}
                             };
-                            match scratch.total_lit_bytes <= MAX_U64 - raw.literal_len {
+                            match core.total_lit_bytes <= MAX_U64 - raw.literal_len {
                                 true -> {
-                                    scratch.total_lit_bytes = scratch.total_lit_bytes + raw.literal_len;
+                                    core.total_lit_bytes = core.total_lit_bytes + raw.literal_len;
                                 },
                                 false -> {}
                             };
                             match can_cache {
                                 true -> {
-                                    scratch.summaries[seal_index] = ParsedSealSummary {
+                                    core.summaries[seal_index] = ParsedSealSummary {
                                         goal_pool_idx: goal_res.index,
                                         assump_start: assump_start as u32,
                                         assump_len: raw.assumption_count as u16,
@@ -475,12 +635,12 @@ public machine intern_and_record_seal_summary(
                                         literal_start: raw.literal_start as u32,
                                         literal_len: raw.literal_len as u32
                                     };
-                                    scratch.cached_count = seal_index + 1u64;
-                                    scratch.hyp_cursor = assump_start + total_hyps;
+                                    core.cached_count = seal_index + 1u64;
+                                    core.hyp_cursor = assump_start + total_hyps;
                                 },
                                 false -> {}
                             };
-                            true
+                            InternSummaryResult { ok: true, pool_full: false }
                         }
                     }
                 }
@@ -490,7 +650,10 @@ public machine intern_and_record_seal_summary(
     outcome
 
     machine intern_span_list_record(
-        pool: @mutable PropositionBytePool,
+        pool_header: @mutable PropositionPoolHeader,
+        pool_starts: @mutable [u32],
+        pool_lens: @mutable [u32],
+        pool_buckets: @mutable [u32],
         total_pool_bytes: @mutable u64,
         backing: @[u8],
         base_offset: u64,
@@ -499,28 +662,36 @@ public machine intern_and_record_seal_summary(
         out_base: u64,
         record_indices: bool8,
         index: u64
-    ) -> bool8
+    ) -> InternSummaryResult
         requires index <= spans.length && base_offset <= backing.length
         terminates by spans.length - index
     {
-        let outcome: bool8 = match index == spans.length {
-            true -> true,
+        let outcome: InternSummaryResult = match index == spans.length {
+            true -> InternSummaryResult { ok: true, pool_full: false },
             false -> {
                 let span: |oracle|::ByteSpan = spans[index];
                 let rel_start: u64 = span.start as u64;
                 let rel_end: u64 = span.end as u64;
                 let backing_avail: u64 = backing.length - base_offset;
                 match rel_start > rel_end || rel_end > backing_avail || base_offset > MAX_U64 - rel_start {
-                    true -> false,
+                    true -> InternSummaryResult { ok: false, pool_full: false },
                     false -> {
                         let abs_start: u64 = base_offset + rel_start;
                         let item_len: u64 = rel_end - rel_start;
-                        let before_count: u32 = pool.count;
-                        let interned: PropPoolInternResult = prop_pool_intern(pool, backing, abs_start, item_len);
+                        let before_count: u32 = pool_header.count;
+                        let interned: PropPoolSliceInternResult = prop_pool_intern_slices(
+                            pool_header,
+                            pool_starts,
+                            pool_lens,
+                            pool_buckets,
+                            backing,
+                            abs_start,
+                            item_len
+                        );
                         match !interned.ok {
-                            true -> false,
+                            true -> InternSummaryResult { ok: false, pool_full: interned.full },
                             false -> {
-                                match pool.count > before_count && $total_pool_bytes <= MAX_U64 - item_len {
+                                match pool_header.count > before_count && $total_pool_bytes <= MAX_U64 - item_len {
                                     true -> {
                                         $total_pool_bytes = $total_pool_bytes + item_len;
                                     },
@@ -533,7 +704,10 @@ public machine intern_and_record_seal_summary(
                                     false -> {}
                                 };
                                 intern_span_list_record(
-                                    pool,
+                                    pool_header,
+                                    pool_starts,
+                                    pool_lens,
+                                    pool_buckets,
                                     total_pool_bytes,
                                     backing,
                                     base_offset,
@@ -551,6 +725,30 @@ public machine intern_and_record_seal_summary(
         };
         outcome
     }
+}
+
+public machine intern_and_record_seal_summary(
+    scratch: @mutable EvidenceEncodeScratch,
+    backing: @[u8],
+    seal_index: u64,
+    payload_offset: u64,
+    raw: |oracle|::RawSealPartsResult
+) -> bool8 {
+    mutable header: PropositionPoolHeader = PropositionPoolHeader { count: scratch.pool.count, epoch: scratch.pool.epoch };
+    let res: InternSummaryResult = intern_and_record_seal_summary_slices(
+        @mutable scratch.core,
+        @mutable header,
+        @mutable scratch.pool.starts[..],
+        @mutable scratch.pool.lens[..],
+        @mutable scratch.pool.buckets[..],
+        backing,
+        seal_index,
+        payload_offset,
+        raw
+    );
+    scratch.pool.count = header.count;
+    scratch.pool.epoch = header.epoch;
+    res.ok
 }
 
 public machine intern_seal_spans_into_pool(
@@ -652,8 +850,11 @@ public machine write_seal_pool_refs_from_indices(
     outcome
 }
 
-public machine write_seal_pool_refs(
-    pool: @mutable PropositionBytePool,
+public machine write_seal_pool_refs_slices(
+    pool_header: @mutable PropositionPoolHeader,
+    pool_starts: @mutable [u32],
+    pool_lens: @mutable [u32],
+    pool_buckets: @mutable [u32],
     backing: @[u8],
     payload_offset: u64,
     goal_end: u64,
@@ -674,14 +875,42 @@ public machine write_seal_pool_refs(
             || assumptions.length > 256u64 || axioms.length > 256u64 {
         true -> fail,
         false -> {
-            let goal_res: PropPoolInternResult = prop_pool_intern(pool, backing, payload_offset, goal_end);
+            let goal_res: PropPoolSliceInternResult = prop_pool_intern_slices(
+                pool_header,
+                pool_starts,
+                pool_lens,
+                pool_buckets,
+                backing,
+                payload_offset,
+                goal_end
+            );
             match !goal_res.ok {
                 true -> fail,
                 false -> {
                     mutable assump_indices: [u32; 256];
                     mutable axiom_indices: [u32; 256];
-                    let assump_ok: bool8 = collect_indices(pool, backing, payload_offset, assumptions, @mutable assump_indices[..assumptions.length], 0u64);
-                    let axiom_ok: bool8 = assump_ok && collect_indices(pool, backing, payload_offset, axioms, @mutable axiom_indices[..axioms.length], 0u64);
+                    let assump_ok: bool8 = collect_indices(
+                        pool_header,
+                        pool_starts,
+                        pool_lens,
+                        pool_buckets,
+                        backing,
+                        payload_offset,
+                        assumptions,
+                        @mutable assump_indices[..assumptions.length],
+                        0u64
+                    );
+                    let axiom_ok: bool8 = assump_ok && collect_indices(
+                        pool_header,
+                        pool_starts,
+                        pool_lens,
+                        pool_buckets,
+                        backing,
+                        payload_offset,
+                        axioms,
+                        @mutable axiom_indices[..axioms.length],
+                        0u64
+                    );
                     match !axiom_ok {
                         true -> fail,
                         false ->
@@ -705,7 +934,10 @@ public machine write_seal_pool_refs(
     outcome
 
     machine collect_indices(
-        pool: @mutable PropositionBytePool,
+        pool_header: @mutable PropositionPoolHeader,
+        pool_starts: @mutable [u32],
+        pool_lens: @mutable [u32],
+        pool_buckets: @mutable [u32],
         backing: @[u8],
         base_offset: u64,
         spans: @[|oracle|::ByteSpan],
@@ -725,14 +957,167 @@ public machine write_seal_pool_refs(
                 match rel_start > rel_end || rel_end > backing_avail || base_offset > MAX_U64 - rel_start {
                     true -> false,
                     false -> {
-                        let interned: PropPoolInternResult = prop_pool_intern(pool, backing, base_offset + rel_start, rel_end - rel_start);
+                        let interned: PropPoolSliceInternResult = prop_pool_intern_slices(
+                            pool_header,
+                            pool_starts,
+                            pool_lens,
+                            pool_buckets,
+                            backing,
+                            base_offset + rel_start,
+                            rel_end - rel_start
+                        );
                         match !interned.ok {
                             true -> false,
                             false -> {
                                 out_indices[index] = interned.index;
-                                collect_indices(pool, backing, base_offset, spans, out_indices, index + 1u64)
+                                collect_indices(pool_header, pool_starts, pool_lens, pool_buckets, backing, base_offset, spans, out_indices, index + 1u64)
                             }
                         }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine write_seal_pool_refs(
+    pool: @mutable PropositionBytePool,
+    backing: @[u8],
+    payload_offset: u64,
+    goal_end: u64,
+    assumptions: @[|oracle|::ByteSpan],
+    axioms: @[|oracle|::ByteSpan],
+    output: @mutable [u8],
+    offset: u64,
+    next_expected_new_id: @mutable u64,
+    prev_assumptions: @mutable [u32],
+    prev_assumptions_len: @mutable u64,
+    prev_axioms: @mutable [u32],
+    prev_axioms_len: @mutable u64
+) -> |bits|::UlebWriteResult
+    ensures !result.ok || result.next <= output.length
+{
+    mutable header: PropositionPoolHeader = PropositionPoolHeader { count: pool.count, epoch: pool.epoch };
+    let written: |bits|::UlebWriteResult = write_seal_pool_refs_slices(
+        @mutable header,
+        @mutable pool.starts[..],
+        @mutable pool.lens[..],
+        @mutable pool.buckets[..],
+        backing,
+        payload_offset,
+        goal_end,
+        assumptions,
+        axioms,
+        output,
+        offset,
+        next_expected_new_id,
+        prev_assumptions,
+        prev_assumptions_len,
+        prev_axioms,
+        prev_axioms_len
+    );
+    pool.count = header.count;
+    pool.epoch = header.epoch;
+    written
+}
+
+machine arena_has_pool_headroom(
+    arena: @|terms|::CompactTermArena
+) -> bool8 {
+    (arena.scalar_count as u64) <= |terms|::COMPACT_SCALAR_CAP - ARENA_SCALAR_HEADROOM && (arena.math_count as u64) <= |terms|::COMPACT_MATH_CAP - ARENA_MATH_HEADROOM
+        && (arena.prop_count as u64) <= |terms|::COMPACT_PROP_CAP - ARENA_PROP_HEADROOM && (arena.prop_list_count as u64) <= |terms|::COMPACT_PROP_LIST_CAP - ARENA_PROP_LIST_HEADROOM
+        && (arena.fallback_count as u64) <= |terms|::COMPACT_FALLBACK_CAP - ARENA_FALLBACK_HEADROOM
+}
+
+// Validates and indexes every compact proposition in a pool into caller-owned
+// `out_spans` (and `out_handles` while `arena` has >= 50% headroom). When the
+// pool exceeds `CompactTermArena` headroom or `out_handles.length`, seamlessly
+// switches to constant-RAM streaming validation (`handles_cached = false`),
+// rewinding `arena` after each proposition while still checking every byte.
+public machine decode_proposition_pool_slices(
+    bytes: @[u8],
+    offset: u64,
+    arena: @mutable |terms|::CompactTermArena,
+    prop_scratch: @mutable |prop_reader|::PropositionScratch,
+    out_handles: @mutable [u32],
+    out_spans: @mutable [|oracle|::ByteSpan]
+) -> PropPoolDecodeResult
+    ensures !result.ok || (result.count <= out_spans.length && result.count <= MAX_PROP_POOL_CAP && result.next <= bytes.length)
+{
+    let fail: PropPoolDecodeResult = PropPoolDecodeResult { ok: false, count: 0u64, next: offset, handles_cached: false };
+    let count_num: |varint|::Number = |bits|::read_bounded_count(bytes, offset, 1u64);
+    let outcome: PropPoolDecodeResult = match !count_num.ok || count_num.value > out_spans.length || count_num.value > MAX_PROP_POOL_CAP {
+        true -> fail,
+        false -> {
+            |terms|::arena_reset(arena);
+            let start_caching: bool8 = out_handles.length >= count_num.value;
+            decode_loop(bytes, count_num.next, arena, prop_scratch, out_handles, out_spans, start_caching, 0u64, count_num.value)
+        }
+    };
+    outcome
+
+    machine decode_loop(
+        bytes: @[u8],
+        cursor: u64,
+        arena: @mutable |terms|::CompactTermArena,
+        prop_scratch: @mutable |prop_reader|::PropositionScratch,
+        out_handles: @mutable [u32],
+        out_spans: @mutable [|oracle|::ByteSpan],
+        caching: bool8,
+        index: u64,
+        count: u64
+    ) -> PropPoolDecodeResult
+        requires index <= count && count <= out_spans.length && count <= MAX_PROP_POOL_CAP && cursor <= bytes.length
+        ensures !result.ok || (result.count <= out_spans.length && result.count <= MAX_PROP_POOL_CAP && result.next <= bytes.length)
+        terminates by count - index
+    {
+        let outcome: PropPoolDecodeResult = match index == count {
+            true -> {
+                match !caching {
+                    true -> {
+                        |terms|::arena_reset(arena);
+                    },
+                    false -> {}
+                };
+                PropPoolDecodeResult {
+                    ok: true,
+                    count: count,
+                    next: cursor,
+                    handles_cached: caching
+                }
+            },
+            false -> {
+                let use_cache: bool8 = caching && index < out_handles.length && arena_has_pool_headroom(@$arena);
+                let arena_was_populated: bool8 = arena.prop_count > 0u32 || arena.scalar_count > 0u32 || arena.math_count > 0u32 || arena.prop_list_count > 0u32
+                    || arena.fallback_count > 0u32;
+                match !use_cache {
+                    true -> {
+                        |terms|::arena_reset(arena);
+                    },
+                    false -> {}
+                };
+                let first_try: |terms|::HandleReadResult = |terms|::read_compact_proposition(arena, bytes, cursor, prop_scratch);
+                let should_retry_streaming: bool8 = use_cache && !first_try.ok && arena_was_populated;
+                let decoded: |terms|::HandleReadResult = match should_retry_streaming {
+                    true -> {
+                        |terms|::arena_reset(arena);
+                        |terms|::read_compact_proposition(arena, bytes, cursor, prop_scratch)
+                    },
+                    false -> first_try
+                };
+                let next_caching: bool8 = use_cache && !should_retry_streaming;
+                match !decoded.ok || cursor > MAX_U32_U64 || decoded.next > MAX_U32_U64 || decoded.next > bytes.length {
+                    true -> PropPoolDecodeResult { ok: false, count: 0u64, next: cursor, handles_cached: false },
+                    false -> {
+                        match next_caching && index < out_handles.length {
+                            true -> {
+                                out_handles[index] = decoded.handle;
+                            },
+                            false -> {}
+                        };
+                        out_spans[index] = |oracle|::ByteSpan { start: cursor as u32, end: decoded.next as u32 };
+                        decode_loop(bytes, decoded.next, arena, prop_scratch, out_handles, out_spans, next_caching, index + 1u64, count)
                     }
                 }
             }
@@ -750,40 +1135,167 @@ public machine decode_proposition_pool(
 ) -> PropPoolDecodeResult
     ensures !result.ok || (result.count <= PROP_POOL_CAP && result.next <= bytes.length)
 {
-    let fail: PropPoolDecodeResult = PropPoolDecodeResult { ok: false, count: 0u64, next: offset };
-    let count_num: |varint|::Number = |bits|::read_bounded_count(bytes, offset, 1u64);
-    let outcome: PropPoolDecodeResult = match !count_num.ok || count_num.value > PROP_POOL_CAP {
+    let res: PropPoolDecodeResult = decode_proposition_pool_slices(
+        bytes,
+        offset,
+        arena,
+        prop_scratch,
+        @mutable out_pool.handles[..],
+        @mutable out_pool.spans[..]
+    );
+    match res.ok {
+        true -> {
+            out_pool.count = res.count as u32;
+        },
+        false -> {}
+    };
+    res
+}
+
+// Resolves a seal's goal, assumption, and axiom handles into `arena`:
+// O(1) lookup from `pool_handles` when `handles_cached == true`, or constant-RAM
+// on-demand decode from `unpacked[span.start..span.end]` when `handles_cached == false`.
+public machine resolve_seal_handles(
+    unpacked: @[u8],
+    arena: @mutable |terms|::CompactTermArena,
+    prop_scratch: @mutable |prop_reader|::PropositionScratch,
+    pool_handles: @[u32],
+    pool_spans: @[|oracle|::ByteSpan],
+    pool_len: u64,
+    handles_cached: bool8,
+    goal_idx: u64,
+    assump_indices: @[u32],
+    axiom_indices: @[u32],
+    out_assump_handles: @mutable [u32],
+    out_axiom_handles: @mutable [u32]
+) -> ResolveSealHandlesResult
+    requires pool_len <= pool_spans.length && assump_indices.length == out_assump_handles.length && axiom_indices.length == out_axiom_handles.length
+{
+    let fail: ResolveSealHandlesResult = ResolveSealHandlesResult { ok: false, goal_handle: |terms|::INVALID_HANDLE };
+    let outcome: ResolveSealHandlesResult = match goal_idx >= pool_len {
         true -> fail,
-        false -> decode_loop(bytes, count_num.next, arena, prop_scratch, out_pool, 0u64, count_num.value)
+        false ->
+            match handles_cached {
+                true ->
+                    match goal_idx >= pool_handles.length {
+                        true -> fail,
+                        false -> {
+                            let goal_handle: u32 = pool_handles[goal_idx];
+                            let hyps_ok: bool8 = map_cached_handles(pool_handles, pool_len, assump_indices, out_assump_handles, 0u64) && map_cached_handles(
+                                pool_handles,
+                                pool_len,
+                                axiom_indices,
+                                out_axiom_handles,
+                                0u64
+                            );
+                            match hyps_ok {
+                                true -> ResolveSealHandlesResult { ok: true, goal_handle: goal_handle },
+                                false -> fail
+                            }
+                        }
+                    },
+                false -> {
+                    let goal_span: |oracle|::ByteSpan = pool_spans[goal_idx];
+                    let goal_res: |terms|::HandleReadResult = decode_span_into_arena(unpacked, arena, prop_scratch, goal_span);
+                    match !goal_res.ok {
+                        true -> fail,
+                        false -> {
+                            let hyps_ok: bool8 = decode_span_list_into_arena(
+                                unpacked,
+                                arena,
+                                prop_scratch,
+                                pool_spans,
+                                pool_len,
+                                assump_indices,
+                                out_assump_handles,
+                                0u64
+                            ) && decode_span_list_into_arena(unpacked, arena, prop_scratch, pool_spans, pool_len, axiom_indices, out_axiom_handles, 0u64);
+                            match hyps_ok {
+                                true -> ResolveSealHandlesResult { ok: true, goal_handle: goal_res.handle },
+                                false -> fail
+                            }
+                        }
+                    }
+                }
+            }
     };
     outcome
 
-    machine decode_loop(
-        bytes: @[u8],
-        cursor: u64,
+    machine map_cached_handles(
+        pool_handles: @[u32],
+        pool_len: u64,
+        indices: @[u32],
+        out_handles: @mutable [u32],
+        index: u64
+    ) -> bool8
+        requires index <= indices.length && indices.length == out_handles.length
+        terminates by indices.length - index
+    {
+        let outcome: bool8 = match index == indices.length {
+            true -> true,
+            false -> {
+                let pool_idx: u64 = indices[index] as u64;
+                match pool_idx >= pool_len || pool_idx >= pool_handles.length {
+                    true -> false,
+                    false -> {
+                        out_handles[index] = pool_handles[pool_idx];
+                        map_cached_handles(pool_handles, pool_len, indices, out_handles, index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine decode_span_into_arena(
+        unpacked: @[u8],
         arena: @mutable |terms|::CompactTermArena,
         prop_scratch: @mutable |prop_reader|::PropositionScratch,
-        out_pool: @mutable DecodedPropPool,
-        index: u64,
-        count: u64
-    ) -> PropPoolDecodeResult
-        requires index <= count && count <= PROP_POOL_CAP && cursor <= bytes.length
-        ensures !result.ok || (result.count <= PROP_POOL_CAP && result.next <= bytes.length)
-        terminates by count - index
-    {
-        let outcome: PropPoolDecodeResult = match index == count {
-            true -> {
-                out_pool.count = count as u32;
-                PropPoolDecodeResult { ok: true, count: count, next: cursor }
-            },
+        span: |oracle|::ByteSpan
+    ) -> |terms|::HandleReadResult {
+        let start: u64 = span.start as u64;
+        let stop: u64 = span.end as u64;
+        let outcome: |terms|::HandleReadResult = match start >= stop || stop > unpacked.length {
+            true -> |terms|::HandleReadResult { ok: false, handle: |terms|::INVALID_HANDLE, next: start },
             false -> {
-                let decoded: |terms|::HandleReadResult = |terms|::read_compact_proposition(arena, bytes, cursor, prop_scratch);
-                match !decoded.ok || cursor > MAX_U32_U64 || decoded.next > MAX_U32_U64 || decoded.next > bytes.length {
-                    true -> PropPoolDecodeResult { ok: false, count: 0u64, next: cursor },
+                let res: |terms|::HandleReadResult = |terms|::read_compact_proposition(arena, unpacked, start, prop_scratch);
+                match res.ok && res.next == stop {
+                    true -> res,
+                    false -> |terms|::HandleReadResult { ok: false, handle: |terms|::INVALID_HANDLE, next: start }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine decode_span_list_into_arena(
+        unpacked: @[u8],
+        arena: @mutable |terms|::CompactTermArena,
+        prop_scratch: @mutable |prop_reader|::PropositionScratch,
+        pool_spans: @[|oracle|::ByteSpan],
+        pool_len: u64,
+        indices: @[u32],
+        out_handles: @mutable [u32],
+        index: u64
+    ) -> bool8
+        requires pool_len <= pool_spans.length && index <= indices.length && indices.length == out_handles.length
+        terminates by indices.length - index
+    {
+        let outcome: bool8 = match index == indices.length {
+            true -> true,
+            false -> {
+                let pool_idx: u64 = indices[index] as u64;
+                match pool_idx >= pool_len {
+                    true -> false,
                     false -> {
-                        out_pool.handles[index] = decoded.handle;
-                        out_pool.spans[index] = |oracle|::ByteSpan { start: cursor as u32, end: decoded.next as u32 };
-                        decode_loop(bytes, decoded.next, arena, prop_scratch, out_pool, index + 1u64, count)
+                        let decoded: |terms|::HandleReadResult = decode_span_into_arena(unpacked, arena, prop_scratch, pool_spans[pool_idx]);
+                        match !decoded.ok {
+                            true -> false,
+                            false -> {
+                                out_handles[index] = decoded.handle;
+                                decode_span_list_into_arena(unpacked, arena, prop_scratch, pool_spans, pool_len, indices, out_handles, index + 1u64)
+                            }
+                        }
                     }
                 }
             }
