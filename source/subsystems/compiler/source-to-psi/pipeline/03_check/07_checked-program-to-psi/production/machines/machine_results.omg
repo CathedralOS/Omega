@@ -3,6 +3,7 @@
 use production/storage_types.omg as storage;
 use production/values/returned_borrow.omg;
 use production/stored_views.omg as views;
+use production/values/collection_views.omg;
 use applied_storage.omg as applied;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/values/field_projection.omg as projection;
@@ -59,23 +60,57 @@ public machine describe(
         @typed.pool,
         target
     ) == |types|::TY_KIND_ARRAY;
+    let slice_view_access: bool8 = wire_access == |tags|::ACCESS_SHARED_BORROW || wire_access == |tags|::ACCESS_MUTABLE_BORROW;
     let outcome: Shape = match {
         erased -> plain,
-        reference && |views|::shared_bytes(@typed.pool, ty) -> {
-            let id: u64 = |views|::declare(@typed.pool, ty, |storage|::ids_mut_slice(map), input);
-            match id == 0 {
+        reference && |types|::type_kind(@typed.pool, target) == |types|::TY_KIND_SLICE -> {
+            match !slice_view_access {
                 true -> plain,
-                false ->
-                    Shape {
-                        source: ty,
-                        carrier: |scalar|::unit_result_type(),
-                        storage: id,
-                        uninhabited: false,
-                        referent: 0,
-                        kind: |contracts|::MACHINE_RESULT_STRUCTURAL,
-                        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
-                        access: |tags|::ACCESS_SHARED_BORROW
+                false -> {
+                    let id: u64 = match {
+                        |views|::byte_view_access(@typed.pool, ty) != 0 || |views|::shared_byte_list(@typed.pool, ty) ->
+                            |views|::declare(@typed.pool, ty, |storage|::ids_mut_slice(map), input),
+                        _ -> {
+                            let element_ty: u32 = |types|::type_data_a(@typed.pool, target);
+                            let element_id: u64 = match |collection_views|::scalar_slice(@typed.pool, ty) {
+                                true -> {
+                                    let bare: u64 = |collection_views|::declare_scalar_slice(typed, ty, map, input);
+                                    match bare == 0 {
+                                        true -> 0,
+                                        false -> |storage|::id_at(map, (element_ty as u64) -| 1)
+                                    }
+                                },
+                                false ->
+                                    match |storage|::declare(resolved, typed, program, element_ty, false, map, input) {
+                                        |storage|::Declaration::Ready { id as ready_id } -> ready_id,
+                                        _ -> 0
+                                    }
+                            };
+                            match {
+                                element_id == 0 -> 0,
+                                wire_access == |tags|::ACCESS_MUTABLE_BORROW -> |collection_views|::mutable_descriptor(ty, element_id, map, input),
+                                _ -> |collection_views|::shared_descriptor(ty, element_id, map, input)
+                            }
+                        }
+                    };
+                    match id == 0 {
+                        true -> plain,
+                        false ->
+                            Shape {
+                                source: ty,
+                                carrier: |scalar|::unit_result_type(),
+                                storage: id,
+                                uninhabited: false,
+                                referent: 0,
+                                kind: |contracts|::MACHINE_RESULT_STRUCTURAL,
+                                multiplicity: match wire_access == |tags|::ACCESS_MUTABLE_BORROW {
+                                    true -> |tags|::MULTIPLICITY_AFFINE,
+                                    false -> |tags|::MULTIPLICITY_UNRESTRICTED
+                                },
+                                access: wire_access
+                            }
                     }
+                }
             }
         },
         reference && (key >= map.ids.length || wire_access == 0 || !supported_reference_target) -> plain,

@@ -357,13 +357,16 @@ machine layout_constant(
     range: |checked_verdict|::Interval
 ) -> |lowered_ir|::LoweredInst {
     let result: |typed_table|::LayoutQueryResult = |typed_table|::primitive_layout_query(@typed.pool, query.arg_a, query.op == |lowered_ir|::OP_ALIGN_OF);
+    let singleton_u64: bool8 = range.known && range.minimum == range.maximum && range.minimum >= 0i128 && range.minimum <= 18446744073709551615i128
+        && (query.op != |lowered_ir|::OP_ALIGN_OF || range.minimum >= 1i128);
     transition {
         query.type_id != |typed_table|::TYPE_U64 || query.arg_b != 0 || query.imm_u64 != 0 || query.selection != 0 -> |lowered_ir|::LoweredInst { .. },
-        !result.known || !range.known || range.minimum != result.bytes as i128 || range.maximum != range.minimum -> |lowered_ir|::LoweredInst { .. },
+        !singleton_u64 -> |lowered_ir|::LoweredInst { .. },
+        result.known && range.minimum != result.bytes as i128 -> |lowered_ir|::LoweredInst { .. },
         _ -> |lowered_ir|::LoweredInst {
                 op: |lowered_ir|::OP_CONST_UINT,
                 type_id: query.type_id,
-                imm_u64: result.bytes,
+                imm_u64: range.minimum as u64,
                 ..
             }
     }
@@ -830,7 +833,7 @@ machine resolve_float_operation(
                 }
             },
         op_index == 22u32 ->
-            match selection == 0u32 || selection == 1u32 {
+            match selection == 0u32 {
                 true ->
                     FloatOpResolution {
                         supported: true,
@@ -842,7 +845,7 @@ machine resolve_float_operation(
                 false -> unsupported
             },
         op_index == 23u32 ->
-            match selection == 0u32 || selection == 1u32 {
+            match selection == 0u32 {
                 true ->
                     FloatOpResolution {
                         supported: true,
@@ -854,7 +857,7 @@ machine resolve_float_operation(
                 false -> unsupported
             },
         op_index <= 39u32 ->
-            match selection == 0u32 || selection == 1u32 {
+            match selection == 0u32 {
                 false -> unsupported,
                 true -> {
                     let to_f64: bool8 = op_index >= 32u32;
@@ -880,12 +883,16 @@ machine resolve_float_operation(
                 }
             },
         op_index <= 55u32 -> {
-            match selection == 0u32 || selection == 1u32 || selection == 3u32 || selection == 4u32 {
+            // Stage 05 encodes core/policy.omg values in instruction.selection:
+            // 0 = Exact (-> wire 1), 1 = Wrapping (invalid for float-to-int),
+            // 2 = Saturating (-> wire 3), 3 = Trapping (-> wire 4).
+            match selection == 0u32 || selection == 2u32 || selection == 3u32 {
                 false -> unsupported,
                 true -> {
-                    let domain: u8 = match selection == 0u32 {
-                        true -> 1u8,
-                        false -> selection as u8
+                    let domain: u8 = match {
+                        selection == 0u32 -> 1u8,
+                        selection == 2u32 -> 3u8,
+                        _ -> 4u8
                     };
                     let from_f64: bool8 = op_index >= 48u32;
                     let offset: u32 = match from_f64 {

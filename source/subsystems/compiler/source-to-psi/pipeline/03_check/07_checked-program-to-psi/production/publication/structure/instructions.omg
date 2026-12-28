@@ -1470,6 +1470,7 @@ machine emit_machine_call(
     // serve several consumers before this block releases it.
     let registration: bool8 = result_shape.referent != 0u64 && opcode == |lowered_ir|::OP_BOUNDARY_CALL && !forwarded;
     let borrowed: bool8 = result_shape.referent != 0u64 && !registration && !forwarded;
+    let affine_view_return: bool8 = result_shape.referent == 0u64 && result_shape.access != 0u8 && !forwarded && result_shape.multiplicity == |declaration|::MULTIPLICITY_AFFINE;
     let unsupported: bool8 = (!unit && !|storage|::value_scalar(carrier)) || (borrowed && (opcode != |lowered_ir|::OP_CALL || !|crash_routes|::has_loan_consumer(
         typed,
         program,
@@ -1540,7 +1541,7 @@ machine emit_machine_call(
         !emitted.ok || call_slot >= workspace.input.ops.length || inst_slot >= program.origins.length -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
-        borrowed && |returned_borrow|::writable(result_shape.access) && !|returned_borrow|::invalidate_sources(@typed.pool, program, instruction, |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places), |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes)) -> {
+        (borrowed || (affine_view_return && opcode == |lowered_ir|::OP_CALL)) && |returned_borrow|::writable(result_shape.access) && !|returned_borrow|::invalidate_sources(@typed.pool, program, instruction, |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places), |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes)) -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
         !progress_ok -> {
@@ -1557,15 +1558,19 @@ machine emit_machine_call(
                         match {
                             registration || borrowed ->
                                 |returned_borrow|::project(@mutable workspace.input, emitted.place, result_shape.referent, result_shape.access),
-                            _ -> |projection|::Place {
+                            _ ->
+                                |projection|::Place {
                                     id: emitted.place,
                                     storage: result_shape.storage,
-                                    access: |declaration|::ACCESS_OWNED,
+                                    access: match result_shape.access != 0u8 {
+                                        true -> result_shape.access,
+                                        false -> |declaration|::ACCESS_OWNED
+                                    },
                                     ..
                                 }
                         }
                     );
-                    match registration {
+                    match registration || affine_view_return {
                         true -> {
                             |arenas_mod|::set_value_place_resident_source(arenas, inst_slot, instruction_one_based);
                         },
@@ -1609,7 +1614,7 @@ machine emit_machine_call(
                         },
                         false -> {}
                     };
-                    state.pending_views = match borrowed || registration {
+                    state.pending_views = match borrowed || registration || affine_view_return {
                         true -> state.pending_views +| 1u64,
                         false -> state.pending_views -| released
                     };
