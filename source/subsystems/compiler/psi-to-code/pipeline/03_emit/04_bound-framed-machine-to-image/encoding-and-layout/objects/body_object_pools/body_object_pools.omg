@@ -12,6 +12,7 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // 1:1 port of encoding-and-layout/src/body_object/{byte_literals,image_addresses,image_residence,native_code_layouts}.rs.
 
 public const POOL_ALIGNMENT: u64 = 16u64;
+public const MAX_LITERAL_ALIGNMENT: u64 = 64u64;
 public const MAX_U64: u64 = 0xffffffffffffffffu64;
 public const MAX_NATIVE_CODE_LAYOUT_REGIONS: u64 = 0x0ffffffeu64;
 
@@ -54,10 +55,35 @@ public data AddressRelocPair [copy] {
     second: AddressRelocRow;
 }
 
-machine is_pow2_le_16(
+machine is_pow2_le_64(
     align: u64
 ) -> bool8 {
-    align == 1u64 || align == 2u64 || align == 4u64 || align == 8u64 || align == 16u64
+    align == 1u64 || align == 2u64 || align == 4u64 || align == 8u64 || align == 16u64 || align == 32u64 || align == 64u64
+}
+
+machine effective_literal_alignment(
+    byte_count: u64,
+    declared_alignment: u64
+) -> u64
+    requires declared_alignment > 0u64 && declared_alignment <= 64u64
+    ensures result > 0u64 && result <= 64u64
+{
+    let size_alignment: u64 = match byte_count >= 64u64 {
+        true -> 64u64,
+        false ->
+            match byte_count >= 32u64 {
+                true -> 32u64,
+                false ->
+                    match byte_count >= 16u64 {
+                        true -> 16u64,
+                        false -> 1u64
+                    }
+            }
+    };
+    transition declared_alignment >= size_alignment {
+        true -> declared_alignment,
+        false -> size_alignment
+    }
 }
 
 machine next_multiple_of_pow2(
@@ -235,7 +261,7 @@ machine pack_new_literal(
         && text_offset <= 0xffffffffu64
         && output_pool.length <= 0xffffffffu64
         && lit_align > 0u64
-        && lit_align <= 16u64
+        && lit_align <= 64u64
         && lit_start <= source_bytes.length
         && literal_length <= source_bytes.length - lit_start
 {
@@ -301,9 +327,10 @@ machine pack_literals_loop(
             let lit_start: u64 = lit.start;
             let literal_length: u64 = lit.len;
             let lit_align: u64 = lit.alignment;
-            match lit_align > 0u64 && lit_align <= 16u64 && is_pow2_le_16(lit_align) && lit_start <= source_bytes.length && literal_length <= source_bytes.length - lit_start {
+            match lit_align > 0u64 && lit_align <= 64u64 && is_pow2_le_64(lit_align) && lit_start <= source_bytes.length && literal_length <= source_bytes.length - lit_start {
                 false -> PackResult { ok: false, pool_len: 0u64 },
                 true -> {
+                    let effective_align: u64 = effective_literal_alignment(literal_length, lit_align);
                     let dup: MatchOffset = find_aligned_duplicate_loop(
                         source_bytes,
                         literals,
@@ -311,7 +338,7 @@ machine pack_literals_loop(
                         index,
                         lit_start,
                         literal_length,
-                        lit_align,
+                        effective_align,
                         text_offset,
                         0u64
                     );
@@ -325,7 +352,7 @@ machine pack_literals_loop(
                                 source_bytes,
                                 lit_start,
                                 literal_length,
-                                lit_align,
+                                effective_align,
                                 text_offset,
                                 output_pool,
                                 output_offsets,
@@ -357,7 +384,7 @@ machine validate_literals_loop(
         false -> true,
         true -> {
             let lit: LiteralSpan = literals[index];
-            match lit.alignment > 0u64 && lit.alignment <= 16u64 && is_pow2_le_16(lit.alignment) && lit.start <= source_bytes.length && lit.len <= source_bytes.length - lit.start {
+            match lit.alignment > 0u64 && lit.alignment <= 64u64 && is_pow2_le_64(lit.alignment) && lit.start <= source_bytes.length && lit.len <= source_bytes.length - lit.start {
                 false -> false,
                 true -> validate_literals_loop(source_bytes, literals, index + 1u64)
             }
@@ -563,9 +590,10 @@ machine pack_literals_indexed_loop(
             let lit_start: u64 = lit.start;
             let literal_length: u64 = lit.len;
             let lit_align: u64 = lit.alignment;
-            match lit_align > 0u64 && lit_align <= 16u64 && is_pow2_le_16(lit_align) && lit_start <= source_bytes.length && literal_length <= source_bytes.length - lit_start {
+            match lit_align > 0u64 && lit_align <= 64u64 && is_pow2_le_64(lit_align) && lit_start <= source_bytes.length && literal_length <= source_bytes.length - lit_start {
                 false -> PackResult { ok: false, pool_len: 0u64 },
                 true -> {
+                    let effective_align: u64 = effective_literal_alignment(literal_length, lit_align);
                     let start_slot: u64 = hash_octets_loop(source_bytes, lit_start, literal_length, 0u64, 2166136261u64) % bucket_slots.length;
                     let probe: BucketProbe = probe_literal_bucket(
                         source_bytes,
@@ -584,7 +612,7 @@ machine pack_literals_indexed_loop(
                             match probe.found && probe.entry_index < entry_count {
                                 true -> {
                                     let existing_offset: u64 = entry_offsets[probe.entry_index];
-                                    let align_mask: u64 = lit_align - 1u64;
+                                    let align_mask: u64 = effective_align - 1u64;
                                     let aligned_ok: bool8 = existing_offset <= 0xffffffffu64 && ((text_offset + existing_offset) & align_mask) == 0u64;
                                     match aligned_ok {
                                         true -> {
@@ -608,7 +636,7 @@ machine pack_literals_indexed_loop(
                                                 source_bytes,
                                                 lit_start,
                                                 literal_length,
-                                                lit_align,
+                                                effective_align,
                                                 text_offset,
                                                 output_pool,
                                                 output_offsets,
@@ -645,7 +673,7 @@ machine pack_literals_indexed_loop(
                                                 source_bytes,
                                                 lit_start,
                                                 literal_length,
-                                                lit_align,
+                                                effective_align,
                                                 text_offset,
                                                 output_pool,
                                                 output_offsets,

@@ -8,9 +8,29 @@ use crate::{
 };
 use machine_code::PlacedImageAddress;
 pub use published_object::BYTE_LITERAL_POOL_SYMBOL_NAME as POOL_SYMBOL_NAME;
-// `.text` is at least 16-byte aligned, so literals up to 16-byte alignment can
-// be placed at exact image offsets without widening the section alignment.
-const POOL_ALIGNMENT: usize = 16;
+// Executable images place `.text` at >= 64-byte alignment (4 KiB / 16 KiB on
+// PE/ELF, 64 bytes on Mach-O and composed private objects), so literals up to
+// 64-byte alignment land at exact cache-line-aligned image addresses without
+// widening the per-ISA instruction-placement section alignment.
+const MAX_LITERAL_ALIGNMENT: usize = 64;
+const POOL_END_ALIGNMENT: usize = 16;
+
+/// Promote `>= 16`/`32`/`64`-byte literals to 16/32/64-byte alignment so SIMD
+/// constant tables (`[u8; 16]`, `[i32; 8]`, `[i32; 48]`, etc.) never cross a
+/// 64-byte cache line on Zen 4 / AVX2 / NEON loads even when their element
+/// alignment is 1 or 4 bytes.
+fn effective_literal_alignment(byte_count: usize, declared_alignment: usize) -> usize {
+    let size_alignment = if byte_count >= 64 {
+        64
+    } else if byte_count >= 32 {
+        32
+    } else if byte_count >= 16 {
+        16
+    } else {
+        1
+    };
+    declared_alignment.max(size_alignment)
+}
 
 pub(super) fn place(
     source: &ObjectPublication,
@@ -131,10 +151,11 @@ fn pack_octets(
     let mut buckets = vec![usize::MAX; bucket_count];
     let mut offsets = Vec::with_capacity(literals.len());
     for &(octets, alignment) in literals {
-        if !alignment.is_power_of_two() || alignment > POOL_ALIGNMENT {
+        if !alignment.is_power_of_two() || alignment > MAX_LITERAL_ALIGNMENT {
             return Err(Error::Mismatch("literal alignment exceeds the pool's"));
         }
-        let aligned = |offset: usize| (text_offset + offset).is_multiple_of(alignment);
+        let effective_alignment = effective_literal_alignment(octets.len(), alignment);
+        let aligned = |offset: usize| (text_offset + offset).is_multiple_of(effective_alignment);
         let mut slot = hash_octets(octets) & bucket_mask;
         let existing_entry = loop {
             let entry_index = buckets[slot];
@@ -148,12 +169,12 @@ fn pack_octets(
         };
         let offset = match existing_entry {
             // Reuse an identical byte sequence only if its existing offset already
-            // satisfies this site's alignment; otherwise emit a newly aligned copy
-            // and update the slot so stricter subsequent lookups can reuse it.
+            // satisfies this site's effective alignment; otherwise emit a newly
+            // aligned copy and update the slot so stricter subsequent lookups can reuse it.
             Some(entry_index) if aligned(entries[entry_index].1) => entries[entry_index].1,
             found => {
                 let offset = (text_offset + pool.len())
-                    .checked_next_multiple_of(alignment)
+                    .checked_next_multiple_of(effective_alignment)
                     .ok_or(Error::Overflow)?
                     - text_offset;
                 pool.resize(offset, 0);
@@ -175,7 +196,7 @@ fn pack_octets(
     // the pool symbol owns non-zero size and cannot alias a following symbol.
     let end = text_offset
         .checked_add(pool.len().max(1))
-        .and_then(|end| end.checked_next_multiple_of(POOL_ALIGNMENT))
+        .and_then(|end| end.checked_next_multiple_of(POOL_END_ALIGNMENT))
         .ok_or(Error::Overflow)?;
     pool.resize(end - text_offset, 0);
     Ok((pool, offsets))
@@ -307,7 +328,36 @@ mod tests {
         assert_eq!(offsets, [0, 7]);
         assert_eq!((21 + offsets[1]) % 4, 0);
         assert_eq!(&pool[7..11], roster);
-        assert!(pack_octets(&[(roster.as_slice(), 32)], 0).is_err());
+        assert!(pack_octets(&[(roster.as_slice(), 128)], 0).is_err());
+    }
+
+    #[test]
+    fn vector_sized_literals_promote_to_16_32_and_64_byte_alignment() {
+        let mask16 = [0x11_u8; 16];
+        let table32 = [0x22_u8; 32];
+        let table64 = [0x33_u8; 64];
+        let text_offset = 20;
+        let (pool, offsets) = pack_octets(
+            &[
+                (b"tag".as_slice(), 1),
+                (mask16.as_slice(), 1),
+                (table32.as_slice(), 4),
+                (table64.as_slice(), 4),
+                (table32.as_slice(), 4),
+            ],
+            text_offset,
+        )
+        .unwrap();
+        assert_eq!((text_offset + offsets[1]) % 16, 0);
+        assert_eq!((text_offset + offsets[2]) % 32, 0);
+        assert_eq!((text_offset + offsets[3]) % 64, 0);
+        assert_eq!(
+            offsets[4], offsets[2],
+            "aligned duplicate table must deduplicate"
+        );
+        assert_eq!(&pool[offsets[1]..offsets[1] + 16], &mask16);
+        assert_eq!(&pool[offsets[2]..offsets[2] + 32], &table32);
+        assert_eq!(&pool[offsets[3]..offsets[3] + 64], &table64);
     }
 
     #[test]

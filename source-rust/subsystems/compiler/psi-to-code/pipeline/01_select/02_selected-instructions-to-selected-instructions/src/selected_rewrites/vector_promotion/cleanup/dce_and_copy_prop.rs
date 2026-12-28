@@ -518,8 +518,10 @@ fn run_dce_and_copy_prop(
         {
             frame_anchors.push(access.instruction);
         }
-        *plain_reads.get_or_insert_with(access.instruction.0, || true) &=
-            matches!(access.role, SelectedMemoryAccessRole::ReadPlace);
+        *plain_reads.get_or_insert_with(access.instruction.0, || true) &= matches!(
+            access.role,
+            SelectedMemoryAccessRole::ReadPlace | SelectedMemoryAccessRole::ReadLocal { .. }
+        );
         if licm::is_obligation_read_role(&access.role) {
             obligation_read_insts.insert(access.instruction.0);
         }
@@ -1020,6 +1022,13 @@ fn run_dce_and_copy_prop(
                 continue;
             }
             let block = &function.blocks[b_idx];
+            let can_transfer_edges_in_block = !(has_settlements
+                && settled_blocks.contains(block.id.0))
+                && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+                && matches!(block.terminator, SelectedTerminator::Jump { .. })
+                && !terminator_successors(&block.terminator)
+                    .iter()
+                    .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
             // Only an eligible fixed-entry root needs this block's exact use
             // positions. Derive them once, before forwarding mutates operands.
             let mut positions_ready = false;
@@ -1281,7 +1290,8 @@ fn run_dce_and_copy_prop(
                         && (is_pure_provenance(&inst.provenance)
                             || (plain_reads.get(inst.id.0) == Some(&true)
                                 && !inst.provenance.has_any_obligations()
-                                && inst.provenance.edges.is_empty()
+                                && (inst.provenance.edges.is_empty()
+                                    || can_transfer_edges_in_block)
                                 && inst.implicit_uses.is_empty()
                                 && inst.implicit_defs.is_empty()
                                 && inst.clobbers.is_empty()))
@@ -1330,7 +1340,8 @@ fn run_dce_and_copy_prop(
                         && (is_pure_provenance(&inst.provenance)
                             || (plain_reads.get(inst.id.0) == Some(&true)
                                 && !inst.provenance.has_any_obligations()
-                                && inst.provenance.edges.is_empty()
+                                && (inst.provenance.edges.is_empty()
+                                    || can_transfer_edges_in_block)
                                 && inst.operands[0].access == RegisterOperandAccess::Use
                                 && inst.operands[1].access == RegisterOperandAccess::Def
                                 && inst.implicit_uses.is_empty()

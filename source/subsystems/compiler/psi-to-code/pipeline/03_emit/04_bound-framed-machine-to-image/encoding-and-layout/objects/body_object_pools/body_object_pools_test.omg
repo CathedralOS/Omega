@@ -85,9 +85,33 @@ public machine test_pack_byte_literals_dedup_and_alignment()
     );
     assert_true(res_align.ok && offsets[0u64] == 0u64 && offsets[1u64] == 7u64);
 
-    // Alignment > 16 rejects.
-    let bad_align: [|body_object_pools|::LiteralSpan; 1] = [|body_object_pools|::LiteralSpan { start: 0u64, len: 4u64, alignment: 32u64 }];
+    // Alignment > 64 rejects.
+    let bad_align: [|body_object_pools|::LiteralSpan; 1] = [|body_object_pools|::LiteralSpan { start: 0u64, len: 4u64, alignment: 128u64 }];
     assert_true(!|body_object_pools|::pack_byte_literals(@source[..], @bad_align[..], 0u64, @mutable pool[..], @mutable offsets[..]).ok);
+
+    // Vector-sized literals (>= 16, >= 32, >= 64 bytes) promote to 16/32/64-byte alignment.
+    let vec_source: [u8; 64] = [
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8,
+        28u8, 29u8, 30u8, 31u8, 32u8, 33u8, 34u8, 35u8, 36u8, 37u8, 38u8, 39u8, 40u8, 41u8, 42u8, 43u8, 44u8, 45u8, 46u8, 47u8, 48u8, 49u8, 50u8, 51u8, 52u8,
+        53u8, 54u8, 55u8, 56u8, 57u8, 58u8, 59u8, 60u8, 61u8, 62u8, 63u8, 64u8
+    ];
+    let vec_lits: [|body_object_pools|::LiteralSpan; 4] = [
+        |body_object_pools|::LiteralSpan { start: 0u64, len: 3u64, alignment: 1u64 },
+        |body_object_pools|::LiteralSpan { start: 0u64, len: 16u64, alignment: 1u64 },
+        |body_object_pools|::LiteralSpan { start: 0u64, len: 32u64, alignment: 4u64 },
+        |body_object_pools|::LiteralSpan { start: 0u64, len: 64u64, alignment: 4u64 }
+    ];
+    mutable vec_pool: [u8; 256];
+    mutable vec_offsets: [u64; 4];
+    let res_vec: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals(
+        @vec_source[..],
+        @vec_lits[..],
+        20u64,
+        @mutable vec_pool[..],
+        @mutable vec_offsets[..]
+    );
+    assert_true(res_vec.ok && vec_offsets[1u64] < 256u64 && vec_offsets[2u64] < 256u64 && vec_offsets[3u64] < 256u64 && ((20u64 + vec_offsets[1u64]) & 15u64) == 0u64
+        && ((20u64 + vec_offsets[2u64]) & 31u64) == 0u64 && ((20u64 + vec_offsets[3u64]) & 63u64) == 0u64);
 }
 
 public machine test_image_addresses_residence_and_layout_metadata()

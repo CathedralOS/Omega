@@ -285,6 +285,7 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
             }
             if let Some(
                 slot @ (LocalStorageSlotId::Structural { .. }
+                | LocalStorageSlotId::Inlined { .. }
                 | LocalStorageSlotId::StructuralParameter { .. }
                 | LocalStorageSlotId::StructuralBlockParameter { .. }
                 | LocalStorageSlotId::EdgeSnapshot { .. }),
@@ -1002,6 +1003,9 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
     let provenance_prefix = &mut scratch.provenance_prefix;
     for (block_idx, block) in function.blocks.iter().enumerate() {
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+        let can_transfer_edges_to_term = term_accepts_prov
+            && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+            && matches!(block.terminator, SelectedTerminator::Jump { .. });
         let entry_escape = entry_pre_escape_block
             .filter(|&e_idx| e_idx == block_idx)
             .map(|_| first_escape.as_slice());
@@ -1182,10 +1186,11 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
                 && !has_protected_origin[inst.id.0 as usize]
                 && !has_obligation_access
                 && !inst_belongs_to_foreign_call(sorted_foreign_ops, inst)
-                && inst.provenance.edges.is_empty()
+                && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term)
                 && (can_merge_prov
                     || (inst.provenance.operations.is_empty()
                         && inst.provenance.values.is_empty()
+                        && inst.provenance.edges.is_empty()
                         && !inst_has_work
                         && !inst_has_obl))
                 && provenance_prefix.can_move_between(
@@ -1297,6 +1302,9 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
 
     for (block_idx, block) in function.blocks.iter().enumerate() {
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+        let can_transfer_edges_to_term = term_accepts_prov
+            && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+            && matches!(block.terminator, SelectedTerminator::Jump { .. });
         let host_pos = if term_accepts_prov {
             None
         } else {
@@ -1362,10 +1370,11 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
                 || !inst.implicit_defs.is_empty()
                 || !inst.implicit_uses.is_empty()
                 || !inst_accesses.of(inst.id).is_empty()
-                || !inst.provenance.edges.is_empty()
+                || (!inst.provenance.edges.is_empty() && !can_transfer_edges_to_term)
                 || !(can_merge_prov
                     || (inst.provenance.operations.is_empty()
                         && inst.provenance.values.is_empty()
+                        && inst.provenance.edges.is_empty()
                         && !inst_has_work
                         && !inst_has_obl))
                 || !provenance_prefix.can_move_between(

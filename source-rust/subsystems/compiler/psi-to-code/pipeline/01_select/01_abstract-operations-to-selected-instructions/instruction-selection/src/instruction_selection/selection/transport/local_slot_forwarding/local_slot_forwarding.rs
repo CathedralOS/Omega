@@ -12,10 +12,11 @@ use super::{
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
-    FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedCaseDispatchSource,
-    SelectedCasePayloadTransport, SelectedFunction, SelectedInstructionKind,
-    SelectedMemoryAccessRole, SelectedStructuralTransport, SelectedTerminator,
-    SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
+    FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedBlockOrigin,
+    SelectedCaseDispatchSource, SelectedCasePayloadTransport, SelectedFunction,
+    SelectedInstructionKind, SelectedMemoryAccessRole, SelectedStructuralTransport,
+    SelectedTerminator, SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin,
+    terminator_instruction,
 };
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerValue, ScalarType};
 
@@ -1454,6 +1455,9 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     fn scan_block(block_idx: usize, stored: &mut Vec<TrackedLocalValue>, ctx: &mut ForwardCtx<'_>) {
         let block = &ctx.function.blocks[block_idx];
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+        let can_transfer_edges_to_term = term_accepts_prov
+            && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+            && matches!(block.terminator, SelectedTerminator::Jump { .. });
         ctx.provenance_prefix.reset_block();
         for (pos, inst) in block.instructions.iter().enumerate() {
             #[allow(
@@ -1583,11 +1587,13 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                     let has_obligation_access = ctx.inst_accesses.of(inst.id).iter().any(|&idx| {
                         is_obligation_memory_role(&ctx.function.memory_accesses[idx as usize].role)
                     });
-                    let can_forward = inst.provenance.edges.is_empty()
+                    let can_forward = (inst.provenance.edges.is_empty()
+                        || can_transfer_edges_to_term)
                         && !has_obligation_access
                         && (term_accepts_prov
                             || (inst.provenance.operations.is_empty()
                                 && inst.provenance.values.is_empty()
+                                && inst.provenance.edges.is_empty()
                                 && !inst_has_work
                                 && !inst_has_obl))
                         && ctx.provenance_prefix.can_move_between(

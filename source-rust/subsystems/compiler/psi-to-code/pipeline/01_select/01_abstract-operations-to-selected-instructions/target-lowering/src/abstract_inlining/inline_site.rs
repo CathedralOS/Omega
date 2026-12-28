@@ -78,31 +78,8 @@ pub(super) fn inline_call_site(
             _ => false,
         };
 
-    let direct_return_place: Option<(PlaceId, OperationId)> = if single_block_splice {
-        if let (
-            CallOutcome::Structural { .. },
-            Some(AbstractOperation::ReturnStructural { source, .. }),
-        ) = (&outcome, callee.blocks[0].operations.last())
-        {
-            let is_param = callee
-                .structural_parameters
-                .iter()
-                .any(|parameter| parameter.place == *source);
-            if !is_param {
-                callee.blocks[0].operations.iter().find_map(|operation| {
-                    operation_structural_result(operation)
-                        .filter(|(_, scalar_result)| scalar_result.place == *source)
-                        .map(|(op_id, _)| (*source, op_id))
-                })
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let direct_return_place: Option<(PlaceId, OperationId)> =
+        find_direct_return_place(callee, &outcome, single_block_splice);
 
     let call_site_op = caller.blocks[block_index].operations[op_idx].psi_operation();
 
@@ -573,24 +550,35 @@ pub(super) fn inline_call_site(
             });
         }
         CallOutcome::Structural { call_op, result } => {
-            let continuation_parameter = StructuralParameterDeclaration {
-                place: result.place,
-                position: 0,
-                structural_type: result.structural_type,
-                access: StructuralAccess::Owned,
-                multiplicity: result.multiplicity,
-                qualifications: result.qualifications.clone(),
-                projected_qualifications: result.projected_qualifications.clone(),
-                additional_input_qualifications: Vec::new(),
-            };
-            producer_subst = Some((
-                *call_op,
-                StructuralWindowRoot::OwnedBlockParameter {
-                    block: continuation_block_id,
-                    parameter: continuation_parameter.clone(),
-                },
-            ));
-            continuation_structural_parameters.push(continuation_parameter);
+            if let Some((_, callee_def_op)) = direct_return_place {
+                let new_def_op = remapper.map_op(callee_def_op);
+                producer_subst = Some((
+                    *call_op,
+                    StructuralWindowRoot::OwnedResult {
+                        producer: new_def_op,
+                        result: result.clone(),
+                    },
+                ));
+            } else {
+                let continuation_parameter = StructuralParameterDeclaration {
+                    place: result.place,
+                    position: 0,
+                    structural_type: result.structural_type,
+                    access: StructuralAccess::Owned,
+                    multiplicity: result.multiplicity,
+                    qualifications: result.qualifications.clone(),
+                    projected_qualifications: result.projected_qualifications.clone(),
+                    additional_input_qualifications: Vec::new(),
+                };
+                producer_subst = Some((
+                    *call_op,
+                    StructuralWindowRoot::OwnedBlockParameter {
+                        block: continuation_block_id,
+                        parameter: continuation_parameter.clone(),
+                    },
+                ));
+                continuation_structural_parameters.push(continuation_parameter);
+            }
         }
     }
 
@@ -721,6 +709,9 @@ pub(super) fn inline_call_site(
                         });
                     }
                     let structural_bindings = match &outcome {
+                        CallOutcome::Structural { .. } if direct_return_place.is_some() => {
+                            Vec::new()
+                        }
                         CallOutcome::Structural { result, .. } => vec![AbstractStructuralBinding {
                             parameter: result.place,
                             argument: remapper.map_structural_arg(&StructuralArgument {
@@ -800,6 +791,129 @@ pub(super) fn inline_call_site(
         substitute_caller_producer(caller, old_producer, &new_root);
     }
     Some(op_delta)
+}
+
+fn cleanup_mentions_place(actions: &[TerminalAffineCleanupAction], target: PlaceId) -> bool {
+    actions.iter().any(|action| match action {
+        TerminalAffineCleanupAction::DiscardRoot(place)
+        | TerminalAffineCleanupAction::RetireHome(place) => *place == target,
+        TerminalAffineCleanupAction::DiscardResidual(discard) => discard.place == target,
+        TerminalAffineCleanupAction::InvokeOwned(_) => true,
+    })
+}
+
+/// Identifies a callee-owned structural local that can be constructed directly
+/// in the caller's result place (NRVO), avoiding continuation block parameters
+/// and return-edge aggregate copies for both single-block and multi-block callees.
+fn find_direct_return_place(
+    callee: &AbstractFunction,
+    outcome: &CallOutcome,
+    single_block_splice: bool,
+) -> Option<(PlaceId, OperationId)> {
+    let CallOutcome::Structural {
+        result: caller_result,
+        ..
+    } = outcome
+    else {
+        return None;
+    };
+    if single_block_splice {
+        let Some(AbstractOperation::ReturnStructural { source, .. }) =
+            callee.blocks[0].operations.last()
+        else {
+            return None;
+        };
+        let is_param = callee
+            .structural_parameters
+            .iter()
+            .any(|parameter| parameter.place == *source);
+        if is_param {
+            return None;
+        }
+        return callee.blocks[0].operations.iter().find_map(|operation| {
+            operation_structural_result(operation)
+                .filter(|(_, res)| res.place == *source)
+                .map(|(op_id, _)| (*source, op_id))
+        });
+    }
+
+    let mut return_place: Option<PlaceId> = None;
+    let mut entry_has_predecessor = false;
+    let mut targets = Vec::new();
+    for block in &callee.blocks {
+        targets.clear();
+        block_successor_targets(block, &mut targets);
+        if targets.contains(&callee.entry) {
+            entry_has_predecessor = true;
+        }
+        let last_operation = block.operations.last()?;
+        if let AbstractOperation::ReturnStructural {
+            source,
+            returned_claims,
+            cleanup_actions,
+            ..
+        } = last_operation
+        {
+            if !returned_claims.is_empty() || cleanup_mentions_place(cleanup_actions, *source) {
+                return None;
+            }
+            if let Some(existing) = return_place {
+                if existing != *source {
+                    return None;
+                }
+            } else {
+                return_place = Some(*source);
+            }
+        } else if !matches!(
+            last_operation,
+            AbstractOperation::Jump { .. }
+                | AbstractOperation::Conditional { .. }
+                | AbstractOperation::StructuralCase { .. }
+                | AbstractOperation::Crash { .. }
+                | AbstractOperation::InvokeNoNormal { .. }
+                | AbstractOperation::ExternalCompletion { .. }
+                | AbstractOperation::PrivilegeExit { .. }
+        ) {
+            return None;
+        }
+    }
+    let callee_return_place = return_place?;
+    if entry_has_predecessor
+        || callee
+            .structural_parameters
+            .iter()
+            .any(|parameter| parameter.place == callee_return_place)
+        || callee.blocks.iter().any(|block| {
+            block
+                .structural_parameters
+                .iter()
+                .any(|parameter| parameter.place == callee_return_place)
+        })
+    {
+        return None;
+    }
+
+    let mut defining_op: Option<(BlockId, OperationId, &StructuralOperationResult)> = None;
+    for block in &callee.blocks {
+        for operation in &block.operations {
+            if let Some((op_id, res)) = operation_structural_result(operation)
+                && res.place == callee_return_place
+            {
+                if defining_op.is_some() {
+                    return None;
+                }
+                defining_op = Some((block.block, op_id, res));
+            }
+        }
+    }
+    let (def_block, def_op, def_res) = defining_op?;
+    if def_block != callee.entry
+        || def_res.structural_type != caller_result.structural_type
+        || def_res.multiplicity != caller_result.multiplicity
+    {
+        return None;
+    }
+    Some((callee_return_place, def_op))
 }
 
 fn substitute_caller_producer(

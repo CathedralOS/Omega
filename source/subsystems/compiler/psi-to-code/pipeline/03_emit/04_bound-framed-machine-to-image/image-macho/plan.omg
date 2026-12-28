@@ -153,7 +153,7 @@ public machine plan_macho_container(
     };
     let command_count: u64 = 7u64 + root_commands + inp.dylib_count + data_cmd_count + dyld_cmd_count;
     let sizeofcmds: u64 = root_size + (MACHO_SEGMENT_COMMAND_SIZE + MACHO_SECTION_SIZE) + data_cmd_count * (MACHO_SEGMENT_COMMAND_SIZE + data_section_count * MACHO_SECTION_SIZE) + MACHO_UUID_COMMAND_SIZE + MACHO_EXECUTABLE_BUILD_VERSION_COMMAND_SIZE + inp.dylib_commands_size + dyld_cmd_count * MACHO_DYLD_INFO_COMMAND_SIZE + MACHO_SYMTAB_COMMAND_SIZE + MACHO_DYSYMTAB_COMMAND_SIZE + MACHO_SEGMENT_COMMAND_SIZE + MACHO_CODE_SIGNATURE_COMMAND_SIZE;
-    let text_offset: u64 = |code_signature|::align_up(MACHO_HEADER_SIZE + sizeofcmds, 16u64);
+    let text_offset: u64 = |code_signature|::align_up(MACHO_HEADER_SIZE + sizeofcmds, 64u64);
     let data_offset: u64 = |code_signature|::align_up(text_offset + inp.text_len, page_size);
     let text_address: u64 = MACHO_EXECUTABLE_BASE + text_offset;
     let data_address: u64 = MACHO_EXECUTABLE_BASE + data_offset;

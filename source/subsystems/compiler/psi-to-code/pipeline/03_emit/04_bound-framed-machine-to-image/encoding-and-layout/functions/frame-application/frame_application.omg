@@ -1311,14 +1311,39 @@ public machine build_sorted_import_symbols(
 machine is_valid_pool_alignment(
     alignment: u64
 ) -> bool8 {
-    alignment == 1u64 || alignment == 2u64 || alignment == 4u64 || alignment == 8u64 || alignment == 16u64
+    alignment == 1u64 || alignment == 2u64 || alignment == 4u64 || alignment == 8u64 || alignment == 16u64 || alignment == 32u64 || alignment == 64u64
+}
+
+machine effective_literal_alignment(
+    byte_count: u64,
+    declared_alignment: u64
+) -> u64
+    requires declared_alignment > 0u64 && declared_alignment <= 64u64
+    ensures result > 0u64 && result <= 64u64
+{
+    let size_alignment: u64 = match byte_count >= 64u64 {
+        true -> 64u64,
+        false ->
+            match byte_count >= 32u64 {
+                true -> 32u64,
+                false ->
+                    match byte_count >= 16u64 {
+                        true -> 16u64,
+                        false -> 1u64
+                    }
+            }
+    };
+    transition declared_alignment >= size_alignment {
+        true -> declared_alignment,
+        false -> size_alignment
+    }
 }
 
 machine next_multiple_of_pow2(
     value: u64,
     alignment: u64
 ) -> u64 {
-    let outcome: u64 = match alignment == 0u64 || value > 1000000000000u64 || alignment > 16u64 {
+    let outcome: u64 = match alignment == 0u64 || value > 1000000000000u64 || alignment > 64u64 {
         true -> 18446744073709551615u64,
         false -> {
             let mask: u64 = alignment - 1u64;
@@ -1502,7 +1527,7 @@ machine pack_literals_loop(
             let lit: LiteralSlice = slices[index];
             let lit_align: u64 = lit.alignment;
             let literal_length: u64 = lit.data_len;
-            match lit_align == 0u64 || !is_valid_pool_alignment(lit_align) {
+            match lit_align == 0u64 || lit_align > 64u64 || !is_valid_pool_alignment(lit_align) {
                 true -> PoolPackSummary {
                         status: POOL_ERR_BAD_ALIGNMENT,
                         pool_len: 0u64,
@@ -1516,8 +1541,9 @@ machine pack_literals_loop(
                                 unique_entries: 0u64
                             },
                         false -> {
+                            let effective_align: u64 = effective_literal_alignment(literal_length, lit_align);
                             let found: u64 = find_dedup_entry(source_bytes, dedup_scratch, dedup_count, lit.data_start, literal_length, 0u64);
-                            let align_mask: u64 = lit_align - 1u64;
+                            let align_mask: u64 = effective_align - 1u64;
                             let can_reuse: bool8 = match found < dedup_count && found < dedup_scratch.length {
                                 false -> false,
                                 true -> {
@@ -1552,7 +1578,7 @@ machine pack_literals_loop(
                                                 unique_entries: 0u64
                                             },
                                         false -> {
-                                            let aligned_abs: u64 = next_multiple_of_pow2(text_offset + pool_length, lit_align);
+                                            let aligned_abs: u64 = next_multiple_of_pow2(text_offset + pool_length, effective_align);
                                             match aligned_abs == 18446744073709551615u64 || aligned_abs < text_offset {
                                                 true -> PoolPackSummary {
                                                         status: POOL_ERR_OVERFLOW,
