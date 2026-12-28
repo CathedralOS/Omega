@@ -76,7 +76,7 @@ fn every_pure_total_kind_round_trips_and_every_untied_row_is_admitted() {
         )
         .unwrap()
     });
-    let mut graph = AeGraph::with_capacity(659);
+    let mut graph = AeGraph::with_capacity(665);
     let mut pure_count = 0;
     let mut admitted = [0; 2];
     let mut refused = Vec::new();
@@ -352,7 +352,7 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
 
     macro_rules! examples {
         (units [$( $unit:ident ),+ $(,)?] $( [$( $name:ident ),+ $(,)?] $fields:tt )+) => {{
-            let kinds: [Kind; 659] = [
+            let kinds: [Kind; 665] = [
                 $( Kind::$unit, )+
                 $( $( Kind::$name $fields, )+ )+
             ];
@@ -499,7 +499,9 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
             Load32Indexed, Load64Indexed, CompareI64Zero, CompareI64, MultiplyHighU64,
             MultiplyHighI64, WrappingAddI64, WrappingSubtractI64, WrappingMultiplyI64, CopyI64,
             Bmi1AndnI64, Bmi1BlsrI64, Bmi2BzhiU64, BitwiseAndI64, BitwiseOrI64, BitwiseXorI64,
-            BitwiseNotI64, Bmi1TrailingZerosU64, Bmi1TrailingZerosU32, TrailingZerosU64,
+            BitwiseNotI64, Bmi1TrailingZerosU64, Bmi1TrailingZerosU32, LzcntU64, LzcntU32,
+            LeadingZerosNonZeroU64, LeadingZerosNonZeroU32, TrailingZerosNonZeroU64,
+            TrailingZerosNonZeroU32, TrailingZerosU64,
             TrailingZerosU32, LeadingZerosU64, LeadingZerosU32, SwapBytesU64, SwapBytesU32,
             CountOnesU64, CountOnesU32, Sse42CountOnesU64, Sse42CountOnesU32,
             WrappingShiftLeftI64, WrappingShiftRightI64, WrappingShiftRightU64, Float32ToBits,
