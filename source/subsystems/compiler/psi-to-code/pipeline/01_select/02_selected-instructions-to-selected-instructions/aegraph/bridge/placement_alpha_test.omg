@@ -4,13 +4,10 @@
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use schedule/placement.omg;
+use aegraph_bridge_test_support.omg as support;
 
 public data PlacementAlphaBufs {
-    result_order: [u32; 128];
-    input_has_home: [bool8; 128];
-    input_homes: [u32; 128];
-    deferred: [bool8; 128];
-    replacements: [|placement|::PlacementReplacement; 128];
+    placement_workspace: |support|::PlacementWorkspace;
 }
 
 public data PlacementAlphaFn = machine(bufs: @mutable PlacementAlphaBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
@@ -31,19 +28,6 @@ public trait PlacementAlphaTests {
         crashes? Trap;
 }
 
-machine require_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
 public machine test_placement_alpha_cost_and_scheduling(
     bufs: @mutable PlacementAlphaBufs
 )
@@ -61,103 +45,42 @@ public machine test_placement_alpha_cost_and_scheduling(
         |placement|::PLACEMENT_ARCH_ALPHA,
         |placement|::SlotMask128 { lo: 1u64, hi: 0u64 }
     );
-    require_true(alpha_cost.bytes == 1u32 && alpha_cost.copies == 1u32 && alpha_cost.literals == 1u32);
+    |support|::require_true(alpha_cost.bytes == 1u32 && alpha_cost.copies == 1u32 && alpha_cost.literals == 1u32);
 
     // 2. Mutual overwrite cycle scheduling under PLACEMENT_ARCH_ALPHA matches X86_64/AArch64 behavior.
     let nodes: [|placement|::PlacementNode; 3] = [
-        |placement|::PlacementNode {
-            is_external: true,
-            is_vector: false,
-            external_vreg: 0u32,
-            has_price: false,
-            byte_price: 0u32,
-            child_count: 0u8,
-            child0: 0u32,
-            child1: 0u32,
-            child2: 0u32
-        },
-        |placement|::PlacementNode {
-            is_external: true,
-            is_vector: false,
-            external_vreg: 1u32,
-            has_price: false,
-            byte_price: 0u32,
-            child_count: 0u8,
-            child0: 0u32,
-            child1: 0u32,
-            child2: 0u32
-        },
-        |placement|::PlacementNode {
-            is_external: false,
-            is_vector: false,
-            external_vreg: 0u32,
-            has_price: false,
-            byte_price: 0u32,
-            child_count: 2u8,
-            child0: 0u32,
-            child1: 1u32,
-            child2: 0u32
-        }
+        |support|::make_external_placement_node(0u32, false),
+        |support|::make_external_placement_node(1u32, false),
+        |support|::make_operation_placement_node(false, 0u32, 2u8, 0u32, 1u32)
     ];
     let classes: [|placement|::PlacementClassSpan; 3] = [
-        |placement|::PlacementClassSpan {
-            nodes_start: 0u32,
-            nodes_len: 1u32,
-            has_best_node: true,
-            best_node: 0u32
-        },
-        |placement|::PlacementClassSpan {
-            nodes_start: 1u32,
-            nodes_len: 1u32,
-            has_best_node: true,
-            best_node: 1u32
-        },
-        |placement|::PlacementClassSpan {
-            nodes_start: 2u32,
-            nodes_len: 1u32,
-            has_best_node: true,
-            best_node: 2u32
-        }
+        |support|::make_placement_class(0u32, 1u32, 0u32),
+        |support|::make_placement_class(1u32, 1u32, 1u32),
+        |support|::make_placement_class(2u32, 1u32, 2u32)
     ];
-    let order: [u32; 3] = [0u32, 1u32, 2u32];
+    let initial_order: [u32; 3] = [0u32, 1u32, 2u32];
     let outputs: [|placement|::PlacementOutput; 3] = [
-        |placement|::PlacementOutput { destination_vreg: 2u32, position: 0u64 },
-        |placement|::PlacementOutput { destination_vreg: 3u32, position: 1u64 },
-        |placement|::PlacementOutput { destination_vreg: 4u32, position: 2u64 }
+        |support|::make_placement_output(2u32, 0u64),
+        |support|::make_placement_output(3u32, 1u64),
+        |support|::make_placement_output(4u32, 2u64)
     ];
     let inputs: [|placement|::PlacementInputRecord; 2] = [
-        |placement|::PlacementInputRecord {
-            class_index: 0u32,
-            source_vreg: 0u32,
-            last_use: 1u64,
-            has_literal: false,
-            literal: 0u64
-        },
-        |placement|::PlacementInputRecord {
-            class_index: 1u32,
-            source_vreg: 1u32,
-            last_use: 0u64,
-            has_literal: false,
-            literal: 0u64
-        }
+        |support|::make_placement_input(0u32, 0u32, 1u64, false, 0u64),
+        |support|::make_placement_input(1u32, 1u32, 0u64, false, 0u64)
     ];
-    let outcome: |placement|::PlacementResult = |placement|::schedule_placement(
+    let outcome: |placement|::PlacementResult = |support|::run_schedule_placement(
         |selections|::opt_selections_empty(),
         3u64,
         @classes[..],
         @nodes[..],
-        @order[..],
+        @initial_order[..],
         @outputs[..],
-        @order[..],
+        @initial_order[..],
         |placement|::PLACEMENT_ARCH_ALPHA,
         @inputs[..],
-        @mutable bufs.result_order[..],
-        @mutable bufs.input_has_home[..],
-        @mutable bufs.input_homes[..],
-        @mutable bufs.deferred[..],
-        @mutable bufs.replacements[..]
+        @mutable bufs.placement_workspace
     );
-    require_true(outcome.ok && outcome.order_len == 3u64);
-    require_true(bufs.result_order[0u64] == 1u32 && bufs.result_order[1u64] == 0u32 && bufs.result_order[2u64] == 2u32);
-    require_true(!bufs.deferred[0u64] && bufs.deferred[1u64] && !bufs.deferred[2u64]);
+    |support|::require_true(outcome.ok && outcome.order_len == 3u64);
+    |support|::require_true(bufs.placement_workspace.result_order[0u64] == 1u32 && bufs.placement_workspace.result_order[1u64] == 0u32 && bufs.placement_workspace.result_order[2u64] == 2u32);
+    |support|::require_true(!bufs.placement_workspace.deferred[0u64] && bufs.placement_workspace.deferred[1u64] && !bufs.placement_workspace.deferred[2u64]);
 }
