@@ -81,6 +81,26 @@ pub(super) fn push_typed_scratch(
     Ok(id)
 }
 
+// A resident projection, concatenation or bitcast can reuse every input
+// register. Carry its work onto the next instruction just as for a leaf copy.
+pub(super) fn finish_wide_result(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    place: PlaceId,
+    destination: Option<VirtualRegisterId>,
+    first_instruction: usize,
+) {
+    if let Some(destination) = destination {
+        builder.transport.pointers.push((place, destination));
+    } else if builder.instructions.len() == first_instruction {
+        builder.pending_provenance.operations.push(row.operation);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().copied());
+    }
+}
+
 pub(super) fn vec_u128_scalar_type() -> semantic_vocabulary::ScalarType {
     semantic_vocabulary::ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 128)
@@ -496,6 +516,7 @@ pub(super) fn emit_f32x8(
     } else {
         Some(ensure_destination(builder)?)
     };
+    let first_instruction = builder.instructions.len();
     for byte_offset in (0..vector_bytes).step_by(32) {
         let emit_load256 = |builder: &mut Builder<'_>,
                             input_index: usize|
@@ -954,9 +975,7 @@ pub(super) fn emit_f32x8(
             _ => unreachable!(),
         }
     }
-    if let Some(destination) = destination {
-        builder.transport.pointers.push((result.place, destination));
-    }
+    finish_wide_result(builder, row, result.place, destination, first_instruction);
     Ok(())
 }
 
@@ -990,6 +1009,7 @@ fn emit_f32_chunks_128(
         PackedFloatBinaryOperation as Bin, PackedFloatTernaryOperation as Tern,
         PackedFloatUnaryOperation as Un,
     };
+    let first_instruction = builder.instructions.len();
     let vec_type = vec_u128_scalar_type();
     let load128 = builder.constraints.packed_load_128.ok_or_else(invalid)?;
     let store128 = builder.constraints.packed_store_128.ok_or_else(invalid)?;
@@ -1406,9 +1426,7 @@ fn emit_f32_chunks_128(
         }
         _ => unreachable!(),
     }
-    if let Some(destination) = destination {
-        builder.transport.pointers.push((result.place, destination));
-    }
+    finish_wide_result(builder, row, result.place, destination, first_instruction);
     Ok(())
 }
 
@@ -1516,6 +1534,59 @@ mod tests {
     use super::*;
     use selected_instructions::MachineSemanticKind;
     use semantic_vocabulary::PackedFloatBinaryOperation;
+
+    #[test]
+    fn forwarded_float_half_carries_its_work_to_the_next_instruction() {
+        use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
+        use operation_evidence::provenance::WorkSettlement;
+        use semantic_vocabulary::{PackedFloatUnaryOperation, StructuralTypeId};
+        use terminal_psi::{StructuralArgument, StructuralMultiplicity, StructuralOperationResult};
+
+        with_builder(target::NativeTarget::linux_arm64(), |builder, row| {
+            let source = PlaceId::new(1).unwrap();
+            let result = StructuralOperationResult {
+                place: PlaceId::new(2).unwrap(),
+                structural_type: StructuralTypeId::new(1).unwrap(),
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            };
+            let mut row = row.clone();
+            row.kind = LegalizedScalarInstructionKind::PackedFloatUnary {
+                operation: PackedFloatUnaryOperation::HighHalfF32x8,
+                result: result.clone(),
+                source: StructuralArgument {
+                    place: source,
+                    access: StructuralAccess::SharedBorrow,
+                    path: Vec::new(),
+                },
+            };
+            let settlement = WorkSettlement {
+                site: row.operation.into(),
+                units: 3,
+            };
+            row.work = vec![settlement].into();
+            let key = builder.constraints.packed_load_128.unwrap();
+            let high = push_typed_scratch(builder, key, 1, vec_u128_scalar_type()).unwrap();
+            builder.transport.push_packed_vector(source, 16, 16, high);
+            let mut inputs = [(None, source, 0, 0); 3];
+            inputs[0].3 = 32;
+            emit_f32_chunks_128(builder, &row, &result, &inputs, None, 32).unwrap();
+            assert_eq!(
+                builder.transport.packed_vector_chunk(result.place, 0, 16),
+                Some(high)
+            );
+            assert!(builder.instructions.is_empty());
+            assert!(builder.transport.memory.is_empty());
+            let settled = builder.settle_provenance(Default::default());
+            assert_eq!(settled.operations, [row.operation]);
+            assert_eq!(settled.work, [settlement]);
+            assert!(builder.pending_provenance.is_empty());
+        });
+    }
 
     #[test]
     fn mask_selection_keeps_its_first_operand_while_fma_rotates_the_accumulator() {
