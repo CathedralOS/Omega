@@ -18,19 +18,35 @@ use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 
+machine matches_declaration_identity(
+    handle: |types|::DeclarationHeader,
+    anonymous: bool8
+) -> bool8 {
+    transition anonymous {
+        true -> handle.declaration_identity == 0,
+        false -> handle.identity != 0 && handle.identity == handle.declaration_identity
+    }
+}
+
+machine plain_declaration_shape(
+    row: @|catalog|::StructuralRow,
+    tag: u8,
+    anonymous: bool8,
+    allow_affine: bool8
+) -> bool8 {
+    let handle: |types|::DeclarationHeader = row.header;
+    matches_declaration_identity(handle, anonymous) && handle.shape.shape_tag == tag && (handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+        || (allow_affine && handle.multiplicity == |tags|::MULTIPLICITY_AFFINE)) && plain_local(row)
+}
+
 machine plain_storage(
     row: @|catalog|::StructuralRow,
     tag: u8,
     anonymous: bool8
 ) -> bool8 {
-    let handle: |types|::DeclarationHeader = row.header;
     // Naming affects the declaration reference only. Both forms carry
     // the same cleanup guarantees from the scalar and its array.
-    let declaration: bool8 = match anonymous {
-        true -> handle.declaration_identity == 0,
-        false -> handle.identity != 0 && handle.identity == handle.declaration_identity
-    };
-    declaration && handle.shape.shape_tag == tag && handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && plain_local(row)
+    plain_declaration_shape(row, tag, anonymous, false)
 }
 
 // Fixed arrays of plain affine records inherit affine multiplicity while
@@ -39,13 +55,7 @@ machine plain_fixed_array(
     row: @|catalog|::StructuralRow,
     anonymous: bool8
 ) -> bool8 {
-    let handle: |types|::DeclarationHeader = row.header;
-    let declaration: bool8 = match anonymous {
-        true -> handle.declaration_identity == 0,
-        false -> handle.identity != 0 && handle.identity == handle.declaration_identity
-    };
-    declaration && handle.shape.shape_tag == |types|::TAG_FIXED_ARRAY && (handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || handle.multiplicity == |tags|::MULTIPLICITY_AFFINE)
-        && plain_local(row)
+    plain_declaration_shape(row, |types|::TAG_FIXED_ARRAY, anonymous, true)
 }
 
 // A byte sequence can own storage or describe a borrowed view (`@[u8]` or
@@ -57,10 +67,7 @@ machine borrowed_bytes(
 ) -> u8 {
     let handle: |types|::DeclarationHeader = row.header;
     let start: u64 = handle.shape.offset;
-    let declaration: bool8 = match handle.declaration_identity == 0 {
-        true -> true,
-        false -> handle.identity != 0 && handle.identity == handle.declaration_identity
-    };
+    let declaration: bool8 = matches_declaration_identity(handle, handle.declaration_identity == 0);
     let outcome: u8 = match {
         !declaration || handle.shape.shape_tag != |types|::TAG_BYTE_SEQUENCE || !plain_local(row) || start >= row.payload_end || row.payload_end > bytes.length ->
             0u8,
@@ -71,17 +78,11 @@ machine borrowed_bytes(
             let mutable_ok: bool8 = valid_carrier && carrier.value.access == |fields|::TAG_ACCESS_MUTABLE_BORROW && (handle.multiplicity == |tags|::MULTIPLICITY_AFFINE
                 || handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED);
             let unwrapped_ok: bool8 = valid_carrier && carrier.value.access == 0u8 && handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED;
-            match shared_ok {
-                true -> 1u8,
-                false ->
-                    match mutable_ok {
-                        true -> 2u8,
-                        false ->
-                            match unwrapped_ok {
-                                true -> 3u8,
-                                false -> 0u8
-                            }
-                    }
+            match {
+                shared_ok -> 1u8,
+                mutable_ok -> 2u8,
+                unwrapped_ok -> 3u8,
+                _ -> 0u8
             }
         }
     };
@@ -95,6 +96,17 @@ machine shared_bytes(
     borrowed_bytes(bytes, row) == 1u8
 }
 
+machine valid_element_view_header(
+    row: @|catalog|::StructuralRow,
+    allow_unwrapped_affine: bool8
+) -> bool8 {
+    let handle: |types|::DeclarationHeader = row.header;
+    let mutable_view: bool8 = row.target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
+    let allow_affine: bool8 = mutable_view || (allow_unwrapped_affine && row.target_access == 0);
+    let access_ok: bool8 = row.target_access == 0 || row.target_access == |fields|::TAG_ACCESS_SHARED_BORROW || mutable_view;
+    access_ok && plain_declaration_shape(row, |types|::TAG_ELEMENT_VIEW, handle.declaration_identity == 0, allow_affine)
+}
+
 machine shared_scalar_view(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
@@ -102,23 +114,10 @@ machine shared_scalar_view(
     limit: u64
 ) -> |places|::ScalarTypeWire {
     let absent: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
-    let handle: |types|::DeclarationHeader = row.header;
-    let anonymous: bool8 = handle.declaration_identity == 0;
-    let declaration: bool8 = match anonymous {
-        true -> handle.declaration_identity == 0,
-        false -> handle.identity != 0 && handle.identity == handle.declaration_identity
-    };
-    let mutable_view: bool8 = row.target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
-    let multiplicity_ok: bool8 = match mutable_view {
-        true -> handle.multiplicity == |tags|::MULTIPLICITY_AFFINE || handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
-        false -> handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
-    };
-    let access_ok: bool8 = row.target_access == 0 || row.target_access == |fields|::TAG_ACCESS_SHARED_BORROW || mutable_view;
     let element: u64 = storage_index(records, row.target_type, 0);
-    let outcome: |places|::ScalarTypeWire = match {
-        !declaration || handle.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !multiplicity_ok || !plain_local(row) -> absent,
-        !access_ok || element >= limit || element >= records.length -> absent,
-        _ -> scalar_type(bytes, @records[element], records[element].header.declaration_identity == 0)
+    let outcome: |places|::ScalarTypeWire = match !valid_element_view_header(row, false) || element >= limit || element >= records.length {
+        true -> absent,
+        false -> scalar_type(bytes, @records[element], records[element].header.declaration_identity == 0)
     };
     outcome
 }
@@ -128,27 +127,14 @@ machine shared_record_view(
     row: @|catalog|::StructuralRow,
     limit: u64
 ) -> u64 {
-    let handle: |types|::DeclarationHeader = row.header;
-    let anonymous: bool8 = handle.declaration_identity == 0;
-    let declaration: bool8 = match anonymous {
-        true -> handle.declaration_identity == 0,
-        false -> handle.identity != 0 && handle.identity == handle.declaration_identity
-    };
-    let mutable_view: bool8 = row.target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
     // Unwrapped `slice(Record)` parameter types (`target_access == 0`) inherit the element's affine
     // multiplicity; explicit shared view references (`TAG_ACCESS_SHARED_BORROW`) remain unrestricted.
-    let multiplicity_ok: bool8 = match mutable_view || row.target_access == 0 {
-        true -> handle.multiplicity == |tags|::MULTIPLICITY_AFFINE || handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
-        false -> handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
-    };
-    let access_ok: bool8 = row.target_access == 0 || row.target_access == |fields|::TAG_ACCESS_SHARED_BORROW || mutable_view;
+    let header_valid: bool8 = valid_element_view_header(row, true);
     let element: u64 = record_index(records, row.target_type, true);
-    let outcome: u64 = match {
-        !declaration || handle.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !multiplicity_ok || !plain_local(row) -> records.length,
-        !access_ok || element >= limit || element >= records.length -> records.length,
-        _ -> element
-    };
-    outcome
+    transition !header_valid || element >= limit || element >= records.length {
+        true -> records.length,
+        false -> element
+    }
 }
 
 // Preserve exact scalar identity, including signedness, before any native
@@ -234,6 +220,40 @@ public machine natural_inventory(
     inventory_rows(bytes, records, layouts, selected, 0, 0)
 }
 
+machine valid_non_record_inventory_row(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    index: u64
+) -> bool8
+    requires index < records.length
+{
+    let shape_tag: u8 = records[index].header.shape.shape_tag;
+    let outcome: bool8 = match {
+        sum_storage(@records[index]) -> true,
+        shape_tag == |types|::TAG_PRIMITIVE_SCALAR -> scalar_type(bytes, @records[index], false).tag != 0,
+        shape_tag == |types|::TAG_REFERENCE -> local_reference(records, index, true),
+        shape_tag == |types|::TAG_BYTE_SEQUENCE -> borrowed_bytes(bytes, @records[index]) != 0u8,
+        shape_tag == |types|::TAG_ELEMENT_VIEW ->
+            shared_scalar_view(bytes, records, @records[index], index).tag != 0 || shared_record_view(records, @records[index], index) < index,
+        shape_tag == |types|::TAG_FIXED_ARRAY -> {
+            let row: |catalog|::StructuralRow = records[index];
+            let element: u64 = storage_index(records, row.target_type, 0);
+            let extent: ArrayExtent = array_extent(bytes, @row, row.header.declaration_identity == 0);
+            // Earlier rows have already passed their own layout checks.
+            // Empty scalar arrays have a type even without a readable index.
+            match {
+                !extent.ok || element >= index -> false,
+                records[element].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR || (extent.length > 0 && records[element].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY) ->
+                    true,
+                extent.length == 0 || (record_index(records, row.target_type, true) != element && sum_index(records, row.target_type, true) != element) -> false,
+                _ -> true
+            }
+        },
+        _ -> false
+    };
+    outcome
+}
+
 machine inventory_rows(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
@@ -246,48 +266,12 @@ machine inventory_rows(
     terminates by records.length - index
 {
     let outcome: bool8 = match {
-        !selected && index < records.length && sum_storage(@records[index]) -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
         index == records.length -> layout_index == layouts.length,
-        selected && records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED ->
-            inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
-        !selected && records[index].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR -> {
-            match scalar_type(bytes, @records[index], false).tag != 0 {
+        records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED ->
+            match selected || valid_non_record_inventory_row(bytes, records, index) {
                 true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
                 false -> false
-            }
-        },
-        !selected && records[index].header.shape.shape_tag == |types|::TAG_REFERENCE -> {
-            match local_reference(records, index, true) {
-                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
-                false -> false
-            }
-        },
-        !selected && records[index].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> {
-            match borrowed_bytes(bytes, @records[index]) != 0u8 {
-                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
-                false -> false
-            }
-        },
-        !selected && records[index].header.shape.shape_tag == |types|::TAG_ELEMENT_VIEW -> {
-            match shared_scalar_view(bytes, records, @records[index], index).tag != 0 || shared_record_view(records, @records[index], index) < index {
-                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
-                false -> false
-            }
-        },
-        !selected && records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
-            let row: |catalog|::StructuralRow = records[index];
-            let element: u64 = storage_index(records, row.target_type, 0);
-            let extent: ArrayExtent = array_extent(bytes, @row, row.header.declaration_identity == 0);
-            // Earlier rows have already passed their own layout checks.
-            // Empty scalar arrays have a type even without a readable index.
-            match {
-                !extent.ok || element >= index -> false,
-                records[element].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR || (extent.length > 0 && records[element].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY) ->
-                    inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
-                extent.length == 0 || (record_index(records, row.target_type, true) != element && sum_index(records, row.target_type, true) != element) -> false,
-                _ -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1)
-            }
-        },
+            },
         layout_index >= layouts.length -> false,
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
@@ -625,37 +609,28 @@ public data Locals {
     total: u64;
 }
 
+machine min_u64(
+    first: u64,
+    second: u64
+) -> u64
+    ensures result <= first && result <= second
+{
+    transition first <= second {
+        true -> first,
+        false -> second
+    }
+}
+
 public machine reset_locals_prefix(
     locals: @mutable Locals
 ) {
-    let slot_limit: u64 = match locals.count <= locals.slots.length {
-        true -> locals.count,
-        false -> locals.slots.length
-    };
-    let scalar_limit: u64 = match locals.total <= locals.scalars.length {
-        true -> locals.total,
-        false -> locals.scalars.length
-    };
-    let member_limit: u64 = match locals.member_count <= locals.members.length {
-        true -> locals.member_count,
-        false -> locals.members.length
-    };
-    let case_limit: u64 = match locals.case_count <= locals.cases.length {
-        true -> locals.case_count,
-        false -> locals.cases.length
-    };
-    let view_limit: u64 = match locals.view_field_count <= locals.view_fields.length {
-        true -> locals.view_field_count,
-        false -> locals.view_fields.length
-    };
-    let arrival_limit: u64 = match locals.arrival_count <= locals.arrivals.length {
-        true -> locals.arrival_count,
-        false -> locals.arrivals.length
-    };
-    let domain_limit: u64 = match locals.domains.count <= locals.domains.rows.length {
-        true -> locals.domains.count,
-        false -> locals.domains.rows.length
-    };
+    let slot_limit: u64 = min_u64(locals.count, locals.slots.length);
+    let scalar_limit: u64 = min_u64(locals.total, locals.scalars.length);
+    let member_limit: u64 = min_u64(locals.member_count, locals.members.length);
+    let case_limit: u64 = min_u64(locals.case_count, locals.cases.length);
+    let view_limit: u64 = min_u64(locals.view_field_count, locals.view_fields.length);
+    let arrival_limit: u64 = min_u64(locals.arrival_count, locals.arrivals.length);
+    let domain_limit: u64 = min_u64(locals.domains.count, locals.domains.rows.length);
     clear_slots(@mutable locals.slots[..slot_limit], 0u64);
     clear_scalars(@mutable locals.keys[..scalar_limit], @mutable locals.first_member[..scalar_limit], @mutable locals.scalars[..scalar_limit], 0u64);
     clear_members(@mutable locals.members[..member_limit], 0u64);
@@ -1009,39 +984,23 @@ machine describe_record_view(
     locals: @mutable Locals,
     home: @mutable Place
 ) -> bool8 {
-    let handle: |types|::DeclarationHeader = row.header;
     let first: u64 = locals.view_field_count;
+    let root: ViewFieldCursor = open_structural_view_child(bytes, row);
     let outcome: bool8 = match {
-        !packed_record(row) || handle.shape.declares_requires || row.clause_count != 0 -> false,
-        row.payload_end > bytes.length || handle.shape.offset > row.payload_end || row.field_count == 0 -> false,
-        first >= locals.view_fields.length -> false,
+        root.remaining == 0 || first >= locals.view_fields.length -> false,
         _ -> {
-            let input: @[u8] = @bytes[..row.payload_end];
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: handle.shape.offset };
-            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
-            match count.status != |codec|::CODEC_OK || (count.value as u64) != row.field_count {
+            mutable parents: [ViewFieldCursor; 8];
+            mutable prefix: [u64; 8];
+            let budget: u64 = locals.view_fields.length * 4u64;
+            let stride: u64 = walk_view_fields(bytes, records, locals, @mutable parents[..], @mutable prefix[..], 0u64, root, 0u64, 1u64, budget);
+            let recorded: u64 = locals.view_field_count -| first;
+            match stride == 0 || stride > 512 || recorded == 0 {
                 true -> false,
                 false -> {
-                    mutable parents: [ViewFieldCursor; 8];
-                    mutable prefix: [u64; 8];
-                    let root: ViewFieldCursor = ViewFieldCursor {
-                        offset: reader.offset,
-                        end: row.payload_end,
-                        remaining: row.field_count,
-                        previous_id: 0u64
-                    };
-                    let budget: u64 = locals.view_fields.length * 4u64;
-                    let stride: u64 = walk_view_fields(bytes, records, locals, @mutable parents[..], @mutable prefix[..], 0u64, root, 0u64, 1u64, budget);
-                    let recorded: u64 = locals.view_field_count -| first;
-                    match stride == 0 || stride > 512 || recorded == 0 {
-                        true -> false,
-                        false -> {
-                            home.view_field_first = first;
-                            home.view_field_count = recorded;
-                            home.view_stride = stride;
-                            true
-                        }
-                    }
+                    home.view_field_first = first;
+                    home.view_field_count = recorded;
+                    home.view_stride = stride;
+                    true
                 }
             }
         }
@@ -1055,25 +1014,25 @@ machine describe_record_view(
     ) -> [u64; 8]
         requires depth < 8u64 && prefix.length == 8u64
     {
-        mutable out: [u64; 8];
-        fill(prefix, @mutable out[..], depth, 0u64);
-        out[depth] = leaf_identity;
-        out
+        mutable result_path: [u64; 8];
+        fill(prefix, @mutable result_path[..], depth, 0u64);
+        result_path[depth] = leaf_identity;
+        result_path
 
         machine fill(
             prefix: @[u64],
-            out: @mutable [u64],
+            result_path: @mutable [u64],
             limit: u64,
             position: u64
         )
-            requires position <= limit && limit < 8u64 && prefix.length == 8u64 && out.length == 8u64
+            requires position <= limit && limit < 8u64 && prefix.length == 8u64 && result_path.length == 8u64
             terminates by limit - position
         {
             match position < limit {
                 false -> {},
                 true -> {
-                    out[position] = prefix[position];
-                    fill(prefix, out, limit, position + 1u64)
+                    result_path[position] = prefix[position];
+                    fill(prefix, result_path, limit, position + 1u64)
                 }
             };
         }
@@ -1157,7 +1116,7 @@ machine describe_record_view(
                         let alignment: u64 = view_scalar_alignment(byte_size);
                         match {
                             slot >= locals.view_fields.length -> 0,
-                            !local_scalar(value) || carrier.tag != value.tag || carrier.sub_tag != value.sub_tag || carrier.width_bits != value.width_bits -> 0,
+                            !local_scalar(value) || !same_scalar_carrier(carrier, value) -> 0,
                             byte_size == 0 || alignment == 0 || alignment > 8 -> 0,
                             _ -> {
                                 let field_offset: u64 = view_align_up(byte_end, alignment);
@@ -3223,6 +3182,46 @@ machine finish_member(
     outcome
 }
 
+machine same_scalar_carrier(
+    left: |places|::ScalarTypeWire,
+    right: |places|::ScalarTypeWire
+) -> bool8 {
+    left.tag == right.tag && left.sub_tag == right.sub_tag && left.width_bits == right.width_bits
+}
+
+machine advance_field_cursor(
+    current: FieldCursor,
+    next_offset: u64,
+    next_field_id: u64
+) -> FieldCursor {
+    FieldCursor {
+        clauses: current.clauses,
+        cases: current.cases,
+        active_case_slot: current.active_case_slot,
+        initial_cases: current.initial_cases,
+        initial_domains: current.initial_domains,
+        payload: current.payload,
+        offset: next_offset,
+        end: current.end,
+        remaining: current.remaining -| 1,
+        previous: next_field_id,
+        parent: current.parent
+    }
+}
+
+machine close_active_case_width(
+    locals: @mutable Locals,
+    active_case_slot: u64,
+    current_scalar_total: u64
+) {
+    match active_case_slot != 0 && active_case_slot <= locals.cases.length {
+        true -> {
+            locals.cases[active_case_slot - 1].width = current_scalar_total -| locals.cases[active_case_slot - 1].place_start;
+        },
+        false -> {}
+    };
+}
+
 machine read_fields(
     module_bytes: @[u8],
     records: @[|catalog|::StructuralRow],
@@ -3271,30 +3270,25 @@ machine read_fields(
             current.remaining == 0 && current.cases != 0 -> {
                 mutable next_case: |wire|::WireReader = |wire|::WireReader { offset: current.offset };
                 mutable row: CaseFields = case_header(@mutable next_case, @bytes[..current.end]);
-                let cidx: u64 = match current.active_case_slot == 0 {
+                let case_slot: u64 = match current.active_case_slot == 0 {
                     true -> current.initial_cases,
                     false -> current.active_case_slot
                 };
-                match row.case_id == 0 || cidx >= locals.case_count || cidx >= locals.cases.length || current.parent >= locals.members.length
+                match row.case_id == 0 || case_slot >= locals.case_count || case_slot >= locals.cases.length || current.parent >= locals.members.length
                         || (locals.members[current.parent].tag_only && row.count != 0) {
                     true -> false,
                     false -> {
-                        match current.active_case_slot != 0 && current.active_case_slot <= locals.cases.length {
-                            true -> {
-                                locals.cases[current.active_case_slot - 1].width = first -| locals.cases[current.active_case_slot - 1].place_start;
-                            },
-                            false -> {}
-                        };
-                        row.bit = 1u64 <<% cidx;
+                        close_active_case_width(locals, current.active_case_slot, first);
+                        row.bit = 1u64 <<% case_slot;
                         row.place_start = locals.total;
-                        locals.cases[cidx] = row;
+                        locals.cases[case_slot] = row;
                         let cursor: FieldCursor = FieldCursor {
                             clauses: current.clauses,
                             offset: next_case.offset,
                             end: current.end,
                             remaining: row.count,
                             cases: current.cases - 1,
-                            active_case_slot: cidx + 1,
+                            active_case_slot: case_slot + 1,
                             initial_cases: current.initial_cases,
                             initial_domains: current.initial_domains,
                             parent: current.parent,
@@ -3310,12 +3304,7 @@ machine read_fields(
                 match {
                     current.offset != current.end || depth == 0 || parent >= locals.members.length || first < locals.members[parent].first -> false,
                     _ -> {
-                        match current.active_case_slot != 0 && current.active_case_slot <= locals.cases.length {
-                            true -> {
-                                locals.cases[current.active_case_slot - 1].width = first -| locals.cases[current.active_case_slot - 1].place_start;
-                            },
-                            false -> {}
-                        };
+                        close_active_case_width(locals, current.active_case_slot, first);
                         let saved: FieldCursor = parents[depth - 1];
                         let start: u64 = locals.members[parent].first;
                         let padded: bool8 = first > start || reserve_unit_leaf(locals, false);
@@ -3336,22 +3325,19 @@ machine read_fields(
             slot >= locals.members.length || first >= locals.scalars.length || first >= locals.first_member.length || first >= locals.keys.length -> false,
             |fields|::decode_field(@bytes[..current.end], current.offset, @mutable field) != |codec|::CODEC_OK -> false,
             field.header.field_id <= current.previous -> false,
-            field.header.relevance == |fields|::TAG_RELEVANCE_ERASED -> {
-                let skipped: FieldCursor = FieldCursor {
-                    clauses: current.clauses,
-                    cases: current.cases,
-                    active_case_slot: current.active_case_slot,
-                    initial_cases: current.initial_cases,
-                    initial_domains: current.initial_domains,
-                    payload: current.payload,
-                    offset: field.end,
-                    end: current.end,
-                    remaining: current.remaining - 1,
-                    previous: field.header.field_id,
-                    parent: current.parent
-                };
-                walk(bytes, records, locals, reader, allow_records, allow_arrays, parents, depth, skipped, budget - 1)
-            },
+            field.header.relevance == |fields|::TAG_RELEVANCE_ERASED ->
+                walk(
+                    bytes,
+                    records,
+                    locals,
+                    reader,
+                    allow_records,
+                    allow_arrays,
+                    parents,
+                    depth,
+                    advance_field_cursor(current, field.end, field.header.field_id),
+                    budget - 1
+                ),
             field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
             _ -> {
                 let storage: u64 = match field.field_type {
@@ -3372,19 +3358,7 @@ machine read_fields(
                     false -> target
                 };
                 let nested: bool8 = element < records.length || (target < records.length && (sum || (allow_records && packed_record(@records[target]))));
-                let next: FieldCursor = FieldCursor {
-                    clauses: current.clauses,
-                    cases: current.cases,
-                    active_case_slot: current.active_case_slot,
-                    initial_cases: current.initial_cases,
-                    initial_domains: current.initial_domains,
-                    payload: current.payload,
-                    offset: field.end,
-                    end: current.end,
-                    remaining: current.remaining - 1,
-                    previous: field.header.field_id,
-                    parent: current.parent
-                };
+                let next: FieldCursor = advance_field_cursor(current, field.end, field.header.field_id);
                 match depth == 0 || current.payload {
                     true -> {
                         locals.first_member[first] = slot;
@@ -3487,7 +3461,7 @@ machine read_fields(
                                 locals.scalars[first] = value;
                                 locals.total = first + 1;
                                 locals.keys[first] = key;
-                                local_scalar(value) && carrier.tag == value.tag && carrier.sub_tag == value.sub_tag && carrier.width_bits == value.width_bits
+                                local_scalar(value) && same_scalar_carrier(carrier, value)
                             },
                             |fields|::FieldType::ByteSequence { carrier } ->
                                 valid_byte_view_field(bytes, records, @field, carrier) && reserve_byte_view_field(locals, @field, key, first, slot),
@@ -4475,11 +4449,7 @@ machine immutable_views(
     locals: @Locals,
     straight: bool8
 ) -> bool8 {
-    let limit: u64 = match locals.count <= locals.slots.length {
-        true -> locals.count,
-        false -> locals.slots.length
-    };
-    scan(locals, straight, limit)
+    scan(locals, straight, min_u64(locals.count, locals.slots.length))
 
     machine scan(
         locals: @Locals,
@@ -4525,11 +4495,7 @@ public machine close_shared_immutable_views(
 public machine cyclic_safe_locals(
     locals: @Locals
 ) -> bool8 {
-    let limit: u64 = match locals.count <= locals.slots.length {
-        true -> locals.count,
-        false -> locals.slots.length
-    };
-    scan(locals, limit)
+    scan(locals, min_u64(locals.count, locals.slots.length))
 
     machine scan(
         locals: @Locals,
@@ -4613,20 +4579,15 @@ public machine view_aliases_place(
     }
 }
 
-public machine has_child_view(
+machine scan_open_view_aliases(
     locals: @Locals,
     place: u64,
-    mutable_only: bool8
+    mutable_only: bool8,
+    exclude_self: bool8
 ) -> bool8 {
     let outcome: bool8 = match !has_open_views(locals) {
         true -> false,
-        false -> {
-            let limit: u64 = match locals.count <= locals.slots.length {
-                true -> locals.count,
-                false -> locals.slots.length
-            };
-            scan(locals, place, mutable_only, limit)
-        }
+        false -> scan(locals, place, mutable_only, exclude_self, min_u64(locals.count, locals.slots.length))
     };
     outcome
 
@@ -4634,6 +4595,7 @@ public machine has_child_view(
         locals: @Locals,
         place: u64,
         mutable_only: bool8,
+        exclude_self: bool8,
         remaining: u64
     ) -> bool8
         requires remaining <= locals.slots.length
@@ -4642,11 +4604,11 @@ public machine has_child_view(
         let outcome: bool8 = match remaining == 0 {
             true -> false,
             false -> {
-                let matches: bool8 = is_open_view(locals, remaining) && remaining != place && (!mutable_only || locals.slots[remaining - 1].view_mutable)
+                let matches: bool8 = is_open_view(locals, remaining) && (!exclude_self || remaining != place) && (!mutable_only || locals.slots[remaining - 1].view_mutable)
                     && view_aliases_place(locals, remaining, place);
                 match matches {
                     true -> true,
-                    false -> scan(locals, place, mutable_only, remaining - 1)
+                    false -> scan(locals, place, mutable_only, exclude_self, remaining - 1)
                 }
             }
         };
@@ -4654,48 +4616,20 @@ public machine has_child_view(
     }
 }
 
+public machine has_child_view(
+    locals: @Locals,
+    place: u64,
+    mutable_only: bool8
+) -> bool8 {
+    scan_open_view_aliases(locals, place, mutable_only, true)
+}
+
 public machine open_view_aliases(
     locals: @Locals,
     place: u64,
     mutable_only: bool8
 ) -> bool8 {
-    let outcome: bool8 = match !has_open_views(locals) {
-        true -> false,
-        false -> {
-            let limit: u64 = match locals.count <= locals.slots.length {
-                true -> locals.count,
-                false -> locals.slots.length
-            };
-            scan(locals, place, mutable_only, limit)
-        }
-    };
-    outcome
-
-    machine scan(
-        locals: @Locals,
-        place: u64,
-        mutable_only: bool8,
-        remaining: u64
-    ) -> bool8
-        requires remaining <= locals.slots.length
-        terminates by remaining
-    {
-        let outcome: bool8 = match remaining == 0 {
-            true -> false,
-            false -> {
-                let matches: bool8 = is_open_view(locals, remaining) && (!mutable_only || locals.slots[remaining - 1].view_mutable) && view_aliases_place(
-                    locals,
-                    remaining,
-                    place
-                );
-                match matches {
-                    true -> true,
-                    false -> scan(locals, place, mutable_only, remaining - 1)
-                }
-            }
-        };
-        outcome
-    }
+    scan_open_view_aliases(locals, place, mutable_only, false)
 }
 
 public machine open_view_conflicts_borrow(
@@ -4722,10 +4656,7 @@ public machine open_view_conflicts_borrow_range(
         true -> false,
         false -> {
             let source_root: u64 = view_root(locals, source);
-            let limit: u64 = match locals.count <= locals.slots.length {
-                true -> locals.count,
-                false -> locals.slots.length
-            };
+            let limit: u64 = min_u64(locals.count, locals.slots.length);
             match source_root == 0 {
                 true -> true,
                 false -> scan(locals, source, source_root, field_first, field_width, writable, limit)
@@ -5084,23 +5015,21 @@ public machine array_field_position(
     array_field_path_position(locals, place, @empty, identity, element)
 }
 
-public machine array_field_2d_path_position(
+machine locate_readable_array_member(
     locals: @Locals,
     place: u64,
     prefix: @FieldPath,
-    identity: u64,
-    outer_index: u64,
-    inner_index: u64
-) -> u64 {
-    let outcome: u64 = match {
+    identity: u64
+) -> Member {
+    let outcome: Member = match {
         place == 0 || place > locals.slots.length || prefix.len > prefix.segments.length || is_write_only(locals, place) || (!readable_record(locals, place) && (locals.closed || !owns_root(locals, place))) ->
-            locals.scalars.length,
+            Member { .. },
         _ -> {
             let home: Place = locals.slots[place - 1];
             match home.first < locals.first_member.length && home.case_count == 0 && home.extent == 0 {
-                false -> locals.scalars.length,
-                true -> {
-                    let row: Member = locate(
+                false -> Member { .. },
+                true ->
+                    locate(
                         locals,
                         locals.excluded.by_place[place - 1],
                         prefix,
@@ -5110,19 +5039,29 @@ public machine array_field_2d_path_position(
                         member_start(locals, home.first),
                         home.first +| home.count,
                         0
-                    );
-                    let dim0: u64 = row.array_dims[0] as u64;
-                    let dim1: u64 = row.array_dims[1] as u64;
-                    let flat: u64 = (outer_index *| dim1) +| inner_index;
-                    match !row.nested && row.storage != 0 && row.array_rank == 2 && outer_index < dim0 && inner_index < dim1 && flat < row.width {
-                        true -> row.first +| flat,
-                        false -> locals.scalars.length
-                    }
-                }
+                    )
             }
         }
     };
     outcome
+}
+
+public machine array_field_2d_path_position(
+    locals: @Locals,
+    place: u64,
+    prefix: @FieldPath,
+    identity: u64,
+    outer_index: u64,
+    inner_index: u64
+) -> u64 {
+    let row: Member = locate_readable_array_member(locals, place, prefix, identity);
+    let outer_extent: u64 = row.array_dims[0] as u64;
+    let inner_extent: u64 = row.array_dims[1] as u64;
+    let flat_index: u64 = (outer_index *| inner_extent) +| inner_index;
+    transition !row.nested && row.storage != 0 && row.array_rank == 2 && outer_index < outer_extent && inner_index < inner_extent && flat_index < row.width {
+        true -> row.first +| flat_index,
+        false -> locals.scalars.length
+    }
 }
 
 public machine array_field_path_position(
@@ -5132,34 +5071,11 @@ public machine array_field_path_position(
     identity: u64,
     element: u64
 ) -> u64 {
-    let outcome: u64 = match {
-        place == 0 || place > locals.slots.length || prefix.len > prefix.segments.length || is_write_only(locals, place) || (!readable_record(locals, place) && (locals.closed || !owns_root(locals, place))) ->
-            locals.scalars.length,
-        _ -> {
-            let home: Place = locals.slots[place - 1];
-            match home.first < locals.first_member.length && home.case_count == 0 && home.extent == 0 {
-                false -> locals.scalars.length,
-                true -> {
-                    let row: Member = locate(
-                        locals,
-                        locals.excluded.by_place[place - 1],
-                        prefix,
-                        identity,
-                        true,
-                        home.first,
-                        member_start(locals, home.first),
-                        home.first +| home.count,
-                        0
-                    );
-                    match !row.nested && row.storage != 0 && element < row.width {
-                        true -> row.first +| element,
-                        false -> locals.scalars.length
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    let row: Member = locate_readable_array_member(locals, place, prefix, identity);
+    transition !row.nested && row.storage != 0 && element < row.width {
+        true -> row.first +| element,
+        false -> locals.scalars.length
+    }
 }
 
 public machine field_position(
@@ -5890,6 +5806,18 @@ public machine replace_record_element(
     replace_array_element(locals, destination, argument, false, element_index)
 }
 
+machine valid_replace_places(
+    locals: @Locals,
+    destination: u64,
+    argument: @|operands|::StructuralArgument
+) -> bool8
+    ensures !result || (destination > 0 && destination <= locals.slots.length && argument.place > 0 && argument.place <= locals.slots.length)
+{
+    destination != 0 && destination <= locals.count && destination <= locals.slots.length && destination != argument.place && locals.open_reference == 0
+        && !has_open_views(locals) && locals.vacant == 0 && argument.place != 0 && argument.place <= locals.slots.length && argument.path.len == 0
+        && argument.access == |tags|::ACCESS_OWNED
+}
+
 public machine replace_record_field_element_runtime(
     locals: @mutable Locals,
     destination: u64,
@@ -5898,9 +5826,7 @@ public machine replace_record_field_element_runtime(
 ) -> bool8 {
     let source: u64 = argument.place;
     let outcome: bool8 = match {
-        destination == 0 || destination > locals.count || destination > locals.slots.length || destination == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
-            false,
-        source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
+        !valid_replace_places(locals, destination, argument) -> false,
         path.len < 2 || path.len > path.segments.length || path.segments[path.len - 1].tag != |places|::SEG_RUNTIME_INDEX || !path_prefix_all_fields(path, path.len - 1, 0) ->
             false,
         _ -> {
@@ -5909,7 +5835,7 @@ public machine replace_record_field_element_runtime(
             let member: Member = copy_member(locals, destination, @prefix);
             let target: Place = locals.slots[destination - 1];
             let extent: u64 = member.array_dims[0] as u64;
-            let elem_width: u64 = match extent > 0 && member.width % extent == 0 {
+            let element_width: u64 = match extent > 0 && member.width % extent == 0 {
                 true -> member.width / extent,
                 false -> 0
             };
@@ -5918,7 +5844,7 @@ public machine replace_record_field_element_runtime(
                 destination,
                 source,
                 member.element_storage,
-                elem_width
+                element_width
             ) && mark_range(locals, destination, member.first, member.width)
         }
     };
@@ -5926,17 +5852,17 @@ public machine replace_record_field_element_runtime(
 
     machine copy_prefix_segments(
         source_path: @|places|::StructuralPathList,
-        dest_path: @mutable |places|::StructuralPathList,
+        destination_path: @mutable |places|::StructuralPathList,
         count: u64,
         index: u64
     )
         terminates by count -| index
     {
         match {
-            index >= count || index >= source_path.segments.length || index >= dest_path.segments.length -> {},
+            index >= count || index >= source_path.segments.length || index >= destination_path.segments.length -> {},
             _ -> {
-                dest_path.segments[index] = source_path.segments[index];
-                copy_prefix_segments(source_path, dest_path, count, index + 1)
+                destination_path.segments[index] = source_path.segments[index];
+                copy_prefix_segments(source_path, destination_path, count, index + 1)
             }
         };
     }
@@ -5953,9 +5879,7 @@ public machine replace_record_field(
 ) -> bool8 {
     let source: u64 = argument.place;
     let outcome: bool8 = match {
-        destination == 0 || destination > locals.count || destination > locals.slots.length || destination == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
-            false,
-        source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
+        !valid_replace_places(locals, destination, argument) -> false,
         is_shared(locals, destination) || (!is_write_only(locals, destination) && !stable_record(locals, destination) && !live_sum(locals, destination) && !owns_root(locals, destination) && !|sets|::contains (locals.writable_parameters, destination)) ->
             false,
         (!stable_record(locals, source) && !live_array(locals, source) && !copyable_record_array(locals, source) && !live_sum(locals, source) && !(owns_root(locals, source) && locals.slots[source - 1].live && !locals.slots[source - 1].byte_literal && locals.slots[source - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[source - 1].count > 0)) || borrowed_parameter(locals, source) ->
@@ -6030,9 +5954,7 @@ public machine replace_record(
 ) -> bool8 {
     let source: u64 = argument.place;
     let outcome: bool8 = match {
-        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
-            false,
-        source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
+        !valid_replace_places(locals, dest, argument) -> false,
         is_shared(locals, dest) || (!is_write_only(locals, dest) && !stable_record(locals, dest) && !live_sum(locals, dest) && !(owns_root(locals, dest) && locals.slots[dest - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE)) ->
             false,
         (!stable_record(locals, source) && !live_sum(locals, source) && !(owns_root(locals, source) && locals.slots[source - 1].live && !locals.slots[source - 1].byte_literal && locals.slots[source - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[source - 1].count > 0)) || borrowed_parameter(locals, source) ->
@@ -6046,7 +5968,7 @@ public machine replace_record(
                     locals,
                     source,
                     argument.access
-                ) && mark_fields(locals, dest, target.count) {
+                ) && mark_range(locals, dest, 0, target.count) {
                 false -> false,
                 true -> {
                     forget_case(locals, dest, target);
@@ -6056,21 +5978,6 @@ public machine replace_record(
         }
     };
     outcome
-
-    machine mark_fields(
-        locals: @mutable Locals,
-        dest: u64,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        let outcome: bool8 = match {
-            remaining == 0 -> true,
-            !mark_write(locals, dest, remaining - 1) -> false,
-            _ -> mark_fields(locals, dest, remaining - 1)
-        };
-        outcome
-    }
 }
 
 machine plain_linear_home(
