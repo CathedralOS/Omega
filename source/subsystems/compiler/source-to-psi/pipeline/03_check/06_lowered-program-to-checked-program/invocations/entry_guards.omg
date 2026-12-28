@@ -14861,7 +14861,19 @@ machine length_bound_extra_holds(
                 true -> false_interval.maximum < second_interval.minimum,
                 false -> false_interval.maximum <= second_interval.minimum
             };
-            let cast_br_ok: bool8 = !br_ok && !caller_ok && !iv_ok && value.field == 0u32 && collection.field == 0u32 && eg_length_branch_cast_holds(
+            let pfb_ok: bool8 = !br_ok && !caller_ok && !iv_ok && caller_machine_idx != 0u32 && second_interval.known && second_interval.minimum >= 0i128
+                && (!strict || second_interval.minimum > 0i128) && entry_field_current(program, facts, history, v_arg, value.field) && caller_pfb_length_bound_holds(
+                program,
+                facts,
+                caller_machine_idx,
+                v_arg,
+                value.field,
+                match strict {
+                    true -> second_interval.minimum -% 1i128,
+                    false -> second_interval.minimum
+                }
+            );
+            let cast_br_ok: bool8 = !br_ok && !caller_ok && !iv_ok && !pfb_ok && value.field == 0u32 && collection.field == 0u32 && eg_length_branch_cast_holds(
                 program,
                 facts,
                 branches,
@@ -14871,7 +14883,7 @@ machine length_bound_extra_holds(
                 c_arg,
                 strict
             );
-            br_ok || caller_ok || iv_ok || cast_br_ok
+            br_ok || caller_ok || iv_ok || pfb_ok || cast_br_ok
         }
     };
     outcome
@@ -14965,6 +14977,152 @@ machine length_bound_extra_holds(
                 match guard_matches {
                     true -> true,
                     false -> scan_lb(program, facts, caller_machine_idx, v_arg, v_field, c_arg, c_field, need_strict, idx + 1u64, lim)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine caller_pfb_length_bound_holds(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_machine_idx: u32,
+        v_arg: u32,
+        v_field: u32,
+        limit_max: i128
+    ) -> bool8 {
+        let caller_slot: u64 = (caller_machine_idx as u64) -| 1u64;
+        let bound_limit: u64 = match program.param_field_bound_count <= program.param_field_bounds.length {
+            true -> program.param_field_bound_count,
+            false -> program.param_field_bounds.length
+        };
+        let outcome: bool8 = match caller_machine_idx == 0u32 || limit_max < 0i128 {
+            true -> false,
+            false ->
+                match v_field != 0u32 {
+                    true -> {
+                        let single_level: bool8 = (v_field & 65535u32) == v_field;
+                        let caller_rec: u32 = |bounds|::loaded_local(program, eg_peel_borrow_or_load(program, v_arg));
+                        let field_offset: u32 = v_field - 1u32;
+                        single_level && caller_rec != 0u32 && caller_param_unsigned_field(program, facts, caller_rec, field_offset) && scan_pfb_upper_fits(
+                            program,
+                            caller_slot,
+                            caller_rec,
+                            field_offset,
+                            limit_max,
+                            0u64,
+                            bound_limit
+                        )
+                    },
+                    false -> {
+                        let peeled: u32 = eg_peel_widening(program, facts, v_arg);
+                        let read: |lowered_program|::LoweredInst = instruction(program, peeled);
+                        match read.op == |lowered_program|::OP_FIELD_READ && read.imm_u64 == 0u64 && unsigned_int_le64(facts, read.type_id as u32) {
+                            false -> false,
+                            true -> {
+                                let caller_rec: u32 = |bounds|::loaded_local(program, eg_peel_borrow_or_load(program, read.arg_a));
+                                caller_rec != 0u32 && caller_param_unsigned_field(program, facts, caller_rec, read.arg_b) && scan_pfb_upper_fits(
+                                    program,
+                                    caller_slot,
+                                    caller_rec,
+                                    read.arg_b,
+                                    limit_max,
+                                    0u64,
+                                    bound_limit
+                                )
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine unsigned_int_le64(
+        facts: @|types|::LoweredTypes,
+        type_id: u32
+    ) -> bool8 {
+        let raw_kind: u8 = |types|::type_kind(@facts.pool, type_id);
+        let carrier: u32 = match raw_kind == |types|::TY_KIND_POLICY_INTEGER || raw_kind == |types|::TY_KIND_CONST_INTEGER {
+            true -> |types|::type_data_a(@facts.pool, type_id),
+            false -> type_id
+        };
+        let width: u32 = |types|::type_data_b(@facts.pool, carrier);
+        |types|::type_kind(@facts.pool, carrier) == |types|::TY_KIND_INT && |types|::type_data_a(@facts.pool, carrier) == 0u32 && width > 0u32
+            && width <= 64u32
+    }
+
+    machine caller_param_unsigned_field(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_rec: u32,
+        field_offset: u32
+    ) -> bool8 {
+        let local_slot: u64 = (caller_rec as u64) -| 1u64;
+        let outcome: bool8 = match caller_rec == 0u32 || local_slot >= program.locals.length {
+            true -> false,
+            false -> {
+                let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot);
+                match !local_row.is_param {
+                    true -> false,
+                    false -> {
+                        let raw_type: u32 = local_row.type_id as u32;
+                        let rec_type: u32 = match |types|::type_kind(@facts.pool, raw_type) == |types|::TY_KIND_REFERENCE {
+                            true -> |types|::reference_carrier(@facts.pool, raw_type),
+                            false -> raw_type
+                        };
+                        let rec_kind: u8 = |types|::type_kind(@facts.pool, rec_type);
+                        match rec_kind != |types|::TY_KIND_DATA && rec_kind != |types|::TY_KIND_GENERIC_INSTANCE {
+                            true -> false,
+                            false ->
+                                match |lowered_program|::record_for(program, |types|::type_data_a(@facts.pool, rec_type)) {
+                                    |lowered_program|::SourceRecord::Fields { first, count } -> {
+                                        let slot: u64 = (first as u64) +| (field_offset as u64);
+                                        match field_offset < count && slot < program.field_count && slot < program.fields.length {
+                                            false -> false,
+                                            true -> {
+                                                let field_row: |lowered_program|::SourceField = |lowered_program|::fields_at(program, slot);
+                                                !field_row.erased && unsigned_int_le64(facts, field_row.type_id)
+                                            }
+                                        }
+                                    },
+                                    |lowered_program|::SourceRecord::Absent -> false,
+                                    |lowered_program|::SourceRecord::Cases { .. } -> false,
+                                    |lowered_program|::SourceRecord::Opaque -> false
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_pfb_upper_fits(
+        program: @|lowered_program|::LoweredProgram,
+        caller_slot: u64,
+        caller_rec: u32,
+        field_offset: u32,
+        limit_max: i128,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.param_field_bounds.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index == limit {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::ParameterFieldBound = |lowered_program|::param_field_bounds_at(program, index);
+                let row_max: i128 = match row.strict {
+                    true -> (row.endpoint as i128) -% 1i128,
+                    false -> row.endpoint as i128
+                };
+                let fits: bool8 = row.owner == caller_slot && row.param_local == caller_rec && !row.is_length && !row.has_index && row.depth == 1u64
+                    && row.offsets[0] == field_offset && row.upper && row_max >= 0i128 && row_max <= limit_max;
+                match fits {
+                    true -> true,
+                    false -> scan_pfb_upper_fits(program, caller_slot, caller_rec, field_offset, limit_max, index + 1u64, limit)
                 }
             }
         };
