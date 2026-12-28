@@ -9,7 +9,7 @@ rules.
 
 Name files `NNNN_short_descriptive_name.md`, starting at `0000`. The ID is an
 identifier, not priority or acceptance order; pre-release cleanup may renumber
-IDs if all links update together. The next available ID is **0003**; increment
+IDs if all links update together. The next available ID is **0004**; increment
 it when adding a proposal.
 
 Each proposal lists its status, affected spec sections, concrete problem,
@@ -37,5 +37,9 @@ Keep this process in-repo without a separate review tool or decision ledger.
 - [0002: Checked process-lifetime mutable static storage](0002_checked_static_mutable_storage.md):
   compares keeping mutable globals banned against `reaches`-gated static
   providers and checked `static mutable` declarations (draft, unaccepted).
+- [0003: Chi structured pre-Psi IR for proof-checked code generation](0003_chi_pre_psi_ir.md):
+  proposes a structured, typed pre-lowering ingress feeding shared Stage 05
+  obligation generation and Stage 06 checking, decoupled from executable
+  installation and bootstrap (draft, unaccepted).
 
 Temporary working notes belong in [drafts/](../drafts/README.md).
