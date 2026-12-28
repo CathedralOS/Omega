@@ -219,59 +219,102 @@ machine ad_release(
     |dynamic_buffer|::release::<|abstract_operation_program|::AdmittedOpInput>(move ad_ops);
 }
 
+const MAX_ADMITTED_SLICE_LEN: u64 = 4294967295u64;
+const MAX_EVIDENCE_ROWS_U16: u64 = 65535u64;
+
+data StackBufferCaps [copy] {
+    types: u64;
+    functions: u64;
+    blocks: u64;
+    operations: u64;
+    evidence_rows: u64;
+}
+
+machine clamp_stack_cap(
+    minimum: u64,
+    scaled: u64
+) -> u64
+    ensures result <= MAX_ADMITTED_SLICE_LEN
+{
+    let raw: u64 = match scaled > minimum {
+        true -> scaled,
+        false -> minimum
+    };
+    transition raw > MAX_ADMITTED_SLICE_LEN {
+        true -> MAX_ADMITTED_SLICE_LEN,
+        false -> raw
+    }
+}
+
+machine compute_stack_caps(
+    artifact_bytes_len: u64
+) -> StackBufferCaps {
+    StackBufferCaps {
+        types: clamp_stack_cap(65536u64, artifact_bytes_len),
+        functions: clamp_stack_cap(|abstract_operation_program|::MAX_ABSTRACT_FUNCTIONS, artifact_bytes_len / 64u64),
+        blocks: clamp_stack_cap(|abstract_operation_program|::MAX_ABSTRACT_BLOCKS, artifact_bytes_len / 32u64),
+        operations: clamp_stack_cap(|abstract_operation_program|::MAX_ABSTRACT_OPERATIONS, artifact_bytes_len / 8u64),
+        evidence_rows: MAX_EVIDENCE_ROWS_U16
+    }
+}
+
 machine ad_alloc(
+    caps: StackBufferCaps
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(caps.types) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             AdmittedInputBuffersOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_types } -> ad_alloc_1(move ad_types)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_types } -> ad_alloc_1(caps, move ad_types)
     };
     outcome
 }
 
 machine ad_alloc_1(
+    caps: StackBufferCaps,
     admitted_types: |dynamic_buffer|::DynamicBuffer<u8>
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::ScalarBinding>(|abstract_operation_program|::MAX_ABSTRACT_OPERATIONS) {
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::ScalarBinding>(caps.operations) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u8>(move admitted_types);
             AdmittedInputBuffersOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_bindings } -> ad_alloc_2(move admitted_types, move ad_bindings)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_bindings } -> ad_alloc_2(caps, move admitted_types, move ad_bindings)
     };
     outcome
 }
 
 machine ad_alloc_2(
+    caps: StackBufferCaps,
     admitted_types: |dynamic_buffer|::DynamicBuffer<u8>,
     admitted_bindings: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::ScalarBinding>
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(|abstract_operation_program|::MAX_ABSTRACT_OPERATIONS) {
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(caps.operations) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u8>(move admitted_types);
             |dynamic_buffer|::release::<|abstract_operation_program|::ScalarBinding>(move admitted_bindings);
             AdmittedInputBuffersOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_args } -> ad_alloc_3(move admitted_types, move admitted_bindings, move ad_args)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_args } -> ad_alloc_3(caps, move admitted_types, move admitted_bindings, move ad_args)
     };
     outcome
 }
 
 machine ad_alloc_3(
+    caps: StackBufferCaps,
     admitted_types: |dynamic_buffer|::DynamicBuffer<u8>,
     admitted_bindings: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::ScalarBinding>,
     admitted_arguments: |dynamic_buffer|::DynamicBuffer<u32>
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(|abstract_operation_program|::MAX_ABSTRACT_OPERATIONS) {
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(caps.operations) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u8>(move admitted_types);
             |dynamic_buffer|::release::<|abstract_operation_program|::ScalarBinding>(move admitted_bindings);
@@ -279,12 +322,13 @@ machine ad_alloc_3(
             AdmittedInputBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_ev_idx } ->
-            ad_alloc_4(move admitted_types, move admitted_bindings, move admitted_arguments, move ad_ev_idx)
+            ad_alloc_4(caps, move admitted_types, move admitted_bindings, move admitted_arguments, move ad_ev_idx)
     };
     outcome
 }
 
 machine ad_alloc_4(
+    caps: StackBufferCaps,
     admitted_types: |dynamic_buffer|::DynamicBuffer<u8>,
     admitted_bindings: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::ScalarBinding>,
     admitted_arguments: |dynamic_buffer|::DynamicBuffer<u32>,
@@ -292,7 +336,7 @@ machine ad_alloc_4(
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::IntegerEvidence>(|abstract_operation_program|::MAX_INTEGER_EVIDENCE) {
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::IntegerEvidence>(caps.evidence_rows) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u8>(move admitted_types);
             |dynamic_buffer|::release::<|abstract_operation_program|::ScalarBinding>(move admitted_bindings);
@@ -301,12 +345,13 @@ machine ad_alloc_4(
             AdmittedInputBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_ev_rows } ->
-            ad_alloc_5(move admitted_types, move admitted_bindings, move admitted_arguments, move admitted_evidence_index, move ad_ev_rows)
+            ad_alloc_5(caps, move admitted_types, move admitted_bindings, move admitted_arguments, move admitted_evidence_index, move ad_ev_rows)
     };
     outcome
 }
 
 machine ad_alloc_5(
+    caps: StackBufferCaps,
     admitted_types: |dynamic_buffer|::DynamicBuffer<u8>,
     admitted_bindings: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::ScalarBinding>,
     admitted_arguments: |dynamic_buffer|::DynamicBuffer<u32>,
@@ -315,7 +360,7 @@ machine ad_alloc_5(
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AdmittedFunctionInput>(|abstract_operation_program|::MAX_ABSTRACT_FUNCTIONS) {
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AdmittedFunctionInput>(caps.functions) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u8>(move admitted_types);
             |dynamic_buffer|::release::<|abstract_operation_program|::ScalarBinding>(move admitted_bindings);
@@ -326,6 +371,7 @@ machine ad_alloc_5(
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_fns } ->
             ad_alloc_6(
+                caps,
                 move admitted_types,
                 move admitted_bindings,
                 move admitted_arguments,
@@ -338,6 +384,7 @@ machine ad_alloc_5(
 }
 
 machine ad_alloc_6(
+    caps: StackBufferCaps,
     admitted_types: |dynamic_buffer|::DynamicBuffer<u8>,
     admitted_bindings: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::ScalarBinding>,
     admitted_arguments: |dynamic_buffer|::DynamicBuffer<u32>,
@@ -347,7 +394,7 @@ machine ad_alloc_6(
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AdmittedBlockInput>(|abstract_operation_program|::MAX_ABSTRACT_BLOCKS) {
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AdmittedBlockInput>(caps.blocks) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u8>(move admitted_types);
             |dynamic_buffer|::release::<|abstract_operation_program|::ScalarBinding>(move admitted_bindings);
@@ -359,6 +406,7 @@ machine ad_alloc_6(
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_blks } ->
             ad_alloc_7(
+                caps,
                 move admitted_types,
                 move admitted_bindings,
                 move admitted_arguments,
@@ -372,6 +420,7 @@ machine ad_alloc_6(
 }
 
 machine ad_alloc_7(
+    caps: StackBufferCaps,
     admitted_types: |dynamic_buffer|::DynamicBuffer<u8>,
     admitted_bindings: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::ScalarBinding>,
     admitted_arguments: |dynamic_buffer|::DynamicBuffer<u32>,
@@ -382,7 +431,7 @@ machine ad_alloc_7(
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AdmittedOpInput>(|abstract_operation_program|::MAX_ABSTRACT_OPERATIONS) {
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AdmittedOpInput>(caps.operations) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u8>(move admitted_types);
             |dynamic_buffer|::release::<|abstract_operation_program|::ScalarBinding>(move admitted_bindings);
@@ -452,58 +501,62 @@ machine ab_release(
 }
 
 machine ab_alloc(
+    caps: StackBufferCaps
 ) -> AbstractProgramBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AbstractFunctionEntry>(|abstract_operation_program|::MAX_ABSTRACT_FUNCTIONS) {
+    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AbstractFunctionEntry>(caps.functions) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             AbstractProgramBuffersOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_functions } -> ab_alloc_1(move ab_functions)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_functions } -> ab_alloc_1(caps, move ab_functions)
     };
     outcome
 }
 
 machine ab_alloc_1(
+    caps: StackBufferCaps,
     abstract_functions: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractFunctionEntry>
 ) -> AbstractProgramBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AbstractBlockEntry>(|abstract_operation_program|::MAX_ABSTRACT_BLOCKS) {
+    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AbstractBlockEntry>(caps.blocks) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractFunctionEntry>(move abstract_functions);
             AbstractProgramBuffersOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_blocks } -> ab_alloc_2(move abstract_functions, move ab_blocks)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_blocks } -> ab_alloc_2(caps, move abstract_functions, move ab_blocks)
     };
     outcome
 }
 
 machine ab_alloc_2(
+    caps: StackBufferCaps,
     abstract_functions: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractFunctionEntry>,
     abstract_blocks: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractBlockEntry>
 ) -> AbstractProgramBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AbstractTerminatorEntry>(|abstract_operation_program|::MAX_ABSTRACT_BLOCKS) {
+    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AbstractTerminatorEntry>(caps.blocks) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractFunctionEntry>(move abstract_functions);
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractBlockEntry>(move abstract_blocks);
             AbstractProgramBuffersOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_terminators } -> ab_alloc_3(move abstract_functions, move abstract_blocks, move ab_terminators)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_terminators } -> ab_alloc_3(caps, move abstract_functions, move abstract_blocks, move ab_terminators)
     };
     outcome
 }
 
 machine ab_alloc_3(
+    caps: StackBufferCaps,
     abstract_functions: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractFunctionEntry>,
     abstract_blocks: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractBlockEntry>,
     abstract_terminators: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractTerminatorEntry>
 ) -> AbstractProgramBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AbstractOperationEntry>(|abstract_operation_program|::MAX_ABSTRACT_OPERATIONS) {
+    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::AbstractOperationEntry>(caps.operations) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractFunctionEntry>(move abstract_functions);
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractBlockEntry>(move abstract_blocks);
@@ -511,12 +564,13 @@ machine ab_alloc_3(
             AbstractProgramBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_operations } ->
-            ab_alloc_4(move abstract_functions, move abstract_blocks, move abstract_terminators, move ab_operations)
+            ab_alloc_4(caps, move abstract_functions, move abstract_blocks, move abstract_terminators, move ab_operations)
     };
     outcome
 }
 
 machine ab_alloc_4(
+    caps: StackBufferCaps,
     abstract_functions: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractFunctionEntry>,
     abstract_blocks: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractBlockEntry>,
     abstract_terminators: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractTerminatorEntry>,
@@ -524,7 +578,7 @@ machine ab_alloc_4(
 ) -> AbstractProgramBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(|abstract_operation_program|::MAX_ABSTRACT_OPERATIONS) {
+    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(caps.operations) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractFunctionEntry>(move abstract_functions);
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractBlockEntry>(move abstract_blocks);
@@ -533,12 +587,13 @@ machine ab_alloc_4(
             AbstractProgramBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_arguments } ->
-            ab_alloc_5(move abstract_functions, move abstract_blocks, move abstract_terminators, move abstract_operations, move ab_arguments)
+            ab_alloc_5(caps, move abstract_functions, move abstract_blocks, move abstract_terminators, move abstract_operations, move ab_arguments)
     };
     outcome
 }
 
 machine ab_alloc_5(
+    caps: StackBufferCaps,
     abstract_functions: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractFunctionEntry>,
     abstract_blocks: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractBlockEntry>,
     abstract_terminators: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractTerminatorEntry>,
@@ -547,7 +602,7 @@ machine ab_alloc_5(
 ) -> AbstractProgramBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::ScalarBinding>(|abstract_operation_program|::MAX_ABSTRACT_OPERATIONS) {
+    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::ScalarBinding>(caps.operations) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractFunctionEntry>(move abstract_functions);
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractBlockEntry>(move abstract_blocks);
@@ -557,12 +612,21 @@ machine ab_alloc_5(
             AbstractProgramBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_bindings } ->
-            ab_alloc_6(move abstract_functions, move abstract_blocks, move abstract_terminators, move abstract_operations, move ab_arguments, move ab_bindings)
+            ab_alloc_6(
+                caps,
+                move abstract_functions,
+                move abstract_blocks,
+                move abstract_terminators,
+                move abstract_operations,
+                move ab_arguments,
+                move ab_bindings
+            )
     };
     outcome
 }
 
 machine ab_alloc_6(
+    caps: StackBufferCaps,
     abstract_functions: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractFunctionEntry>,
     abstract_blocks: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractBlockEntry>,
     abstract_terminators: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractTerminatorEntry>,
@@ -573,7 +637,7 @@ machine ab_alloc_6(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|
-    proof|::AcceptedObligationFactRecord>(|abstract_operation_program|::MAX_INTEGER_EVIDENCE) {
+    proof|::AcceptedObligationFactRecord>(caps.operations) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractFunctionEntry>(move abstract_functions);
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractBlockEntry>(move abstract_blocks);
@@ -583,6 +647,7 @@ machine ab_alloc_6(
             |dynamic_buffer|::release::<|abstract_operation_program|::ScalarBinding>(move ab_bindings);
             AbstractProgramBuffersOutcome::Failed
         }, |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_facts } -> ab_alloc_7(
+            caps,
             move abstract_functions,
             move abstract_blocks,
             move abstract_terminators,
@@ -597,6 +662,7 @@ machine ab_alloc_6(
 }
 
 machine ab_alloc_7(
+    caps: StackBufferCaps,
     abstract_functions: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractFunctionEntry>,
     abstract_blocks: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractBlockEntry>,
     abstract_terminators: |dynamic_buffer|::DynamicBuffer<|abstract_operation_program|::AbstractTerminatorEntry>,
@@ -607,7 +673,7 @@ machine ab_alloc_7(
 ) -> AbstractProgramBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(caps.types) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractFunctionEntry>(move abstract_functions);
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractBlockEntry>(move abstract_blocks);
@@ -796,10 +862,9 @@ machine inspect_with_bufs_with_dyn(
         |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE,
         |scalar_inspection|::InspectionStatus::UnsupportedShape -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
         |scalar_inspection|::InspectionStatus::Program -> {
-            match !(admitted_operations.length == |abstract_operation_program|::MAX_ABSTRACT_OPERATIONS && admitted_blocks.length == |abstract_operation_program|::MAX_ABSTRACT_BLOCKS
-                    && admitted_functions.length == |abstract_operation_program|::MAX_ABSTRACT_FUNCTIONS && admitted_arguments.length == |abstract_operation_program|::MAX_ABSTRACT_OPERATIONS
-                    && admitted_bindings.length == |abstract_operation_program|::MAX_ABSTRACT_OPERATIONS && admitted_evidence_index.length == |abstract_operation_program|::MAX_ABSTRACT_OPERATIONS
-                    && admitted_evidence_rows.length == |abstract_operation_program|::MAX_INTEGER_EVIDENCE) {
+            match !(admitted_operations.length <= MAX_ADMITTED_SLICE_LEN && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+                    && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+                    && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN) {
                 true -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
                 false -> {
                     mutable imports: |publication|::ExternalImportTable;
@@ -1172,10 +1237,11 @@ public machine compile_module(
 ) -> |wasm|::CompiledWasmModule
     reaches |virtual_memory|::OsPageMemory
 {
-    let selected_outcome: |wasm|::CompiledWasmModule = match ad_alloc() {
+    let caps: StackBufferCaps = compute_stack_caps(artifact.length);
+    let selected_outcome: |wasm|::CompiledWasmModule = match ad_alloc(caps) {
         AdmittedInputBuffersOutcome::Failed -> |wasm|::CompiledWasmModule { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT, .. },
         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } ->
-            match ab_alloc() {
+            match ab_alloc(caps) {
                 AbstractProgramBuffersOutcome::Failed -> {
                     ad_release(move ad_raw);
                     |wasm|::CompiledWasmModule { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT, .. }
@@ -1268,10 +1334,11 @@ public machine compile_component(
 ) -> |wasm|::CompiledWasmComponent
     reaches |virtual_memory|::OsPageMemory
 {
-    let selected_outcome: |wasm|::CompiledWasmComponent = match ad_alloc() {
+    let caps: StackBufferCaps = compute_stack_caps(artifact.length);
+    let selected_outcome: |wasm|::CompiledWasmComponent = match ad_alloc(caps) {
         AdmittedInputBuffersOutcome::Failed -> |wasm|::CompiledWasmComponent { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT, .. },
         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } ->
-            match ab_alloc() {
+            match ab_alloc(caps) {
                 AbstractProgramBuffersOutcome::Failed -> {
                     ad_release(move ad_raw);
                     |wasm|::CompiledWasmComponent { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT, .. }

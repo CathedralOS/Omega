@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
@@ -1816,4 +1817,228 @@ public machine test_admit_custody_kinds_and_bitwise_not_twins(
         }
     };
     require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
+}
+
+machine seed_many_return_functions(
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    count: u64,
+    index: u64
+)
+    requires index <= count && count <= ad_fns.length && count <= ad_blks.length && count <= ad_ops.length && count <= 4294967295u64
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            ad_fns[index] = |abstract_ir|::AdmittedFunctionInput {
+                machine_id: index + 1u64,
+                entry_block_id: 1u64,
+                assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+                parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+                result_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+                result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                blocks_start: index,
+                blocks_len: 1u64,
+                ..
+            };
+            ad_blks[index] = |abstract_ir|::AdmittedBlockInput {
+                block_id: 1u64,
+                scalar_param_count: 0u64,
+                structural_param_count: 0u64,
+                operations_start: index as u32,
+                operations_len: 1u32,
+                terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+                terminator_value_id: 1u32,
+                terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+                true_target_block: 0u64,
+                false_target_block: 0u64,
+                scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
+                edge_structural_arg_count: 0u32,
+                ..
+            };
+            ad_ops[index] = |abstract_ir|::AdmittedOpInput {
+                operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+                result_value_id: 1u64,
+                result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                has_immediate: true,
+                immediate_magnitude: index,
+                ..
+            };
+            seed_many_return_functions(ad_fns, ad_blks, ad_ops, count, index + 1u64);
+        }
+    };
+}
+
+public machine test_admits_dynamic_slice_capacities_below_and_above_nominal_caps(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_valid_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
+
+    // Positive twin 1: dynamically sized slices smaller than nominal MAX_ABSTRACT_* admit cleanly.
+    let small_admit: u32 = |stage00|::admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..64u64],
+        @bufs.ad_bindings[..8u64],
+        @bufs.ad_args[..8u64],
+        @bufs.ad_ev_idx[..8u64],
+        @bufs.ad_ev_rows[..4u64],
+        @bufs.ad_fns[..4u64],
+        @bufs.ad_blks[..4u64],
+        @bufs.ad_ops[..8u64],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..4u64],
+        @mutable bufs.ab_blocks[..4u64],
+        @mutable bufs.ab_terminators[..4u64],
+        @mutable bufs.ab_operations[..8u64],
+        @mutable bufs.ab_arguments[..8u64],
+        @mutable bufs.ab_bindings[..8u64],
+        @mutable bufs.ab_facts[..8u64],
+        @mutable bufs.ab_types[..64u64]
+    );
+    require_ok(small_admit == |abstract_ir|::ADMIT_OK);
+
+    // Negative twin: live function_count exceeding backing slice length fails closed.
+    bufs.input_program.function_count = 5u64;
+    mutable batch: |abstract_ir|::AbstractBatchProgram;
+    let over_cap: u32 = |stage00|::validate_input_for_batches(
+        @bufs.input_program,
+        @bufs.ad_types[..64u64],
+        @bufs.ad_bindings[..8u64],
+        @bufs.ad_args[..8u64],
+        @bufs.ad_ev_idx[..8u64],
+        @bufs.ad_ev_rows[..4u64],
+        @bufs.ad_fns[..4u64],
+        @bufs.ad_blks[..4u64],
+        @bufs.ad_ops[..8u64],
+        @mutable batch
+    );
+    require_ok(over_cap == |abstract_ir|::ADMIT_REFUSAL_CAPACITY);
+
+    // Positive twin 2: slices larger than legacy 32K/49K/8K caps (40000 functions/blocks,
+    // 60000 ops, 16384 evidence rows) with dynamic probe sizing (1025 functions -> 4096 slots)
+    // and live block/op spans indexed past 32768 blocks and 49152 operations.
+    let live_count: u64 = 1025u64;
+    let high_block: u64 = 35000u64;
+    let high_op: u64 = 52000u64;
+    match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AdmittedFunctionInput>(40000u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as fns_raw } -> {
+            mutable fns_buf: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput> = move fns_raw;
+            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AdmittedBlockInput>(40000u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as blks_raw } -> {
+                    mutable blks_buf: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput> = move blks_raw;
+                    match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AdmittedOpInput>(60000u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blks_buf);
+                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
+                            crash Trap;
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ops_raw } -> {
+                            mutable ops_buf: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedOpInput> = move ops_raw;
+                            match |dynamic_buffer|::allocate_zeroed::<u16>(60000u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ops_buf);
+                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blks_buf);
+                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
+                                    crash Trap;
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ev_idx_raw } -> {
+                                    mutable ev_idx_buf: |dynamic_buffer|::DynamicBuffer<u16> = move ev_idx_raw;
+                                    match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(16384u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u16>(move ev_idx_buf);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ops_buf);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blks_buf);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
+                                            crash Trap;
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ev_rows_raw } -> {
+                                            mutable ev_rows_buf: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::IntegerEvidence> = move ev_rows_raw;
+                                            let fns_sl: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable fns_buf);
+                                            let blks_sl: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable blks_buf);
+                                            let ops_sl: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable ops_buf);
+                                            seed_many_return_functions(fns_sl, blks_sl, ops_sl, live_count, 0u64);
+                                            fns_sl[1024u64].blocks_start = high_block;
+                                            blks_sl[high_block] = |abstract_ir|::AdmittedBlockInput {
+                                                block_id: 1u64,
+                                                scalar_param_count: 0u64,
+                                                structural_param_count: 0u64,
+                                                operations_start: high_op as u32,
+                                                operations_len: 1u32,
+                                                terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+                                                terminator_value_id: 1u32,
+                                                terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+                                                true_target_block: 0u64,
+                                                false_target_block: 0u64,
+                                                scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
+                                                edge_structural_arg_count: 0u32,
+                                                ..
+                                            };
+                                            ops_sl[high_op] = |abstract_ir|::AdmittedOpInput {
+                                                operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+                                                result_value_id: 1u64,
+                                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                                has_immediate: true,
+                                                immediate_magnitude: 777u64,
+                                                ..
+                                            };
+                                            bufs.input_program.function_count = live_count;
+                                            bufs.input_program.block_count = high_block + 1u64;
+                                            bufs.input_program.operation_count = high_op + 1u64;
+                                            bufs.input_program.bindings.count = 0u64;
+                                            bufs.input_program.arguments.count = 0u64;
+                                            bufs.input_program.evidence_count = 0u64;
+                                            let wide_status: u32 = |stage00|::validate_input_for_batches(
+                                                @bufs.input_program,
+                                                @bufs.ad_types[..],
+                                                @bufs.ad_bindings[..],
+                                                @bufs.ad_args[..],
+                                                |dynamic_buffer|::as_slice::<u16>(@ev_idx_buf),
+                                                |dynamic_buffer|::as_slice::<|abstract_ir|::IntegerEvidence>(@ev_rows_buf),
+                                                @fns_sl[..],
+                                                @blks_sl[..],
+                                                @ops_sl[..],
+                                                @mutable batch
+                                            );
+                                            |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move ev_rows_buf);
+                                            |dynamic_buffer|::release::<u16>(move ev_idx_buf);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ops_buf);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blks_buf);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
+                                            require_ok(wide_status == |abstract_ir|::ADMIT_OK);
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
 }

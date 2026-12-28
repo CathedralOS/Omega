@@ -134,11 +134,41 @@ machine sync_to_batch(
 // the native pipeline. Contiguous block IDs resolve in O(1) arithmetic with no
 // table allocation; non-contiguous functions share one `omega_arena`
 // `direct_probe` table so each function resets in O(1) with wrap-safe epochs.
-const PAGE: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
+const MAX_ADMITTED_SLICE_LEN: u64 = 4294967295u64;
 const SMALL_PROBE_SLOTS: u64 = 512u64;
 const SMALL_PROBE_LIMIT: u64 = 256u64;
-const PROBE_SLOTS: u64 = 2u64 * PAGE;
+const MAX_DYNAMIC_PROBE_SLOTS: u64 = 67108864u64;
 const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+machine probe_slots_for(
+    count: u64
+) -> u64
+    ensures result == 0u64 || (result >= 1024u64 && result <= MAX_DYNAMIC_PROBE_SLOTS)
+{
+    let target: u64 = match count > MAX_DYNAMIC_PROBE_SLOTS / 2u64 {
+        true -> 0u64,
+        false -> count * 2u64
+    };
+    transition target == 0u64 && count > 0u64 {
+        true -> 0u64,
+        false -> double_slots(1024u64, target)
+    }
+
+    machine double_slots(
+        current: u64,
+        target: u64
+    ) -> u64
+        requires current >= 1024u64 && current <= MAX_DYNAMIC_PROBE_SLOTS
+        requires target <= MAX_DYNAMIC_PROBE_SLOTS
+        terminates by MAX_DYNAMIC_PROBE_SLOTS - current
+        ensures result >= 1024u64 && result <= MAX_DYNAMIC_PROBE_SLOTS
+    {
+        transition current >= target || current > MAX_DYNAMIC_PROBE_SLOTS / 2u64 {
+            true -> current,
+            false -> double_slots(current + current, target)
+        }
+    }
+}
 
 // Computes a power-of-two direct-probe table size (`>= 2 * block_count`, min 64)
 // dynamically so batch admission never rejects functions above a fixed block cap.
@@ -196,14 +226,14 @@ machine blocks_are_contiguous(
     blocks_end: u64
 ) -> bool8
     requires blocks_start < blocks_end
-        && blocks_end <= PAGE
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        && blocks_end <= ad_blks.length
+        && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
 {
     let start_id: u64 = ad_blks[blocks_start].block_id;
     check_loop(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, blocks_start + 1u64, blocks_end, start_id)
@@ -223,14 +253,14 @@ machine blocks_are_contiguous(
         previous_id: u64
     ) -> bool8
         requires cursor <= limit
-            && limit <= PAGE
-            && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && limit <= admitted_blocks.length
+            && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
         terminates by limit - cursor
     {
         let outcome: bool8 = match cursor < limit {
@@ -285,14 +315,14 @@ machine index_blocks(
 ) -> bool8
     requires source_base <= cursor
         && cursor <= limit
-        && limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        && limit <= admitted_blocks.length
+        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
     terminates by limit - cursor
 {
     let outcome: bool8 = match cursor < limit {
@@ -340,7 +370,7 @@ machine local_block_id(
                 false -> 0u64,
                 true -> {
                     let offset: u64 = id - start_id;
-                    match offset < count && offset < PAGE {
+                    match offset < count && offset < MAX_ADMITTED_SLICE_LEN {
                         true -> offset + 1u64,
                         false -> 0u64
                     }
@@ -371,14 +401,14 @@ machine find_input_entry_function(
     target_machine_id: u64,
     function_limit: u64
 ) -> bool8
-    requires function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires function_limit <= ad_fns.length
+        && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
 {
     transition target_machine_id > 0u64 && target_machine_id <= function_limit && ad_fns[target_machine_id - 1u64].machine_id == target_machine_id {
         true -> true,
@@ -400,14 +430,14 @@ machine find_input_entry_function(
         limit: u64
     ) -> bool8
         requires function_index <= limit
-            && limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && limit <= admitted_functions.length
+            && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
         terminates by limit - function_index
     {
         let outcome: bool8 = match function_index < limit {
@@ -652,15 +682,15 @@ machine lower_operation_entry(
     has_obligation: @mutable bool8,
     state: @mutable AdmitState
 ) -> u32
-    requires operation_index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires operation_index < admitted_operations.length
         && destination_operation_index < output_operations.length
-        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
 {
     let source_operation: @|abstract_ir|::AdmittedOpInput = @admitted_operations[operation_index];
     $has_obligation = source_operation.obligation != 0u64;
@@ -964,14 +994,14 @@ machine retain_operation_fact(
     fact_rows: @mutable [|proof|::AcceptedObligationFactRecord],
     fact_count: @mutable u64
 ) -> bool8
-    requires index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires index < admitted_operations.length
+        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
 {
     let obligation: u64 = admitted_operations[index].obligation;
     let destination: u64 = $fact_count;
@@ -1036,14 +1066,14 @@ machine lower_block_operations_loop(
     state: @mutable AdmitState
 ) -> u32
     requires operation_cursor <= operation_end
-        && operation_end <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        && operation_end <= admitted_operations.length
+        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
     terminates by operation_end - operation_cursor
 {
     let outcome: u32 = match operation_cursor < operation_end {
@@ -1134,14 +1164,14 @@ machine has_duplicate_machine_id(
     ad_ops: @[|abstract_ir|::AdmittedOpInput],
     function_limit: u64
 ) -> bool8
-    requires function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires function_limit <= ad_fns.length
+    requires ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match strictly_increasing(
@@ -1178,14 +1208,14 @@ machine has_duplicate_machine_id(
         limit: u64
     ) -> bool8
         requires cursor <= limit
-            && limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && limit <= admitted_functions.length
+            && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
         terminates by limit - cursor
     {
         let outcome: bool8 = match cursor < limit {
@@ -1229,14 +1259,14 @@ machine has_duplicate_machine_id(
         admitted_operations: @[|abstract_ir|::AdmittedOpInput],
         limit: u64
     ) -> bool8
-        requires limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        requires admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        requires limit <= admitted_functions.length
+        requires admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match limit <= SMALL_PROBE_LIMIT {
@@ -1289,38 +1319,47 @@ machine has_duplicate_machine_id(
         limit: u64
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        requires limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        requires admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        requires limit <= admitted_functions.length
+        requires admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
     {
-        let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(PROBE_SLOTS) {
-            |dynamic_buffer|::CreateOutcome::Failed -> true,
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_slots } -> {
-                mutable slots_buffer: |dynamic_buffer|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
-                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
-                let dup: bool8 = probe_loop(
-                    input,
-                    admitted_types,
-                    admitted_bindings,
-                    admitted_arguments,
-                    admitted_evidence_index,
-                    admitted_evidence_rows,
-                    admitted_functions,
-                    admitted_blocks,
-                    admitted_operations,
-                    @mutable header,
-                    |dynamic_buffer|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slots_buffer),
-                    0u64,
-                    limit
-                );
-                |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buffer);
-                dup
-            }
+        let probe_slots: u64 = probe_slots_for(limit);
+        let outcome: bool8 = match probe_slots == 0u64 {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(probe_slots) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> true,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_slots } -> {
+                        mutable slots_buffer: |dynamic_buffer|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
+                        mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader {
+                            slot_count: probe_slots,
+                            len: 0u64,
+                            epoch: 1u32
+                        };
+                        let dup: bool8 = probe_loop(
+                            input,
+                            admitted_types,
+                            admitted_bindings,
+                            admitted_arguments,
+                            admitted_evidence_index,
+                            admitted_evidence_rows,
+                            admitted_functions,
+                            admitted_blocks,
+                            admitted_operations,
+                            @mutable header,
+                            |dynamic_buffer|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slots_buffer),
+                            0u64,
+                            limit
+                        );
+                        |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buffer);
+                        dup
+                    }
+                }
         };
         outcome
     }
@@ -1341,14 +1380,14 @@ machine has_duplicate_machine_id(
         limit: u64
     ) -> bool8
         requires cursor <= limit
-            && limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && limit <= admitted_functions.length
+            && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
         terminates by limit - cursor
     {
         let outcome: bool8 = match cursor < limit {
@@ -1542,15 +1581,15 @@ machine validate_and_lower_terminator(
 ) -> u32
     requires function_blocks_start <= block_index
         && block_index < function_blocks_end
-        && function_blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && function_blocks_end <= admitted_blocks.length
         && destination_block_index < output_terminators.length
-        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
 {
     let block_input: @|abstract_ir|::AdmittedBlockInput = @admitted_blocks[block_index];
     let kind: u8 = block_input.terminator_kind;
@@ -1699,11 +1738,11 @@ machine scan_function_value_types(
     op_count: u64
 ) -> ValueTypeScan
     requires block_cursor <= block_end
-        && block_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && total_op_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && op_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && block_end <= ad_blks.length
+        && total_op_count <= ad_ops.length
+        && op_count <= ad_ops.length
+        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
     terminates by block_end - block_cursor
 {
     let outcome: ValueTypeScan = match block_cursor >= block_end {
@@ -1712,7 +1751,7 @@ machine scan_function_value_types(
             let ops_start: u64 = ad_blks[block_cursor].operations_start as u64;
             let ops_len: u64 = ad_blks[block_cursor].operations_len as u64;
             match ops_start > total_op_count || ops_len > total_op_count - ops_start || ops_start > ad_ops.length || ops_len > ad_ops.length - ops_start
-                    || ops_len > |abstract_ir|::MAX_ABSTRACT_OPERATIONS - op_count {
+                    || ops_len > ad_ops.length - op_count {
                 true -> ValueTypeScan { has_float: false, op_count: 0u64 },
                 false -> {
                     let ops_end: u64 = ops_start + ops_len;
@@ -1848,15 +1887,15 @@ machine lower_function_blocks_loop(
     requires function_blocks_start <= block_cursor
         && block_cursor <= block_end
         && block_end <= total_block_count
-        && total_block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && total_operation_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        && total_block_count <= admitted_blocks.length
+        && total_operation_count <= admitted_operations.length
+        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
     terminates by block_end - block_cursor
 {
     let outcome: u32 = match block_cursor < block_end {
@@ -1874,7 +1913,7 @@ machine lower_function_blocks_loop(
                     && destination_block < 4294967295u64 && destination_block < output_blocks.length && destination_block < output_terminators.length
                     && structural_parameters <= 4294967295u64 && operations_length <= 4294967295u64 && destination_operation_start <= output_operations.length
                     && operations_length <= output_operations.length - destination_operation_start && destination_operation_start <= 4294967295u64
-                    && operations_start <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS && operations_length <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS - operations_start {
+                    && operations_start <= admitted_operations.length && operations_length <= admitted_operations.length - operations_start {
                 false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, block_cursor),
                 true -> {
                     let operations_status: u32 = lower_block_operations_loop(
@@ -2071,20 +2110,20 @@ machine emit_function_with_lookup(
     require_exact_spans: bool8,
     state: @mutable AdmitState
 ) -> u32
-    requires function_cursor < |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+    requires function_cursor < admitted_functions.length
         && destination_function_index < output_functions.length
         && blocks_length > 0u64
         && blocks_start <= block_limit
         && blocks_length <= block_limit - blocks_start
-        && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        && block_limit <= admitted_blocks.length
+        && operation_limit <= admitted_operations.length
+        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
     reaches |virtual_memory|::OsPageMemory
 {
     let function_input: |abstract_ir|::AdmittedFunctionInput = admitted_functions[function_cursor];
@@ -2323,16 +2362,16 @@ machine lower_functions_with_index(
 ) -> u32
     requires first_function <= function_cursor
         && function_cursor <= function_limit
-        && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        && function_limit <= ad_fns.length
+        && block_limit <= ad_blks.length
+        && operation_limit <= ad_ops.length
+        && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
     terminates by function_limit - function_cursor
     reaches |virtual_memory|::OsPageMemory
 {
@@ -2466,21 +2505,21 @@ machine lower_functions_with_index(
         require_exact_spans: bool8,
         state: @mutable AdmitState
     ) -> u32
-        requires function_cursor < |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        requires function_cursor < admitted_functions.length
             && destination_function < output_functions.length
             && blocks_length > 0u64
             && blocks_start < block_limit
             && blocks_length <= block_limit - blocks_start
             && blocks_end == blocks_start + blocks_length
-            && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && block_limit <= admitted_blocks.length
+            && operation_limit <= admitted_operations.length
+            && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: u32 = match blocks_are_contiguous(
@@ -2633,16 +2672,16 @@ machine lower_functions_indexed(
 ) -> u32
     requires first_function <= function_cursor
         && function_cursor <= function_limit
-        && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        && function_limit <= ad_fns.length
+        && block_limit <= ad_blks.length
+        && operation_limit <= ad_ops.length
+        && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
     reaches |virtual_memory|::OsPageMemory
 {
     // Fast path (8 KiB vs 1 MiB exact / 32 KiB batch): covers ordinary functions with zero syscalls.
@@ -2776,16 +2815,16 @@ machine lower_functions_indexed(
         reaches |virtual_memory|::OsPageMemory
         requires first_function <= function_cursor
             && function_cursor <= function_limit
-            && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && function_limit <= admitted_functions.length
+            && block_limit <= admitted_blocks.length
+            && operation_limit <= admitted_operations.length
+            && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
     {
         let probe_slots: u64 = dynamic_probe_slot_count(output_blocks.length);
         let outcome: u32 = match probe_slots == 0u64 {
@@ -2869,55 +2908,64 @@ machine lower_functions_indexed(
         reaches |virtual_memory|::OsPageMemory
         requires first_function <= function_cursor
             && function_cursor <= function_limit
-            && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && function_limit <= admitted_functions.length
+            && block_limit <= admitted_blocks.length
+            && operation_limit <= admitted_operations.length
+            && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+            && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
     {
-        let outcome: u32 = match |dynamic_buffer|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(PROBE_SLOTS) {
-            |dynamic_buffer|::CreateOutcome::Failed -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_slots } -> {
-                mutable slots_buffer: |dynamic_buffer|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
-                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
-                let status: u32 = lower_functions_with_index(
-                    input,
-                    admitted_types,
-                    admitted_bindings,
-                    admitted_arguments,
-                    admitted_evidence_index,
-                    admitted_evidence_rows,
-                    admitted_functions,
-                    admitted_blocks,
-                    admitted_operations,
-                    @mutable header,
-                    |dynamic_buffer|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slots_buffer),
-                    scope_arch,
-                    first_function,
-                    function_cursor,
-                    function_limit,
-                    block_limit,
-                    operation_limit,
-                    output_functions,
-                    output_blocks,
-                    output_terminators,
-                    output_operations,
-                    output_arguments,
-                    output_bindings,
-                    output_facts,
-                    output_scalar_types,
-                    output_scalar_type_bytes,
-                    require_exact_spans,
-                    state
-                );
-                |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buffer);
-                status
-            }
+        let probe_slots: u64 = probe_slots_for(block_limit);
+        let outcome: u32 = match probe_slots == 0u64 {
+            true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+            false ->
+                match |dynamic_buffer|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(probe_slots) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_slots } -> {
+                        mutable slots_buffer: |dynamic_buffer|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
+                        mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader {
+                            slot_count: probe_slots,
+                            len: 0u64,
+                            epoch: 1u32
+                        };
+                        let status: u32 = lower_functions_with_index(
+                            input,
+                            admitted_types,
+                            admitted_bindings,
+                            admitted_arguments,
+                            admitted_evidence_index,
+                            admitted_evidence_rows,
+                            admitted_functions,
+                            admitted_blocks,
+                            admitted_operations,
+                            @mutable header,
+                            |dynamic_buffer|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slots_buffer),
+                            scope_arch,
+                            first_function,
+                            function_cursor,
+                            function_limit,
+                            block_limit,
+                            operation_limit,
+                            output_functions,
+                            output_blocks,
+                            output_terminators,
+                            output_operations,
+                            output_arguments,
+                            output_bindings,
+                            output_facts,
+                            output_scalar_types,
+                            output_scalar_type_bytes,
+                            require_exact_spans,
+                            state
+                        );
+                        |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buffer);
+                        status
+                    }
+                }
         };
         outcome
     }
@@ -2953,16 +3001,16 @@ machine lower_functions_loop(
 ) -> u32
     requires first_function <= function_cursor
         && function_cursor <= function_limit
-        && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        && function_limit <= admitted_functions.length
+        && block_limit <= admitted_blocks.length
+        && operation_limit <= admitted_operations.length
+        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
     terminates by function_limit - function_cursor
 {
     let outcome: u32 = match function_cursor < function_limit {
@@ -3263,9 +3311,9 @@ public machine validate_input_for_batches(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u32 = match !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
+    let outcome: u32 = match ad_fns.length > MAX_ADMITTED_SLICE_LEN || ad_blks.length > MAX_ADMITTED_SLICE_LEN || ad_ops.length > MAX_ADMITTED_SLICE_LEN
+            || ad_bindings.length > MAX_ADMITTED_SLICE_LEN || ad_args.length > MAX_ADMITTED_SLICE_LEN || ad_ev_idx.length > MAX_ADMITTED_SLICE_LEN
+            || ad_ev_rows.length > MAX_ADMITTED_SLICE_LEN {
         true -> |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
         false -> {
             mutable state: AdmitState;
@@ -3275,7 +3323,7 @@ public machine validate_input_for_batches(
             let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
             let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
             let status: u32 = match {
-                function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS || input.literals.count > input.literals.bytes.length ->
+                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > input.literals.bytes.length ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
                 function_limit == 0 || block_limit == 0 || input.entry_machine_id == 0 ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0),
@@ -3344,9 +3392,9 @@ public machine admit_batch(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u32 = match !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
+    let outcome: u32 = match ad_fns.length > MAX_ADMITTED_SLICE_LEN || ad_blks.length > MAX_ADMITTED_SLICE_LEN || ad_ops.length > MAX_ADMITTED_SLICE_LEN
+            || ad_bindings.length > MAX_ADMITTED_SLICE_LEN || ad_args.length > MAX_ADMITTED_SLICE_LEN || ad_ev_idx.length > MAX_ADMITTED_SLICE_LEN
+            || ad_ev_rows.length > MAX_ADMITTED_SLICE_LEN {
         true -> |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
         false -> {
             mutable state: AdmitState;
@@ -3357,7 +3405,7 @@ public machine admit_batch(
             let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
             let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
             let status: u32 = match {
-                function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS || input.literals.count > input.literals.bytes.length ->
+                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > input.literals.bytes.length ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
                 first >= limit || limit > function_limit || limit - first > out_functions.length ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, first),
@@ -3478,9 +3526,9 @@ public machine admit_native_inputs_to_abstract_operations(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u32 = match !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
+    let outcome: u32 = match ad_fns.length > MAX_ADMITTED_SLICE_LEN || ad_blks.length > MAX_ADMITTED_SLICE_LEN || ad_ops.length > MAX_ADMITTED_SLICE_LEN
+            || ad_bindings.length > MAX_ADMITTED_SLICE_LEN || ad_args.length > MAX_ADMITTED_SLICE_LEN || ad_ev_idx.length > MAX_ADMITTED_SLICE_LEN
+            || ad_ev_rows.length > MAX_ADMITTED_SLICE_LEN {
         true -> |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
         false -> {
             mutable state: AdmitState;
@@ -3490,7 +3538,7 @@ public machine admit_native_inputs_to_abstract_operations(
             let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
             let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
             let status: u32 = match {
-                function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS || input.literals.count > input.literals.bytes.length ->
+                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > input.literals.bytes.length ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
                 function_limit == 0 || block_limit == 0 || input.entry_machine_id == 0 ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0),
@@ -3782,16 +3830,16 @@ machine emit_single_admitted_function(
     out_scalar_type_bytes: @mutable [u8],
     state: @mutable AdmitState
 ) -> u32
-    requires function_cursor < |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires function_cursor < ad_fns.length
+        && block_limit <= ad_blks.length
+        && operation_limit <= ad_ops.length
+        && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: u32 = match destination_function >= out_functions.length {
@@ -3931,21 +3979,21 @@ machine emit_single_admitted_function(
         out_scalar_type_bytes: @mutable [u8],
         state: @mutable AdmitState
     ) -> u32
-        requires function_cursor < |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        requires function_cursor < ad_fns.length
             && destination_function < out_functions.length
             && blocks_length > 0u64
             && blocks_start < block_limit
             && blocks_length <= block_limit - blocks_start
             && blocks_end == blocks_start + blocks_length
-            && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && block_limit <= ad_blks.length
+            && operation_limit <= ad_ops.length
+            && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: u32 = match blocks_length <= SMALL_PROBE_LIMIT {
@@ -4125,9 +4173,9 @@ public machine admit_single_function_with_inlines(
 ) -> SingleFunctionAdmitResult
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SingleFunctionAdmitResult = match !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
+    let outcome: SingleFunctionAdmitResult = match ad_fns.length > MAX_ADMITTED_SLICE_LEN || ad_blks.length > MAX_ADMITTED_SLICE_LEN || ad_ops.length > MAX_ADMITTED_SLICE_LEN
+            || ad_bindings.length > MAX_ADMITTED_SLICE_LEN || ad_args.length > MAX_ADMITTED_SLICE_LEN || ad_ev_idx.length > MAX_ADMITTED_SLICE_LEN
+            || ad_ev_rows.length > MAX_ADMITTED_SLICE_LEN {
         true -> SingleFunctionAdmitResult {
                 status: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
                 target_operation_count: 0u64,
@@ -4142,7 +4190,7 @@ public machine admit_single_function_with_inlines(
             let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
             let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
             let result: SingleFunctionAdmitResult = match {
-                function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS || input.literals.count > input.literals.bytes.length ->
+                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > input.literals.bytes.length ->
                     SingleFunctionAdmitResult {
                         status: fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
                         target_operation_count: 0u64,
@@ -4397,20 +4445,20 @@ public machine admit_single_function_with_inlines(
     ) -> u32
         requires op_cursor <= op_end
             && op_end <= operation_limit
-            && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && function_limit <= ad_fns.length
             && function_limit <= sorted_fn_ids.length
             && function_limit <= sorted_fn_indices.length
-            && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && block_limit <= ad_blks.length
+            && operation_limit <= ad_ops.length
             && queue_fns.length == STREAM_INLINE_MAX_SLOTS
             && queue_depths.length == STREAM_INLINE_MAX_SLOTS
-            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
         terminates by op_end - op_cursor
         reaches |virtual_memory|::OsPageMemory
     {
@@ -4559,20 +4607,20 @@ public machine admit_single_function_with_inlines(
     ) -> u32
         requires block_cursor <= block_end
             && block_end <= block_limit
-            && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && function_limit <= ad_fns.length
             && function_limit <= sorted_fn_ids.length
             && function_limit <= sorted_fn_indices.length
-            && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && block_limit <= ad_blks.length
+            && operation_limit <= ad_ops.length
             && queue_fns.length == STREAM_INLINE_MAX_SLOTS
             && queue_depths.length == STREAM_INLINE_MAX_SLOTS
-            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
         terminates by block_end - block_cursor
         reaches |virtual_memory|::OsPageMemory
     {
@@ -4694,20 +4742,20 @@ public machine admit_single_function_with_inlines(
         state: @mutable AdmitState
     ) -> u32
         requires head_index <= STREAM_INLINE_MAX_SLOTS
-            && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && function_limit <= ad_fns.length
             && function_limit <= sorted_fn_ids.length
             && function_limit <= sorted_fn_indices.length
-            && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && block_limit <= ad_blks.length
+            && operation_limit <= ad_ops.length
             && queue_fns.length == STREAM_INLINE_MAX_SLOTS
             && queue_depths.length == STREAM_INLINE_MAX_SLOTS
-            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
         terminates by STREAM_INLINE_MAX_SLOTS - head_index
         reaches |virtual_memory|::OsPageMemory
     {
