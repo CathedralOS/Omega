@@ -7,7 +7,7 @@ use {construct_host}/cli_io.omg;
 use {construct_host}/deployment_verify.omg;
 use {construct_host}/git_ops.omg;
 use {construct_host}/package_inventory.omg;
-use {construct_lib}/alpha_ocreq.omg;
+use {construct_lib}/alpha_compiler_request.omg;
 use {construct_lib}/hosted_graph.omg;
 use {construct_lib}/literal_parser.omg;
 use {construct_lib}/space_runs.omg;
@@ -89,13 +89,13 @@ machine main()
     let observed_ok: bool8 = test_observed_product_graph_validation();
     let scale_ok: bool8 = test_scale_ceiling_packet();
     let space_ok: bool8 = test_space_runs_and_specialize();
-    let ocreq_ok: bool8 = test_alpha_ocreq_host();
+    let compiler_request_ok: bool8 = test_alpha_compiler_request_host();
     let location_ok: bool8 = test_locate_reported_location_boundaries();
     let repo_ok: bool8 = blocks? test_repository_capture_and_verify();
     let verify_ok: bool8 = blocks? test_deployment_origins_and_drw2_parity();
     let git_ok: bool8 = blocks? test_temporary_git_revision_roundtrip();
     let reachable_ok: bool8 = blocks? test_hosted_capture_reachable_suppliers_and_edges();
-    match literal_ok && adversarial_ok && observed_ok && scale_ok && space_ok && ocreq_ok && location_ok && repo_ok && verify_ok && git_ok && reachable_ok {
+    match literal_ok && adversarial_ok && observed_ok && scale_ok && space_ok && compiler_request_ok && location_ok && repo_ok && verify_ok && git_ok && reachable_ok {
         true -> {
             |console|::Console::write_line("construct_tests_cli: all 11 suites passed");
             |process_exit|::ProcessExit::exit_process(0)
@@ -765,12 +765,12 @@ machine test_repository_capture_and_verify(
             true -> true,
             false -> fail_with("repo test: missing project_build/project_build.omg in omega packet")
         };
-        let has_ocreq_main: bool8 = view.valid && packet_contains_unit(pkt_slice, view, "ocreq/main.omg", 0u64, view.unit_count);
+        let has_compiler_request_main: bool8 = view.valid && packet_contains_unit(pkt_slice, view, "ocreq/main.omg", 0u64, view.unit_count);
         let has_product_in_units: bool8 = view.valid && packet_contains_unit(pkt_slice, view, "product.omg", 0u64, view.unit_count);
         let has_codec: bool8 = view.valid && packet_contains_unit(pkt_slice, view, "codec.omg", 0u64, view.unit_count);
         let entry_ok: bool8 = view.valid && check_entry_unit_is_main(pkt_slice, view);
         let build_product_ok: bool8 = view.valid && packet_contains_build_unit(pkt_slice, view, 0u32, "product.omg", 0u64, view.build_source_count);
-        let ocreq_ok: bool8 = match !has_ocreq_main {
+        let compiler_request_ok: bool8 = match !has_compiler_request_main {
             true -> true,
             false -> fail_with("repo test: unexpected ocreq/main.omg in omega packet")
         };
@@ -798,7 +798,7 @@ machine test_repository_capture_and_verify(
             true -> true,
             false -> fail_with("repo test: check_hosted_path_edges failed against hosted Build registrations")
         };
-        let extras_msg_ok: bool8 = ocreq_ok && prod_unit_ok && codec_ok && entry_msg_ok && build_prod_msg_ok && path_edges_msg_ok;
+        let extras_msg_ok: bool8 = compiler_request_ok && prod_unit_ok && codec_ok && entry_msg_ok && build_prod_msg_ok && path_edges_msg_ok;
         transition parse_ok && format_ok && old_ok && pb_ok && extras_msg_ok {
             false -> false,
             true -> blocks? check_installed_core_pins(repo_root, pkt_slice, view)
@@ -4629,18 +4629,18 @@ machine test_space_runs_and_specialize(
     }
 }
 
-machine test_alpha_ocreq_host(
+machine test_alpha_compiler_request_host(
 ) -> bool8
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError
     crashes? Trap
     crashes? Abort
 {
-    let ocreq_init: |buffer|::ByteBuffer = open_text("");
-    let outcome: bool8 = match |alpha_ocreq|::ocreq_frame_subject("hello-subject", 0u32, "alpha_bootstrap", move ocreq_init) {
+    let compiler_request_init: |buffer|::ByteBuffer = open_text("");
+    let outcome: bool8 = match |alpha_compiler_request|::compiler_request_frame_subject("hello-subject", 0u32, "alpha_bootstrap", move compiler_request_init) {
         |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |buffer|::buffer_close(move kept);
-            fail_with("alpha_ocreq test: framing failed")
+            fail_with("alpha_compiler_request test: framing failed")
         },
         |buffer|::BufferGrowOutcome::Ok { buffer as framed } -> {
             let packet_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@framed.run);
@@ -4660,13 +4660,13 @@ machine test_alpha_ocreq_host(
             mutable digest_out: [u8; 32];
             let sha_ok: bool8 = match large_len <= large_backing.length && large_len > 8192u64 {
                 false -> false,
-                true -> |alpha_ocreq|::compute_sha256_bytes(@large_backing[0..large_len], @mutable digest_out)
+                true -> |alpha_compiler_request|::compute_sha256_bytes(@large_backing[0..large_len], @mutable digest_out)
             };
             |buffer|::buffer_close(move large_buffer);
             |buffer|::buffer_close(move framed);
             match frame_ok && sha_ok {
                 true -> true,
-                false -> fail_with("alpha_ocreq test: framing or >8KiB sha256 failed")
+                false -> fail_with("alpha_compiler_request test: framing or >8KiB sha256 failed")
             }
         }
     };

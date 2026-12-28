@@ -1,6 +1,6 @@
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg;
-use {gate_lib}/ocreq.omg;
+use {gate_lib}/compiler_request.omg;
 use {omega_executable}/literal.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/cryptography/blake3.omg as blake3_hash;
@@ -202,7 +202,7 @@ public machine build_core_deployment(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_default } ->
-                                match |ocreq|::push_length_prefixed_field(move after_default, "omega_language_core") {
+                                match |compiler_request|::push_length_prefixed_field(move after_default, "omega_language_core") {
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_name } ->
@@ -210,7 +210,7 @@ public machine build_core_deployment(
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_role } ->
-                                                |snapshot|::append_ocreq_snapshot(move after_role, core_tree)
+                                                |snapshot|::append_compiler_request_snapshot(move after_role, core_tree)
                                         }
                                 }
                         }
@@ -604,7 +604,7 @@ public machine build_core_deployment(
                     match |byte_buffer|::buffer_push_slice(move after_tag, library_id) {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_id } -> |ocreq|::push_length_prefixed_field(move after_id, dir_rel)
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_id } -> |compiler_request|::push_length_prefixed_field(move after_id, dir_rel)
                     }
             };
             outcome
@@ -628,31 +628,31 @@ public machine build_core_deployment(
             let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_or_trap() },
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as row_init } ->
-                    match |ocreq|::push_owner_header(move row_init, 1u32, build_mode, core_id, default_id) {
+                    match |compiler_request|::push_owner_header(move row_init, 1u32, build_mode, core_id, default_id) {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_hdr } ->
-                            match |ocreq|::push_length_prefixed_field(move after_hdr, pkg_name) {
+                            match |compiler_request|::push_length_prefixed_field(move after_hdr, pkg_name) {
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_name } ->
-                                    match |ocreq|::push_length_prefixed_field(move after_name, lineage_bytes) {
+                                    match |compiler_request|::push_length_prefixed_field(move after_name, lineage_bytes) {
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_lin } ->
-                                            match |ocreq|::push_length_prefixed_field(move after_lin, "") {
+                                            match |compiler_request|::push_length_prefixed_field(move after_lin, "") {
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_rev } ->
-                                                    match |ocreq|::push_length_prefixed_field(move after_rev, tree_id) {
+                                                    match |compiler_request|::push_length_prefixed_field(move after_rev, tree_id) {
                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_tree } ->
-                                                            match |ocreq|::push_length_prefixed_field(move after_tree, content_id) {
+                                                            match |compiler_request|::push_length_prefixed_field(move after_tree, content_id) {
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_content } ->
-                                                                    match |ocreq|::push_length_prefixed_field(move after_content, "") {
+                                                                    match |compiler_request|::push_length_prefixed_field(move after_content, "") {
                                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_mem } ->
@@ -660,7 +660,7 @@ public machine build_core_deployment(
                                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_role } ->
-                                                                                    |snapshot|::append_ocreq_snapshot(move after_role, member_tree)
+                                                                                    |snapshot|::append_compiler_request_snapshot(move after_role, member_tree)
                                                                             }
                                                                     }
                                                             }

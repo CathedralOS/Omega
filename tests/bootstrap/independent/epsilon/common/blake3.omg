@@ -1,7 +1,7 @@
 // Thin wrapper delegating BLAKE3-256 hashing to the bundled
 // `{omega}/language/core/cryptography/blake3.omg` implementation.
 
-use {bootstrap_common}/ocreq.omg as shared_ocreq;
+use {bootstrap_common}/compiler_request.omg as shared_compiler_request;
 
 public machine rotr32(
     word: u32,
@@ -24,5 +24,5 @@ public machine compute_blake3_256(
 )
     reaches none
 {
-    |shared_ocreq|::blake3_digest(input_bytes, digest_output);
+    |shared_compiler_request|::blake3_digest(input_bytes, digest_output);
 }

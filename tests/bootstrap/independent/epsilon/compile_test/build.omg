@@ -32,6 +32,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../common" }), @allowed[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../enum_test" }), @allowed[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../lexer_scan_test" }), @allowed[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../conformance/vectors" }), @allowed[..]);
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
     _ = builder.tests.group::<|unit_tests|::CompileTestUnitTests::run>();

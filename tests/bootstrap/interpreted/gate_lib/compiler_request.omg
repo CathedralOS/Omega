@@ -1,7 +1,7 @@
 use frames.omg as wire_frames;
 use process.omg;
 use {bootstrap_common}/byte_buffer.omg as shared_buffer;
-use {bootstrap_common}/ocreq.omg as shared_ocreq;
+use {bootstrap_common}/compiler_request.omg as shared_compiler_request;
 use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg;
@@ -15,11 +15,11 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-// Shared OCREQ V1 framing, Alpha tape execution, Gamma target compilation, and
+// Shared compiler request v1 framing, Alpha tape execution, Gamma target compilation, and
 // shared Omega customer driver helpers for bootstrap product and gate packages.
 
-public const OCREQ_SUBJECT_LIMIT: u64 = 201326592u64;
-public const OCREQ_INVOCATION_LIMIT: u64 = 1048576u64;
+public const COMPILER_REQUEST_SUBJECT_LIMIT: u64 = 201326592u64;
+public const COMPILER_REQUEST_INVOCATION_LIMIT: u64 = 1048576u64;
 
 public data GammaProgramOutcome {
     ok: bool8;
@@ -75,7 +75,7 @@ public machine push_length_prefixed_field(
     crashes? Trap
     crashes? Abort
 {
-    from_shared_grow(|shared_ocreq|::push_field(to_shared_buffer(move buffer), field_bytes))
+    from_shared_grow(|shared_compiler_request|::push_field(to_shared_buffer(move buffer), field_bytes))
 }
 
 public machine push_repeated_byte(
@@ -102,7 +102,7 @@ public machine push_owner_header(
     crashes? Trap
     crashes? Abort
 {
-    from_shared_grow(|shared_ocreq|::push_owner(to_shared_buffer(move buffer), owner_kind, build_mode, core_digest, default_digest))
+    from_shared_grow(|shared_compiler_request|::push_owner(to_shared_buffer(move buffer), owner_kind, build_mode, core_digest, default_digest))
 }
 
 public machine push_alpha_invocation(
@@ -113,10 +113,10 @@ public machine push_alpha_invocation(
     crashes? Trap
     crashes? Abort
 {
-    from_shared_grow(|shared_ocreq|::push_alpha_invocation(to_shared_buffer(move buffer), subject_bytes))
+    from_shared_grow(|shared_compiler_request|::push_alpha_invocation(to_shared_buffer(move buffer), subject_bytes))
 }
 
-public machine wrap_ocreq_subject(
+public machine wrap_compiler_request_subject(
     output: |byte_buffer|::ByteBuffer,
     subject_bytes: @[u8]
 ) -> |byte_buffer|::BufferGrowOutcome
@@ -124,10 +124,10 @@ public machine wrap_ocreq_subject(
     crashes? Trap
     crashes? Abort
 {
-    from_shared_grow(|shared_ocreq|::wrap_ocreq_subject(to_shared_buffer(move output), subject_bytes))
+    from_shared_grow(|shared_compiler_request|::wrap_compiler_request_subject(to_shared_buffer(move output), subject_bytes))
 }
 
-public machine push_ocreq_request(
+public machine push_compiler_request(
     output: |byte_buffer|::ByteBuffer,
     source_bytes: @[u8],
     snapshot_path: @[u8]
@@ -136,7 +136,7 @@ public machine push_ocreq_request(
     crashes? Trap
     crashes? Abort
 {
-    from_shared_grow(|shared_ocreq|::push_ocreq_request(to_shared_buffer(move output), source_bytes, snapshot_path, false, ""))
+    from_shared_grow(|shared_compiler_request|::push_compiler_request(to_shared_buffer(move output), source_bytes, snapshot_path, false, ""))
 }
 
 public machine exit_status_matches(
@@ -230,7 +230,7 @@ public machine push_gamma_backend_source(
     crashes? Trap
     crashes? Abort
 {
-    from_shared_grow(blocks? |shared_ocreq|::append_gamma_backend_source(repo_root, target_name, false, to_shared_buffer(move output)))
+    from_shared_grow(blocks? |shared_compiler_request|::append_gamma_backend_source(repo_root, target_name, false, to_shared_buffer(move output)))
 }
 
 public machine prepare_gamma_program(

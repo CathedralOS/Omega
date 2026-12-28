@@ -5,8 +5,8 @@ use case_table.omg;
 use epsilon.omg as epsilon_vec;
 use epsilon_syntax.omg;
 use gamma.omg as gamma_vec;
-use ocreq.omg;
-use ocreq_cases.omg;
+use compiler_request.omg;
+use compiler_request_cases.omg;
 use vectors.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -32,16 +32,16 @@ machine require_true(
     }
 }
 
-machine verify_ocreq_framing(
-    list: @|case_table|::OcreqCaseList
+machine verify_compiler_request_framing(
+    list: @|case_table|::CompilerRequestCaseList
 ) -> bool8
     reaches none
 {
-    let total: u64 = |case_table|::ocreq_case_list_count(list);
+    let total: u64 = |case_table|::compiler_request_case_list_count(list);
     walk(list, 0u64, total)
 
     machine walk(
-        list: @|case_table|::OcreqCaseList,
+        list: @|case_table|::CompilerRequestCaseList,
         case_index: u64,
         total: u64
     ) -> bool8
@@ -55,7 +55,7 @@ machine verify_ocreq_framing(
         }
 
         machine walk_advance(
-            list: @|case_table|::OcreqCaseList,
+            list: @|case_table|::CompilerRequestCaseList,
             case_index: u64,
             total: u64
         ) -> bool8
@@ -64,7 +64,7 @@ machine verify_ocreq_framing(
             reaches none
             requires case_index < total
         {
-            let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(list, case_index);
+            let meta: |case_table|::CompilerRequestCaseMeta = |case_table|::compiler_request_case_list_meta(list, case_index);
             let raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
             let bounds_ok: bool8 = meta.ok && meta.request_start <= raw.length && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
             let case_valid: bool8 = match bounds_ok {
@@ -215,22 +215,22 @@ machine verify_epsilon()
     }
 }
 
-machine verify_ocreq_suites()
+machine verify_compiler_request_suites()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    match |case_table|::ocreq_case_list_open() {
-        |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
-        |case_table|::OcreqCaseListOpenOutcome::Ok { list as prov_init } ->
-            match |ocreq_cases|::append_ocreq_provenance_cases(move prov_init) {
-                |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
-                    |case_table|::ocreq_case_list_close(move kept);
+    match |case_table|::compiler_request_case_list_open() {
+        |case_table|::CompilerRequestCaseListOpenOutcome::Failed -> require_true(false),
+        |case_table|::CompilerRequestCaseListOpenOutcome::Ok { list as prov_init } ->
+            match |compiler_request_cases|::append_compiler_request_provenance_cases(move prov_init) {
+                |case_table|::CompilerRequestCaseListStepOutcome::Failed { list as kept } -> {
+                    |case_table|::compiler_request_case_list_close(move kept);
                     require_true(false);
                 },
-                |case_table|::OcreqCaseListStepOutcome::Ok { list as prov_done } -> {
-                    let prov_ok: bool8 = |case_table|::ocreq_case_list_count(@prov_done) == 29u64 && verify_ocreq_framing(@prov_done);
-                    |case_table|::ocreq_case_list_close(move prov_done);
+                |case_table|::CompilerRequestCaseListStepOutcome::Ok { list as prov_done } -> {
+                    let prov_ok: bool8 = |case_table|::compiler_request_case_list_count(@prov_done) == 29u64 && verify_compiler_request_framing(@prov_done);
+                    |case_table|::compiler_request_case_list_close(move prov_done);
                     match prov_ok {
                         false -> require_true(false),
                         true -> verify_lineage_and_phase3()
@@ -244,31 +244,31 @@ machine verify_ocreq_suites()
         crashes? Trap
         crashes? Abort
     {
-        match |case_table|::ocreq_case_list_open() {
-            |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
-            |case_table|::OcreqCaseListOpenOutcome::Ok { list as pay_init } ->
-                match |ocreq_cases|::append_ocreq_lineage_payloads(move pay_init) {
-                    |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
-                        |case_table|::ocreq_case_list_close(move kept);
+        match |case_table|::compiler_request_case_list_open() {
+            |case_table|::CompilerRequestCaseListOpenOutcome::Failed -> require_true(false),
+            |case_table|::CompilerRequestCaseListOpenOutcome::Ok { list as pay_init } ->
+                match |compiler_request_cases|::append_compiler_request_lineage_payloads(move pay_init) {
+                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list as kept } -> {
+                        |case_table|::compiler_request_case_list_close(move kept);
                         require_true(false);
                     },
-                    |case_table|::OcreqCaseListStepOutcome::Ok { list as pay_done } -> {
-                        let pay_count: u64 = |case_table|::ocreq_case_list_count(@pay_done);
-                        |case_table|::ocreq_case_list_close(move pay_done);
+                    |case_table|::CompilerRequestCaseListStepOutcome::Ok { list as pay_done } -> {
+                        let pay_count: u64 = |case_table|::compiler_request_case_list_count(@pay_done);
+                        |case_table|::compiler_request_case_list_close(move pay_done);
                         match pay_count == 18u64 {
                             false -> require_true(false),
                             true ->
-                                match |case_table|::ocreq_case_list_open() {
-                                    |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
-                                    |case_table|::OcreqCaseListOpenOutcome::Ok { list as lin_init } ->
-                                        match |ocreq_cases|::append_ocreq_lineage_cases(move lin_init) {
-                                            |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
-                                                |case_table|::ocreq_case_list_close(move kept);
+                                match |case_table|::compiler_request_case_list_open() {
+                                    |case_table|::CompilerRequestCaseListOpenOutcome::Failed -> require_true(false),
+                                    |case_table|::CompilerRequestCaseListOpenOutcome::Ok { list as lin_init } ->
+                                        match |compiler_request_cases|::append_compiler_request_lineage_cases(move lin_init) {
+                                            |case_table|::CompilerRequestCaseListStepOutcome::Failed { list as kept } -> {
+                                                |case_table|::compiler_request_case_list_close(move kept);
                                                 require_true(false);
                                             },
-                                            |case_table|::OcreqCaseListStepOutcome::Ok { list as lin_done } -> {
-                                                let lin_ok: bool8 = |case_table|::ocreq_case_list_count(@lin_done) == 20u64 && verify_ocreq_framing(@lin_done);
-                                                |case_table|::ocreq_case_list_close(move lin_done);
+                                            |case_table|::CompilerRequestCaseListStepOutcome::Ok { list as lin_done } -> {
+                                                let lin_ok: bool8 = |case_table|::compiler_request_case_list_count(@lin_done) == 20u64 && verify_compiler_request_framing(@lin_done);
+                                                |case_table|::compiler_request_case_list_close(move lin_done);
                                                 match lin_ok {
                                                     false -> require_true(false),
                                                     true -> verify_phase3_and_service()
@@ -287,33 +287,33 @@ machine verify_ocreq_suites()
         crashes? Trap
         crashes? Abort
     {
-        match |case_table|::ocreq_case_list_open() {
-            |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
-            |case_table|::OcreqCaseListOpenOutcome::Ok { list as p3_init } ->
-                match |ocreq_cases|::append_ocreq_phase3_lineage_cases(move p3_init) {
-                    |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
-                        |case_table|::ocreq_case_list_close(move kept);
+        match |case_table|::compiler_request_case_list_open() {
+            |case_table|::CompilerRequestCaseListOpenOutcome::Failed -> require_true(false),
+            |case_table|::CompilerRequestCaseListOpenOutcome::Ok { list as p3_init } ->
+                match |compiler_request_cases|::append_compiler_request_phase3_lineage_cases(move p3_init) {
+                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list as kept } -> {
+                        |case_table|::compiler_request_case_list_close(move kept);
                         require_true(false);
                     },
-                    |case_table|::OcreqCaseListStepOutcome::Ok { list as p3_done } -> {
-                        let p3_ok: bool8 = |case_table|::ocreq_case_list_count(@p3_done) == 28u64 && verify_ocreq_framing(@p3_done);
-                        |case_table|::ocreq_case_list_close(move p3_done);
+                    |case_table|::CompilerRequestCaseListStepOutcome::Ok { list as p3_done } -> {
+                        let p3_ok: bool8 = |case_table|::compiler_request_case_list_count(@p3_done) == 28u64 && verify_compiler_request_framing(@p3_done);
+                        |case_table|::compiler_request_case_list_close(move p3_done);
                         match p3_ok {
                             false -> require_true(false),
                             true -> {
                                 mutable ws_11: [u8; 32];
-                                |ocreq|::fill_repeated_32(@mutable ws_11, 17u8);
-                                match |case_table|::ocreq_case_list_open() {
-                                    |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
-                                    |case_table|::OcreqCaseListOpenOutcome::Ok { list as svc_init } ->
-                                        match |ocreq_cases|::append_ocreq_service_cases(move svc_init, @ws_11[..]) {
-                                            |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
-                                                |case_table|::ocreq_case_list_close(move kept);
+                                |compiler_request|::fill_repeated_32(@mutable ws_11, 17u8);
+                                match |case_table|::compiler_request_case_list_open() {
+                                    |case_table|::CompilerRequestCaseListOpenOutcome::Failed -> require_true(false),
+                                    |case_table|::CompilerRequestCaseListOpenOutcome::Ok { list as svc_init } ->
+                                        match |compiler_request_cases|::append_compiler_request_service_cases(move svc_init, @ws_11[..]) {
+                                            |case_table|::CompilerRequestCaseListStepOutcome::Failed { list as kept } -> {
+                                                |case_table|::compiler_request_case_list_close(move kept);
                                                 require_true(false);
                                             },
-                                            |case_table|::OcreqCaseListStepOutcome::Ok { list as svc_done } -> {
-                                                let svc_ok: bool8 = |case_table|::ocreq_case_list_count(@svc_done) == 8u64 && verify_ocreq_framing(@svc_done);
-                                                |case_table|::ocreq_case_list_close(move svc_done);
+                                            |case_table|::CompilerRequestCaseListStepOutcome::Ok { list as svc_done } -> {
+                                                let svc_ok: bool8 = |case_table|::compiler_request_case_list_count(@svc_done) == 8u64 && verify_compiler_request_framing(@svc_done);
+                                                |case_table|::compiler_request_case_list_close(move svc_done);
                                                 match svc_ok {
                                                     false -> require_true(false),
                                                     true -> verify_facade_multifile_smoke()
@@ -333,17 +333,17 @@ machine verify_ocreq_suites()
         crashes? Trap
         crashes? Abort
     {
-        match |case_table|::ocreq_case_list_open() {
-            |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
-            |case_table|::OcreqCaseListOpenOutcome::Ok { list as mf_init } ->
-                match |vectors|::append_ocreq_multifile_group(move mf_init, 1u64) {
-                    |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
-                        |case_table|::ocreq_case_list_close(move kept);
+        match |case_table|::compiler_request_case_list_open() {
+            |case_table|::CompilerRequestCaseListOpenOutcome::Failed -> require_true(false),
+            |case_table|::CompilerRequestCaseListOpenOutcome::Ok { list as mf_init } ->
+                match |vectors|::append_compiler_request_multifile_group(move mf_init, 1u64) {
+                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list as kept } -> {
+                        |case_table|::compiler_request_case_list_close(move kept);
                         require_true(false);
                     },
-                    |case_table|::OcreqCaseListStepOutcome::Ok { list as mf_done } -> {
-                        let mf_ok: bool8 = |case_table|::ocreq_case_list_count(@mf_done) == 11u64 && verify_ocreq_framing(@mf_done);
-                        |case_table|::ocreq_case_list_close(move mf_done);
+                    |case_table|::CompilerRequestCaseListStepOutcome::Ok { list as mf_done } -> {
+                        let mf_ok: bool8 = |case_table|::compiler_request_case_list_count(@mf_done) == 11u64 && verify_compiler_request_framing(@mf_done);
+                        |case_table|::compiler_request_case_list_close(move mf_done);
                         match mf_ok {
                             false -> require_true(false),
                             true -> {}
@@ -372,11 +372,11 @@ public machine test_epsilon()
     verify_epsilon();
 }
 
-public machine test_ocreq_suites()
+public machine test_compiler_request_suites()
     satisfies ConformanceVectorsTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    verify_ocreq_suites();
+    verify_compiler_request_suites();
 }

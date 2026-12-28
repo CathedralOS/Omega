@@ -8,7 +8,7 @@ use control_runner.omg;
 use {epsilon_bootstrap_common}/blake3.omg as blake3_mod;
 use {epsilon_bootstrap_common}/bytes.omg;
 use {epsilon_bootstrap_common}/composition.omg;
-use {epsilon_bootstrap_common}/ocreq.omg;
+use {epsilon_bootstrap_common}/compiler_request.omg;
 use {epsilon_bootstrap_common}/process.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
@@ -365,7 +365,7 @@ machine push_snapshot_id_dir(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |bytes|::BufferGrowOutcome = match |ocreq|::buffer_push_field(move buffer, rel_path) {
+    let outcome: |bytes|::BufferGrowOutcome = match |compiler_request|::buffer_push_field(move buffer, rel_path) {
         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes|::BufferGrowOutcome::Ok { buffer as after_path } -> |bytes|::buffer_push_byte(move after_path, 68u8)
     };
@@ -385,7 +385,7 @@ machine push_snapshot_id_file(
     let outcome: |bytes|::BufferGrowOutcome = match |bytes|::compute_sha256_raw(contents, @mutable digest) {
         false -> |bytes|::BufferGrowOutcome::Failed { buffer: move buffer },
         true ->
-            match |ocreq|::buffer_push_field(move buffer, rel_path) {
+            match |compiler_request|::buffer_push_field(move buffer, rel_path) {
                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes|::BufferGrowOutcome::Ok { buffer as after_path } ->
                     match |bytes|::buffer_push_byte(move after_path, 70u8) {
@@ -408,7 +408,7 @@ machine push_tree_entry_dir(
     let outcome: |bytes|::BufferGrowOutcome = match |bytes|::buffer_push_slice(move buffer, "entry") {
         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes|::BufferGrowOutcome::Ok { buffer as s0 } ->
-            match |ocreq|::buffer_push_u64_le(move s0, rel_path.length) {
+            match |compiler_request|::buffer_push_u64_le(move s0, rel_path.length) {
                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes|::BufferGrowOutcome::Ok { buffer as s1 } ->
                     match |bytes|::buffer_push_slice(move s1, rel_path) {
@@ -416,7 +416,7 @@ machine push_tree_entry_dir(
                         |bytes|::BufferGrowOutcome::Ok { buffer as s2 } ->
                             match |bytes|::buffer_push_slice(move s2, "directory") {
                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
-                                |bytes|::BufferGrowOutcome::Ok { buffer as s3 } -> |ocreq|::buffer_push_u16_le(move s3, 365u16)
+                                |bytes|::BufferGrowOutcome::Ok { buffer as s3 } -> |compiler_request|::buffer_push_u16_le(move s3, 365u16)
                             }
                     }
             }
@@ -436,7 +436,7 @@ machine push_tree_entry_file(
     let outcome: |bytes|::BufferGrowOutcome = match |bytes|::buffer_push_slice(move buffer, "entry") {
         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes|::BufferGrowOutcome::Ok { buffer as s0 } ->
-            match |ocreq|::buffer_push_u64_le(move s0, rel_path.length) {
+            match |compiler_request|::buffer_push_u64_le(move s0, rel_path.length) {
                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes|::BufferGrowOutcome::Ok { buffer as s1 } ->
                     match |bytes|::buffer_push_slice(move s1, rel_path) {
@@ -448,7 +448,7 @@ machine push_tree_entry_file(
                                     match |bytes|::buffer_push_byte(move s3, 0u8) {
                                         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                         |bytes|::BufferGrowOutcome::Ok { buffer as s4 } ->
-                                            match |ocreq|::buffer_push_u64_le(move s4, contents.length) {
+                                            match |compiler_request|::buffer_push_u64_le(move s4, contents.length) {
                                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                     |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                 |bytes|::BufferGrowOutcome::Ok { buffer as s5 } -> |bytes|::buffer_push_slice(move s5, contents)
@@ -461,7 +461,7 @@ machine push_tree_entry_file(
     outcome
 }
 
-machine push_ocreq_snap_dir(
+machine push_compiler_request_snap_dir(
     buffer: |bytes|::ByteBuffer,
     rel_path: @[u8]
 ) -> |bytes|::BufferGrowOutcome
@@ -471,12 +471,12 @@ machine push_ocreq_snap_dir(
 {
     let outcome: |bytes|::BufferGrowOutcome = match |bytes|::buffer_push_u32_le(move buffer, 1u32) {
         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
-        |bytes|::BufferGrowOutcome::Ok { buffer as s0 } -> |ocreq|::buffer_push_field(move s0, rel_path)
+        |bytes|::BufferGrowOutcome::Ok { buffer as s0 } -> |compiler_request|::buffer_push_field(move s0, rel_path)
     };
     outcome
 }
 
-machine push_ocreq_snap_file(
+machine push_compiler_request_snap_file(
     buffer: |bytes|::ByteBuffer,
     rel_path: @[u8],
     contents: @[u8]
@@ -488,12 +488,12 @@ machine push_ocreq_snap_file(
     let outcome: |bytes|::BufferGrowOutcome = match |bytes|::buffer_push_u32_le(move buffer, 2u32) {
         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes|::BufferGrowOutcome::Ok { buffer as s0 } ->
-            match |ocreq|::buffer_push_field(move s0, rel_path) {
+            match |compiler_request|::buffer_push_field(move s0, rel_path) {
                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes|::BufferGrowOutcome::Ok { buffer as s1 } ->
                     match |bytes|::buffer_push_u32_le(move s1, 0u32) {
                         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
-                        |bytes|::BufferGrowOutcome::Ok { buffer as s2 } -> |ocreq|::buffer_push_field(move s2, contents)
+                        |bytes|::BufferGrowOutcome::Ok { buffer as s2 } -> |compiler_request|::buffer_push_field(move s2, contents)
                     }
             }
     };
@@ -514,27 +514,27 @@ machine push_core_snapshot_entries(
     let outcome: |bytes|::BufferGrowOutcome = match |bytes|::buffer_push_u32_le(move buffer, 7u32) {
         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes|::BufferGrowOutcome::Ok { buffer as s0 } ->
-            match push_ocreq_snap_dir(move s0, "defaults") {
+            match push_compiler_request_snap_dir(move s0, "defaults") {
                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                    match push_ocreq_snap_file(move s1, "defaults/build.omg", core_defaults_build) {
+                    match push_compiler_request_snap_file(move s1, "defaults/build.omg", core_defaults_build) {
                         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                         |bytes|::BufferGrowOutcome::Ok { buffer as s2 } ->
-                            match push_ocreq_snap_dir(move s2, "process") {
+                            match push_compiler_request_snap_dir(move s2, "process") {
                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                 |bytes|::BufferGrowOutcome::Ok { buffer as s3 } ->
-                                    match push_ocreq_snap_file(move s3, "process/process_exit.omg", core_process_exit) {
+                                    match push_compiler_request_snap_file(move s3, "process/process_exit.omg", core_process_exit) {
                                         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                         |bytes|::BufferGrowOutcome::Ok { buffer as s4 } ->
-                                            match push_ocreq_snap_file(move s4, "process/process_exit_native.omg", core_process_exit_native) {
+                                            match push_compiler_request_snap_file(move s4, "process/process_exit_native.omg", core_process_exit_native) {
                                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                     |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                 |bytes|::BufferGrowOutcome::Ok { buffer as s5 } ->
-                                                    match push_ocreq_snap_dir(move s5, "types") {
+                                                    match push_compiler_request_snap_dir(move s5, "types") {
                                                         |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                             |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                         |bytes|::BufferGrowOutcome::Ok { buffer as s6 } ->
-                                                            push_ocreq_snap_file(move s6, "types/never.omg", core_never)
+                                                            push_compiler_request_snap_file(move s6, "types/never.omg", core_never)
                                                     }
                                             }
                                     }
@@ -649,7 +649,7 @@ machine compute_installed_library_id(
                             false
                         },
                         |bytes|::BufferGrowOutcome::Ok { buffer as h1 } ->
-                            match |ocreq|::buffer_push_u64_le(move h1, 14u64) {
+                            match |compiler_request|::buffer_push_u64_le(move h1, 14u64) {
                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                     |bytes|::buffer_close(move kept);
                                     false
@@ -803,7 +803,7 @@ machine compute_system_tree_id(
                             false
                         },
                         |bytes|::BufferGrowOutcome::Ok { buffer as h1 } ->
-                            match |ocreq|::buffer_push_u64_le(move h1, 4u64) {
+                            match |compiler_request|::buffer_push_u64_le(move h1, 4u64) {
                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                     |bytes|::buffer_close(move kept);
                                     false
@@ -865,7 +865,7 @@ machine compute_content_hash(
     let outcome: bool8 = match |bytes|::buffer_open(256u64) {
         |bytes|::BufferOpenOutcome::Failed -> false,
         |bytes|::BufferOpenOutcome::Ok { buffer as init } ->
-            match |ocreq|::buffer_push_u64_le(move init, domain.length) {
+            match |compiler_request|::buffer_push_u64_le(move init, domain.length) {
                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |bytes|::buffer_close(move kept);
                     false
@@ -877,7 +877,7 @@ machine compute_content_hash(
                             false
                         },
                         |bytes|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                            match |ocreq|::buffer_push_u64_le(move s1, 64u64) {
+                            match |compiler_request|::buffer_push_u64_le(move s1, 64u64) {
                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                     |bytes|::buffer_close(move kept);
                                     false
@@ -918,26 +918,26 @@ machine append_system_package_row(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |bytes|::BufferGrowOutcome = match |ocreq|::buffer_push_owner(move buffer, 1u32, 1u32, @core_id[..], @default_id[..]) {
+    let outcome: |bytes|::BufferGrowOutcome = match |compiler_request|::buffer_push_owner(move buffer, 1u32, 1u32, @core_id[..], @default_id[..]) {
         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes|::BufferGrowOutcome::Ok { buffer as s0 } ->
-            match |ocreq|::buffer_push_field(move s0, "system") {
+            match |compiler_request|::buffer_push_field(move s0, "system") {
                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                    match |ocreq|::buffer_push_field(move s1, lineage_payload) {
+                    match |compiler_request|::buffer_push_field(move s1, lineage_payload) {
                         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                         |bytes|::BufferGrowOutcome::Ok { buffer as s2 } ->
-                            match |ocreq|::buffer_push_field(move s2, "") {
+                            match |compiler_request|::buffer_push_field(move s2, "") {
                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                 |bytes|::BufferGrowOutcome::Ok { buffer as s3 } ->
-                                    match |ocreq|::buffer_push_field(move s3, @tree_digest[..]) {
+                                    match |compiler_request|::buffer_push_field(move s3, @tree_digest[..]) {
                                         |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                         |bytes|::BufferGrowOutcome::Ok { buffer as s4 } ->
-                                            match |ocreq|::buffer_push_field(move s4, @content_digest[..]) {
+                                            match |compiler_request|::buffer_push_field(move s4, @content_digest[..]) {
                                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                     |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                 |bytes|::BufferGrowOutcome::Ok { buffer as s5 } ->
-                                                    match |ocreq|::buffer_push_field(move s5, "") {
+                                                    match |compiler_request|::buffer_push_field(move s5, "") {
                                                         |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                             |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                         |bytes|::BufferGrowOutcome::Ok { buffer as s6 } ->
@@ -949,19 +949,19 @@ machine append_system_package_row(
                                                                         |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                                             |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                                         |bytes|::BufferGrowOutcome::Ok { buffer as s8 } ->
-                                                                            match push_ocreq_snap_file(move s8, "build.omg", sys_build) {
+                                                                            match push_compiler_request_snap_file(move s8, "build.omg", sys_build) {
                                                                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                                                     |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                                                 |bytes|::BufferGrowOutcome::Ok { buffer as s9 } ->
-                                                                                    match push_ocreq_snap_file(move s9, "clock.omg", sys_clock) {
+                                                                                    match push_compiler_request_snap_file(move s9, "clock.omg", sys_clock) {
                                                                                         |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                                                             |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                                                         |bytes|::BufferGrowOutcome::Ok { buffer as s10 } ->
-                                                                                            match push_ocreq_snap_dir(move s10, "process_exit") {
+                                                                                            match push_compiler_request_snap_dir(move s10, "process_exit") {
                                                                                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                                                                     |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                                                                 |bytes|::BufferGrowOutcome::Ok { buffer as s11 } ->
-                                                                                                    push_ocreq_snap_file(
+                                                                                                    push_compiler_request_snap_file(
                                                                                                         move s11,
                                                                                                         "process_exit/process_exit.omg",
                                                                                                         sys_process_exit
@@ -1056,7 +1056,7 @@ machine build_driver_from_image_and_catalog(
                             |bytes|::BufferGrowOutcome::Failed { buffer: move driver_out }
                         },
                         |bytes|::BufferGrowOutcome::Ok { buffer as c0 } ->
-                            match |ocreq|::append_epsilon_literal(@pin[..], move c0) {
+                            match |compiler_request|::append_epsilon_literal(@pin[..], move c0) {
                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                     |bytes|::buffer_close(move kept);
                                     |bytes|::BufferGrowOutcome::Failed { buffer: move driver_out }
@@ -1068,7 +1068,7 @@ machine build_driver_from_image_and_catalog(
                                             |bytes|::BufferGrowOutcome::Failed { buffer: move driver_out }
                                         },
                                         |bytes|::BufferGrowOutcome::Ok { buffer as c2 } ->
-                                            match |ocreq|::append_epsilon_literal(catalog_bytes, move c2) {
+                                            match |compiler_request|::append_epsilon_literal(catalog_bytes, move c2) {
                                                 |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                                     |bytes|::buffer_close(move kept);
                                                     |bytes|::BufferGrowOutcome::Failed { buffer: move driver_out }
@@ -1191,10 +1191,10 @@ machine build_capture_request(
                                             ];
                                             let _: @[u8] = sys_lineage;
                                             mutable app_key: [u8; 32];
-                                            match |ocreq|::blake3_package_key("app", @app_lineage[..], @mutable app_key) {
+                                            match |compiler_request|::blake3_package_key("app", @app_lineage[..], @mutable app_key) {
                                                 false -> |bytes|::BufferGrowOutcome::Failed { buffer: move request_out },
                                                 true -> {
-                                                    let app_first: bool8 = |ocreq|::compare_digest_32(@app_key[..], @sys_key[..]) <= 0i32;
+                                                    let app_first: bool8 = |compiler_request|::compare_digest_32(@app_key[..], @sys_key[..]) <= 0i32;
                                                     assemble_subject_and_request(
                                                         program_source,
                                                         app_build,
@@ -1331,26 +1331,26 @@ machine build_capture_request(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: |bytes|::BufferGrowOutcome = match |ocreq|::buffer_push_owner(move buffer, 1u32, 1u32, @core_id[..], @default_id[..]) {
+        let outcome: |bytes|::BufferGrowOutcome = match |compiler_request|::buffer_push_owner(move buffer, 1u32, 1u32, @core_id[..], @default_id[..]) {
             |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes|::BufferGrowOutcome::Ok { buffer as s0 } ->
-                match |ocreq|::buffer_push_field(move s0, "app") {
+                match |compiler_request|::buffer_push_field(move s0, "app") {
                     |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                        match |ocreq|::buffer_push_field(move s1, app_lineage) {
+                        match |compiler_request|::buffer_push_field(move s1, app_lineage) {
                             |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                             |bytes|::BufferGrowOutcome::Ok { buffer as s2 } ->
-                                match |ocreq|::buffer_push_field(move s2, @workspace[..]) {
+                                match |compiler_request|::buffer_push_field(move s2, @workspace[..]) {
                                     |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                     |bytes|::BufferGrowOutcome::Ok { buffer as s3 } ->
-                                        match |ocreq|::buffer_push_field(move s3, @app_id[..]) {
+                                        match |compiler_request|::buffer_push_field(move s3, @app_id[..]) {
                                             |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                             |bytes|::BufferGrowOutcome::Ok { buffer as s4 } ->
-                                                match |ocreq|::buffer_push_field(move s4, @app_id[..]) {
+                                                match |compiler_request|::buffer_push_field(move s4, @app_id[..]) {
                                                     |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                         |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                     |bytes|::BufferGrowOutcome::Ok { buffer as s5 } ->
-                                                        match |ocreq|::buffer_push_field(move s5, "app") {
+                                                        match |compiler_request|::buffer_push_field(move s5, "app") {
                                                             |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                                 |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                             |bytes|::BufferGrowOutcome::Ok { buffer as s6 } ->
@@ -1362,11 +1362,11 @@ machine build_capture_request(
                                                                             |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                                                 |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                                             |bytes|::BufferGrowOutcome::Ok { buffer as s8 } ->
-                                                                                match push_ocreq_snap_file(move s8, "build.omg", app_build) {
+                                                                                match push_compiler_request_snap_file(move s8, "build.omg", app_build) {
                                                                                     |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                                                         |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                                                                                     |bytes|::BufferGrowOutcome::Ok { buffer as s9 } ->
-                                                                                        push_ocreq_snap_file(move s9, "main.omg", program_source)
+                                                                                        push_compiler_request_snap_file(move s9, "main.omg", program_source)
                                                                                 }
                                                                         }
                                                                 }
@@ -1410,7 +1410,7 @@ machine build_capture_request(
                                 |bytes|::BufferGrowOutcome::Failed { buffer: move request_out }
                             },
                             |bytes|::BufferGrowOutcome::Ok { buffer as e2 } ->
-                                match |ocreq|::buffer_push_field(move e2, "system") {
+                                match |compiler_request|::buffer_push_field(move e2, "system") {
                                     |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |bytes|::buffer_close(move kept);
                                         |bytes|::BufferGrowOutcome::Failed { buffer: move request_out }
@@ -1436,7 +1436,7 @@ machine build_capture_request(
                                                             |bytes|::BufferGrowOutcome::Ok { buffer as sub_ready } -> {
                                                                 let s_raw: @[u8] = |pages|::as_slice::<u8>(@sub_ready.run);
                                                                 let s_limit: u64 = |bytes|::min_u64(sub_ready.length, s_raw.length);
-                                                                let req_outcome: |bytes|::BufferGrowOutcome = |ocreq|::append_ocreq_packet_custom(
+                                                                let req_outcome: |bytes|::BufferGrowOutcome = |compiler_request|::append_compiler_request_packet_custom(
                                                                     @s_raw[0..s_limit],
                                                                     4u32,
                                                                     "alpha_bootstrap",
@@ -1759,7 +1759,7 @@ machine run_all_five_with_buffers(
                 match |bytes|::buffer_push_slice(move i0, @default_id[..]) {
                     |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes|::BufferGrowOutcome::Ok { buffer as i1 } ->
-                        match |ocreq|::buffer_push_field(move i1, "omega_language_core") {
+                        match |compiler_request|::buffer_push_field(move i1, "omega_language_core") {
                             |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
                             |bytes|::BufferGrowOutcome::Ok { buffer as i2 } ->
                                 match |bytes|::buffer_push_u32_le(move i2, 1u32) {
@@ -1924,7 +1924,7 @@ machine run_first_four_with_driver(
                             mutable sys_lineage: [u8; 43];
                             build_sys_lineage(@lib_id, @mutable sys_lineage);
                             mutable sys_key: [u8; 32];
-                            match |ocreq|::blake3_package_key("system", @sys_lineage[..], @mutable sys_key) {
+                            match |compiler_request|::blake3_package_key("system", @sys_lineage[..], @mutable sys_key) {
                                 false -> |control_runner|::ControlEvalOutcome::Failed { reports_json: move reports_json },
                                 true ->
                                     match |bytes|::buffer_open(4096u64) {
@@ -2320,7 +2320,7 @@ machine run_four_cases_with_drv(
                                                     mutable changed_system_lineage: [u8; 43];
                                                     build_sys_lineage_4(@changed_library_id, @mutable changed_system_lineage);
                                                     mutable changed_system_key: [u8; 32];
-                                                    match |ocreq|::blake3_package_key("system", @changed_system_lineage[..], @mutable changed_system_key) {
+                                                    match |compiler_request|::blake3_package_key("system", @changed_system_lineage[..], @mutable changed_system_key) {
                                                         false -> |control_runner|::ControlEvalOutcome::Failed { reports_json: move j3 },
                                                         true ->
                                                             match |bytes|::buffer_open(4096u64) {
@@ -2499,7 +2499,7 @@ machine run_single_installed_round(
                             sys_lineage[41] = 101u8;
                             sys_lineage[42] = 109u8;
                             mutable sys_key: [u8; 32];
-                            match |ocreq|::blake3_package_key("system", @sys_lineage[..], @mutable sys_key) {
+                            match |compiler_request|::blake3_package_key("system", @sys_lineage[..], @mutable sys_key) {
                                 false -> |control_runner|::ControlEvalOutcome::Failed { reports_json: move reports_json },
                                 true ->
                                     match |bytes|::buffer_open(4096u64) {

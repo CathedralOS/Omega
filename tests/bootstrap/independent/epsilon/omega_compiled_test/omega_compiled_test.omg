@@ -1,17 +1,16 @@
 // Omega translation of `tests/bootstrap/independent/epsilon/omega_compiled_test.py`.
 //
-// Compiles the full Omega bootstrap compiler (OCREQ V1) through
+// Compiles the full Omega bootstrap compiler (compiler request v1) through
 // Profile-2 Epsilon -> Delta -> Gamma -> native, verifies `program.omg` against
 // the interpreted evaluator, and executes the complete multifile & installed controls.
 
 use control_runner.omg;
 use installed_controls.omg;
-use ocreq_controls_part1.omg;
-use ocreq_controls_part2.omg;
+use compiler_request_controls.omg;
 use {epsilon_bootstrap_common}/bytes.omg;
 use {epsilon_bootstrap_common}/composition.omg;
 use {epsilon_bootstrap_common}/json_helpers.omg;
-use {epsilon_bootstrap_common}/ocreq.omg;
+use {epsilon_bootstrap_common}/compiler_request.omg;
 use {epsilon_bootstrap_common}/process.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -418,6 +417,7 @@ machine count_delta_defs(
                         reaches none
                         requires bytes.length > 5u64
                         requires offset >= cursor && offset < bytes.length - 5u64
+                        requires after_prefix == offset + 5u64
                         requires !(selected_branch)
                     {
                         let name_end: u64 = skip_def_name(bytes, after_prefix);
@@ -1156,7 +1156,7 @@ public machine run_omega_compiled(
                                 false
                             },
                             |bytes|::BufferOpenOutcome::Ok { buffer as entry_init } ->
-                                match blocks? read_joined_file(repo_root, "tests/bootstrap/conformance/omega/main_ocreq.epsilon", move entry_init) {
+                                match blocks? read_joined_file(repo_root, "tests/bootstrap/conformance/omega/main_compiler_request.epsilon", move entry_init) {
                                     |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |bytes|::buffer_close(move kept);
                                         |bytes|::buffer_close(move closure_buf);
@@ -1241,7 +1241,7 @@ public machine run_omega_compiled(
                     |bytes|::BufferGrowOutcome::Ok { buffer as source_buf } -> {
                         let s_raw: @[u8] = |pages|::as_slice::<u8>(@source_buf.run);
                         let source_slice: @[u8] = @s_raw[0..|bytes|::min_u64(source_buf.length, s_raw.length)];
-                        let wrote_src: bool8 = blocks? |control_runner|::write_artifact_in_dir(work_dir, "omega-ocreq.epsilon", source_slice);
+                        let wrote_src: bool8 = blocks? |control_runner|::write_artifact_in_dir(work_dir, "omega-compiler-request.epsilon", source_slice);
                         match wrote_src {
                             false -> {
                                 |bytes|::buffer_close(move source_buf);
@@ -1322,7 +1322,7 @@ public machine run_omega_compiled(
                 |bytes|::buffer_close(move obs_err);
                 let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
                 let obs_slice: @[u8] = @obs_raw[0..|bytes|::min_u64(obs_buf.length, obs_raw.length)];
-                let wrote_obs: bool8 = blocks? |control_runner|::write_artifact_in_dir(work_dir, "omega-ocreq.observation", obs_slice);
+                let wrote_obs: bool8 = blocks? |control_runner|::write_artifact_in_dir(work_dir, "omega-compiler-request.observation", obs_slice);
                 match wrote_obs {
                     false -> {
                         |bytes|::buffer_close(move obs_buf);
@@ -1460,7 +1460,7 @@ public machine run_omega_compiled(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: bool8 = match blocks? compile_stage_p2(work_dir, delta_exe, gamma_exe, support, linked_slice, "omega-ocreq", host_kind) {
+        let outcome: bool8 = match blocks? compile_stage_p2(work_dir, delta_exe, gamma_exe, support, linked_slice, "omega-compiler-request", host_kind) {
             StageCompileOutcome::Failed -> false,
             StageCompileOutcome::Ok { gamma as omega_gamma, image as omega_image, exe_path as omega_exe_buf, dt_delta_ticks as dt_o_delta_ticks, dt_gamma_ticks as dt_o_gamma_ticks } -> {
                 let ok: bool8 = blocks? verify_program_omg_and_controls(
@@ -1626,7 +1626,7 @@ public machine run_omega_compiled(
         let outcome: bool8 = match |bytes|::buffer_open(program_src.length +| 256u64) {
             |bytes|::BufferOpenOutcome::Failed -> false,
             |bytes|::BufferOpenOutcome::Ok { buffer as vr_init } ->
-                match |ocreq|::build_single_file_ocreq(program_src, "program.omg", false, "", move vr_init) {
+                match |compiler_request|::build_single_file_compiler_request(program_src, "program.omg", false, "", move vr_init) {
                     |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |bytes|::buffer_close(move kept);
                         false
@@ -1793,7 +1793,7 @@ public machine run_omega_compiled(
         crashes? Trap
         crashes? Abort
     {
-        let wrote_tape: bool8 = blocks? |control_runner|::write_artifact_in_dir(work_dir, "omega-ocreq.tape", tape_slice);
+        let wrote_tape: bool8 = blocks? |control_runner|::write_artifact_in_dir(work_dir, "omega-compiler-request.tape", tape_slice);
         let outcome: bool8 = match wrote_tape {
             false -> false,
             true -> {
@@ -1976,7 +1976,7 @@ public machine run_omega_compiled(
             |bytes|::BufferOpenOutcome::Failed -> false,
             |bytes|::BufferOpenOutcome::Ok { buffer as controls_init } -> {
                 mutable case_counter: u64 = 0u64;
-                match blocks? |ocreq_controls_part1|::run_ocreq_controls_part1(
+                match blocks? |compiler_request_controls|::run_compiler_request_controls(
                         repo_root,
                         work_dir,
                         omega_exe,
@@ -1989,31 +1989,18 @@ public machine run_omega_compiled(
                         |bytes|::buffer_close(move stopped);
                         false
                     },
-                    |control_runner|::ControlEvalOutcome::Ok { reports_json as after_part1 } ->
-                        match blocks? |ocreq_controls_part2|::run_ocreq_controls_part2(
+                    |control_runner|::ControlEvalOutcome::Ok { reports_json as after_controls } ->
+                        match blocks? |installed_controls|::run_installed_controls(
                                 repo_root,
                                 work_dir,
-                                omega_exe,
+                                evaluator_exe,
+                                eval_delta,
+                                closure_slice,
+                                entry_slice,
                                 host_kind,
-                                move after_part1,
+                                move after_controls,
                                 @mutable case_counter
                             ) {
-                            |control_runner|::ControlEvalOutcome::Failed { reports_json as stopped } -> {
-                                |bytes|::buffer_close(move stopped);
-                                false
-                            },
-                            |control_runner|::ControlEvalOutcome::Ok { reports_json as after_part2 } ->
-                                match blocks? |installed_controls|::run_installed_controls(
-                                        repo_root,
-                                        work_dir,
-                                        evaluator_exe,
-                                        eval_delta,
-                                        closure_slice,
-                                        entry_slice,
-                                        host_kind,
-                                        move after_part2,
-                                        @mutable case_counter
-                                    ) {
                                     |control_runner|::ControlEvalOutcome::Failed { reports_json as stopped } -> {
                                         |bytes|::buffer_close(move stopped);
                                         false
@@ -2044,7 +2031,6 @@ public machine run_omega_compiled(
                                         ok
                                     }
                                 }
-                        }
                 }
             }
         };

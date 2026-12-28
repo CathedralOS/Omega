@@ -1,5 +1,5 @@
 use {compiler_cases}/buffer.omg;
-use {construct_lib}/alpha_ocreq.omg as alpha;
+use {construct_lib}/alpha_compiler_request.omg as alpha;
 
 // Indices refer to the hosted graph until every owner has its captured
 // identity. Only the final permutation determines wire ordinals.
@@ -51,7 +51,7 @@ public machine insert_package(
     terminates?
     reaches none
 {
-    let outcome: bool8 = match subject.count < |alpha|::OCREQ_MAX_PACKAGES && index < |alpha|::OCREQ_MAX_PACKAGES {
+    let outcome: bool8 = match subject.count < |alpha|::COMPILER_REQUEST_MAX_PACKAGES && index < |alpha|::COMPILER_REQUEST_MAX_PACKAGES {
         false -> false,
         true -> {
             let position: u64 = subject.count;
@@ -163,7 +163,7 @@ public machine insert_edge(
     reaches none
 {
     let position: u64 = subject.edge_count;
-    let outcome: bool8 = match position < |alpha|::OCREQ_MAX_EDGES && edge.start < edge.end && edge.end <= names.length {
+    let outcome: bool8 = match position < |alpha|::COMPILER_REQUEST_MAX_EDGES && edge.start < edge.end && edge.end <= names.length {
         false -> false,
         true -> {
             subject.edge_count = position + 1u64;

@@ -265,7 +265,7 @@ public machine execute_single_omega_fixture(
     {
         let outcome: bool8 = match blocks? |requests|::append_repo_relative_file(
                 repo_root,
-                "tests/bootstrap/conformance/omega/main_ocreq.epsilon",
+                "tests/bootstrap/conformance/omega/main_compiler_request.epsilon",
                 move closure_buffer
             ) {
             |sources|::ReadFileOutcome::Failed { buffer as kept } -> {
@@ -366,7 +366,7 @@ public machine execute_single_omega_fixture(
         let outcome: bool8 = match program_buffer.length <= program_bytes.length && source_buffer.length <= source_bytes.length {
             false -> false,
             true ->
-                match |requests|::frame_ocreq_request(@program_bytes[0..program_buffer.length], "program.omg", open_buffer_or_trap(4096u64)) {
+                match |requests|::frame_compiler_request(@program_bytes[0..program_buffer.length], "program.omg", open_buffer_or_trap(4096u64)) {
                     |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer|::buffer_close(move kept);
                         false

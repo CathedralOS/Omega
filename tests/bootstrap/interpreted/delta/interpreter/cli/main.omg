@@ -5,7 +5,7 @@ use {gate_lib}/epsilon_syntax.omg;
 use {gate_lib}/epsilon_vectors.omg;
 use {gate_lib}/frames.omg as wire_frames;
 use {gate_lib}/identity.omg as ident;
-use {gate_lib}/ocreq.omg;
+use {gate_lib}/compiler_request.omg;
 use {gate_lib}/process.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -4792,7 +4792,7 @@ machine run_gate(
                                         1i32
                                     },
                                     true -> {
-                                        let prepared: |ocreq|::GammaProgramOutcome = blocks? prepare_for_host(
+                                        let prepared: |compiler_request|::GammaProgramOutcome = blocks? prepare_for_host(
                                             repo_root,
                                             work_dir,
                                             host_name,
@@ -4900,13 +4900,13 @@ machine run_gate(
     }
 
     machine empty_gamma_failed(
-    ) -> |ocreq|::GammaProgramOutcome
+    ) -> |compiler_request|::GammaProgramOutcome
         blocks?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
     {
-        |ocreq|::GammaProgramOutcome {
+        |compiler_request|::GammaProgramOutcome {
             ok: false,
             runner_path: open_zero_buffer(),
             prefix_bytes: open_zero_buffer()
@@ -4921,7 +4921,7 @@ machine run_gate(
         artifact_name: @[u8],
         gamma_source: @[u8],
         timeout_seconds: u64
-    ) -> |ocreq|::GammaProgramOutcome
+    ) -> |compiler_request|::GammaProgramOutcome
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
@@ -4932,8 +4932,8 @@ machine run_gate(
             false -> true,
             true -> blocks? reconstruct_gamma_ref(repo_root, work_dir, timeout_seconds)
         };
-        let outcome: |ocreq|::GammaProgramOutcome = match gamma_runner_ok {
-            false -> |ocreq|::GammaProgramOutcome {
+        let outcome: |compiler_request|::GammaProgramOutcome = match gamma_runner_ok {
+            false -> |compiler_request|::GammaProgramOutcome {
                     ok: false,
                     runner_path: open_zero_buffer(),
                     prefix_bytes: open_zero_buffer()
@@ -4941,7 +4941,7 @@ machine run_gate(
             true ->
                 match |byte_buffer|::buffer_open(work_dir.length +| 64u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed ->
-                        |ocreq|::GammaProgramOutcome {
+                        |compiler_request|::GammaProgramOutcome {
                             ok: false,
                             runner_path: open_zero_buffer(),
                             prefix_bytes: open_zero_buffer()
@@ -4950,7 +4950,7 @@ machine run_gate(
                         match |sources|::join_path(work_dir, artifact_name, move path_init) {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                 |byte_buffer|::buffer_close(move kept_buffer);
-                                |ocreq|::GammaProgramOutcome {
+                                |compiler_request|::GammaProgramOutcome {
                                     ok: false,
                                     runner_path: open_zero_buffer(),
                                     prefix_bytes: open_zero_buffer()
@@ -4960,7 +4960,7 @@ machine run_gate(
                                 match |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
                                     |byte_buffer|::BufferOpenOutcome::Failed -> {
                                         |byte_buffer|::buffer_close(move art_path);
-                                        |ocreq|::GammaProgramOutcome {
+                                        |compiler_request|::GammaProgramOutcome {
                                             ok: false,
                                             runner_path: open_zero_buffer(),
                                             prefix_bytes: open_zero_buffer()
@@ -4971,7 +4971,7 @@ machine run_gate(
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                                 |byte_buffer|::buffer_close(move kept_buffer);
                                                 |byte_buffer|::buffer_close(move art_path);
-                                                |ocreq|::GammaProgramOutcome {
+                                                |compiler_request|::GammaProgramOutcome {
                                                     ok: false,
                                                     runner_path: open_zero_buffer(),
                                                     prefix_bytes: open_zero_buffer()
@@ -4987,12 +4987,12 @@ machine run_gate(
                                                         blocks? empty_gamma_failed()
                                                     },
                                                     true -> {
-                                                        let res: |ocreq|::GammaProgramOutcome = match |byte_buffer|::bytes_equal(host_name, "gamma") {
+                                                        let res: |compiler_request|::GammaProgramOutcome = match |byte_buffer|::bytes_equal(host_name, "gamma") {
                                                             true ->
                                                                 match ref_path.length <= ref_raw.length && ref_path.length > 0u64 {
                                                                     false -> blocks? empty_gamma_failed(),
                                                                     true ->
-                                                                        blocks? |ocreq|::prepare_gamma_program(
+                                                                        blocks? |compiler_request|::prepare_gamma_program(
                                                                             repo_root,
                                                                             host_name,
                                                                             @ref_raw[0..ref_path.length],
@@ -5005,7 +5005,7 @@ machine run_gate(
                                                                 match host_runner.length > 0u64 {
                                                                     false -> blocks? empty_gamma_failed(),
                                                                     true ->
-                                                                        blocks? |ocreq|::prepare_gamma_program(
+                                                                        blocks? |compiler_request|::prepare_gamma_program(
                                                                             repo_root,
                                                                             host_name,
                                                                             host_runner,

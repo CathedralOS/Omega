@@ -4,7 +4,7 @@ use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg;
 use {compiler_cases}/wire.omg;
 use {gate_lib}/frames.omg as wire_frames;
-use {gate_lib}/ocreq.omg;
+use {gate_lib}/compiler_request.omg;
 use {gate_lib}/process.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -182,7 +182,7 @@ machine check_tape_and_report(
                                     match wrote {
                                         false -> false,
                                         true -> {
-                                            let ran: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, expected_exit, timeout_seconds);
+                                            let ran: bool8 = blocks? |compiler_request|::run_alpha_tape(repo_root, tape_bytes, expected_exit, timeout_seconds);
                                             match ran {
                                                 false -> {},
                                                 true -> print_tape_summary(case_name, tape_bytes, expected_exit)

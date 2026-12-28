@@ -247,7 +247,7 @@ for input in \
   "$OMEGA_PATH_OMEGA_OUTCOME_ENTRY" \
   "$OMEGA_PATH_OMEGA_REQUEST_ENTRY" \
   "$OMEGA_PATH_OMEGA_REQUEST_FIXTURE" \
-  "$OMEGA_PATH_OMEGA_OCREQ_ENTRY"
+  "$OMEGA_PATH_OMEGA_COMPILER_REQUEST_ENTRY"
 do
   [ -f "$input" ] && [ -s "$input" ] && [ ! -L "$input" ] ||
     fail "missing or misplaced test input: $input"
@@ -258,7 +258,7 @@ require_omega_executable_entries
 refusal=$OMEGA_PATH_OMEGA_EXECUTABLE_ENTRIES/values/implicit_discard.omg
 [ -f "$refusal" ] && [ -s "$refusal" ] && [ ! -L "$refusal" ] ||
   fail "missing or misplaced test input: $refusal"
-if cmp -s "$OMEGA_PATH_OMEGA_OCREQ_ENTRY" "$refusal"; then
+if cmp -s "$OMEGA_PATH_OMEGA_COMPILER_REQUEST_ENTRY" "$refusal"; then
   fail "program.omg duplicates the implicit-discard refusal"
 else
   [ "$?" -eq 1 ] || fail "cannot compare program.omg with the implicit-discard refusal"

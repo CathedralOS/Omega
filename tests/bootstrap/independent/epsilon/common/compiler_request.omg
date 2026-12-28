@@ -1,0 +1,277 @@
+// Thin zero-copy facade over `{bootstrap_common}/compiler_request.omg` and
+// `{bootstrap_common}/byte_buffer.omg` for `tests/bootstrap/independent/epsilon/common/`.
+
+use bytes.omg as byte_buffer;
+use {bootstrap_common}/byte_buffer.omg as shared_buffer;
+use {bootstrap_common}/compiler_request.omg as shared_compiler_request;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const COMPILER_REQUEST_SUBJECT_LIMIT: u64 = 201326592u64;
+public const COMPILER_REQUEST_INVOCATION_LIMIT: u64 = 1048576u64;
+
+public machine buffer_push_u16_le(
+    buffer: |byte_buffer|::ByteBuffer,
+    value: u16
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_buffer|::buffer_push_u16_le(|byte_buffer|::to_shared_buffer(move buffer), value))
+}
+
+public machine buffer_push_u64_be(
+    buffer: |byte_buffer|::ByteBuffer,
+    value: u64
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_buffer|::buffer_push_u64_be(|byte_buffer|::to_shared_buffer(move buffer), value))
+}
+
+public machine buffer_push_u64_le(
+    buffer: |byte_buffer|::ByteBuffer,
+    value: u64
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_buffer|::buffer_push_u64_le(|byte_buffer|::to_shared_buffer(move buffer), value))
+}
+
+public machine buffer_push_field(
+    buffer: |byte_buffer|::ByteBuffer,
+    payload: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::push_field(|byte_buffer|::to_shared_buffer(move buffer), payload))
+}
+
+public machine buffer_push_hash_field_be(
+    buffer: |byte_buffer|::ByteBuffer,
+    payload: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::push_hash_field_be(|byte_buffer|::to_shared_buffer(move buffer), payload))
+}
+
+public machine buffer_push_owner(
+    buffer: |byte_buffer|::ByteBuffer,
+    owner_kind: u32,
+    build_mode: u32,
+    core_digest: @[u8],
+    default_digest: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::push_owner(
+        |byte_buffer|::to_shared_buffer(move buffer),
+        owner_kind,
+        build_mode,
+        core_digest,
+        default_digest
+    ))
+}
+
+public machine compute_compiler_request_commitment(
+    subject_bytes: @[u8],
+    digest_output: @mutable [u8; 32]
+) -> bool8
+    reaches none
+{
+    |shared_compiler_request|::compute_compiler_request_commitment(subject_bytes, digest_output);
+    true
+}
+
+public machine append_compiler_request_packet_custom(
+    subject_bytes: @[u8],
+    product_tag: u32,
+    target_profile: @[u8],
+    has_commitment_override: bool8,
+    commitment_override: @[u8],
+    output_buffer: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |byte_buffer|::BufferGrowOutcome = match target_profile.length <= 65536u64 {
+        false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output_buffer },
+        true ->
+            |byte_buffer|::from_shared_grow(|shared_compiler_request|::wrap_compiler_request_subject_custom(
+                |byte_buffer|::to_shared_buffer(move output_buffer),
+                subject_bytes,
+                product_tag,
+                target_profile,
+                has_commitment_override,
+                commitment_override
+            ))
+    };
+    outcome
+}
+
+public machine build_single_file_compiler_request(
+    source_bytes: @[u8],
+    snapshot_path: @[u8],
+    has_custom_lineage_field: bool8,
+    custom_lineage_field: @[u8],
+    output_buffer: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    mutable cleared_buffer: |byte_buffer|::ByteBuffer = move output_buffer;
+    |byte_buffer|::buffer_clear(@mutable cleared_buffer);
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::push_compiler_request(
+        |byte_buffer|::to_shared_buffer(move cleared_buffer),
+        source_bytes,
+        snapshot_path,
+        has_custom_lineage_field,
+        custom_lineage_field
+    ))
+}
+
+public machine blake3_package_key(
+    package_name: @[u8],
+    lineage_payload: @[u8],
+    digest_output: @mutable [u8; 32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |shared_compiler_request|::blake3_package_key(package_name, lineage_payload, digest_output)
+}
+
+public machine compare_digest_32(
+    left: @[u8],
+    right: @[u8]
+) -> i32
+    reaches none
+{
+    |shared_compiler_request|::compare_digest_32(left, right)
+}
+
+public machine append_epsilon_literal(
+    bytes: @[u8],
+    output_buffer: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::append_epsilon_literal(bytes, |byte_buffer|::to_shared_buffer(move output_buffer)))
+}
+
+machine to_shared_grow(
+    outcome: |byte_buffer|::BufferGrowOutcome
+) -> |shared_buffer|::BufferGrowOutcome
+    reaches none
+{
+    let converted: |shared_buffer|::BufferGrowOutcome = match outcome {
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> |shared_buffer|::BufferGrowOutcome::Ok { buffer: |byte_buffer|::to_shared_buffer(move buffer) },
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer } ->
+            |shared_buffer|::BufferGrowOutcome::Failed { buffer: |byte_buffer|::to_shared_buffer(move buffer) }
+    };
+    converted
+}
+
+public machine fill_repeated_32(
+    target_bytes: @mutable [u8; 32],
+    byte_value: u8
+)
+    reaches none
+{
+    |shared_compiler_request|::fill_repeated_32(target_bytes, byte_value);
+}
+
+public machine push_workspace_lineage(
+    buffer: |byte_buffer|::ByteBuffer,
+    workspace_digest: @[u8],
+    member_path: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    requires workspace_digest.length == 32u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::push_workspace_lineage(
+        |byte_buffer|::to_shared_buffer(move buffer),
+        workspace_digest,
+        member_path
+    ))
+}
+
+public machine grow_push_u32_le(
+    outcome: |byte_buffer|::BufferGrowOutcome,
+    value: u32
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::grow_push_u32_le(to_shared_grow(move outcome), value))
+}
+
+public machine grow_push_field(
+    outcome: |byte_buffer|::BufferGrowOutcome,
+    payload: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::grow_push_field(to_shared_grow(move outcome), payload))
+}
+
+public machine grow_push_owner(
+    outcome: |byte_buffer|::BufferGrowOutcome,
+    owner_kind: u32,
+    build_mode: u32,
+    core_digest: @[u8],
+    default_digest: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::grow_push_owner(
+        to_shared_grow(move outcome),
+        owner_kind,
+        build_mode,
+        core_digest,
+        default_digest
+    ))
+}
+
+public machine grow_push_edge(
+    outcome: |byte_buffer|::BufferGrowOutcome,
+    requester_index: u32,
+    scope_tag: u32,
+    alias_bytes: @[u8],
+    target_index: u32
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::grow_push_edge(
+        to_shared_grow(move outcome),
+        requester_index,
+        scope_tag,
+        alias_bytes,
+        target_index
+    ))
+}

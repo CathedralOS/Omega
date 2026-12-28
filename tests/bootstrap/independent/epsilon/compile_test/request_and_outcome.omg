@@ -1,10 +1,10 @@
-// Request/UTF-8, OCREQ V1 lineage/provenance/collision/phase3, header
+// Request/UTF-8, compiler request v1 lineage/provenance/collision/phase3, header
 // mutation, envelope refusal, and Outcome V1 verification for `epsilon_compile_test`.
 
 use compile_helpers.omg as helpers;
-use vectors_ocreq.omg;
+use vectors_compiler_request.omg;
 use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
-use {epsilon_bootstrap_common}/ocreq.omg;
+use {epsilon_bootstrap_common}/compiler_request.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
@@ -92,7 +92,7 @@ machine verify_six_request_cases(
     evaluator_exe: @[u8],
     closure: @[u8],
     request_source: @[u8],
-    valid_ocreq: @[u8]
+    valid_compiler_request: @[u8]
 ) -> bool8
     blocks?
     terminates?
@@ -102,11 +102,11 @@ machine verify_six_request_cases(
 {
     let unicode_payload: [u8; 4] = [240u8, 144u8, 128u8, 128u8];
     let surrogate_payload: [u8; 3] = [237u8, 160u8, 128u8];
-    let ok0: bool8 = blocks? check_one(work_dir, request_exe, evaluator_exe, closure, request_source, 0u64, valid_ocreq, "request-reference-ocreq");
+    let ok0: bool8 = blocks? check_one(work_dir, request_exe, evaluator_exe, closure, request_source, 0u64, valid_compiler_request, "request-reference-compiler-request");
     let ok1: bool8 = match ok0 {
         false -> false,
         true ->
-            match valid_ocreq.length >= 1u64 {
+            match valid_compiler_request.length >= 1u64 {
                 false -> false,
                 true ->
                     blocks? check_one(
@@ -116,7 +116,7 @@ machine verify_six_request_cases(
                         closure,
                         request_source,
                         1u64,
-                        @valid_ocreq[0..valid_ocreq.length - 1u64],
+                        @valid_compiler_request[0..valid_compiler_request.length - 1u64],
                         "request-reference-truncated"
                     )
             }
@@ -127,7 +127,7 @@ machine verify_six_request_cases(
     };
     let ok3: bool8 = match ok2 {
         false -> false,
-        true -> blocks? check_mutated_identity(work_dir, request_exe, evaluator_exe, closure, request_source, valid_ocreq)
+        true -> blocks? check_mutated_identity(work_dir, request_exe, evaluator_exe, closure, request_source, valid_compiler_request)
     };
     let ok4: bool8 = match ok3 {
         false -> false,
@@ -144,7 +144,7 @@ machine verify_six_request_cases(
         evaluator_exe: @[u8],
         closure: @[u8],
         request_source: @[u8],
-        valid_ocreq: @[u8]
+        valid_compiler_request: @[u8]
     ) -> bool8
         blocks?
         terminates?
@@ -152,10 +152,10 @@ machine verify_six_request_cases(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: bool8 = match valid_ocreq.length >= 1u64 {
+        let outcome: bool8 = match valid_compiler_request.length >= 1u64 {
             false -> false,
             true ->
-                match |byte_buffer|::buffer_open(valid_ocreq.length +| 1u64) {
+                match |byte_buffer|::buffer_open(valid_compiler_request.length +| 1u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as pay_init } ->
                         match |byte_buffer|::buffer_push_byte(move pay_init, 88u8) {
@@ -164,7 +164,7 @@ machine verify_six_request_cases(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_head } ->
-                                match |byte_buffer|::buffer_push_slice(move pay_head, @valid_ocreq[1..valid_ocreq.length]) {
+                                match |byte_buffer|::buffer_push_slice(move pay_head, @valid_compiler_request[1..valid_compiler_request.length]) {
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |byte_buffer|::buffer_close(move kept);
                                         false
@@ -539,7 +539,7 @@ machine verify_utf8_prefix_matrix(
 
 machine verify_header_mutations_and_refusals(
     request_exe: @[u8],
-    valid_ocreq: @[u8]
+    valid_compiler_request: @[u8]
 ) -> bool8
     blocks?
     terminates?
@@ -547,15 +547,15 @@ machine verify_header_mutations_and_refusals(
     crashes? Trap
     crashes? Abort
 {
-    let mut_ok: bool8 = blocks? check_header_byte_mutations(request_exe, valid_ocreq, 0u64);
+    let mut_ok: bool8 = blocks? check_header_byte_mutations(request_exe, valid_compiler_request, 0u64);
     transition mut_ok {
         false -> false,
-        true -> blocks? check_envelope_refusals(request_exe, valid_ocreq)
+        true -> blocks? check_envelope_refusals(request_exe, valid_compiler_request)
     }
 
     machine check_header_byte_mutations(
         request_exe: @[u8],
-        valid_ocreq: @[u8],
+        valid_compiler_request: @[u8],
         byte_index: u64
     ) -> bool8
         blocks?
@@ -566,12 +566,12 @@ machine verify_header_mutations_and_refusals(
     {
         transition byte_index >= 8u64 {
             true -> true,
-            false -> blocks? check_header_byte_mutations_advance(request_exe, valid_ocreq, byte_index)
+            false -> blocks? check_header_byte_mutations_advance(request_exe, valid_compiler_request, byte_index)
         }
 
         machine check_header_byte_mutations_advance(
             request_exe: @[u8],
-            valid_ocreq: @[u8],
+            valid_compiler_request: @[u8],
             byte_index: u64
         ) -> bool8
             blocks?
@@ -581,17 +581,17 @@ machine verify_header_mutations_and_refusals(
             crashes? Abort
             requires byte_index < 8u64
         {
-            let selected_branch: bool8 = blocks? check_one_header_mutation(request_exe, valid_ocreq, byte_index);
+            let selected_branch: bool8 = blocks? check_one_header_mutation(request_exe, valid_compiler_request, byte_index);
             transition selected_branch {
                 false -> false,
-                true -> blocks? check_header_byte_mutations(request_exe, valid_ocreq, byte_index + 1u64)
+                true -> blocks? check_header_byte_mutations(request_exe, valid_compiler_request, byte_index + 1u64)
             }
         }
     }
 
     machine check_one_header_mutation(
         request_exe: @[u8],
-        valid_ocreq: @[u8],
+        valid_compiler_request: @[u8],
         byte_index: u64
     ) -> bool8
         blocks?
@@ -600,13 +600,13 @@ machine verify_header_mutations_and_refusals(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: bool8 = match byte_index < valid_ocreq.length {
+        let outcome: bool8 = match byte_index < valid_compiler_request.length {
             false -> false,
             true ->
-                match |byte_buffer|::buffer_open(valid_ocreq.length +| 1u64) {
+                match |byte_buffer|::buffer_open(valid_compiler_request.length +| 1u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as mut_init } ->
-                        match |byte_buffer|::buffer_push_slice(move mut_init, valid_ocreq) {
+                        match |byte_buffer|::buffer_push_slice(move mut_init, valid_compiler_request) {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |byte_buffer|::buffer_close(move kept);
                                 false
@@ -692,7 +692,7 @@ machine verify_header_mutations_and_refusals(
 
     machine check_envelope_refusals(
         request_exe: @[u8],
-        valid_ocreq: @[u8]
+        valid_compiler_request: @[u8]
     ) -> bool8
         blocks?
         terminates?
@@ -711,25 +711,25 @@ machine verify_header_mutations_and_refusals(
         };
         let ok3: bool8 = match ok2 {
             false -> false,
-            true -> blocks? check_trailing_zero_refusal(request_exe, valid_ocreq)
+            true -> blocks? check_trailing_zero_refusal(request_exe, valid_compiler_request)
         };
         let ok4: bool8 = match ok3 {
             false -> false,
-            true -> blocks? check_byte_override_refusal(request_exe, valid_ocreq, 11u64, 128u8, 8i32)
+            true -> blocks? check_byte_override_refusal(request_exe, valid_compiler_request, 11u64, 128u8, 8i32)
         };
         let ok5: bool8 = match ok4 {
             false -> false,
-            true -> blocks? check_byte_override_refusal(request_exe, valid_ocreq, 15u64, 128u8, 12i32)
+            true -> blocks? check_byte_override_refusal(request_exe, valid_compiler_request, 15u64, 128u8, 12i32)
         };
         transition ok5 {
             false -> false,
-            true -> blocks? check_bad_product_refusal(request_exe, valid_ocreq)
+            true -> blocks? check_bad_product_refusal(request_exe, valid_compiler_request)
         }
     }
 
     machine check_trailing_zero_refusal(
         request_exe: @[u8],
-        valid_ocreq: @[u8]
+        valid_compiler_request: @[u8]
     ) -> bool8
         blocks?
         terminates?
@@ -737,10 +737,10 @@ machine verify_header_mutations_and_refusals(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: bool8 = match |byte_buffer|::buffer_open(valid_ocreq.length +| 2u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(valid_compiler_request.length +| 2u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as pay_init } ->
-                match |byte_buffer|::buffer_push_slice(move pay_init, valid_ocreq) {
+                match |byte_buffer|::buffer_push_slice(move pay_init, valid_compiler_request) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         false
@@ -754,9 +754,9 @@ machine verify_header_mutations_and_refusals(
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buf } -> {
                                 let raw: @[u8] = |pages|::as_slice::<u8>(@pay_buf.run);
                                 let limit: u64 = |byte_buffer|::min_u64(pay_buf.length, raw.length);
-                                let ok: bool8 = match valid_ocreq.length <= 2147483647u64 {
+                                let ok: bool8 = match valid_compiler_request.length <= 2147483647u64 {
                                     false -> false,
-                                    true -> blocks? check_envelope_case(request_exe, @raw[0..limit], valid_ocreq.length as i32)
+                                    true -> blocks? check_envelope_case(request_exe, @raw[0..limit], valid_compiler_request.length as i32)
                                 };
                                 |byte_buffer|::buffer_close(move pay_buf);
                                 ok
@@ -769,7 +769,7 @@ machine verify_header_mutations_and_refusals(
 
     machine check_byte_override_refusal(
         request_exe: @[u8],
-        valid_ocreq: @[u8],
+        valid_compiler_request: @[u8],
         patch_offset: u64,
         patch_value: u8,
         expected_offset: i32
@@ -780,13 +780,13 @@ machine verify_header_mutations_and_refusals(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: bool8 = match patch_offset < valid_ocreq.length {
+        let outcome: bool8 = match patch_offset < valid_compiler_request.length {
             false -> false,
             true ->
-                match |byte_buffer|::buffer_open(valid_ocreq.length +| 1u64) {
+                match |byte_buffer|::buffer_open(valid_compiler_request.length +| 1u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as pay_init } ->
-                        match |byte_buffer|::buffer_push_slice(move pay_init, valid_ocreq) {
+                        match |byte_buffer|::buffer_push_slice(move pay_init, valid_compiler_request) {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |byte_buffer|::buffer_close(move kept);
                                 false
@@ -834,7 +834,7 @@ machine verify_header_mutations_and_refusals(
 
     machine check_bad_product_refusal(
         request_exe: @[u8],
-        valid_ocreq: @[u8]
+        valid_compiler_request: @[u8]
     ) -> bool8
         blocks?
         terminates?
@@ -842,18 +842,18 @@ machine verify_header_mutations_and_refusals(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: bool8 = match valid_ocreq.length >= 16u64 {
+        let outcome: bool8 = match valid_compiler_request.length >= 16u64 {
             false -> false,
             true -> {
-                let subject_length: u64 = |byte_buffer|::read_u32_le(valid_ocreq, 8u64) as u64;
+                let subject_length: u64 = |byte_buffer|::read_u32_le(valid_compiler_request, 8u64) as u64;
                 let product_offset: u64 = 16u64 +| subject_length;
-                match product_offset +| 4u64 <= valid_ocreq.length {
+                match product_offset +| 4u64 <= valid_compiler_request.length {
                     false -> false,
                     true ->
-                        match |byte_buffer|::buffer_open(valid_ocreq.length +| 1u64) {
+                        match |byte_buffer|::buffer_open(valid_compiler_request.length +| 1u64) {
                             |byte_buffer|::BufferOpenOutcome::Failed -> false,
                             |byte_buffer|::BufferOpenOutcome::Ok { buffer as pay_init } ->
-                                match |byte_buffer|::buffer_push_slice(move pay_init, valid_ocreq) {
+                                match |byte_buffer|::buffer_push_slice(move pay_init, valid_compiler_request) {
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |byte_buffer|::buffer_close(move kept);
                                         false
@@ -1211,7 +1211,7 @@ public machine verify_request_and_outcome(
         let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as valid_init } ->
-                match |ocreq|::build_single_file_ocreq("machine main() -> u8 { 42 }", "program.omg", false, "", move valid_init) {
+                match |compiler_request|::build_single_file_compiler_request("machine main() -> u8 { 42 }", "program.omg", false, "", move valid_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         false
@@ -1263,15 +1263,15 @@ public machine verify_request_and_outcome(
     {
         let v_raw: @[u8] = |pages|::as_slice::<u8>(@valid_buf.run);
         let v_limit: u64 = |byte_buffer|::min_u64(valid_buf.length, v_raw.length);
-        let valid_ocreq: @[u8] = @v_raw[0..v_limit];
-        let ok_six: bool8 = blocks? verify_six_request_cases(work_dir, request_exe, evaluator_exe, closure, req_source, valid_ocreq);
+        let valid_compiler_request: @[u8] = @v_raw[0..v_limit];
+        let ok_six: bool8 = blocks? verify_six_request_cases(work_dir, request_exe, evaluator_exe, closure, req_source, valid_compiler_request);
         let ok_utf8: bool8 = match ok_six {
             false -> false,
             true -> blocks? verify_utf8_prefix_matrix(request_exe, 8u64)
         };
         let ok_mut: bool8 = match ok_utf8 {
             false -> false,
-            true -> blocks? verify_header_mutations_and_refusals(request_exe, valid_ocreq)
+            true -> blocks? verify_header_mutations_and_refusals(request_exe, valid_compiler_request)
         };
         transition ok_mut {
             false -> false,
@@ -1369,7 +1369,7 @@ public machine verify_request_and_outcome(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as lin_exe_buf } -> {
                         let le_raw: @[u8] = |pages|::as_slice::<u8>(@lin_exe_buf.run);
                         let le_limit: u64 = |byte_buffer|::min_u64(lin_exe_buf.length, le_raw.length);
-                        let verified: bool8 = blocks? |vectors_ocreq|::verify_ocreq_request_and_phase3(request_exe, @le_raw[0..le_limit]);
+                        let verified: bool8 = blocks? |vectors_compiler_request|::verify_compiler_request_and_phase3(request_exe, @le_raw[0..le_limit]);
                         |byte_buffer|::buffer_close(move lin_exe_buf);
                         verified
                     }

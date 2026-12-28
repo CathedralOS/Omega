@@ -34,7 +34,7 @@ record which route constructed that file. Reuse still checks its bound
 identity, rebuilds the lower stages and executes the same Gamma interpreter.
 By default each invocation runs to completion. Supply `--seconds N` to cap
 seed reconstruction, Delta compilation and each subsequent request at N seconds.
-The optional `--omega` step uses the same bootstrap compiler, sealed OCREQ
+The optional `--omega` step uses the same bootstrap compiler, sealed compiler request
 bytes, tape publication check and Alpha program exit check as the
 compiled-host Epsilon evaluator. It checks the bootstrap compiler and entry
 identities before invoking the Gamma interpreter.

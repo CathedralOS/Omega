@@ -5,7 +5,7 @@ use {compiler_cases}/sources.omg;
 use {gate_lib}/epsilon_syntax.omg;
 use {gate_lib}/epsilon_vectors.omg;
 use {gate_lib}/frames.omg as wire_frames;
-use {gate_lib}/ocreq.omg;
+use {gate_lib}/compiler_request.omg;
 use {gate_lib}/process.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -3931,9 +3931,9 @@ machine run_containment_gate(
                 && art_path.length <= art_raw.length {
             false -> false,
             true -> {
-                let prog: |ocreq|::GammaProgramOutcome = match is_gamma {
+                let prog: |compiler_request|::GammaProgramOutcome = match is_gamma {
                     true ->
-                        blocks? |ocreq|::prepare_gamma_program(
+                        blocks? |compiler_request|::prepare_gamma_program(
                             repo_root,
                             host_name,
                             @ref_raw[0..ref_path.length],
@@ -3942,7 +3942,7 @@ machine run_containment_gate(
                             timeout_seconds
                         ),
                     false ->
-                        blocks? |ocreq|::prepare_gamma_program(
+                        blocks? |compiler_request|::prepare_gamma_program(
                             repo_root,
                             host_name,
                             host_runner_arg,
@@ -4385,7 +4385,7 @@ machine run_containment_gate(
                                 false
                             },
                             true -> {
-                                let prog: |ocreq|::GammaProgramOutcome = blocks? prepare_with_art_gamma(
+                                let prog: |compiler_request|::GammaProgramOutcome = blocks? prepare_with_art_gamma(
                                     repo_root,
                                     host_name,
                                     is_gamma,
@@ -4432,7 +4432,7 @@ machine run_containment_gate(
         host_runner_arg: @[u8],
         receipt_bytes: @[u8],
         timeout_seconds: u64
-    ) -> |ocreq|::GammaProgramOutcome
+    ) -> |compiler_request|::GammaProgramOutcome
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
@@ -4440,8 +4440,8 @@ machine run_containment_gate(
         crashes? Abort
     {
         transition is_gamma {
-            true -> blocks? |ocreq|::prepare_gamma_program(repo_root, host_name, ref_eval, receipt_bytes, "", timeout_seconds),
-            false -> blocks? |ocreq|::prepare_gamma_program(repo_root, host_name, host_runner_arg, receipt_bytes, "", timeout_seconds)
+            true -> blocks? |compiler_request|::prepare_gamma_program(repo_root, host_name, ref_eval, receipt_bytes, "", timeout_seconds),
+            false -> blocks? |compiler_request|::prepare_gamma_program(repo_root, host_name, host_runner_arg, receipt_bytes, "", timeout_seconds)
         }
     }
 
@@ -4454,7 +4454,7 @@ machine run_containment_gate(
         receipt_bytes: @[u8],
         artifact_path: @[u8],
         timeout_seconds: u64
-    ) -> |ocreq|::GammaProgramOutcome
+    ) -> |compiler_request|::GammaProgramOutcome
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
@@ -4462,8 +4462,8 @@ machine run_containment_gate(
         crashes? Abort
     {
         transition is_gamma {
-            true -> blocks? |ocreq|::prepare_gamma_program(repo_root, host_name, ref_eval, receipt_bytes, artifact_path, timeout_seconds),
-            false -> blocks? |ocreq|::prepare_gamma_program(repo_root, host_name, host_runner_arg, receipt_bytes, artifact_path, timeout_seconds)
+            true -> blocks? |compiler_request|::prepare_gamma_program(repo_root, host_name, ref_eval, receipt_bytes, artifact_path, timeout_seconds),
+            false -> blocks? |compiler_request|::prepare_gamma_program(repo_root, host_name, host_runner_arg, receipt_bytes, artifact_path, timeout_seconds)
         }
     }
 

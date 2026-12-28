@@ -1,4 +1,4 @@
-// Verify shared OCREQ V1 structured package lineage and Phase 3 vectors
+// Verify shared compiler request v1 structured package lineage and Phase 3 vectors
 // (1:1 conversion of `tests/bootstrap/test_lineage_phase3.py`).
 
 use {system}/virtual_memory/pages.omg;
@@ -18,7 +18,8 @@ machine require_true(
     condition: bool8
 )
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -28,59 +29,80 @@ machine require_true(
 }
 
 machine find_case_by_label(
-    list: @|case_table|::OcreqCaseList,
+    list: @|case_table|::CompilerRequestCaseList,
     target_label: @[u8]
-) -> |case_table|::OcreqCaseMeta
-    reaches none {
-    let total: u64 = |case_table|::ocreq_case_list_count(list);
+) -> |case_table|::CompilerRequestCaseMeta
+    reaches none
+{
+    let total: u64 = |case_table|::compiler_request_case_list_count(list);
     scan(list, target_label, 0u64, total)
 
     machine scan(
-        list: @|case_table|::OcreqCaseList,
+        list: @|case_table|::CompilerRequestCaseList,
         target_label: @[u8],
         case_index: u64,
         total: u64
-    ) -> |case_table|::OcreqCaseMeta
+    ) -> |case_table|::CompilerRequestCaseMeta
         requires case_index <= total
         terminates by total - case_index
-        reaches none {
+        reaches none
+    {
         transition case_index >= total {
             true -> empty_meta(),
             false -> scan_advance(list, target_label, case_index, total)
         }
 
-        machine scan_advance(list: @|case_table|::OcreqCaseList, target_label: @[u8], case_index: u64, total: u64) -> |case_table|::OcreqCaseMeta
-        requires case_index <= total
-        terminates by total - case_index
-        reaches none
-            requires case_index < total {
-                let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(list, case_index);
-                let raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
-                let bounds_ok: bool8 = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start;
-                transition bounds_ok {
-                    false -> empty_meta(),
-                    true ->
-                        scan_step_2(list, target_label, case_index, total, bounds_ok, raw, meta)
-                }
-
-                machine scan_step_2(list: @|case_table|::OcreqCaseList, target_label: @[u8], case_index: u64, total: u64, bounds_ok: bool8, raw: @[u8], meta: |case_table|::OcreqCaseMeta) -> |case_table|::OcreqCaseMeta
-        requires case_index <= total
-        terminates by total - case_index
-        reaches none
+        machine scan_advance(
+            list: @|case_table|::CompilerRequestCaseList,
+            target_label: @[u8],
+            case_index: u64,
+            total: u64
+        ) -> |case_table|::CompilerRequestCaseMeta
             requires case_index < total
-                    requires bounds_ok { let selected_branch: bool8 = |byte_arena|::bytes_equal(@raw[meta.label_start..meta.label_start + meta.label_length], target_label);
-                    transition selected_branch {
-                            true -> meta,
-                            false -> scan(list, target_label, case_index + 1u64, total)
-                        } }
+            terminates by total - case_index
+            reaches none
+        {
+            let meta: |case_table|::CompilerRequestCaseMeta = |case_table|::compiler_request_case_list_meta(list, case_index);
+            let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
+            let bounds_ok: bool8 = meta.ok && meta.label_start <= raw_bytes.length && meta.label_length <= raw_bytes.length - meta.label_start;
+            let matched: u8 = match bounds_ok {
+                false -> 0u8,
+                true ->
+                    match |byte_arena|::bytes_equal(@raw_bytes[meta.label_start..meta.label_start + meta.label_length], target_label) {
+                        true -> 1u8,
+                        false -> 2u8
+                    }
+            };
+            transition matched == 1u8 {
+                true -> meta,
+                false -> scan_continue(list, target_label, case_index, total, matched)
             }
+        }
+
+        machine scan_continue(
+            list: @|case_table|::CompilerRequestCaseList,
+            target_label: @[u8],
+            case_index: u64,
+            total: u64,
+            matched: u8
+        ) -> |case_table|::CompilerRequestCaseMeta
+            requires case_index < total
+            terminates by total - case_index
+            reaches none
+        {
+            transition matched == 2u8 {
+                true -> scan(list, target_label, case_index + 1u64, total),
+                false -> empty_meta()
+            }
+        }
     }
 
     machine empty_meta(
-    ) -> |case_table|::OcreqCaseMeta
-        reaches none {
+    ) -> |case_table|::CompilerRequestCaseMeta
+        reaches none
+    {
         let zero_key: [u8; 32];
-        |case_table|::OcreqCaseMeta {
+        |case_table|::CompilerRequestCaseMeta {
             ok: false,
             label_start: 0u64,
             label_length: 0u64,
@@ -99,7 +121,8 @@ machine keys_equal_32(
     right: @[u8]
 ) -> bool8
     requires left.length == 32u64 && right.length == 32u64
-    reaches none {
+    reaches none
+{
     |byte_arena|::bytes_equal(left, right)
 }
 
@@ -107,17 +130,19 @@ machine key_is_zero_32(
     key_slice: @[u8]
 ) -> bool8
     requires key_slice.length == 32u64
-    reaches none {
+    reaches none
+{
     let zeros: [u8; 32];
     |byte_arena|::bytes_equal(key_slice, @zeros[..])
 }
 
 machine requests_equal(
-    list: @|case_table|::OcreqCaseList,
-    left_meta: |case_table|::OcreqCaseMeta,
-    right_meta: |case_table|::OcreqCaseMeta
+    list: @|case_table|::CompilerRequestCaseList,
+    left_meta: |case_table|::CompilerRequestCaseMeta,
+    right_meta: |case_table|::CompilerRequestCaseMeta
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
     let bounds_ok: bool8 = left_meta.ok && right_meta.ok && left_meta.request_start <= raw.length && left_meta.request_length <= raw.length - left_meta.request_start
         && right_meta.request_start <= raw.length && right_meta.request_length <= raw.length - right_meta.request_start;
@@ -135,26 +160,30 @@ public machine test_spec_golden_blake3_keys()
     satisfies LineagePhase3Tests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    match |case_table|::ocreq_case_list_open() {
-        |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
-        |case_table|::OcreqCaseListOpenOutcome::Ok { list as init_list } ->
-            match |vectors|::append_ocreq_phase3_lineage_cases(move init_list) {
-                |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
-                    |case_table|::ocreq_case_list_close(move kept);
+    crashes? Abort
+{
+    match |case_table|::compiler_request_case_list_open() {
+        |case_table|::CompilerRequestCaseListOpenOutcome::Failed -> require_true(false),
+        |case_table|::CompilerRequestCaseListOpenOutcome::Ok { list as init_list } ->
+            match |vectors|::append_compiler_request_phase3_lineage_cases(move init_list) {
+                |case_table|::CompilerRequestCaseListStepOutcome::Failed { list as kept } -> {
+                    |case_table|::compiler_request_case_list_close(move kept);
                     require_true(false);
                 },
-                |case_table|::OcreqCaseListStepOutcome::Ok { list as cases } -> {
+                |case_table|::CompilerRequestCaseListStepOutcome::Ok { list as cases } -> {
                     let expected_github: @[u8] = "\x42\xbe\x2e\xbb\xc6\xb8\x73\xa7\xa9\x21\xb5\x0f\xb9\x8f\x11\xe6\x1a\x1b\x87\x6c\xc1\xe5\xda\xd7\x43\x7d\xd3\xb8\x87\x1d\xa6\xf2";
                     let expected_ssh: @[u8] = "\xf4\xbb\xd5\x57\x86\x76\x9f\xc5\xcd\x7d\xc8\x4c\xcd\xf0\x17\xdb\x1e\x7e\xe6\xce\x55\x34\x88\x37\xc1\xd0\x5e\x94\x52\x41\x92\xfa";
-                    let github_meta: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "origin-github");
-                    let ssh_meta: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "origin-git-ssh");
+                    let github_meta: |case_table|::CompilerRequestCaseMeta = find_case_by_label(@cases, "origin-github");
+                    let ssh_meta: |case_table|::CompilerRequestCaseMeta = find_case_by_label(@cases, "origin-git-ssh");
                     let github_ok: bool8 = github_meta.ok && github_meta.has_expected_value == false && github_meta.has_key && keys_equal_32(
                         @github_meta.key[..],
                         expected_github
                     );
-                    let ssh_ok: bool8 = ssh_meta.ok && ssh_meta.has_expected_value == false && ssh_meta.has_key && keys_equal_32(@ssh_meta.key[..], expected_ssh);
-                    |case_table|::ocreq_case_list_close(move cases);
+                    let ssh_ok: bool8 = ssh_meta.ok && ssh_meta.has_expected_value == false && ssh_meta.has_key && keys_equal_32(
+                        @ssh_meta.key[..],
+                        expected_ssh
+                    );
+                    |case_table|::compiler_request_case_list_close(move cases);
                     require_true(github_ok && ssh_ok);
                 }
             }
@@ -165,16 +194,17 @@ public machine test_all_six_origins_produce_distinct_nonzero_keys()
     satisfies LineagePhase3Tests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    match |case_table|::ocreq_case_list_open() {
-        |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
-        |case_table|::OcreqCaseListOpenOutcome::Ok { list as init_list } ->
-            match |vectors|::append_ocreq_phase3_lineage_cases(move init_list) {
-                |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
-                    |case_table|::ocreq_case_list_close(move kept);
+    crashes? Abort
+{
+    match |case_table|::compiler_request_case_list_open() {
+        |case_table|::CompilerRequestCaseListOpenOutcome::Failed -> require_true(false),
+        |case_table|::CompilerRequestCaseListOpenOutcome::Ok { list as init_list } ->
+            match |vectors|::append_compiler_request_phase3_lineage_cases(move init_list) {
+                |case_table|::CompilerRequestCaseListStepOutcome::Failed { list as kept } -> {
+                    |case_table|::compiler_request_case_list_close(move kept);
                     require_true(false);
                 },
-                |case_table|::OcreqCaseListStepOutcome::Ok { list as cases } -> {
+                |case_table|::CompilerRequestCaseListStepOutcome::Ok { list as cases } -> {
                     let labels: [@[u8]; 8] = [
                         "origin-github",
                         "origin-gitlab",
@@ -187,53 +217,68 @@ public machine test_all_six_origins_produce_distinct_nonzero_keys()
                     ];
                     mutable keys_flat: [u8; 256];
                     let ok: bool8 = collect_and_verify(@cases, @labels[..], 0u64, @mutable keys_flat);
-                    |case_table|::ocreq_case_list_close(move cases);
+                    |case_table|::compiler_request_case_list_close(move cases);
                     require_true(ok);
                 }
             }
     };
 
     machine collect_and_verify(
-        cases: @|case_table|::OcreqCaseList,
+        cases: @|case_table|::CompilerRequestCaseList,
         labels: @[@[u8]],
         origin_index: u64,
         keys_flat: @mutable [u8; 256]
     ) -> bool8
         requires labels.length == 8u64 && origin_index <= 8u64
         terminates by 8u64 - origin_index
-        reaches none {
+        reaches none
+    {
         transition origin_index >= 8u64 {
             true -> true,
             false -> collect_and_verify_advance(cases, labels, origin_index, keys_flat)
         }
 
-        machine collect_and_verify_advance(cases: @|case_table|::OcreqCaseList, labels: @[@[u8]], origin_index: u64, keys_flat: @mutable [u8; 256]) -> bool8
-        requires labels.length == 8u64 && origin_index <= 8u64
-        terminates by 8u64 - origin_index
-        reaches none
-            requires origin_index < 8u64 {
-                let meta: |case_table|::OcreqCaseMeta = find_case_by_label(cases, labels[origin_index]);
-                let valid: bool8 = meta.ok && meta.has_expected_value == false && meta.has_key && !key_is_zero_32(@meta.key[..]);
-                transition valid {
-                    false -> false,
-                    true -> collect_and_verify_step_2(cases, labels, origin_index, keys_flat, valid, meta)
-                }
-
-                machine collect_and_verify_step_2(cases: @|case_table|::OcreqCaseList, labels: @[@[u8]], origin_index: u64, keys_flat: @mutable [u8; 256], valid: bool8, meta: |case_table|::OcreqCaseMeta) -> bool8
-        requires labels.length == 8u64 && origin_index <= 8u64
-        terminates by 8u64 - origin_index
-        reaches none
+        machine collect_and_verify_advance(
+            cases: @|case_table|::CompilerRequestCaseList,
+            labels: @[@[u8]],
+            origin_index: u64,
+            keys_flat: @mutable [u8; 256]
+        ) -> bool8
+            requires labels.length == 8u64 && origin_index <= 8u64
+            terminates by 8u64 - origin_index
+            reaches none
             requires origin_index < 8u64
-                    requires valid {
-                        let destination_offset: u64 = origin_index * 32u64;
-                        |byte_arena|::copy_bytes(@mutable keys_flat[..], destination_offset, @meta.key[..]);
-                        let selected_branch: bool8 = check_distinct_prior(@keys_flat[..], origin_index, 0u64);
-                        transition selected_branch {
-                            false -> false,
-                            true -> collect_and_verify(cases, labels, origin_index + 1u64, keys_flat)
-                        }
-                    }
+        {
+            let meta: |case_table|::CompilerRequestCaseMeta = find_case_by_label(cases, labels[origin_index]);
+            let valid: bool8 = meta.ok && meta.has_expected_value == false && meta.has_key && !key_is_zero_32(@meta.key[..]);
+            transition valid {
+                false -> false,
+                true -> collect_and_verify_step_2(cases, labels, origin_index, keys_flat, valid, meta)
             }
+
+            machine collect_and_verify_step_2(
+                cases: @|case_table|::CompilerRequestCaseList,
+                labels: @[@[u8]],
+                origin_index: u64,
+                keys_flat: @mutable [u8; 256],
+                valid: bool8,
+                meta: |case_table|::CompilerRequestCaseMeta
+            ) -> bool8
+                requires labels.length == 8u64 && origin_index <= 8u64
+                terminates by 8u64 - origin_index
+                reaches none
+                requires origin_index < 8u64
+                requires valid
+            {
+                let destination_offset: u64 = origin_index * 32u64;
+                |byte_arena|::copy_bytes(@mutable keys_flat[..], destination_offset, @meta.key[..]);
+                let selected_branch: bool8 = check_distinct_prior(@keys_flat[..], origin_index, 0u64);
+                transition selected_branch {
+                    false -> false,
+                    true -> collect_and_verify(cases, labels, origin_index + 1u64, keys_flat)
+                }
+            }
+        }
     }
 
     machine check_distinct_prior(
@@ -243,25 +288,31 @@ public machine test_all_six_origins_produce_distinct_nonzero_keys()
     ) -> bool8
         requires keys_flat.length == 256u64 && current_index < 8u64 && prior_index <= current_index
         terminates by current_index - prior_index
-        reaches none {
+        reaches none
+    {
         transition prior_index >= current_index {
             true -> true,
             false -> check_distinct_prior_advance(keys_flat, current_index, prior_index)
         }
 
-        machine check_distinct_prior_advance(keys_flat: @[u8], current_index: u64, prior_index: u64) -> bool8
-        requires keys_flat.length == 256u64 && current_index < 8u64 && prior_index <= current_index
-        terminates by current_index - prior_index
-        reaches none
-            requires prior_index < current_index {
-                let current_start: u64 = current_index * 32u64;
-                let previous_start: u64 = prior_index * 32u64;
-                let selected_branch: bool8 = keys_equal_32(@keys_flat[current_start..current_start + 32u64], @keys_flat[previous_start..previous_start + 32u64]);
-                transition selected_branch {
-                    true -> false,
-                    false -> check_distinct_prior(keys_flat, current_index, prior_index + 1u64)
-                }
+        machine check_distinct_prior_advance(
+            keys_flat: @[u8],
+            current_index: u64,
+            prior_index: u64
+        ) -> bool8
+            requires keys_flat.length == 256u64 && current_index < 8u64 && prior_index <= current_index
+            terminates by current_index - prior_index
+            reaches none
+            requires prior_index < current_index
+        {
+            let current_start: u64 = current_index * 32u64;
+            let previous_start: u64 = prior_index * 32u64;
+            let selected_branch: bool8 = keys_equal_32(@keys_flat[current_start..current_start + 32u64], @keys_flat[previous_start..previous_start + 32u64]);
+            transition selected_branch {
+                true -> false,
+                false -> check_distinct_prior(keys_flat, current_index, prior_index + 1u64)
             }
+        }
     }
 }
 
@@ -269,24 +320,25 @@ public machine test_alias_and_resolution_invariance_and_ordering_cases()
     satisfies LineagePhase3Tests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    match |case_table|::ocreq_case_list_open() {
-        |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
-        |case_table|::OcreqCaseListOpenOutcome::Ok { list as init_list } ->
-            match |vectors|::append_ocreq_phase3_lineage_cases(move init_list) {
-                |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
-                    |case_table|::ocreq_case_list_close(move kept);
+    crashes? Abort
+{
+    match |case_table|::compiler_request_case_list_open() {
+        |case_table|::CompilerRequestCaseListOpenOutcome::Failed -> require_true(false),
+        |case_table|::CompilerRequestCaseListOpenOutcome::Ok { list as init_list } ->
+            match |vectors|::append_compiler_request_phase3_lineage_cases(move init_list) {
+                |case_table|::CompilerRequestCaseListStepOutcome::Failed { list as kept } -> {
+                    |case_table|::compiler_request_case_list_close(move kept);
                     require_true(false);
                 },
-                |case_table|::OcreqCaseListStepOutcome::Ok { list as cases } -> {
-                    let res_a: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "changed-resolution-a");
-                    let res_b: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "changed-resolution-b");
-                    let alias_a: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "alias-only-a");
-                    let alias_b: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "alias-only-b");
-                    let ordered: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "changed-lineage-ordered");
-                    let misordered: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "misordered-keys");
-                    let dup_key: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "duplicate-key-diff-resolution");
-                    let phase3_first: |case_table|::OcreqCaseMeta = find_case_by_label(@cases, "phase3-before-phase4-and-phase8");
+                |case_table|::CompilerRequestCaseListStepOutcome::Ok { list as cases } -> {
+                    let res_a: |case_table|::CompilerRequestCaseMeta = find_case_by_label(@cases, "changed-resolution-a");
+                    let res_b: |case_table|::CompilerRequestCaseMeta = find_case_by_label(@cases, "changed-resolution-b");
+                    let alias_a: |case_table|::CompilerRequestCaseMeta = find_case_by_label(@cases, "alias-only-a");
+                    let alias_b: |case_table|::CompilerRequestCaseMeta = find_case_by_label(@cases, "alias-only-b");
+                    let ordered: |case_table|::CompilerRequestCaseMeta = find_case_by_label(@cases, "changed-lineage-ordered");
+                    let misordered: |case_table|::CompilerRequestCaseMeta = find_case_by_label(@cases, "misordered-keys");
+                    let dup_key: |case_table|::CompilerRequestCaseMeta = find_case_by_label(@cases, "duplicate-key-diff-resolution");
+                    let phase3_first: |case_table|::CompilerRequestCaseMeta = find_case_by_label(@cases, "phase3-before-phase4-and-phase8");
 
                     let present: bool8 = res_a.ok && res_b.ok && alias_a.ok && alias_b.ok && ordered.ok && misordered.ok && dup_key.ok && phase3_first.ok;
                     let checks_ok: bool8 = present && res_a.has_key && res_b.has_key && keys_equal_32(@res_a.key[..], @res_b.key[..]) && !requests_equal(
@@ -297,7 +349,7 @@ public machine test_alias_and_resolution_invariance_and_ordering_cases()
                         && ordered.has_expected_value == false && misordered.has_expected_value && dup_key.has_expected_value && phase3_first.has_expected_value
                         && phase3_first.expected_value == misordered.expected_value;
 
-                    |case_table|::ocreq_case_list_close(move cases);
+                    |case_table|::compiler_request_case_list_close(move cases);
                     require_true(checks_ok);
                 }
             }

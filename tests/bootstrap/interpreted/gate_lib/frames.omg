@@ -1,5 +1,5 @@
 use {bootstrap_common}/byte_buffer.omg as shared_buffer;
-use {bootstrap_common}/ocreq.omg as shared_ocreq;
+use {bootstrap_common}/compiler_request.omg as shared_compiler_request;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {omega}/language/core/cryptography/sha256.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -92,7 +92,7 @@ public machine push_gamma_request(
     crashes? Trap
     crashes? Abort
 {
-    from_shared_grow(|shared_ocreq|::push_gamma_request(to_shared_buffer(move buffer), source_bytes, guest_bytes))
+    from_shared_grow(|shared_compiler_request|::push_gamma_request(to_shared_buffer(move buffer), source_bytes, guest_bytes))
 }
 
 // `delta_request(subject, support, profile)`:
@@ -107,7 +107,7 @@ public machine push_delta_request(
     crashes? Trap
     crashes? Abort
 {
-    from_shared_grow(|shared_ocreq|::push_delta_request(to_shared_buffer(move buffer), subject_bytes, support_bytes, profile))
+    from_shared_grow(|shared_compiler_request|::push_delta_request(to_shared_buffer(move buffer), subject_bytes, support_bytes, profile))
 }
 
 machine push_prefixed_outcome_frame(
@@ -374,7 +374,7 @@ public machine push_eereq_with_digest(
     crashes? Trap
     crashes? Abort
 {
-    from_shared_grow(|shared_ocreq|::push_eereq_with_digest(to_shared_buffer(move buffer), closure_digest, source_bytes, stdin_bytes))
+    from_shared_grow(|shared_compiler_request|::push_eereq_with_digest(to_shared_buffer(move buffer), closure_digest, source_bytes, stdin_bytes))
 }
 
 public machine push_eereq_for_closure(
@@ -405,7 +405,7 @@ public machine push_epsilon_literal(
     crashes? Trap
     crashes? Abort
 {
-    from_shared_grow(|shared_ocreq|::push_delta_bytes_literal(to_shared_buffer(move buffer), payload))
+    from_shared_grow(|shared_compiler_request|::push_delta_bytes_literal(to_shared_buffer(move buffer), payload))
 }
 
 // Extract one balanced top-level S-expression declaration starting with `prefix` (e.g. `"(def foo "`).

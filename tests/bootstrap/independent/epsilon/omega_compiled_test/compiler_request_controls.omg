@@ -1,0 +1,679 @@
+// Compiler request v1 inline controls and shared conformance multifile suites
+// for `epsilon_omega_compiled_test`.
+
+use control_runner.omg as runner_mod;
+use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
+use {epsilon_bootstrap_common}/compiler_request.omg as compiler_request_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {vectors}/case_table.omg as vector_cases;
+use {vectors}/vectors.omg as shared_vectors;
+
+machine eval_single_file_compiler_request(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    label: @[u8],
+    program_source: @[u8],
+    has_expected_exit: bool8,
+    expected_guest_exit: u32,
+    host_kind: u8,
+    reports_outcome: |runner_mod|::ControlEvalOutcome,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+{
+    let selected_outcome: |runner_mod|::ControlEvalOutcome = match reports_outcome {
+        |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept_reports } ->
+            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept_reports },
+        |runner_mod|::ControlEvalOutcome::Ok { reports_json } ->
+            match |bytes_mod|::buffer_open(program_source.length +| 256u64) {
+                |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+                |bytes_mod|::BufferOpenOutcome::Ok { buffer as request_initial } ->
+                    match |compiler_request_mod|::build_single_file_compiler_request(program_source, "program.omg", false, "", move request_initial) {
+                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |bytes_mod|::buffer_close(move kept_buffer);
+                            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                        },
+                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
+                            let request_raw: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
+                            let request_limit: u64 = |bytes_mod|::min_u64(request_buffer.length, request_raw.length);
+                            let outcome: |runner_mod|::ControlEvalOutcome = blocks? |runner_mod|::evaluate_control_case(
+                                repo_root,
+                                work_dir,
+                                label,
+                                omega_exe,
+                                @request_raw[0..request_limit],
+                                has_expected_exit,
+                                expected_guest_exit,
+                                host_kind,
+                                move reports_json,
+                                case_counter
+                            );
+                            |bytes_mod|::buffer_close(move request_buffer);
+                            outcome
+                        }
+                    }
+            }
+    };
+    selected_outcome
+}
+
+machine run_tail_mutation(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    label: @[u8],
+    prefix_bytes: @[u8],
+    last_byte: u8,
+    host_kind: u8,
+    reports_outcome: |runner_mod|::ControlEvalOutcome,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+{
+    let selected_outcome: |runner_mod|::ControlEvalOutcome = match reports_outcome {
+        |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept_reports } ->
+            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept_reports },
+        |runner_mod|::ControlEvalOutcome::Ok { reports_json } ->
+            match |bytes_mod|::buffer_open(prefix_bytes.length +| 4u64) {
+                |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+                |bytes_mod|::BufferOpenOutcome::Ok { buffer as mutated_initial } ->
+                    match |bytes_mod|::buffer_push_slice(move mutated_initial, prefix_bytes) {
+                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |bytes_mod|::buffer_close(move kept_buffer);
+                            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                        },
+                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as after_prefix } ->
+                            match |bytes_mod|::buffer_push_byte(move after_prefix, last_byte) {
+                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                    |bytes_mod|::buffer_close(move kept_buffer);
+                                    |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                                },
+                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as mutated_buffer } -> {
+                                    let mutated_raw: @[u8] = |pages|::as_slice::<u8>(@mutated_buffer.run);
+                                    let mutated_limit: u64 = |bytes_mod|::min_u64(mutated_buffer.length, mutated_raw.length);
+                                    let outcome: |runner_mod|::ControlEvalOutcome = blocks? |runner_mod|::evaluate_control_case(
+                                        repo_root,
+                                        work_dir,
+                                        label,
+                                        omega_exe,
+                                        @mutated_raw[0..mutated_limit],
+                                        false,
+                                        0u32,
+                                        host_kind,
+                                        move reports_json,
+                                        case_counter
+                                    );
+                                    |bytes_mod|::buffer_close(move mutated_buffer);
+                                    outcome
+                                }
+                            }
+                    }
+            }
+    };
+    selected_outcome
+}
+
+machine run_bad_magic_control(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    valid_request: @[u8],
+    host_kind: u8,
+    reports_outcome: |runner_mod|::ControlEvalOutcome,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    requires valid_request.length >= 1u64
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+{
+    let selected_outcome: |runner_mod|::ControlEvalOutcome = match reports_outcome {
+        |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept_reports } ->
+            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept_reports },
+        |runner_mod|::ControlEvalOutcome::Ok { reports_json } ->
+            match |bytes_mod|::buffer_open(valid_request.length +| 4u64) {
+                |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+                |bytes_mod|::BufferOpenOutcome::Ok { buffer as bad_initial } ->
+                    match |bytes_mod|::buffer_push_byte(move bad_initial, 88u8) {
+                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |bytes_mod|::buffer_close(move kept_buffer);
+                            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                        },
+                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as after_byte } ->
+                            match |bytes_mod|::buffer_push_slice(move after_byte, @valid_request[1..valid_request.length]) {
+                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                    |bytes_mod|::buffer_close(move kept_buffer);
+                                    |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                                },
+                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as bad_magic_buffer } -> {
+                                    let bad_raw: @[u8] = |pages|::as_slice::<u8>(@bad_magic_buffer.run);
+                                    let bad_limit: u64 = |bytes_mod|::min_u64(bad_magic_buffer.length, bad_raw.length);
+                                    let outcome: |runner_mod|::ControlEvalOutcome = blocks? |runner_mod|::evaluate_control_case(
+                                        repo_root,
+                                        work_dir,
+                                        "bad-magic",
+                                        omega_exe,
+                                        @bad_raw[0..bad_limit],
+                                        false,
+                                        0u32,
+                                        host_kind,
+                                        move reports_json,
+                                        case_counter
+                                    );
+                                    |bytes_mod|::buffer_close(move bad_magic_buffer);
+                                    outcome
+                                }
+                            }
+                    }
+            }
+    };
+    selected_outcome
+}
+
+machine eval_control_step(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    label: @[u8],
+    request_bytes: @[u8],
+    has_expected_exit: bool8,
+    expected_guest_exit: u32,
+    host_kind: u8,
+    reports_outcome: |runner_mod|::ControlEvalOutcome,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+{
+    transition reports_outcome {
+        |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept_reports } ->
+            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept_reports },
+        |runner_mod|::ControlEvalOutcome::Ok { reports_json as active_reports } ->
+            blocks? |runner_mod|::evaluate_control_case(
+                repo_root,
+                work_dir,
+                label,
+                omega_exe,
+                request_bytes,
+                has_expected_exit,
+                expected_guest_exit,
+                host_kind,
+                move active_reports,
+                case_counter
+            )
+    }
+}
+
+machine run_inline_controls(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    valid_request: @[u8],
+    host_kind: u8,
+    reports_json: |bytes_mod|::ByteBuffer,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+{
+    transition valid_request.length >= 4u64 {
+        false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+        true -> blocks? run_inline_controls_checked(repo_root, work_dir, omega_exe, valid_request, host_kind, move reports_json, case_counter)
+    }
+
+    machine run_inline_controls_checked(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        omega_exe: @[u8],
+        valid_request: @[u8],
+        host_kind: u8,
+        reports_json: |bytes_mod|::ByteBuffer,
+        case_counter: @mutable u64
+    ) -> |runner_mod|::ControlEvalOutcome
+        requires valid_request.length >= 4u64
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+    {
+        let after_empty: |runner_mod|::ControlEvalOutcome = blocks? |runner_mod|::evaluate_control_case(
+            repo_root,
+            work_dir,
+            "empty",
+            omega_exe,
+            "",
+            false,
+            0u32,
+            host_kind,
+            move reports_json,
+            case_counter
+        );
+        let after_truncated: |runner_mod|::ControlEvalOutcome = blocks? eval_control_step(
+            repo_root,
+            work_dir,
+            omega_exe,
+            "truncated-header",
+            @valid_request[0..4],
+            false,
+            0u32,
+            host_kind,
+            move after_empty,
+            case_counter
+        );
+        let after_bad_magic: |runner_mod|::ControlEvalOutcome = blocks? run_bad_magic_control(
+            repo_root,
+            work_dir,
+            omega_exe,
+            valid_request,
+            host_kind,
+            move after_truncated,
+            case_counter
+        );
+        let after_trailing: |runner_mod|::ControlEvalOutcome = blocks? run_tail_mutation(
+            repo_root,
+            work_dir,
+            omega_exe,
+            "trailing-byte",
+            valid_request,
+            0u8,
+            host_kind,
+            move after_bad_magic,
+            case_counter
+        );
+        let last_offset: u64 = valid_request.length - 1u64;
+        let after_bad_commitment: |runner_mod|::ControlEvalOutcome = blocks? run_tail_mutation(
+            repo_root,
+            work_dir,
+            omega_exe,
+            "bad-commitment-tail",
+            @valid_request[..last_offset],
+            valid_request[last_offset] ^ 1u8,
+            host_kind,
+            move after_trailing,
+            case_counter
+        );
+        let after_bad_type: |runner_mod|::ControlEvalOutcome = blocks? eval_single_file_compiler_request(
+            repo_root,
+            work_dir,
+            omega_exe,
+            "bad-program-type",
+            "machine main() -> u8 { true }\n",
+            false,
+            0u32,
+            host_kind,
+            move after_bad_commitment,
+            case_counter
+        );
+        let after_syntax_error: |runner_mod|::ControlEvalOutcome = blocks? eval_single_file_compiler_request(
+            repo_root,
+            work_dir,
+            omega_exe,
+            "syntax-error",
+            "machine main( -> u8 { 42 }\n",
+            false,
+            0u32,
+            host_kind,
+            move after_bad_type,
+            case_counter
+        );
+        blocks? eval_single_file_compiler_request(
+            repo_root,
+            work_dir,
+            omega_exe,
+            "return-43",
+            "machine main() -> u8 { 43 }\n",
+            true,
+            43u32,
+            host_kind,
+            move after_syntax_error,
+            case_counter
+        )
+    }
+}
+
+machine evaluate_case_list(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    cases: @|vector_cases|::CompilerRequestCaseList,
+    host_kind: u8,
+    reports_json: |bytes_mod|::ByteBuffer,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+{
+    let total_cases: u64 = |vector_cases|::compiler_request_case_list_count(cases);
+    blocks? step_case(repo_root, work_dir, omega_exe, cases, 0u64, total_cases, host_kind, move reports_json, case_counter)
+
+    machine step_case(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        omega_exe: @[u8],
+        cases: @|vector_cases|::CompilerRequestCaseList,
+        case_index: u64,
+        total_cases: u64,
+        host_kind: u8,
+        reports_json: |bytes_mod|::ByteBuffer,
+        case_counter: @mutable u64
+    ) -> |runner_mod|::ControlEvalOutcome
+        requires case_index <= total_cases
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+    {
+        transition case_index >= total_cases {
+            true -> |runner_mod|::ControlEvalOutcome::Ok { reports_json: move reports_json },
+            false -> blocks? advance_case(repo_root, work_dir, omega_exe, cases, case_index, total_cases, host_kind, move reports_json, case_counter)
+        }
+
+        machine evaluate_indexed_case(
+            repo_root: @[u8],
+            work_dir: @[u8],
+            omega_exe: @[u8],
+            cases: @|vector_cases|::CompilerRequestCaseList,
+            case_index: u64,
+            host_kind: u8,
+            reports_json: |bytes_mod|::ByteBuffer,
+            case_counter: @mutable u64
+        ) -> |runner_mod|::ControlEvalOutcome
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+        {
+            let metadata: |vector_cases|::CompilerRequestCaseMeta = |vector_cases|::compiler_request_case_list_meta(cases, case_index);
+            let storage_bytes: @[u8] = |pages|::as_slice::<u8>(@cases.data_buffer.run);
+            let bounds_valid: bool8 = metadata.ok && metadata.label_start <= storage_bytes.length && metadata.label_length <= storage_bytes.length - metadata.label_start
+                && metadata.request_start <= storage_bytes.length && metadata.request_length <= storage_bytes.length - metadata.request_start
+                && metadata.expected_value <= 4294967295u64;
+            transition bounds_valid {
+                false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+                true -> blocks? eval_bounded_case(repo_root, work_dir, omega_exe, storage_bytes, metadata, host_kind, move reports_json, case_counter)
+            }
+
+            machine eval_bounded_case(
+                repo_root: @[u8],
+                work_dir: @[u8],
+                omega_exe: @[u8],
+                storage_bytes: @[u8],
+                metadata: |vector_cases|::CompilerRequestCaseMeta,
+                host_kind: u8,
+                reports_json: |bytes_mod|::ByteBuffer,
+                case_counter: @mutable u64
+            ) -> |runner_mod|::ControlEvalOutcome
+                requires metadata.label_start <= storage_bytes.length
+                requires metadata.label_length <= storage_bytes.length - metadata.label_start
+                requires metadata.request_start <= storage_bytes.length
+                requires metadata.request_length <= storage_bytes.length - metadata.request_start
+                requires metadata.expected_value <= 4294967295u64
+                blocks?
+                terminates?
+                reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+                crashes? Trap
+                crashes? Abort
+            {
+                let label_bytes: @[u8] = @storage_bytes[metadata.label_start..metadata.label_start + metadata.label_length];
+                let request_bytes: @[u8] = @storage_bytes[metadata.request_start..metadata.request_start + metadata.request_length];
+                blocks? |runner_mod|::evaluate_control_case(
+                    repo_root,
+                    work_dir,
+                    label_bytes,
+                    omega_exe,
+                    request_bytes,
+                    metadata.has_expected_value,
+                    metadata.expected_value as u32,
+                    host_kind,
+                    move reports_json,
+                    case_counter
+                )
+            }
+        }
+
+        machine advance_case(
+            repo_root: @[u8],
+            work_dir: @[u8],
+            omega_exe: @[u8],
+            cases: @|vector_cases|::CompilerRequestCaseList,
+            case_index: u64,
+            total_cases: u64,
+            host_kind: u8,
+            reports_json: |bytes_mod|::ByteBuffer,
+            case_counter: @mutable u64
+        ) -> |runner_mod|::ControlEvalOutcome
+            requires case_index < total_cases
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+        {
+            let step_outcome: |runner_mod|::ControlEvalOutcome = blocks? evaluate_indexed_case(
+                repo_root,
+                work_dir,
+                omega_exe,
+                cases,
+                case_index,
+                host_kind,
+                move reports_json,
+                case_counter
+            );
+            transition step_outcome {
+                |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept_reports } ->
+                    |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept_reports },
+                |runner_mod|::ControlEvalOutcome::Ok { reports_json as next_reports } ->
+                    blocks? step_case(repo_root, work_dir, omega_exe, cases, case_index + 1u64, total_cases, host_kind, move next_reports, case_counter)
+            }
+        }
+    }
+}
+
+machine evaluate_multifile_group(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    group_index: u64,
+    host_kind: u8,
+    reports_json: |bytes_mod|::ByteBuffer,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+{
+    let opened: |vector_cases|::CompilerRequestCaseListOpenOutcome = |vector_cases|::compiler_request_case_list_open();
+    transition opened {
+        |vector_cases|::CompilerRequestCaseListOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+        |vector_cases|::CompilerRequestCaseListOpenOutcome::Ok { list as initial_list } ->
+            blocks? populate_and_eval_group(repo_root, work_dir, omega_exe, group_index, host_kind, move initial_list, move reports_json, case_counter)
+    }
+
+    machine populate_and_eval_group(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        omega_exe: @[u8],
+        group_index: u64,
+        host_kind: u8,
+        initial_list: |vector_cases|::CompilerRequestCaseList,
+        reports_json: |bytes_mod|::ByteBuffer,
+        case_counter: @mutable u64
+    ) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+    {
+        let appended: |vector_cases|::CompilerRequestCaseListStepOutcome = |shared_vectors|::append_compiler_request_multifile_group(
+            move initial_list,
+            group_index
+        );
+        transition appended {
+            |vector_cases|::CompilerRequestCaseListStepOutcome::Failed { list as kept_list } -> close_and_fail_group(move kept_list, move reports_json),
+            |vector_cases|::CompilerRequestCaseListStepOutcome::Ok { list as populated_list } ->
+                blocks? eval_and_close_group(repo_root, work_dir, omega_exe, move populated_list, host_kind, move reports_json, case_counter)
+        }
+
+        machine close_and_fail_group(
+            kept_list: |vector_cases|::CompilerRequestCaseList,
+            reports_json: |bytes_mod|::ByteBuffer
+        ) -> |runner_mod|::ControlEvalOutcome
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+        {
+            |vector_cases|::compiler_request_case_list_close(move kept_list);
+            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+        }
+
+        machine eval_and_close_group(
+            repo_root: @[u8],
+            work_dir: @[u8],
+            omega_exe: @[u8],
+            populated_list: |vector_cases|::CompilerRequestCaseList,
+            host_kind: u8,
+            reports_json: |bytes_mod|::ByteBuffer,
+            case_counter: @mutable u64
+        ) -> |runner_mod|::ControlEvalOutcome
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+        {
+            let evaluated: |runner_mod|::ControlEvalOutcome = blocks? evaluate_case_list(
+                repo_root,
+                work_dir,
+                omega_exe,
+                @populated_list,
+                host_kind,
+                move reports_json,
+                case_counter
+            );
+            |vector_cases|::compiler_request_case_list_close(move populated_list);
+            evaluated
+        }
+    }
+}
+
+machine run_multifile_group_list(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    group_indices: @[u64],
+    group_cursor: u64,
+    host_kind: u8,
+    reports_json: |bytes_mod|::ByteBuffer,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    requires group_cursor <= group_indices.length
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+{
+    transition group_cursor >= group_indices.length {
+        true -> |runner_mod|::ControlEvalOutcome::Ok { reports_json: move reports_json },
+        false -> blocks? advance_group(repo_root, work_dir, omega_exe, group_indices, group_cursor, host_kind, move reports_json, case_counter)
+    }
+
+    machine advance_group(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        omega_exe: @[u8],
+        group_indices: @[u64],
+        group_cursor: u64,
+        host_kind: u8,
+        reports_json: |bytes_mod|::ByteBuffer,
+        case_counter: @mutable u64
+    ) -> |runner_mod|::ControlEvalOutcome
+        requires group_cursor < group_indices.length
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+    {
+        let group_outcome: |runner_mod|::ControlEvalOutcome = blocks? evaluate_multifile_group(
+            repo_root,
+            work_dir,
+            omega_exe,
+            group_indices[group_cursor],
+            host_kind,
+            move reports_json,
+            case_counter
+        );
+        transition group_outcome {
+            |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept_reports } ->
+                |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept_reports },
+            |runner_mod|::ControlEvalOutcome::Ok { reports_json as next_reports } ->
+                blocks? run_multifile_group_list(repo_root, work_dir, omega_exe, group_indices, group_cursor + 1u64, host_kind, move next_reports, case_counter)
+        }
+    }
+}
+
+public machine run_compiler_request_controls(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    valid_request: @[u8],
+    host_kind: u8,
+    reports_json: |bytes_mod|::ByteBuffer,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+{
+    let after_inline: |runner_mod|::ControlEvalOutcome = blocks? run_inline_controls(
+        repo_root,
+        work_dir,
+        omega_exe,
+        valid_request,
+        host_kind,
+        move reports_json,
+        case_counter
+    );
+    let multifile_groups: [u64; 14] = [
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64
+    ];
+    transition after_inline {
+        |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept_reports } ->
+            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept_reports },
+        |runner_mod|::ControlEvalOutcome::Ok { reports_json as inline_reports } ->
+            blocks? run_multifile_group_list(repo_root, work_dir, omega_exe, @multifile_groups[..], 0u64, host_kind, move inline_reports, case_counter)
+    }
+}

@@ -1,0 +1,632 @@
+// Compiler request v1 lineage, provenance, owner-collision, and Phase-3 package-identity
+// verification runner for `epsilon_compile_test`, consuming shared vectors from
+// `tests/bootstrap/conformance/vectors/`.
+
+use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
+use {epsilon_bootstrap_common}/compiler_request.omg as compiler_request_mod;
+use {epsilon_bootstrap_common}/process.omg as process_mod;
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {vectors}/case_table.omg as vector_cases;
+use {vectors}/vectors.omg as shared_vectors;
+
+machine run_target_bytes(
+    executable: @[u8],
+    stdin_bytes: @[u8]
+) -> |process_mod|::ProcessResult
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let no_args: [@[u8]; 0] = [];
+    blocks? |process_mod|::execute_process(executable, @no_args[..], stdin_bytes, 0u64)
+}
+
+machine read_i32_le(
+    bytes: @[u8],
+    offset: u64
+) -> i32
+    requires bytes.length >= 4u64
+    requires offset <= bytes.length - 4u64
+    reaches none
+{
+    let raw_u32: u32 = |byte_buffer|::read_u32_le(bytes, offset);
+    |convert|::narrow_u32_to_i32_wrapping(raw_u32)
+}
+
+machine check_exit_42_header(
+    reply: @[u8]
+) -> bool8
+    reaches none
+{
+    let expected: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
+    reply.length >= 5u64 && |byte_buffer|::bytes_starts_with(reply, @expected[..])
+}
+
+machine check_request_reply(
+    request_exe: @[u8],
+    payload: @[u8],
+    expect_complete: bool8,
+    expected_failure: u64
+) -> bool8
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let process_result: |process_mod|::ProcessResult = blocks? run_target_bytes(request_exe, payload);
+    let reply_raw: @[u8] = |pages|::as_slice::<u8>(@process_result.stdout.run);
+    let reply_count: u64 = |byte_buffer|::min_u64(process_result.stdout.length, reply_raw.length);
+    let reply: @[u8] = @reply_raw[0..reply_count];
+    let outcome: bool8 = match process_result.ok && process_result.exit_code == 0u32 && reply.length == 61u64 && check_exit_42_header(reply) {
+        false -> {
+            |process_mod|::release_process_result(move process_result);
+            false
+        },
+        true -> {
+            let field_complete: i32 = read_i32_le(reply, 29u64);
+            let field_offset: i32 = read_i32_le(reply, 33u64);
+            let matches_expected: bool8 = match expect_complete {
+                true -> field_complete == 1i32 && field_offset == -1i32,
+                false -> expected_failure <= 2147483647u64 && field_complete == 0i32 && field_offset == (expected_failure as i32)
+            };
+            |process_mod|::release_process_result(move process_result);
+            matches_expected
+        }
+    };
+    outcome
+}
+
+machine verify_request_case_list(
+    request_exe: @[u8],
+    cases: @|vector_cases|::CompilerRequestCaseList
+) -> bool8
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let total_cases: u64 = |vector_cases|::compiler_request_case_list_count(cases);
+    blocks? step_case(request_exe, cases, 0u64, total_cases)
+
+    machine step_case(
+        request_exe: @[u8],
+        cases: @|vector_cases|::CompilerRequestCaseList,
+        case_index: u64,
+        total_cases: u64
+    ) -> bool8
+        requires case_index <= total_cases
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+    {
+        transition case_index >= total_cases {
+            true -> true,
+            false -> blocks? advance_case(request_exe, cases, case_index, total_cases)
+        }
+
+        machine check_indexed_case(
+            request_exe: @[u8],
+            cases: @|vector_cases|::CompilerRequestCaseList,
+            case_index: u64
+        ) -> bool8
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+        {
+            let metadata: |vector_cases|::CompilerRequestCaseMeta = |vector_cases|::compiler_request_case_list_meta(cases, case_index);
+            let storage_bytes: @[u8] = |pages|::as_slice::<u8>(@cases.data_buffer.run);
+            let bounds_valid: bool8 = metadata.ok && metadata.request_start <= storage_bytes.length && metadata.request_length <= storage_bytes.length - metadata.request_start;
+            transition bounds_valid {
+                false -> false,
+                true -> blocks? check_bounded_request_case(request_exe, storage_bytes, metadata)
+            }
+
+            machine check_bounded_request_case(
+                request_exe: @[u8],
+                storage_bytes: @[u8],
+                metadata: |vector_cases|::CompilerRequestCaseMeta
+            ) -> bool8
+                requires metadata.request_start <= storage_bytes.length
+                requires metadata.request_length <= storage_bytes.length - metadata.request_start
+                blocks?
+                terminates?
+                reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+                crashes? Trap
+                crashes? Abort
+            {
+                let request_bytes: @[u8] = @storage_bytes[metadata.request_start..metadata.request_start + metadata.request_length];
+                blocks? check_request_reply(request_exe, request_bytes, !metadata.has_expected_value, metadata.expected_value)
+            }
+        }
+
+        machine advance_case(
+            request_exe: @[u8],
+            cases: @|vector_cases|::CompilerRequestCaseList,
+            case_index: u64,
+            total_cases: u64
+        ) -> bool8
+            requires case_index < total_cases
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+        {
+            let case_passed: bool8 = blocks? check_indexed_case(request_exe, cases, case_index);
+            transition case_passed {
+                false -> false,
+                true -> blocks? step_case(request_exe, cases, case_index + 1u64, total_cases)
+            }
+        }
+    }
+}
+
+machine verify_lineage_cases(
+    request_exe: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: bool8 = match |vector_cases|::compiler_request_case_list_open() {
+        |vector_cases|::CompilerRequestCaseListOpenOutcome::Failed -> false,
+        |vector_cases|::CompilerRequestCaseListOpenOutcome::Ok { list as initial_list } ->
+            match |shared_vectors|::append_compiler_request_lineage_cases(move initial_list) {
+                |vector_cases|::CompilerRequestCaseListStepOutcome::Failed { list as kept_list } -> {
+                    |vector_cases|::compiler_request_case_list_close(move kept_list);
+                    false
+                },
+                |vector_cases|::CompilerRequestCaseListStepOutcome::Ok { list as populated_list } -> {
+                    let verified: bool8 = blocks? verify_request_case_list(request_exe, @populated_list);
+                    |vector_cases|::compiler_request_case_list_close(move populated_list);
+                    verified
+                }
+            }
+    };
+    outcome
+}
+
+machine verify_owner_collisions(
+    request_exe: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let first_passed: bool8 = blocks? run_collision_case(request_exe, "acca", true);
+    transition first_passed {
+        false -> false,
+        true -> blocks? run_collision_case(request_exe, "aaaa", false)
+    }
+
+    machine append_collision_package(
+        outcome: |byte_buffer|::BufferGrowOutcome,
+        package_name: @[u8],
+        lineage_payload: @[u8],
+        revision_byte: u8,
+        role: u32
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        mutable core_digest: [u8; 32];
+        mutable default_digest: [u8; 32];
+        |compiler_request_mod|::fill_repeated_32(@mutable core_digest, 67u8);
+        |compiler_request_mod|::fill_repeated_32(@mutable default_digest, 68u8);
+        let revision_bytes: [u8; 1] = [revision_byte];
+        let step_owner: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_owner(
+            move outcome,
+            1u32,
+            2u32,
+            @core_digest[..],
+            @default_digest[..]
+        );
+        let step_name: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_field(move step_owner, package_name);
+        let step_lineage: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_field(move step_name, lineage_payload);
+        let step_revision: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_field(move step_lineage, @revision_bytes[..]);
+        let step_tree: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_field(move step_revision, "");
+        let step_content: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_field(move step_tree, "");
+        let step_member: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_field(move step_content, "");
+        let step_role: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_u32_le(move step_member, role);
+        |compiler_request_mod|::grow_push_u32_le(move step_role, 0u32)
+    }
+
+    machine run_collision_case(
+        request_exe: @[u8],
+        last_name: @[u8],
+        expect_complete: bool8
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+    {
+        mutable workspace_digest: [u8; 32];
+        |compiler_request_mod|::fill_repeated_32(@mutable workspace_digest, 87u8);
+        let outcome: bool8 = match |byte_buffer|::buffer_open(64u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as lineage_initial } ->
+                match |compiler_request_mod|::push_workspace_lineage(move lineage_initial, @workspace_digest[..], "app") {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as lineage_buffer } -> {
+                        let lineage_raw: @[u8] = |pages|::as_slice::<u8>(@lineage_buffer.run);
+                        let lineage_count: u64 = |byte_buffer|::min_u64(lineage_buffer.length, lineage_raw.length);
+                        let checked: bool8 = blocks? build_and_check_collision(request_exe, @lineage_raw[0..lineage_count], last_name, expect_complete);
+                        |byte_buffer|::buffer_close(move lineage_buffer);
+                        checked
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine build_and_check_collision(
+        request_exe: @[u8],
+        lineage_payload: @[u8],
+        last_name: @[u8],
+        expect_complete: bool8
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+    {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(1024u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as subject_initial } -> {
+                let step_count: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_u32_le(move subject_initial, 3u32);
+                let step_first: |byte_buffer|::BufferGrowOutcome = append_collision_package(move step_count, "aaaa", lineage_payload, 49u8, 2u32);
+                let step_second: |byte_buffer|::BufferGrowOutcome = append_collision_package(move step_first, "abba", lineage_payload, 50u8, 1u32);
+                match step_second {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as before_third } -> {
+                        let third_offset: u64 = 16u64 +| before_third.length;
+                        let step_third: |byte_buffer|::BufferGrowOutcome = append_collision_package(
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer: move before_third },
+                            last_name,
+                            lineage_payload,
+                            51u8,
+                            1u32
+                        );
+                        let step_edge_count: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_u32_le(move step_third, 2u32);
+                        let step_edge0: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_edge(move step_edge_count, 0u32, 1u32, "b", 1u32);
+                        let step_edge1: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_edge(move step_edge0, 0u32, 1u32, "c", 2u32);
+                        let step_root: |byte_buffer|::BufferGrowOutcome = |compiler_request_mod|::grow_push_u32_le(move step_edge1, 0u32);
+                        match |compiler_request_mod|::grow_push_u32_le(move step_root, 2u32) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                |byte_buffer|::buffer_close(move kept_buffer);
+                                false
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as subject_buffer } -> {
+                                let subject_raw: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
+                                let subject_count: u64 = |byte_buffer|::min_u64(subject_buffer.length, subject_raw.length);
+                                let packet_ok: bool8 = blocks? wrap_and_check_collision(
+                                    request_exe,
+                                    @subject_raw[0..subject_count],
+                                    expect_complete,
+                                    third_offset +| 72u64
+                                );
+                                |byte_buffer|::buffer_close(move subject_buffer);
+                                packet_ok
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine wrap_and_check_collision(
+        request_exe: @[u8],
+        subject_bytes: @[u8],
+        expect_complete: bool8,
+        expected_failure: u64
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+    {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(subject_bytes.length +| 128u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as packet_initial } ->
+                match |compiler_request_mod|::append_compiler_request_packet_custom(subject_bytes, 4u32, "alpha_bootstrap", false, "", move packet_initial) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as packet_buffer } -> {
+                        let packet_raw: @[u8] = |pages|::as_slice::<u8>(@packet_buffer.run);
+                        let packet_count: u64 = |byte_buffer|::min_u64(packet_buffer.length, packet_raw.length);
+                        let reply_ok: bool8 = blocks? check_request_reply(request_exe, @packet_raw[0..packet_count], expect_complete, expected_failure);
+                        |byte_buffer|::buffer_close(move packet_buffer);
+                        reply_ok
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+machine verify_provenance_and_collisions(
+    request_exe: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let provenance_passed: bool8 = match |vector_cases|::compiler_request_case_list_open() {
+        |vector_cases|::CompilerRequestCaseListOpenOutcome::Failed -> false,
+        |vector_cases|::CompilerRequestCaseListOpenOutcome::Ok { list as initial_list } ->
+            match |shared_vectors|::append_compiler_request_provenance_cases(move initial_list) {
+                |vector_cases|::CompilerRequestCaseListStepOutcome::Failed { list as kept_list } -> {
+                    |vector_cases|::compiler_request_case_list_close(move kept_list);
+                    false
+                },
+                |vector_cases|::CompilerRequestCaseListStepOutcome::Ok { list as populated_list } -> {
+                    let verified: bool8 = blocks? verify_request_case_list(request_exe, @populated_list);
+                    |vector_cases|::compiler_request_case_list_close(move populated_list);
+                    verified
+                }
+            }
+    };
+    transition provenance_passed {
+        false -> false,
+        true -> blocks? verify_owner_collisions(request_exe)
+    }
+}
+
+machine expected_phase3_structure_failure(
+    label: @[u8]
+) -> u64
+    reaches none
+{
+    let offset: u64 = match |byte_buffer|::bytes_equal(label, "ordered-keys-disconnected") {
+        true -> 304u64,
+        false ->
+            match |byte_buffer|::bytes_equal(label, "misordered-keys") {
+                true -> 308u64,
+                false ->
+                    match |byte_buffer|::bytes_equal(label, "duplicate-key-diff-resolution") {
+                        true -> 224u64,
+                        false ->
+                            match |byte_buffer|::bytes_equal(label, "phase3-before-phase4-and-phase8") {
+                                true -> 324u64,
+                                false -> 0u64
+                            }
+                    }
+            }
+    };
+    offset
+}
+
+machine check_phase3_reply(
+    lineage_exe: @[u8],
+    request_bytes: @[u8],
+    expected_structure_fail: u64,
+    has_phase3_fail: bool8,
+    expected_phase3_fail: u64,
+    has_expected_key: bool8,
+    expected_key: @[u8; 32]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let process_result: |process_mod|::ProcessResult = blocks? run_target_bytes(lineage_exe, request_bytes);
+    let reply_raw: @[u8] = |pages|::as_slice::<u8>(@process_result.stdout.run);
+    let reply_count: u64 = |byte_buffer|::min_u64(process_result.stdout.length, reply_raw.length);
+    let reply: @[u8] = @reply_raw[0..reply_count];
+    let outcome: bool8 = match process_result.ok && process_result.exit_code == 0u32 && reply.length == 61u64 && check_exit_42_header(reply) {
+        false -> {
+            |process_mod|::release_process_result(move process_result);
+            false
+        },
+        true -> {
+            let structure_ok_field: i32 = read_i32_le(reply, 5u64);
+            let structure_fail_field: i32 = read_i32_le(reply, 9u64);
+            let phase3_ok_field: i32 = read_i32_le(reply, 13u64);
+            let phase3_fail_field: i32 = read_i32_le(reply, 17u64);
+            let outcome_code_field: i32 = read_i32_le(reply, 21u64);
+            let outcome_coord_field: i32 = read_i32_le(reply, 25u64);
+            let structure_matches: bool8 = match expected_structure_fail == 0u64 {
+                true -> structure_ok_field == 1i32 && structure_fail_field == -1i32,
+                false -> expected_structure_fail <= 2147483647u64 && structure_ok_field == 0i32 && structure_fail_field == (expected_structure_fail as i32)
+            };
+            let phase3_matches: bool8 = match !has_phase3_fail {
+                true ->
+                    phase3_ok_field == 1i32 && phase3_fail_field == -1i32 && outcome_code_field == -1i32 && outcome_coord_field == 0i32 && (!has_expected_key
+                        || |byte_buffer|::bytes_equal(@reply[29u64..61u64], @expected_key[..])),
+                false ->
+                    expected_phase3_fail <= 2147483647u64 && phase3_ok_field == 0i32 && phase3_fail_field == (expected_phase3_fail as i32) && outcome_code_field == 1i32
+                        && outcome_coord_field == (expected_phase3_fail as i32)
+            };
+            let matched: bool8 = structure_matches && phase3_matches;
+            |process_mod|::release_process_result(move process_result);
+            matched
+        }
+    };
+    outcome
+}
+
+machine verify_phase3_lineage_vectors(
+    lineage_exe: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: bool8 = match |vector_cases|::compiler_request_case_list_open() {
+        |vector_cases|::CompilerRequestCaseListOpenOutcome::Failed -> false,
+        |vector_cases|::CompilerRequestCaseListOpenOutcome::Ok { list as initial_list } ->
+            match |shared_vectors|::append_compiler_request_phase3_lineage_cases(move initial_list) {
+                |vector_cases|::CompilerRequestCaseListStepOutcome::Failed { list as kept_list } -> {
+                    |vector_cases|::compiler_request_case_list_close(move kept_list);
+                    false
+                },
+                |vector_cases|::CompilerRequestCaseListStepOutcome::Ok { list as populated_list } -> {
+                    let total_cases: u64 = |vector_cases|::compiler_request_case_list_count(@populated_list);
+                    let verified: bool8 = blocks? step_phase3_case(lineage_exe, @populated_list, 0u64, total_cases);
+                    |vector_cases|::compiler_request_case_list_close(move populated_list);
+                    verified
+                }
+            }
+    };
+    outcome
+
+    machine step_phase3_case(
+        lineage_exe: @[u8],
+        cases: @|vector_cases|::CompilerRequestCaseList,
+        case_index: u64,
+        total_cases: u64
+    ) -> bool8
+        requires case_index <= total_cases
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+    {
+        transition case_index >= total_cases {
+            true -> true,
+            false -> blocks? advance_phase3_case(lineage_exe, cases, case_index, total_cases)
+        }
+
+        machine check_indexed_phase3_case(
+            lineage_exe: @[u8],
+            cases: @|vector_cases|::CompilerRequestCaseList,
+            case_index: u64
+        ) -> bool8
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+        {
+            let metadata: |vector_cases|::CompilerRequestCaseMeta = |vector_cases|::compiler_request_case_list_meta(cases, case_index);
+            let storage_bytes: @[u8] = |pages|::as_slice::<u8>(@cases.data_buffer.run);
+            let bounds_valid: bool8 = metadata.ok && metadata.label_start <= storage_bytes.length && metadata.label_length <= storage_bytes.length - metadata.label_start
+                && metadata.request_start <= storage_bytes.length && metadata.request_length <= storage_bytes.length - metadata.request_start;
+            transition bounds_valid {
+                false -> false,
+                true -> blocks? check_bounded_phase3_case(lineage_exe, storage_bytes, metadata)
+            }
+
+            machine check_bounded_phase3_case(
+                lineage_exe: @[u8],
+                storage_bytes: @[u8],
+                metadata: |vector_cases|::CompilerRequestCaseMeta
+            ) -> bool8
+                requires metadata.label_start <= storage_bytes.length
+                requires metadata.label_length <= storage_bytes.length - metadata.label_start
+                requires metadata.request_start <= storage_bytes.length
+                requires metadata.request_length <= storage_bytes.length - metadata.request_start
+                blocks?
+                terminates?
+                reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+                crashes? Trap
+                crashes? Abort
+            {
+                let label_bytes: @[u8] = @storage_bytes[metadata.label_start..metadata.label_start + metadata.label_length];
+                let request_bytes: @[u8] = @storage_bytes[metadata.request_start..metadata.request_start + metadata.request_length];
+                let structure_fail: u64 = expected_phase3_structure_failure(label_bytes);
+                blocks? check_phase3_reply(
+                    lineage_exe,
+                    request_bytes,
+                    structure_fail,
+                    metadata.has_expected_value,
+                    metadata.expected_value,
+                    metadata.has_key,
+                    @metadata.key
+                )
+            }
+        }
+
+        machine advance_phase3_case(
+            lineage_exe: @[u8],
+            cases: @|vector_cases|::CompilerRequestCaseList,
+            case_index: u64,
+            total_cases: u64
+        ) -> bool8
+            requires case_index < total_cases
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+        {
+            let case_passed: bool8 = blocks? check_indexed_phase3_case(lineage_exe, cases, case_index);
+            transition case_passed {
+                false -> false,
+                true -> blocks? step_phase3_case(lineage_exe, cases, case_index + 1u64, total_cases)
+            }
+        }
+    }
+}
+
+public machine verify_compiler_request_and_phase3(
+    request_exe: @[u8],
+    lineage_exe: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let lineage_passed: bool8 = blocks? verify_lineage_cases(request_exe);
+    transition lineage_passed {
+        false -> false,
+        true -> blocks? verify_provenance_then_phase3(request_exe, lineage_exe)
+    }
+
+    machine verify_provenance_then_phase3(
+        request_exe: @[u8],
+        lineage_exe: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+    {
+        let provenance_passed: bool8 = blocks? verify_provenance_and_collisions(request_exe);
+        transition provenance_passed {
+            false -> false,
+            true -> blocks? verify_phase3_lineage_vectors(lineage_exe)
+        }
+    }
+}

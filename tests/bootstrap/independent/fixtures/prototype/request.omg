@@ -1,4 +1,4 @@
-// The sealed OCREQ V1 request (`wiki/spec/build/compiler_request.md`), staged
+// The sealed compiler request v1 (`wiki/spec/build/compiler_request.md`), staged
 // from stdin before any of it is interpreted. Staging is a private provision:
 // a request longer than 65,536 bytes produces `request_staging_bytes`
 // (Incomplete code 26), anchored at byte 65,536 and reporting the full

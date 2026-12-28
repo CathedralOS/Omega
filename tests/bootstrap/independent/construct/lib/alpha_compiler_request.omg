@@ -3,13 +3,13 @@ use {compiler_cases}/sha256_stream.omg;
 use {omega}/language/core/cryptography/blake3.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-// Pure Alpha OCREQ V1 identity, tree/snapshot hashing, and multi-package
+// Pure Alpha compiler request v1 identity, tree/snapshot hashing, and multi-package
 // request framing matching `tests/bootstrap/independent/construct.py` and
 // `tests/bootstrap/conformance/vectors.py`.
-public const OCREQ_SUBJECT_LIMIT: u64 = 201326592u64; // 192 MiB
-public const OCREQ_MAX_PACKAGES: u64 = 2048u64;
-public const OCREQ_MAX_EDGES: u64 = 8192u64;
-public const OCREQ_MAX_FILES: u64 = 8192u64;
+public const COMPILER_REQUEST_SUBJECT_LIMIT: u64 = 201326592u64; // 192 MiB
+public const COMPILER_REQUEST_MAX_PACKAGES: u64 = 2048u64;
+public const COMPILER_REQUEST_MAX_EDGES: u64 = 8192u64;
+public const COMPILER_REQUEST_MAX_FILES: u64 = 8192u64;
 
 public const LINEAGE_GITHUB: u8 = 0u8;
 public const LINEAGE_GITLAB: u8 = 1u8;
@@ -716,7 +716,7 @@ public machine tree_hash_file_entry(
     |blake3|::update_slice(hasher, contents);
 }
 
-public machine ocreq_frame_subject(
+public machine compiler_request_frame_subject(
     subject_bytes: @[u8],
     product: u32,
     target_profile: @[u8],
@@ -728,7 +728,7 @@ public machine ocreq_frame_subject(
 {
     let subj_len: u64 = subject_bytes.length;
     let prof_len: u64 = target_profile.length;
-    let outcome: |buffer|::BufferGrowOutcome = match subj_len <= OCREQ_SUBJECT_LIMIT && prof_len <= 4294967251u64 {
+    let outcome: |buffer|::BufferGrowOutcome = match subj_len <= COMPILER_REQUEST_SUBJECT_LIMIT && prof_len <= 4294967251u64 {
         false -> |buffer|::BufferGrowOutcome::Failed { buffer: move output },
         true -> {
             mutable hasher: |blake3|::Hasher = |blake3|::init();

@@ -1,6 +1,6 @@
 use literal.omg as core_dep;
 use {compiler_cases}/buffer.omg as byte_buffer;
-use {gate_lib}/ocreq.omg;
+use {gate_lib}/compiler_request.omg;
 use {system}/virtual_memory/pages.omg;
 
 public trait OmegaExecutableTests {
@@ -56,7 +56,7 @@ public machine test_entry_identities_and_literal_escaping()
             crash Trap;
         },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
-            match |ocreq|::push_ocreq_request(move req_init, "machine main() -> u8 { 42u8 }\n", "program.omg") {
+            match |compiler_request|::push_compiler_request(move req_init, "machine main() -> u8 { 42u8 }\n", "program.omg") {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                     |byte_buffer|::buffer_close(move kept_buffer);
                     crash Trap;

@@ -4,7 +4,7 @@ use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg;
 use {compiler_cases}/wire.omg;
 use {gate_lib}/frames.omg as wire_frames;
-use {gate_lib}/ocreq.omg;
+use {gate_lib}/compiler_request.omg;
 use {gate_lib}/process.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -1233,7 +1233,7 @@ machine run_case(
                     true ->
                         match |byte_buffer|::bytes_equal(@observation[0..5], "\x00\x00\x00\x00\x00") {
                             false -> blocks? fail_expected_blocking(),
-                            true -> blocks? |ocreq|::run_alpha_tape(repo_root, @observation[5..observation.length], expected_exit, timeout_seconds)
+                            true -> blocks? |compiler_request|::run_alpha_tape(repo_root, @observation[5..observation.length], expected_exit, timeout_seconds)
                         }
                 }
         };

@@ -67,7 +67,7 @@ OMEGA_PATH_OMEGA_REQUEST_ENTRY=$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/omeg
 OMEGA_PATH_OMEGA_REQUEST_FIXTURE=$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/omega-request/request.bin
 OMEGA_PATH_OMEGA_EXECUTABLE_ENTRIES=$OMEGA_REPO_ROOT/tests/bootstrap/conformance/omega
 # Canonical sealed Omega program used by the executable gate.
-OMEGA_PATH_OMEGA_OCREQ_ENTRY=$OMEGA_PATH_OMEGA_EXECUTABLE_ENTRIES/program.omg
+OMEGA_PATH_OMEGA_COMPILER_REQUEST_ENTRY=$OMEGA_PATH_OMEGA_EXECUTABLE_ENTRIES/program.omg
 
 export OMEGA_REPO_ROOT OMEGA_PATH_BOOTSTRAP OMEGA_PATH_ALPHA
 export OMEGA_PATH_BETA OMEGA_PATH_BETA_COMPILER
@@ -95,7 +95,7 @@ export OMEGA_PATH_OMEGA OMEGA_PATH_OMEGA_COMPILER
 export OMEGA_PATH_OMEGA_COMPILER_SOURCES OMEGA_PATH_OMEGA_PARSER_ENTRY
 export OMEGA_PATH_OMEGA_OUTCOME_ENTRY OMEGA_PATH_OMEGA_EXECUTABLE_ENTRIES
 export OMEGA_PATH_OMEGA_REQUEST_ENTRY OMEGA_PATH_OMEGA_REQUEST_FIXTURE
-export OMEGA_PATH_OMEGA_OCREQ_ENTRY
+export OMEGA_PATH_OMEGA_COMPILER_REQUEST_ENTRY
 # Run one xtask subcommand. The same command is the repository task runner's
 # source-closure, alpha-forge, and gamma-invoke entry. These step files are
 # omission-audited, so they call the built binary (OMEGA_XTASK_BIN, or

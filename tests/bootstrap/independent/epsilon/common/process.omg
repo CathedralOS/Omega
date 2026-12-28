@@ -2,7 +2,7 @@
 // framing, Delta/Gamma build helpers and immutable Alpha seed execution.
 use bytes.omg as byte_buffer;
 use {bootstrap_common}/byte_buffer.omg as shared_buffer;
-use {bootstrap_common}/ocreq.omg as shared_ocreq;
+use {bootstrap_common}/compiler_request.omg as shared_compiler_request;
 use {bootstrap_host_process}/host_process.omg as shared_process;
 use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg;
@@ -62,7 +62,7 @@ public machine delta_request(
 {
     mutable active: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active);
-    |byte_buffer|::from_shared_grow(|shared_ocreq|::push_delta_request(|byte_buffer|::to_shared_buffer(move active), subject, support, profile))
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::push_delta_request(|byte_buffer|::to_shared_buffer(move active), subject, support, profile))
 }
 
 public machine eereq_packet(
@@ -77,7 +77,7 @@ public machine eereq_packet(
 {
     mutable active: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active);
-    |byte_buffer|::from_shared_grow(|shared_ocreq|::push_eereq_with_digest(
+    |byte_buffer|::from_shared_grow(|shared_compiler_request|::push_eereq_with_digest(
         |byte_buffer|::to_shared_buffer(move active),
         @closure_digest_raw[..],
         source,
@@ -375,7 +375,7 @@ public machine gamma_backend_source(
     crashes? Trap
     crashes? Abort
 {
-    let appended: |shared_buffer|::BufferGrowOutcome = blocks? |shared_ocreq|::append_gamma_backend_source(
+    let appended: |shared_buffer|::BufferGrowOutcome = blocks? |shared_compiler_request|::append_gamma_backend_source(
         repo_root,
         target_name,
         true,

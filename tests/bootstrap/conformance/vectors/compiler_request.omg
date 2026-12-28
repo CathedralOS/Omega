@@ -1,15 +1,15 @@
-// Thin zero-copy facade over `{bootstrap_common}/ocreq.omg` for
+// Thin zero-copy facade over `{bootstrap_common}/compiler_request.omg` for
 // `tests/bootstrap/conformance/vectors/`.
 
 use byte_arena.omg;
-use {bootstrap_common}/ocreq.omg as shared_ocreq;
+use {bootstrap_common}/compiler_request.omg as shared_compiler_request;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-public const OCREQ_SUBJECT_LIMIT: u64 = 201326592u64;
-public const OCREQ_INVOCATION_LIMIT: u64 = 1048576u64;
+public const COMPILER_REQUEST_SUBJECT_LIMIT: u64 = 201326592u64;
+public const COMPILER_REQUEST_INVOCATION_LIMIT: u64 = 1048576u64;
 
-public data OcreqMultiBuilder [linear] {
+public data CompilerRequestMultiBuilder [linear] {
     packages_buffer: |byte_arena|::ByteBuffer;
     row_offsets_buffer: |byte_arena|::ByteBuffer;
     edges_buffer: |byte_arena|::ByteBuffer;
@@ -17,19 +17,19 @@ public data OcreqMultiBuilder [linear] {
     edge_count: u32;
 }
 
-public data OcreqMultiBuilderOpenOutcome {
-    case Ok(builder: OcreqMultiBuilder);
+public data CompilerRequestMultiBuilderOpenOutcome {
+    case Ok(builder: CompilerRequestMultiBuilder);
     case Failed;
 }
 
-public data OcreqMultiBuilderStepOutcome {
-    case Ok(builder: OcreqMultiBuilder);
-    case Failed(builder: OcreqMultiBuilder);
+public data CompilerRequestMultiBuilderStepOutcome {
+    case Ok(builder: CompilerRequestMultiBuilder);
+    case Failed(builder: CompilerRequestMultiBuilder);
 }
 
 machine to_shared_builder(
-    builder: OcreqMultiBuilder
-) -> |shared_ocreq|::OcreqMultiBuilder
+    builder: CompilerRequestMultiBuilder
+) -> |shared_compiler_request|::CompilerRequestMultiBuilder
     reaches none
 {
     let {
@@ -39,7 +39,7 @@ machine to_shared_builder(
         package_count,
         edge_count
     } = move builder;
-    |shared_ocreq|::OcreqMultiBuilder {
+    |shared_compiler_request|::CompilerRequestMultiBuilder {
         packages_buffer: |byte_arena|::to_shared_buffer(move packages_buffer),
         row_offsets_buffer: |byte_arena|::to_shared_buffer(move row_offsets_buffer),
         edges_buffer: |byte_arena|::to_shared_buffer(move edges_buffer),
@@ -49,8 +49,8 @@ machine to_shared_builder(
 }
 
 machine from_shared_builder(
-    builder: |shared_ocreq|::OcreqMultiBuilder
-) -> OcreqMultiBuilder
+    builder: |shared_compiler_request|::CompilerRequestMultiBuilder
+) -> CompilerRequestMultiBuilder
     reaches none
 {
     let {
@@ -60,7 +60,7 @@ machine from_shared_builder(
         package_count,
         edge_count
     } = move builder;
-    OcreqMultiBuilder {
+    CompilerRequestMultiBuilder {
         packages_buffer: |byte_arena|::from_shared_buffer(move packages_buffer),
         row_offsets_buffer: |byte_arena|::from_shared_buffer(move row_offsets_buffer),
         edges_buffer: |byte_arena|::from_shared_buffer(move edges_buffer),
@@ -70,13 +70,15 @@ machine from_shared_builder(
 }
 
 machine from_shared_step(
-    outcome: |shared_ocreq|::OcreqMultiBuilderStepOutcome
-) -> OcreqMultiBuilderStepOutcome
+    outcome: |shared_compiler_request|::CompilerRequestMultiBuilderStepOutcome
+) -> CompilerRequestMultiBuilderStepOutcome
     reaches none
 {
-    let converted: OcreqMultiBuilderStepOutcome = match outcome {
-        |shared_ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder } -> OcreqMultiBuilderStepOutcome::Ok { builder: from_shared_builder(move builder) },
-        |shared_ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder } -> OcreqMultiBuilderStepOutcome::Failed { builder: from_shared_builder(move builder) }
+    let converted: CompilerRequestMultiBuilderStepOutcome = match outcome {
+        |shared_compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder } ->
+            CompilerRequestMultiBuilderStepOutcome::Ok { builder: from_shared_builder(move builder) },
+        |shared_compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder } ->
+            CompilerRequestMultiBuilderStepOutcome::Failed { builder: from_shared_builder(move builder) }
     };
     converted
 }
@@ -87,16 +89,16 @@ public machine blake3_digest(
 )
     reaches none
 {
-    |shared_ocreq|::blake3_digest(data, digest_output);
+    |shared_compiler_request|::blake3_digest(data, digest_output);
 }
 
-public machine compute_ocreq_commitment(
+public machine compute_compiler_request_commitment(
     subject: @[u8],
     commitment_output: @mutable [u8; 32]
 )
     reaches none
 {
-    |shared_ocreq|::compute_ocreq_commitment(subject, commitment_output);
+    |shared_compiler_request|::compute_compiler_request_commitment(subject, commitment_output);
 }
 
 public machine push_field(
@@ -107,7 +109,7 @@ public machine push_field(
     crashes? Trap
     crashes? Abort
 {
-    |byte_arena|::from_shared_grow(|shared_ocreq|::push_field(|byte_arena|::to_shared_buffer(move buffer), payload))
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::push_field(|byte_arena|::to_shared_buffer(move buffer), payload))
 }
 
 public machine push_owner(
@@ -122,7 +124,13 @@ public machine push_owner(
     crashes? Trap
     crashes? Abort
 {
-    |byte_arena|::from_shared_grow(|shared_ocreq|::push_owner(|byte_arena|::to_shared_buffer(move buffer), owner_kind, build_mode, core_digest, default_digest))
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::push_owner(
+        |byte_arena|::to_shared_buffer(move buffer),
+        owner_kind,
+        build_mode,
+        core_digest,
+        default_digest
+    ))
 }
 
 public machine fill_repeated_32(
@@ -131,7 +139,7 @@ public machine fill_repeated_32(
 )
     reaches none
 {
-    |shared_ocreq|::fill_repeated_32(target, byte_value);
+    |shared_compiler_request|::fill_repeated_32(target, byte_value);
 }
 
 public machine fill_sequence_32(
@@ -139,7 +147,7 @@ public machine fill_sequence_32(
 )
     reaches none
 {
-    |shared_ocreq|::fill_sequence_32(target);
+    |shared_compiler_request|::fill_sequence_32(target);
 }
 
 public machine compare_digest_32(
@@ -148,7 +156,7 @@ public machine compare_digest_32(
 ) -> i32
     reaches none
 {
-    |shared_ocreq|::compare_digest_32(left, right)
+    |shared_compiler_request|::compare_digest_32(left, right)
 }
 
 public machine push_alpha_invocation(
@@ -159,7 +167,7 @@ public machine push_alpha_invocation(
     crashes? Trap
     crashes? Abort
 {
-    |byte_arena|::from_shared_grow(|shared_ocreq|::push_alpha_invocation(|byte_arena|::to_shared_buffer(move output), subject))
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::push_alpha_invocation(|byte_arena|::to_shared_buffer(move output), subject))
 }
 
 public machine push_invocation_custom(
@@ -174,7 +182,7 @@ public machine push_invocation_custom(
     crashes? Trap
     crashes? Abort
 {
-    |byte_arena|::from_shared_grow(|shared_ocreq|::push_invocation_custom(
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::push_invocation_custom(
         |byte_arena|::to_shared_buffer(move output),
         subject,
         product_tag,
@@ -184,7 +192,7 @@ public machine push_invocation_custom(
     ))
 }
 
-public machine wrap_ocreq_subject(
+public machine wrap_compiler_request_subject(
     output: |byte_arena|::ByteBuffer,
     subject: @[u8]
 ) -> |byte_arena|::BufferGrowOutcome
@@ -192,10 +200,10 @@ public machine wrap_ocreq_subject(
     crashes? Trap
     crashes? Abort
 {
-    |byte_arena|::from_shared_grow(|shared_ocreq|::wrap_ocreq_subject(|byte_arena|::to_shared_buffer(move output), subject))
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::wrap_compiler_request_subject(|byte_arena|::to_shared_buffer(move output), subject))
 }
 
-public machine wrap_ocreq_subject_custom(
+public machine wrap_compiler_request_subject_custom(
     output: |byte_arena|::ByteBuffer,
     subject: @[u8],
     product_tag: u32,
@@ -207,7 +215,7 @@ public machine wrap_ocreq_subject_custom(
     crashes? Trap
     crashes? Abort
 {
-    |byte_arena|::from_shared_grow(|shared_ocreq|::wrap_ocreq_subject_custom(
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::wrap_compiler_request_subject_custom(
         |byte_arena|::to_shared_buffer(move output),
         subject,
         product_tag,
@@ -217,7 +225,7 @@ public machine wrap_ocreq_subject_custom(
     ))
 }
 
-public machine push_ocreq_request(
+public machine push_compiler_request(
     output: |byte_arena|::ByteBuffer,
     source: @[u8],
     snapshot_path: @[u8],
@@ -228,7 +236,7 @@ public machine push_ocreq_request(
     crashes? Trap
     crashes? Abort
 {
-    |byte_arena|::from_shared_grow(|shared_ocreq|::push_ocreq_request(
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::push_compiler_request(
         |byte_arena|::to_shared_buffer(move output),
         source,
         snapshot_path,
@@ -246,7 +254,7 @@ public machine blake3_package_key(
     crashes? Trap
     crashes? Abort
 {
-    |shared_ocreq|::blake3_package_key(package_name, lineage_payload, digest_output)
+    |shared_compiler_request|::blake3_package_key(package_name, lineage_payload, digest_output)
 }
 
 public machine push_snapshot_dir(
@@ -257,7 +265,7 @@ public machine push_snapshot_dir(
     crashes? Trap
     crashes? Abort
 {
-    |byte_arena|::from_shared_grow(|shared_ocreq|::push_snapshot_dir(|byte_arena|::to_shared_buffer(move buffer), path))
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::push_snapshot_dir(|byte_arena|::to_shared_buffer(move buffer), path))
 }
 
 public machine push_snapshot_file(
@@ -270,7 +278,7 @@ public machine push_snapshot_file(
     crashes? Trap
     crashes? Abort
 {
-    |byte_arena|::from_shared_grow(|shared_ocreq|::push_snapshot_file(|byte_arena|::to_shared_buffer(move buffer), path, executable, content))
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::push_snapshot_file(|byte_arena|::to_shared_buffer(move buffer), path, executable, content))
 }
 
 public machine push_snapshot_symlink(
@@ -282,34 +290,35 @@ public machine push_snapshot_symlink(
     crashes? Trap
     crashes? Abort
 {
-    |byte_arena|::from_shared_grow(|shared_ocreq|::push_snapshot_symlink(|byte_arena|::to_shared_buffer(move buffer), path, target))
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::push_snapshot_symlink(|byte_arena|::to_shared_buffer(move buffer), path, target))
 }
 
-public machine ocreq_multi_builder_open(
-) -> OcreqMultiBuilderOpenOutcome
+public machine compiler_request_multi_builder_open(
+) -> CompilerRequestMultiBuilderOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    let outcome: OcreqMultiBuilderOpenOutcome = match |shared_ocreq|::ocreq_multi_builder_open() {
-        |shared_ocreq|::OcreqMultiBuilderOpenOutcome::Failed -> OcreqMultiBuilderOpenOutcome::Failed,
-        |shared_ocreq|::OcreqMultiBuilderOpenOutcome::Ok { builder } -> OcreqMultiBuilderOpenOutcome::Ok { builder: from_shared_builder(move builder) }
+    let outcome: CompilerRequestMultiBuilderOpenOutcome = match |shared_compiler_request|::compiler_request_multi_builder_open() {
+        |shared_compiler_request|::CompilerRequestMultiBuilderOpenOutcome::Failed -> CompilerRequestMultiBuilderOpenOutcome::Failed,
+        |shared_compiler_request|::CompilerRequestMultiBuilderOpenOutcome::Ok { builder } ->
+            CompilerRequestMultiBuilderOpenOutcome::Ok { builder: from_shared_builder(move builder) }
     };
     outcome
 }
 
-public machine ocreq_multi_builder_close(
-    builder: OcreqMultiBuilder
+public machine compiler_request_multi_builder_close(
+    builder: CompilerRequestMultiBuilder
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    |shared_ocreq|::ocreq_multi_builder_close(to_shared_builder(move builder));
+    |shared_compiler_request|::compiler_request_multi_builder_close(to_shared_builder(move builder));
 }
 
-public machine ocreq_multi_builder_row_offset(
-    builder: @OcreqMultiBuilder,
+public machine compiler_request_multi_builder_row_offset(
+    builder: @CompilerRequestMultiBuilder,
     row_index: u64
 ) -> u64
     reaches none
@@ -324,8 +333,8 @@ public machine ocreq_multi_builder_row_offset(
     }
 }
 
-public machine ocreq_multi_builder_add_package(
-    builder: OcreqMultiBuilder,
+public machine compiler_request_multi_builder_add_package(
+    builder: CompilerRequestMultiBuilder,
     owner_kind: u32,
     build_mode: u32,
     core_digest: @[u8],
@@ -339,13 +348,13 @@ public machine ocreq_multi_builder_add_package(
     role: u32,
     snapshot_count: u32,
     snapshot_entries: @[u8]
-) -> OcreqMultiBuilderStepOutcome
+) -> CompilerRequestMultiBuilderStepOutcome
     requires core_digest.length == 32u64 && default_digest.length == 32u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    from_shared_step(|shared_ocreq|::ocreq_multi_builder_add_package(
+    from_shared_step(|shared_compiler_request|::compiler_request_multi_builder_add_package(
         to_shared_builder(move builder),
         owner_kind,
         build_mode,
@@ -363,8 +372,8 @@ public machine ocreq_multi_builder_add_package(
     ))
 }
 
-public machine ocreq_multi_builder_add_default_named(
-    builder: OcreqMultiBuilder,
+public machine compiler_request_multi_builder_add_default_named(
+    builder: CompilerRequestMultiBuilder,
     name: @[u8],
     lineage_payload: @[u8],
     revision: @[u8],
@@ -375,12 +384,12 @@ public machine ocreq_multi_builder_add_default_named(
     build_mode: u32,
     snapshot_count: u32,
     snapshot_entries: @[u8]
-) -> OcreqMultiBuilderStepOutcome
+) -> CompilerRequestMultiBuilderStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    from_shared_step(|shared_ocreq|::ocreq_multi_builder_add_default_named(
+    from_shared_step(|shared_compiler_request|::compiler_request_multi_builder_add_default_named(
         to_shared_builder(move builder),
         name,
         lineage_payload,
@@ -395,22 +404,22 @@ public machine ocreq_multi_builder_add_default_named(
     ))
 }
 
-public machine ocreq_multi_builder_add_edge(
-    builder: OcreqMultiBuilder,
+public machine compiler_request_multi_builder_add_edge(
+    builder: CompilerRequestMultiBuilder,
     requester: u32,
     scope: u32,
     alias: @[u8],
     target: u32
-) -> OcreqMultiBuilderStepOutcome
+) -> CompilerRequestMultiBuilderStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    from_shared_step(|shared_ocreq|::ocreq_multi_builder_add_edge(to_shared_builder(move builder), requester, scope, alias, target))
+    from_shared_step(|shared_compiler_request|::compiler_request_multi_builder_add_edge(to_shared_builder(move builder), requester, scope, alias, target))
 }
 
-public machine ocreq_multi_builder_finish(
-    builder: @OcreqMultiBuilder,
+public machine compiler_request_multi_builder_finish(
+    builder: @CompilerRequestMultiBuilder,
     root_package: u32,
     root_role: u32,
     product_tag: u32,
@@ -427,7 +436,7 @@ public machine ocreq_multi_builder_finish(
     let edges_raw: @[u8] = |pages|::as_slice::<u8>(@builder.edges_buffer.run);
     let packages_length: u64 = |byte_arena|::min_u64(builder.packages_buffer.length, packages_raw.length);
     let edges_length: u64 = |byte_arena|::min_u64(builder.edges_buffer.length, edges_raw.length);
-    |byte_arena|::from_shared_grow(|shared_ocreq|::ocreq_multi_finish_slices(
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::compiler_request_multi_finish_slices(
         builder.package_count,
         @packages_raw[0..packages_length],
         builder.edge_count,
@@ -440,4 +449,30 @@ public machine ocreq_multi_builder_finish(
         commitment_override,
         |byte_arena|::to_shared_buffer(move output)
     ))
+}
+
+public machine push_workspace_lineage(
+    buffer: |byte_arena|::ByteBuffer,
+    workspace_digest: @[u8],
+    member_path: @[u8]
+) -> |byte_arena|::BufferGrowOutcome
+    requires workspace_digest.length == 32u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::push_workspace_lineage(|byte_arena|::to_shared_buffer(move buffer), workspace_digest, member_path))
+}
+
+public machine push_snapshot_files(
+    buffer: |byte_arena|::ByteBuffer,
+    file_paths: @[@[u8]],
+    file_bodies: @[@[u8]]
+) -> |byte_arena|::BufferGrowOutcome
+    requires file_paths.length == file_bodies.length
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |byte_arena|::from_shared_grow(|shared_compiler_request|::push_snapshot_files(|byte_arena|::to_shared_buffer(move buffer), file_paths, file_bodies))
 }

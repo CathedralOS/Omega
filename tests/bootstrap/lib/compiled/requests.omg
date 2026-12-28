@@ -1,7 +1,7 @@
 use process.omg;
 use {bootstrap_common}/alpha_vm_runner.omg as shared_alpha;
 use {bootstrap_common}/byte_buffer.omg as shared_buffer;
-use {bootstrap_common}/ocreq.omg as shared_ocreq;
+use {bootstrap_common}/compiler_request.omg as shared_compiler_request;
 use {bootstrap_host_process}/host_process.omg as shared_process;
 use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg;
@@ -69,7 +69,7 @@ machine from_shared_read(
     converted
 }
 
-// Host target detection, Gamma/Delta/Epsilon/OCREQ request framing,
+// Host target detection, Gamma/Delta/Epsilon/compiler request framing,
 // native image validation/realization, Alpha VM execution,
 // and audited Beta/Gamma reconstruction helpers.
 public const TARGET_UNKNOWN: u8 = 0u8;
@@ -335,7 +335,7 @@ public machine gamma_backend_source(
     crashes? Trap
     crashes? Abort
 {
-    let appended: |shared_buffer|::BufferGrowOutcome = blocks? |shared_ocreq|::append_gamma_backend_source(
+    let appended: |shared_buffer|::BufferGrowOutcome = blocks? |shared_compiler_request|::append_gamma_backend_source(
         repo_root,
         target_name,
         true,
@@ -355,7 +355,7 @@ public machine frame_gamma_request(
 {
     mutable active: |buffer|::ByteBuffer = move output;
     |buffer|::buffer_clear(@mutable active);
-    from_shared_grow(|shared_ocreq|::push_gamma_request(to_shared_buffer(move active), compiler_source, guest_stdin))
+    from_shared_grow(|shared_compiler_request|::push_gamma_request(to_shared_buffer(move active), compiler_source, guest_stdin))
 }
 
 public machine frame_delta_request(
@@ -370,7 +370,7 @@ public machine frame_delta_request(
 {
     mutable active: |buffer|::ByteBuffer = move output;
     |buffer|::buffer_clear(@mutable active);
-    from_shared_grow(|shared_ocreq|::push_delta_request(to_shared_buffer(move active), subject, support, profile))
+    from_shared_grow(|shared_compiler_request|::push_delta_request(to_shared_buffer(move active), subject, support, profile))
 }
 
 public machine frame_epsilon_request(
@@ -403,11 +403,11 @@ public machine frame_epsilon_request(
     {
         mutable active: |buffer|::ByteBuffer = move output;
         |buffer|::buffer_clear(@mutable active);
-        from_shared_grow(|shared_ocreq|::push_eereq_with_digest(to_shared_buffer(move active), closure_digest, source_bytes, stdin_bytes))
+        from_shared_grow(|shared_compiler_request|::push_eereq_with_digest(to_shared_buffer(move active), closure_digest, source_bytes, stdin_bytes))
     }
 }
 
-public machine frame_ocreq_request(
+public machine frame_compiler_request(
     source_bytes: @[u8],
     path_bytes: @[u8],
     output: |buffer|::ByteBuffer
@@ -418,7 +418,7 @@ public machine frame_ocreq_request(
 {
     mutable active_output: |buffer|::ByteBuffer = move output;
     |buffer|::buffer_clear(@mutable active_output);
-    from_shared_grow(|shared_ocreq|::push_ocreq_request(to_shared_buffer(move active_output), source_bytes, path_bytes, false, ""))
+    from_shared_grow(|shared_compiler_request|::push_compiler_request(to_shared_buffer(move active_output), source_bytes, path_bytes, false, ""))
 }
 
 public machine realize_native_executable(

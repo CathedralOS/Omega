@@ -136,7 +136,7 @@ public machine test_frame_epsilon_request()
     };
 }
 
-public machine test_frame_ocreq_request()
+public machine test_frame_compiler_request()
     satisfies CompiledBootstrapTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -147,7 +147,7 @@ public machine test_frame_ocreq_request()
             require_true(false);
         },
         |buffer|::BufferOpenOutcome::Ok { buffer as init } -> {
-            match |requests|::frame_ocreq_request("machine main() -> i32 { 42 }", "program.omg", move init) {
+            match |requests|::frame_compiler_request("machine main() -> i32 { 42 }", "program.omg", move init) {
                 |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |buffer|::buffer_close(move kept);
                     require_true(false);
