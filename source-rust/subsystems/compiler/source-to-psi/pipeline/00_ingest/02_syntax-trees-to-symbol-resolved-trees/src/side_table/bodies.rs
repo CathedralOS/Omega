@@ -28,12 +28,294 @@ use syntax_trees::item::{
 use syntax_trees::statement::{StatementHandle, StatementNode, TransitionGuardNode};
 use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 
+#[derive(Debug, Clone, Copy)]
+enum DeferredItemKind {
+    FreeMachine,
+    AttachedMachine {
+        member_name_id: u32,
+    },
+    NamedConformance {
+        members_start: u32,
+        members_len: u32,
+        selected_start: u32,
+        selected_len: u32,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DeferredEntry {
+    item_handle: ItemHandle,
+    symbol: SymbolId,
+    kind: DeferredItemKind,
+}
+
+/// Retained deferred-body wake tables between initial Stage 02 resolution and
+/// Product policy symbol pinning (`finish_deferred_stdlib_resolution`).
+pub(super) struct DeferredBodyState {
+    remaining_deferred: Vec<DeferredEntry>,
+    conformance_member_pool: Box<[SymbolId]>,
+    conformance_selected_pool: Box<[SymbolId]>,
+    referenced_symbols: Box<[u64]>,
+    referenced_member_names: Box<[u64]>,
+}
+
+impl DeferredBodyState {
+    fn mark_symbol_with_overloads(&mut self, symbols: &SideTableSymbolIndex, symbol: SymbolId) {
+        let raw = symbol.raw() as usize;
+        if let Some(word) = self.referenced_symbols.get_mut(raw / 64) {
+            let mask = 1u64 << (raw % 64);
+            if *word & mask != 0 {
+                return;
+            }
+            *word |= mask;
+        } else {
+            return;
+        }
+        symbols.for_each_overload_sibling(symbol, |sibling| {
+            let sibling_raw = sibling.raw() as usize;
+            if let Some(word) = self.referenced_symbols.get_mut(sibling_raw / 64) {
+                *word |= 1u64 << (sibling_raw % 64);
+            }
+        });
+    }
+
+    #[inline]
+    fn mark_member_name(&mut self, name_id: u32) {
+        let idx = name_id as usize;
+        if let Some(word) = self.referenced_member_names.get_mut(idx / 64) {
+            *word |= 1u64 << (idx % 64);
+        }
+    }
+
+    fn drain_sink_wakes(&mut self, sink: &mut ResolveSink<'_>, symbols: &SideTableSymbolIndex) {
+        if let Some(wakes) = sink.deferred_wakes.as_mut() {
+            for symbol in wakes.symbols.drain(..) {
+                self.mark_symbol_with_overloads(symbols, symbol);
+            }
+            for name_id in wakes.member_names.drain(..) {
+                self.mark_member_name(name_id);
+            }
+        }
+    }
+
+    fn wake_loop(
+        &mut self,
+        ast: &SyntaxTrees,
+        sink: &mut ResolveSink<'_>,
+        symbols: &mut SideTableSymbolIndex,
+    ) {
+        let mut woken: Vec<(ItemHandle, bool)> = Vec::new();
+        let mut woken_selected: Vec<SymbolId> = Vec::new();
+        while !self.remaining_deferred.is_empty() {
+            self.drain_sink_wakes(sink, symbols);
+            woken.clear();
+            woken_selected.clear();
+            let referenced_symbols = &self.referenced_symbols;
+            let referenced_member_names = &self.referenced_member_names;
+            let member_pool = &self.conformance_member_pool;
+            let selected_pool = &self.conformance_selected_pool;
+            let is_sym_live = |symbol: SymbolId| -> bool {
+                let raw = symbol.raw() as usize;
+                referenced_symbols
+                    .get(raw / 64)
+                    .is_some_and(|word| word & (1u64 << (raw % 64)) != 0)
+            };
+            self.remaining_deferred.retain(|entry| {
+                let live = is_sym_live(entry.symbol)
+                    || match entry.kind {
+                        DeferredItemKind::FreeMachine => false,
+                        DeferredItemKind::AttachedMachine { member_name_id } => {
+                            let idx = member_name_id as usize;
+                            referenced_member_names
+                                .get(idx / 64)
+                                .is_some_and(|word| word & (1u64 << (idx % 64)) != 0)
+                        }
+                        DeferredItemKind::NamedConformance {
+                            members_start,
+                            members_len,
+                            ..
+                        } => {
+                            let start = members_start as usize;
+                            let end = start + members_len as usize;
+                            member_pool[start..end]
+                                .iter()
+                                .any(|&member| is_sym_live(member))
+                        }
+                    };
+                if live {
+                    let is_conformance = match entry.kind {
+                        DeferredItemKind::FreeMachine
+                        | DeferredItemKind::AttachedMachine { .. } => false,
+                        DeferredItemKind::NamedConformance {
+                            selected_start,
+                            selected_len,
+                            ..
+                        } => {
+                            let start = selected_start as usize;
+                            let end = start + selected_len as usize;
+                            woken_selected.extend_from_slice(&selected_pool[start..end]);
+                            true
+                        }
+                    };
+                    woken.push((entry.item_handle, is_conformance));
+                }
+                !live
+            });
+            if woken.is_empty() {
+                break;
+            }
+            for target in woken_selected.drain(..) {
+                self.mark_symbol_with_overloads(symbols, target);
+            }
+            for (item_handle, is_conformance) in woken.drain(..) {
+                let source_id = item_source_id(ast, ast.root_item(item_handle));
+                let module_scope = symbols.ensure_source_module(source_id);
+                symbols.begin_body_scope();
+                if is_conformance {
+                    resolve_conformance_member_bodies(
+                        ast,
+                        sink,
+                        symbols,
+                        module_scope,
+                        item_handle,
+                    );
+                } else {
+                    resolve_item_body(ast, sink, symbols, module_scope, item_handle);
+                }
+                symbols.reset_body_scope(&mut sink.pending_expressions);
+            }
+        }
+    }
+
+    fn push_deferred_nested_machines(
+        ast: &SyntaxTrees,
+        sink: &mut ResolveSink<'_>,
+        referenced_symbols: &mut [u64],
+        machine: &Machine,
+    ) {
+        for nested_handle in machine.nested_machines.handles() {
+            if let Some(nested_symbol) = sink.item_symbol(nested_handle) {
+                let raw = nested_symbol.raw() as usize;
+                if let Some(word) = referenced_symbols.get_mut(raw / 64) {
+                    let mask = 1u64 << (raw % 64);
+                    if *word & mask == 0 {
+                        *word |= mask;
+                        sink.side_table.deferred_body_symbols.push(nested_symbol);
+                    }
+                }
+            }
+            if let Item::Machine(nested_machine) = ast.items.item(nested_handle) {
+                Self::push_deferred_nested_machines(ast, sink, referenced_symbols, nested_machine);
+            }
+        }
+    }
+
+    fn finalize_deferred_symbols(&mut self, ast: &SyntaxTrees, sink: &mut ResolveSink<'_>) {
+        if self.remaining_deferred.is_empty() {
+            return;
+        }
+        // Remaining declarations have no reference bit. Reuse `referenced_symbols`
+        // for duplicate suppression when appending to an existing program.
+        for &existing in &sink.side_table.deferred_body_symbols {
+            let raw = existing.raw() as usize;
+            if let Some(word) = self.referenced_symbols.get_mut(raw / 64) {
+                *word |= 1u64 << (raw % 64);
+            }
+        }
+        for entry in self.remaining_deferred.drain(..) {
+            let mut push_unique = |symbol: SymbolId| {
+                let raw = symbol.raw() as usize;
+                if let Some(word) = self.referenced_symbols.get_mut(raw / 64) {
+                    let mask = 1u64 << (raw % 64);
+                    if *word & mask == 0 {
+                        *word |= mask;
+                        sink.side_table.deferred_body_symbols.push(symbol);
+                    }
+                }
+            };
+            push_unique(entry.symbol);
+            match entry.kind {
+                DeferredItemKind::FreeMachine | DeferredItemKind::AttachedMachine { .. } => {
+                    if let Item::Machine(machine) = ast.root_item(entry.item_handle) {
+                        Self::push_deferred_nested_machines(
+                            ast,
+                            sink,
+                            &mut self.referenced_symbols,
+                            machine,
+                        );
+                    }
+                }
+                DeferredItemKind::NamedConformance {
+                    members_start,
+                    members_len,
+                    ..
+                } => {
+                    let start = members_start as usize;
+                    let end = start + members_len as usize;
+                    for &member in &self.conformance_member_pool[start..end] {
+                        push_unique(member);
+                    }
+                    if let Item::Conformance(conformance) = ast.root_item(entry.item_handle) {
+                        for member in ast.items.conformance_members(conformance.members) {
+                            match member {
+                                ConformanceMember::Machine(machine)
+                                | ConformanceMember::TraitDefault { machine, .. }
+                                | ConformanceMember::Synthesized(machine) => {
+                                    Self::push_deferred_nested_machines(
+                                        ast,
+                                        sink,
+                                        &mut self.referenced_symbols,
+                                        machine,
+                                    );
+                                }
+                                ConformanceMember::Selection { .. } => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn wake_and_finalize(
+        &mut self,
+        ast: &SyntaxTrees,
+        sink: &mut ResolveSink<'_>,
+        symbols: &mut SideTableSymbolIndex,
+        pinned_symbols: &[SymbolId],
+    ) {
+        for &symbol in pinned_symbols {
+            self.mark_symbol_with_overloads(symbols, symbol);
+        }
+        self.wake_loop(ast, sink, symbols);
+        self.finalize_deferred_symbols(ast, sink);
+    }
+}
+
 pub(crate) fn resolve_all_bodies(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
     deferred_body_items: &[ItemHandle],
 ) {
+    let _ = resolve_all_bodies_pausable(ast, sink, symbols, deferred_body_items, None, false);
+}
+
+pub(super) fn resolve_all_bodies_pausable(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    deferred_body_items: &[ItemHandle],
+    deferred_stdlib_sources: Option<&[bool]>,
+    pause_before_finalize: bool,
+) -> Option<DeferredBodyState> {
+    let has_deferred_stdlib =
+        deferred_stdlib_sources.is_some_and(|sources| sources.iter().any(|&eligible| eligible));
+    let track_wakes = !deferred_body_items.is_empty() || has_deferred_stdlib;
+    if track_wakes {
+        sink.deferred_wakes = Some(super::DeferredWakeTracker::default());
+    }
+
     // First link type aliases to their nominal target symbols and conformances to their
     // trait symbols so `Alias::Variant` and inherited trait default methods (`Chosen::floor`)
     // resolve cleanly during body traversal.
@@ -157,12 +439,9 @@ pub(crate) fn resolve_all_bodies(
         }
     }
 
-    let mut remaining_deferred = Vec::with_capacity(deferred_body_items.len());
-    // Dense slots include the syntax page generation. Use one bit per
-    // slot and recycle the same storage for declaration liveness below.
-    let mut referenced = Vec::new();
+    let mut deferred_test_bits = Vec::new();
     if !deferred_body_items.is_empty() {
-        referenced.resize(
+        deferred_test_bits.resize(
             sink.dense_index.table_counts().item_count.div_ceil(64),
             0u64,
         );
@@ -175,19 +454,123 @@ pub(crate) fn resolve_all_bodies(
                     None,
                     None,
                 );
-                return;
+                return None;
             };
-            referenced[slot / 64] |= 1u64 << (slot % 64);
+            deferred_test_bits[slot / 64] |= 1u64 << (slot % 64);
         }
     }
+
+    let mut intrinsic_bits = Vec::new();
+    if has_deferred_stdlib {
+        intrinsic_bits.resize((symbols.declaration_count() + 1).div_ceil(64), 0u64);
+        for &(symbol, _) in &sink.side_table.intrinsics {
+            let raw = symbol.raw() as usize;
+            if let Some(word) = intrinsic_bits.get_mut(raw / 64) {
+                *word |= 1u64 << (raw % 64);
+            }
+        }
+        for &(_, symbol) in &sink.side_table.natural_order_lemmas {
+            let raw = symbol.raw() as usize;
+            if let Some(word) = intrinsic_bits.get_mut(raw / 64) {
+                *word |= 1u64 << (raw % 64);
+            }
+        }
+    }
+    let is_pinned_intrinsic = |symbol: SymbolId| -> bool {
+        let raw = symbol.raw() as usize;
+        intrinsic_bits
+            .get(raw / 64)
+            .is_some_and(|word| word & (1u64 << (raw % 64)) != 0)
+    };
+
+    let mut remaining_deferred: Vec<DeferredEntry> = Vec::with_capacity(deferred_body_items.len());
+    let mut conformance_member_pool: Vec<SymbolId> = Vec::new();
+    let mut conformance_selected_pool: Vec<SymbolId> = Vec::new();
     for &item_handle in root_items {
-        if !referenced.is_empty()
+        if !deferred_test_bits.is_empty()
             && let Some(slot) = sink.dense_index.item_index(item_handle)
-            && referenced[slot / 64] & (1u64 << (slot % 64)) != 0
+            && deferred_test_bits[slot / 64] & (1u64 << (slot % 64)) != 0
             && let Some(symbol) = sink.item_symbol(item_handle)
         {
-            remaining_deferred.push((item_handle, symbol));
+            remaining_deferred.push(DeferredEntry {
+                item_handle,
+                symbol,
+                kind: DeferredItemKind::FreeMachine,
+            });
             continue;
+        }
+        if let Some(stdlib_sources) = deferred_stdlib_sources
+            && let Some(symbol) = sink.item_symbol(item_handle)
+        {
+            match ast.root_item(item_handle) {
+                Item::Machine(machine) => {
+                    let source_id = machine.name.source_span().source_id;
+                    if stdlib_sources.get(source_id.0).copied().unwrap_or(false)
+                        && !machine.bodyless
+                        && !machine.boundary
+                        && machine.spelling.is_none()
+                        && !is_pinned_intrinsic(symbol)
+                    {
+                        let kind = if machine.attached_data.is_some() {
+                            let member_name_id = symbols.intern_identifier(ast, &machine.name);
+                            DeferredItemKind::AttachedMachine { member_name_id }
+                        } else {
+                            DeferredItemKind::FreeMachine
+                        };
+                        remaining_deferred.push(DeferredEntry {
+                            item_handle,
+                            symbol,
+                            kind,
+                        });
+                        continue;
+                    }
+                }
+                Item::Conformance(conformance) => {
+                    let source_id = conformance.trait_name.source_span().source_id;
+                    if conformance.alias.is_some()
+                        && stdlib_sources.get(source_id.0).copied().unwrap_or(false)
+                    {
+                        let module_scope = symbols.ensure_source_module(source_id);
+                        symbols.begin_body_scope();
+                        let members_start = conformance_member_pool.len() as u32;
+                        let selected_start = conformance_selected_pool.len() as u32;
+                        resolve_conformance_header_only(
+                            ast,
+                            sink,
+                            symbols,
+                            module_scope,
+                            item_handle,
+                            conformance,
+                            &mut conformance_member_pool,
+                            &mut conformance_selected_pool,
+                        );
+                        symbols.reset_body_scope(&mut sink.pending_expressions);
+                        let members_len = (conformance_member_pool.len() as u32) - members_start;
+                        let selected_len =
+                            (conformance_selected_pool.len() as u32) - selected_start;
+                        remaining_deferred.push(DeferredEntry {
+                            item_handle,
+                            symbol,
+                            kind: DeferredItemKind::NamedConformance {
+                                members_start,
+                                members_len,
+                                selected_start,
+                                selected_len,
+                            },
+                        });
+                        continue;
+                    }
+                }
+                Item::Capability(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_)
+                | Item::Use(_) => {}
+            }
         }
         let source_id = item_source_id(ast, ast.root_item(item_handle));
         let module_scope = symbols.ensure_source_module(source_id);
@@ -195,67 +578,9 @@ pub(crate) fn resolve_all_bodies(
         resolve_item_body(ast, sink, symbols, module_scope, item_handle);
         symbols.reset_body_scope(&mut sink.pending_expressions);
     }
-    // A symbol once referenced stays live. Mark declaration slots directly,
-    // ignoring transient IDs beyond the declaration range. Keep source order
-    // within each wave so newly resolved bodies cannot reorder diagnostics.
-    referenced.clear();
-    if !remaining_deferred.is_empty() {
-        referenced.resize((symbols.declaration_count() + 1).div_ceil(64), 0);
-    }
-    let mut woken = Vec::new();
-    while !remaining_deferred.is_empty() {
-        let mut mark = |raw: u32| {
-            if let Some(word) = referenced.get_mut(raw as usize / 64) {
-                *word |= 1u64 << (raw % 64);
-            }
-        };
-        for &raw in sink.side_table.expr_syms.as_slice() {
-            mark(raw);
-        }
-        for &(_, selected) in &sink.side_table.selected_machines {
-            mark(selected.raw());
-        }
-        for entry in &sink.side_table.call_routes {
-            if let CallRouteKind::ParameterMember(target) = entry.route.kind {
-                mark(target.raw());
-            }
-        }
-        remaining_deferred.retain(|&(item_handle, symbol)| {
-            let live = referenced[symbol.raw() as usize / 64] & (1u64 << (symbol.raw() % 64)) != 0;
-            if live {
-                woken.push(item_handle);
-            }
-            !live
-        });
-        if woken.is_empty() {
-            break;
-        }
-        for item_handle in woken.drain(..) {
-            let source_id = item_source_id(ast, ast.root_item(item_handle));
-            let module_scope = symbols.ensure_source_module(source_id);
-            symbols.begin_body_scope();
-            resolve_item_body(ast, sink, symbols, module_scope, item_handle);
-            symbols.reset_body_scope(&mut sink.pending_expressions);
-        }
-    }
-    if !remaining_deferred.is_empty() {
-        // Remaining declarations have no reference bit. Reuse those bits
-        // for duplicate suppression when appending to an existing program.
-        for &existing in &sink.side_table.deferred_body_symbols {
-            if let Some(word) = referenced.get_mut(existing.raw() as usize / 64) {
-                *word |= 1u64 << (existing.raw() % 64);
-            }
-        }
-        for (_, symbol) in remaining_deferred {
-            let word = &mut referenced[symbol.raw() as usize / 64];
-            let mask = 1u64 << (symbol.raw() % 64);
-            if *word & mask == 0 {
-                *word |= mask;
-                sink.side_table.deferred_body_symbols.push(symbol);
-            }
-        }
-    }
 
+    // Resolve mathematical definitions BEFORE the wake loop so stdlib machines
+    // referenced inside mathematical definitions wake transitively.
     for &math_handle in ast.root_mathematical_definition_handles() {
         let definition = ast.root_mathematical_definition(math_handle);
         let source_id = definition.name.source_span().source_id;
@@ -332,6 +657,213 @@ pub(crate) fn resolve_all_bodies(
         }
         symbols.reset_body_scope(&mut sink.pending_expressions);
     }
+
+    if remaining_deferred.is_empty() {
+        sink.deferred_wakes = None;
+        return None;
+    }
+
+    let mut state = DeferredBodyState {
+        remaining_deferred,
+        conformance_member_pool: conformance_member_pool.into_boxed_slice(),
+        conformance_selected_pool: conformance_selected_pool.into_boxed_slice(),
+        referenced_symbols: vec![0u64; (symbols.declaration_count() + 1).div_ceil(64)]
+            .into_boxed_slice(),
+        referenced_member_names: vec![0u64; (symbols.names.len() + 1).div_ceil(64)]
+            .into_boxed_slice(),
+    };
+    for &(_, relation) in &sink.side_table.quotient_relations {
+        state.mark_symbol_with_overloads(symbols, relation);
+    }
+    state.wake_loop(ast, sink, symbols);
+    if pause_before_finalize && !state.remaining_deferred.is_empty() {
+        sink.deferred_wakes = None;
+        return Some(state);
+    }
+    state.finalize_deferred_symbols(ast, sink);
+    sink.deferred_wakes = None;
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_conformance_header_only(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    parent_scope: SymbolId,
+    item_handle: ItemHandle,
+    conformance: &syntax_trees::item::ConformanceItem,
+    member_symbols: &mut Vec<SymbolId>,
+    selected_targets: &mut Vec<SymbolId>,
+) {
+    let previous_item = sink.current_item;
+    sink.current_item = Some(item_handle);
+    let item_scope = sink.item_symbol(item_handle).unwrap_or(parent_scope);
+    let source_id = conformance.trait_name.source_span().source_id;
+    resolve_type_parameter_types(
+        ast,
+        sink,
+        symbols,
+        item_scope,
+        source_id,
+        conformance.type_parameters,
+    );
+    let trait_text = conformance.trait_name.as_str(ast);
+    if !trait_text.is_empty()
+        && matches!(
+            symbols.resolve_path_str(
+                sink.read_side_table(),
+                item_scope,
+                source_id,
+                trait_text,
+                NS_TYPE | NS_CONFORMANCE,
+            ),
+            QualifiedNameLookup::NotFound | QualifiedNameLookup::UnknownMember { .. }
+        )
+    {
+        sink.side_table.record_refusal(ResolveRefusal {
+            kind: ResolveRefusalKind::UndeclaredType,
+            span: conformance.trait_name.source_span(),
+            existing_symbol: None,
+            related_symbol: None,
+            type_lookup: Some(TypeLookup::ConformanceTrait(item_handle)),
+        });
+    }
+    for &arg in ast
+        .type_references
+        .type_reference_handles(conformance.trait_arguments)
+    {
+        resolve_generic_argument_type_reference(ast, sink, symbols, item_scope, source_id, arg);
+    }
+
+    for (ordinal, member) in ast
+        .items
+        .conformance_members(conformance.members)
+        .iter()
+        .enumerate()
+    {
+        match member {
+            ConformanceMember::Machine(machine)
+            | ConformanceMember::TraitDefault { machine, .. }
+            | ConformanceMember::Synthesized(machine) => {
+                if let Some(member_symbol) = sink
+                    .side_table
+                    .conformance_member_symbol(item_scope.raw(), ordinal)
+                {
+                    member_symbols.push(member_symbol);
+                } else {
+                    let name_id = symbols.intern_identifier(ast, &machine.name);
+                    if let Some(member_symbol) = symbols.find_direct_child_by_name_and_kind(
+                        item_scope,
+                        name_id,
+                        SideTableSymbolKind::Machine,
+                    ) {
+                        member_symbols.push(member_symbol);
+                    }
+                }
+            }
+            ConformanceMember::Selection {
+                declaring_trait,
+                requirement,
+                target,
+            } => {
+                let target_path = ast.items.identifier_path_members(*target);
+                let parent = symbols
+                    .record(item_scope)
+                    .and_then(|record| record.parent())
+                    .unwrap_or(item_scope);
+                let declared = symbols.resolve_path_str(
+                    sink.read_side_table(),
+                    parent,
+                    source_id,
+                    declaring_trait.as_str(ast),
+                    NS_TYPE,
+                );
+                let selected = with_identifier_path_segments(ast, target_path, |segments| {
+                    symbols.resolve_qualified_path(
+                        sink.read_side_table(),
+                        parent,
+                        source_id,
+                        segments,
+                        NS_VALUE,
+                    )
+                });
+                if let QualifiedNameLookup::Resolved { symbol: owner, .. } = declared
+                    && sink.read_side_table().conformance_trait(item_scope) == Some(owner)
+                    && let QualifiedNameLookup::Resolved { symbol, .. } = selected
+                    && symbols
+                        .record(symbol)
+                        .is_some_and(|record| record.kind == SideTableSymbolKind::Machine)
+                    && let Some(member) = sink
+                        .side_table
+                        .conformance_member_symbol(item_scope.raw(), ordinal)
+                {
+                    sink.side_table.selected_machines.push((member, symbol));
+                    selected_targets.push(symbol);
+                } else {
+                    sink.side_table.record_refusal(ResolveRefusal {
+                        kind: ResolveRefusalKind::UndeclaredIdentifier,
+                        span: requirement.source_span(),
+                        existing_symbol: None,
+                        related_symbol: Some(item_scope),
+                        type_lookup: Some(TypeLookup::ConformanceSelection {
+                            conformance: item_handle,
+                            ordinal: ordinal as u32,
+                        }),
+                    });
+                }
+            }
+        }
+    }
+    sink.current_item = previous_item;
+}
+
+fn resolve_conformance_member_bodies(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    parent_scope: SymbolId,
+    item_handle: ItemHandle,
+) {
+    let Item::Conformance(conformance) = ast.root_item(item_handle) else {
+        return;
+    };
+    let previous_item = sink.current_item;
+    sink.current_item = Some(item_handle);
+    let item_scope = sink.item_symbol(item_handle).unwrap_or(parent_scope);
+    for (ordinal, member) in ast
+        .items
+        .conformance_members(conformance.members)
+        .iter()
+        .enumerate()
+    {
+        match member {
+            ConformanceMember::Machine(machine)
+            | ConformanceMember::TraitDefault { machine, .. }
+            | ConformanceMember::Synthesized(machine) => {
+                let name_id = symbols.intern_identifier(ast, &machine.name);
+                let member_scope = symbols
+                    .find_direct_child_by_name_and_kind(
+                        item_scope,
+                        name_id,
+                        SideTableSymbolKind::Machine,
+                    )
+                    .unwrap_or(item_scope);
+                resolve_machine_body_with_conformance(
+                    ast,
+                    sink,
+                    symbols,
+                    member_scope,
+                    machine,
+                    conformance
+                        .is_public
+                        .then_some((item_handle, ordinal as u32)),
+                );
+            }
+            ConformanceMember::Selection { .. } => {}
+        }
+    }
+    sink.current_item = previous_item;
 }
 
 pub(super) fn resolve_item_body(
@@ -1073,6 +1605,7 @@ fn resolve_item_body_inner(
                                 .conformance_member_symbol(item_scope.raw(), ordinal)
                         {
                             sink.side_table.selected_machines.push((member, symbol));
+                            sink.note_deferred_symbol(symbol);
                         } else {
                             sink.side_table.record_refusal(ResolveRefusal {
                                 kind: ResolveRefusalKind::UndeclaredIdentifier,

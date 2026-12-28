@@ -151,6 +151,11 @@ impl<'input> SideTableTyper<'input> {
                 );
             }
         }
+        if symbol.is_some_and(|sym| self.is_deferred_body_symbol(sym)) {
+            self.active_generic_params.truncate(saved_generics);
+            self.active_lifetimes.truncate(saved_lifetimes);
+            return;
+        }
         let trait_arg_handles = self
             .ast
             .type_references

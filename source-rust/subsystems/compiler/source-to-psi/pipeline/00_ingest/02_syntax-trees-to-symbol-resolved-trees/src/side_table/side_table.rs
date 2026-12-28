@@ -42,12 +42,21 @@ use syntax_trees::item::ItemHandle;
 use syntax_trees::statement::StatementHandle;
 use syntax_trees::types::TypeReferenceHandle;
 
+/// Incremental wake queue recording newly referenced declaration symbols and
+/// member/method names while deferred body resolution is active.
+#[derive(Default)]
+pub(super) struct DeferredWakeTracker {
+    pub(super) symbols: Vec<SymbolId>,
+    pub(super) member_names: Vec<u32>,
+}
+
 /// Disjoint mutable sink over [`ResolvedSideTable`] paired with a frozen [`DenseSyntaxIndex`],
 /// allowing Stage 02 passes to borrow `&SyntaxTrees` directly without cloning AST nodes.
 pub(super) struct ResolveSink<'a> {
     pub(super) dense_index: &'a DenseSyntaxIndex,
     pub(super) side_table: &'a mut ResolvedSideTable,
     pub(super) member_types: Option<Vec<SymbolId>>, // Worklist populated by `bind_type_symbol` only during `resolve_member_types` queries.
+    pub(super) deferred_wakes: Option<DeferredWakeTracker>, // Incremental wake queue populated only when deferred bodies exist.
     pub(super) pending_expressions: Vec<(ExpressionHandle, u16)>, // Shared stack for nested operator chains.
     pub(super) recursion_depth: u16, // Current Rust call-stack depth across expression/type/statement/machine recursion.
     pub(super) current_item: Option<ItemHandle>, // Enclosing declaration item for resolution diagnostics.
@@ -83,11 +92,28 @@ impl ResolveSink<'_> {
         self.recursion_depth = self.recursion_depth.saturating_sub(1);
     }
     #[inline]
+    pub(super) fn note_deferred_symbol(&mut self, symbol: SymbolId) {
+        if let Some(wakes) = &mut self.deferred_wakes {
+            wakes.symbols.push(symbol);
+        }
+    }
+
+    #[inline]
+    pub(super) fn note_deferred_member_name(&mut self, name_id: u32) {
+        if let Some(wakes) = &mut self.deferred_wakes {
+            wakes.member_names.push(name_id);
+        }
+    }
+
+    #[inline]
     pub(super) fn bind_expression_symbol(
         &mut self,
         expression: ExpressionHandle,
         symbol: SymbolId,
     ) -> bool {
+        if let Some(wakes) = &mut self.deferred_wakes {
+            wakes.symbols.push(symbol);
+        }
         self.side_table
             .bind_expression_symbol(self.dense_index, expression, symbol)
     }
@@ -106,6 +132,9 @@ impl ResolveSink<'_> {
     ) -> bool {
         if let Some(pending) = &mut self.member_types {
             pending.push(symbol);
+        }
+        if let Some(wakes) = &mut self.deferred_wakes {
+            wakes.symbols.push(symbol);
         }
         self.side_table
             .bind_type_symbol(self.dense_index, type_reference, symbol)
@@ -154,17 +183,36 @@ impl ResolveSink<'_> {
         expression: ExpressionHandle,
         route: CallRoute,
     ) -> bool {
+        if let Some(wakes) = &mut self.deferred_wakes
+            && let symbol_resolved_trees::side_table::CallRouteKind::ParameterMember(target) =
+                route.kind
+        {
+            wakes.symbols.push(target);
+        }
         self.side_table
             .record_call_route(self.dense_index, expression, route)
     }
 }
 
-/// Optional upstream interfaces and deferred test-group registrations for
-/// Stage 02 resolution.
+/// Optional upstream interfaces, deferred test-group registrations, and
+/// verified bundled stdlib source flags for Stage 02 resolution.
 #[derive(Default)]
 pub struct ResolutionOptions<'a, 'g> {
     pub imported_interfaces: &'a [ImportedInterfaceSummary],
     pub deferred_test_groups: Option<&'a TestGroups<'g>>,
+    /// Per-`SourceId` mask marking bundled stdlib files already verified
+    /// against shipped Format 330 stdlib `.psi` artifacts. Bodies of
+    /// unreferenced machines and named conformances in these sources stay
+    /// deferred across Stages 02â€“04 until woken by live code or Product policy.
+    pub deferred_stdlib_sources: Option<&'a [bool]>,
+}
+
+/// Paused Stage 02 resolver state returned when verified bundled stdlib bodies
+/// stay deferred until Product policy admission (`prepare_product_from_side_tables`)
+/// supplies the exact selected entry, export, provider, and native-supply symbols.
+pub struct DeferredStdlibResolution {
+    symbol_index: SideTableSymbolIndex,
+    state: bodies::DeferredBodyState,
 }
 
 /// Resolve a [`ResolutionRequest`] directly into a zero-copy [`ResolvedSyntaxProgram`]
@@ -193,7 +241,57 @@ pub fn resolve_side_table(
         &mut Vec::new(),
         false,
         options.deferred_test_groups,
+        options.deferred_stdlib_sources,
+        false,
     )
+    .0
+}
+
+/// Resolve declarations and all live bodies while keeping unreferenced bodies
+/// in `options.deferred_stdlib_sources` paused so Product policy admission can
+/// supply its exact selected symbols to [`finish_deferred_stdlib_resolution`].
+pub fn resolve_side_table_with_deferred_stdlib(
+    request: ResolutionRequest,
+    options: ResolutionOptions<'_, '_>,
+) -> (ResolvedSyntaxProgram, Option<DeferredStdlibResolution>) {
+    resolve(
+        request,
+        options.imported_interfaces,
+        None,
+        &mut Vec::new(),
+        false,
+        options.deferred_test_groups,
+        options.deferred_stdlib_sources,
+        options.deferred_stdlib_sources.is_some(),
+    )
+}
+
+/// Wake every deferred stdlib body reachable from `pinned_symbols` (such as
+/// admitted Product entries, exports, providers, default providers, callbacks,
+/// and native supplies), record all remaining unreferenced bodies in
+/// `program.side_table.deferred_body_symbols`, and publish transient builtin
+/// types.
+pub fn finish_deferred_stdlib_resolution(
+    program: &mut ResolvedSyntaxProgram,
+    deferred: DeferredStdlibResolution,
+    pinned_symbols: &[SymbolId],
+) {
+    let DeferredStdlibResolution {
+        mut symbol_index,
+        mut state,
+    } = deferred;
+    let ast = &program.ast;
+    let mut sink = ResolveSink {
+        dense_index: &program.dense_index,
+        side_table: &mut program.side_table,
+        member_types: None,
+        deferred_wakes: Some(DeferredWakeTracker::default()),
+        pending_expressions: Vec::new(),
+        recursion_depth: 0,
+        current_item: None,
+    };
+    state.wake_and_finalize(ast, &mut sink, &mut symbol_index, pinned_symbols);
+    symbol_index.publish_transient_builtin_types(sink.side_table);
 }
 
 /// Build registrations use each author's import scope. Resolve the trait before
@@ -356,6 +454,7 @@ pub fn prepare_member_query_base(request: ResolutionRequest) -> MemberQueryBase 
             dense_index: &program.dense_index,
             side_table: &mut program.side_table,
             member_types: Some(Vec::new()),
+            deferred_wakes: None,
             pending_expressions: Vec::new(),
             recursion_depth: 0,
             current_item: None,
@@ -394,6 +493,7 @@ pub fn resolve_member_types_with_base(
             dense_index: &dense_index,
             side_table: &mut side_table,
             member_types: Some(Vec::new()),
+            deferred_wakes: None,
             pending_expressions: Vec::new(),
             recursion_depth: 0,
             current_item: None,
@@ -441,7 +541,17 @@ pub fn resolve_member_types(
     member: &MemberTypes,
 ) -> ResolvedMemberTypes {
     let mut declarations = Vec::new();
-    let program = resolve(request, &[], Some(member), &mut declarations, false, None);
+    let program = resolve(
+        request,
+        &[],
+        Some(member),
+        &mut declarations,
+        false,
+        None,
+        None,
+        false,
+    )
+    .0;
     ResolvedMemberTypes {
         program,
         declarations,
@@ -449,7 +559,7 @@ pub fn resolve_member_types(
 }
 
 pub fn index_product_declarations(request: ResolutionRequest) -> ResolvedSyntaxProgram {
-    resolve(request, &[], None, &mut Vec::new(), true, None)
+    resolve(request, &[], None, &mut Vec::new(), true, None, None, false).0
 }
 
 fn index_imported_interfaces(
@@ -618,6 +728,7 @@ fn index_imported_interfaces(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve(
     request: ResolutionRequest,
     imported_interfaces: &[ImportedInterfaceSummary],
@@ -625,7 +736,9 @@ fn resolve(
     declarations: &mut Vec<ItemHandle>,
     index_only: bool,
     groups: Option<&TestGroups<'_>>,
-) -> ResolvedSyntaxProgram {
+    deferred_stdlib_sources: Option<&[bool]>,
+    pause_deferred_stdlib: bool,
+) -> (ResolvedSyntaxProgram, Option<DeferredStdlibResolution>) {
     let ResolutionRequest {
         syntax,
         sources,
@@ -635,6 +748,7 @@ fn resolve(
     let mut program = ResolvedSyntaxProgram::from_syntax_trees(syntax);
     let mut symbol_index =
         SideTableSymbolIndex::with_table_counts(program.dense_index.table_counts());
+    let mut paused_state: Option<bodies::DeferredBodyState> = None;
 
     {
         let ast = &program.ast;
@@ -642,6 +756,7 @@ fn resolve(
             dense_index: &program.dense_index,
             side_table: &mut program.side_table,
             member_types: member.map(|_| Vec::new()),
+            deferred_wakes: None,
             pending_expressions: Vec::new(),
             recursion_depth: 0,
             current_item: None,
@@ -685,7 +800,7 @@ fn resolve(
                 }
             }
             symbol_index.publish_intrinsics(sink.side_table);
-            return program;
+            return (program, None);
         }
         if let Some(member) = member {
             if let Some(scope) = sink.item_symbol(member.owner) {
@@ -712,19 +827,45 @@ fn resolve(
                     None,
                 );
             }
+            symbol_index.publish_intrinsics(sink.side_table);
         } else {
+            symbol_index.publish_declaration_intrinsics_from(sink.side_table, 0);
             let deferred = groups
                 .zip(sources.as_deref())
                 .map(|(groups, files)| {
                     resolve_test_groups(ast, &mut sink, &mut symbol_index, files, groups)
                 })
                 .unwrap_or_default();
-            bodies::resolve_all_bodies(ast, &mut sink, &mut symbol_index, &deferred);
+            if pause_deferred_stdlib && deferred_stdlib_sources.is_some() {
+                paused_state = bodies::resolve_all_bodies_pausable(
+                    ast,
+                    &mut sink,
+                    &mut symbol_index,
+                    &deferred,
+                    deferred_stdlib_sources,
+                    true,
+                );
+            } else {
+                let _ = bodies::resolve_all_bodies_pausable(
+                    ast,
+                    &mut sink,
+                    &mut symbol_index,
+                    &deferred,
+                    deferred_stdlib_sources,
+                    false,
+                );
+            }
+            if paused_state.is_none() {
+                symbol_index.publish_transient_builtin_types(sink.side_table);
+            }
         }
-        symbol_index.publish_intrinsics(sink.side_table);
     }
 
-    program
+    let paused = paused_state.map(|state| DeferredStdlibResolution {
+        symbol_index,
+        state,
+    });
+    (program, paused)
 }
 
 fn resolve_member_dependencies(
@@ -1307,6 +1448,7 @@ mod tests {
                 dense_index: &program.dense_index,
                 side_table: &mut program.side_table,
                 member_types: None,
+                deferred_wakes: None,
                 pending_expressions: Vec::new(),
                 recursion_depth: 0,
                 current_item: None,
@@ -1360,6 +1502,7 @@ mod tests {
             dense_index: &program.dense_index,
             side_table: &mut program.side_table,
             member_types: None,
+            deferred_wakes: None,
             pending_expressions: Vec::new(),
             recursion_depth: 0,
             current_item: None,
@@ -1375,5 +1518,160 @@ mod tests {
         let refusals = sink.side_table.refusals();
         assert_eq!(refusals.len(), 1);
         assert_eq!(refusals[0].kind, ResolveRefusalKind::UndeclaredIdentifier);
+    }
+
+    #[test]
+    fn deferred_stdlib_defers_unreferenced_bodies_and_wakes_pinned_targets() {
+        use super::{
+            ResolutionOptions, ResolutionRequest, SymbolId, finish_deferred_stdlib_resolution,
+            resolve_side_table_with_deferred_stdlib,
+        };
+        use crate::source_symbols::SourceScopedTopLevelBinding;
+
+        let stdlib_source = "
+            public data Boxed { value: u64; }
+            public trait Service { machine run() -> u64; }
+            public machine used_helper() -> u64 { transitive_helper() }
+            machine transitive_helper() -> u64 { 1 }
+            machine unused_helper() -> u64 {
+                missing_unused
+                machine nested_dead() -> u64 { missing_nested }
+            }
+            machine pinned_selected() -> u64 { 7 }
+            machine unused_selected() -> u64 { missing_selected }
+            public PinnedProvider satisfies Service {
+                Service::run = pinned_selected;
+            }
+            public UnusedProvider satisfies Service {
+                machine run() -> u64 { missing_provider_body }
+            }
+            public UnusedSelectedProvider satisfies Service {
+                Service::run = unused_selected;
+            }
+        ";
+        let user_source = "
+            machine entry(b: |std|::Boxed) -> u64 {
+                let x: u64 = b.value;
+                |std|::used_helper() + x
+            }
+        ";
+        let mut scratch = tokens::TokenScratch::default();
+        let stdlib_tokens = source_lexer::lex_unit_reusing(stdlib_source, &mut scratch).unwrap();
+        let user_tokens = source_lexer::lex_unit_reusing(user_source, &mut scratch).unwrap();
+
+        let stdlib_id = SourceId(1);
+        let user_id = SourceId(2);
+        let mut syntax = SyntaxTrees::new(stdlib_id);
+        source_parser::parse_into(&mut syntax, stdlib_id, &stdlib_tokens).unwrap();
+        source_parser::parse_into(&mut syntax, user_id, &user_tokens).unwrap();
+
+        let stdlib_mask = [false, true, false];
+        let (mut program, deferred) = resolve_side_table_with_deferred_stdlib(
+            ResolutionRequest {
+                syntax,
+                sources: None,
+                top_level_bindings: vec![SourceScopedTopLevelBinding::file_import(
+                    user_id, stdlib_id, "std",
+                )],
+            },
+            ResolutionOptions {
+                imported_interfaces: &[],
+                deferred_test_groups: None,
+                deferred_stdlib_sources: Some(&stdlib_mask),
+            },
+        );
+        let deferred = deferred.expect("unreferenced stdlib items should pause resolution");
+        assert!(
+            program.is_ok(),
+            "live user and transitive stdlib items must resolve cleanly: {:?}",
+            program.side_table.refusals()
+        );
+
+        let find_item_symbol = |name: &str| -> SymbolId {
+            for &handle in program.ast.root_item_handles() {
+                match program.ast.root_item(handle) {
+                    syntax_trees::item::Item::Machine(machine)
+                        if machine.name.as_str(&program.ast) == name =>
+                    {
+                        return program.item_symbol(handle).unwrap();
+                    }
+                    syntax_trees::item::Item::Conformance(conformance)
+                        if conformance
+                            .alias
+                            .as_ref()
+                            .is_some_and(|alias| alias.as_str(&program.ast) == name) =>
+                    {
+                        return program.item_symbol(handle).unwrap();
+                    }
+                    syntax_trees::item::Item::Capability(_)
+                    | syntax_trees::item::Item::Conformance(_)
+                    | syntax_trees::item::Item::Const(_)
+                    | syntax_trees::item::Item::Data(_)
+                    | syntax_trees::item::Item::Domain(_)
+                    | syntax_trees::item::Item::Machine(_)
+                    | syntax_trees::item::Item::Measure(_)
+                    | syntax_trees::item::Item::Package(_)
+                    | syntax_trees::item::Item::Trait(_)
+                    | syntax_trees::item::Item::TypeAlias(_)
+                    | syntax_trees::item::Item::Use(_) => {}
+                }
+            }
+            panic!("missing symbol {name}");
+        };
+
+        let used_helper = find_item_symbol("used_helper");
+        let transitive_helper = find_item_symbol("transitive_helper");
+        let unused_helper = find_item_symbol("unused_helper");
+        let pinned_selected = find_item_symbol("pinned_selected");
+        let unused_selected = find_item_symbol("unused_selected");
+        let pinned_provider = find_item_symbol("PinnedProvider");
+        let unused_provider = find_item_symbol("UnusedProvider");
+        let unused_selected_provider = find_item_symbol("UnusedSelectedProvider");
+
+        finish_deferred_stdlib_resolution(&mut program, deferred, &[pinned_provider]);
+        assert!(
+            program.is_ok(),
+            "pinning PinnedProvider must not wake unreferenced stdlib error bodies: {:?}",
+            program.side_table.refusals()
+        );
+
+        let deferred_syms = &program.side_table.deferred_body_symbols;
+        assert!(!deferred_syms.contains(&used_helper));
+        assert!(!deferred_syms.contains(&transitive_helper));
+        assert!(!deferred_syms.contains(&pinned_provider));
+        assert!(
+            !deferred_syms.contains(&pinned_selected),
+            "pinning PinnedProvider must wake its Selection target"
+        );
+        assert!(deferred_syms.contains(&unused_helper));
+        assert!(deferred_syms.contains(&unused_selected));
+        assert!(deferred_syms.contains(&unused_provider));
+        assert!(deferred_syms.contains(&unused_selected_provider));
+        let unused_member = program
+            .side_table
+            .conformance_member_symbol(unused_provider.raw(), 0)
+            .expect("UnusedProvider::run member symbol");
+        assert!(
+            deferred_syms.contains(&unused_member),
+            "deferred conformance member must be recorded in deferred_body_symbols"
+        );
+        let unused_handle = program
+            .ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find(|&handle| program.item_symbol(handle) == Some(unused_helper))
+            .unwrap();
+        let syntax_trees::item::Item::Machine(unused_machine) =
+            program.ast.root_item(unused_handle)
+        else {
+            panic!("expected machine");
+        };
+        let nested_handle = unused_machine.nested_machines.handles().next().unwrap();
+        let nested_symbol = program.item_symbol(nested_handle).unwrap();
+        assert!(
+            deferred_syms.contains(&nested_symbol),
+            "nested machine inside deferred stdlib machine must be recorded in deferred_body_symbols"
+        );
     }
 }

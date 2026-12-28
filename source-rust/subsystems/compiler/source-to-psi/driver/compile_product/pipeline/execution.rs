@@ -12,7 +12,9 @@ use super::super::publication::{
     DependencyAdmissionInputs, authored_root_grant_from_side_table,
     publish_side_table_behavior_exclusion,
 };
-use super::super::resolution::resolve_product;
+use super::super::resolution::{
+    finish_deferred_stdlib_resolution, resolve_product_with_deferred_stdlib,
+};
 use super::super::root_selection::{
     TEST_ONLY, is_subject_root_file, unselected_test_only_helper_symbols,
 };
@@ -143,11 +145,15 @@ pub(in super::super) fn compile_product_for_extent_target(
     let selected_binding = request.entry_binding;
     let mut stats = crate::driver::frontend_stats::FrontendStageStats::default();
 
-    let resolved = resolve_product(
+    let allow_deferred_stdlib = proof_session.is_some_and(|session| session.has_stdlib_ledgers())
+        && review_declarations.is_none()
+        && !source.product.policy.include_core_runtime;
+    let (mut resolved, deferred_stdlib) = resolve_product_with_deferred_stdlib(
         request.resolution,
         source,
         test_bindings,
         imported_interfaces,
+        allow_deferred_stdlib,
         timings,
         &mut stats,
     )?;
@@ -161,6 +167,16 @@ pub(in super::super) fn compile_product_for_extent_target(
             &source.product,
         )
     })?;
+    if let Some(deferred) = deferred_stdlib {
+        finish_deferred_stdlib_resolution(
+            &mut resolved,
+            deferred,
+            &prepared_product,
+            source,
+            timings,
+            &mut stats,
+        )?;
+    }
 
     let resolved_symbols = stats.resolved.symbol_count;
     let mut typed = timings.record_scope_counted(
