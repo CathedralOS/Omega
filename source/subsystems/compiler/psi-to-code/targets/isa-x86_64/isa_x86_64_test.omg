@@ -720,6 +720,15 @@ public machine test_byte_loops(
     );
     assert_true(after_const_copy_bytes_x64_2.ok && after_const_copy_bytes_x64_2.next_len == 16u64);
     assert_true(!|memory_and_byte_loops|::encode_const_copy_bytes_x64(6u8, 7u8, 1u8, 65u64, @mutable bufs.sel_buf[..]).ok);
+    // R12 needs a SIB byte. Seven bytes exercise dword, word and byte tails.
+    let tail: |selected_form_encoding|::AppendResult = |memory_and_byte_loops|::encode_const_copy_bytes_x64(12, 13, 10, 7, @mutable bufs.sel_buf[..]);
+    assert_true(tail.ok && tail.next_len == 30);
+    assert_true(bufs.sel_buf[0] == 0x45 && bufs.sel_buf[2] == 0x54 && bufs.sel_buf[3] == 0x24 && bufs.sel_buf[7] == 0x55);
+    assert_true(bufs.sel_buf[9] == 0x66 && bufs.sel_buf[14] == 4 && bufs.sel_buf[21] == 0x0f && bufs.sel_buf[22] == 0xb6 && bufs.sel_buf[29] == 6);
+    assert_true(!|memory_and_byte_loops|::encode_const_copy_bytes_x64(12, 13, 10, 7, @mutable bufs.sel_buf[..29]).ok);
+    let loop_bytes: [u8; 60] = |memory_and_byte_loops|::encode_copy_bytes(12, 13, 14, 10, 11);
+    assert_true(loop_bytes[0] == 0x41 && loop_bytes[1] == 0xba && loop_bytes[6] == 0x4d && loop_bytes[8] == 0xf2);
+    assert_true(loop_bytes[11] == 0x4f && loop_bytes[13] == 0x5c && loop_bytes[14] == 0x14 && loop_bytes[19] == 0x15 && loop_bytes[47] == 0x47);
     let zb: [u8; 54] = |memory_and_byte_loops|::encode_zero_bytes(7u8, 6u8, 1u8);
     assert_true(zb[0u64] == 64u8 && zb[1u64] == 185u8 && zb[2u64] == 8u8 && zb[9u64] == 119u8 && zb[10u64] == 20u8 && zb[52u64] == 114u8 && zb[53u64] == 242u8);
     let cb: [u8; 60] = |memory_and_byte_loops|::encode_copy_bytes(7u8, 6u8, 2u8, 1u8, 0u8);
@@ -3697,6 +3706,50 @@ public machine test_x86_callback_field_and_normalized_foreign_call(
         @mutable mats[..]
     );
     assert_true(fixed_ok.ok && fixed_ok.byte_length == 5u64 && fixed_ok.fixup.state == |norm_call|::FIXUP_STATE_UNRESOLVED_FIXED_ACTIVATION_FIELD_V1);
+
+    // The last callback starts a fresh SIMD group. Its high register
+    // must replace the first group's low RDI in both REX and ModRM.
+    mutable batch_contracts: [|norm_call|::X86ExpectedCallbackContract; 17];
+    mutable batch_destinations: [|norm_call|::X86CallbackDestination; 17];
+    mutable batch_rows: [|norm_call|::X86CallbackMaterialization; 17];
+    fill(@mutable batch_contracts, @mutable batch_destinations, contracts[0], destinations[0], 17);
+    batch_contracts[16].register = register_r12;
+    batch_destinations[16].register = register_r12;
+    let tail: |norm_call|::X86NormalizedForeignCallTemplateResult = |norm_call|::encode_x86_64_normalized_foreign_call_template(
+        true,
+        7,
+        3,
+        false,
+        @batch_contracts[..],
+        @placements[..],
+        @batch_destinations[..],
+        @placements[..],
+        @mutable bufs.sel_buf[..],
+        @mutable batch_rows[..]
+    );
+    assert_true(tail.ok && tail.byte_length == 124 && tail.fixup.opcode_byte_offset == 119);
+    assert_true(batch_rows[16].relocation_byte_offset == 115 && batch_rows[16].materialization_byte_count == 7);
+    assert_true(bufs.sel_buf[105] == 0x48 && bufs.sel_buf[107] == 0x3d && bufs.sel_buf[112] == 0x4c && bufs.sel_buf[113] == 0x8d && bufs.sel_buf[114] == 0x25);
+
+    machine fill(
+        contracts: @mutable [|norm_call|::X86ExpectedCallbackContract; 17],
+        destinations: @mutable [|norm_call|::X86CallbackDestination; 17],
+        contract: |norm_call|::X86ExpectedCallbackContract,
+        destination: |norm_call|::X86CallbackDestination,
+        remaining: u64
+    )
+        requires remaining <= 17
+        terminates by remaining
+    {
+        match remaining != 0 {
+            true -> {
+                contracts[remaining - 1] = contract;
+                destinations[remaining - 1] = destination;
+                fill(contracts, destinations, contract, destination, remaining - 1)
+            },
+            false -> {}
+        };
+    }
 }
 
 public machine test_x86_branch_forms_encoding(
@@ -4089,14 +4142,14 @@ machine contains_byte_loop(
     requires index <= data.length
     terminates by data.length - index
 {
-    let outcome: bool8 = match index <
-    data.length {
-        false -> false, true -> match
-        data [index] == needle {
-            true -> true, false -> contains_byte_loop(data, needle, index + 1u64)
-        }
-    }
-    ;
+    let outcome: bool8 = match index < data.length {
+        false -> false,
+        true ->
+            match data[index] == needle {
+                true -> true,
+                false -> contains_byte_loop(data, needle, index + 1u64)
+            }
+    };
     outcome
 }
 

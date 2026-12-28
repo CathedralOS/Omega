@@ -1738,6 +1738,10 @@ public machine test_byte_sequence_loops(
         @mutable bufs.buf_a[..]
     );
     assert_true(cvc72.ok && cvc72.next_len == 24u64);
+    // LDR X4, [X2, #64] and STR X4, [X0, #64] follow the paired Q transfers.
+    assert_true(bufs.buf_a[16] == 0x44 && bufs.buf_a[17] == 0x20 && bufs.buf_a[18] == 0x40 && bufs.buf_a[19] == 0xf9);
+    assert_true(bufs.buf_a[20] == 0x04 && bufs.buf_a[21] == 0x20 && bufs.buf_a[22] == 0 && bufs.buf_a[23] == 0xf9);
+    assert_true(!|byte_loops_and_ieee_float|::encode_const_vector_copy_bytes_a64(2, 0, 72, 4, @mutable bufs.buf_a[..23]).ok);
 
     // CompareByteSequences: 16 words = 64B; aliasing rejected.
     let cmp: |immediate_offset|::AppendBytesResult = |byte_loops_and_ieee_float|::encode_compare_byte_sequences_a64(

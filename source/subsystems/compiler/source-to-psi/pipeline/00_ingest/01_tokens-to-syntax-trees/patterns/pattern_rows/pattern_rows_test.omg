@@ -3,6 +3,7 @@ use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {psi_tokens}/compact.omg;
+use {psi_tokens}/structural.omg;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
@@ -277,16 +278,16 @@ public machine test_dispatch_row_routing()
     let destructure: |values|::MatchPattern = |values|::MatchPattern::Destructure {
         pattern: |values|::TableDestructurePattern { has_rest: true, .. }
     };
-    assert_true(|pattern_rows|::classify_dispatch_row_path(0u64, @guard[..], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pattern_rows|::classify_dispatch_row_path(0u64, @guard[2u64..8u64], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pattern_rows|::classify_dispatch_row_path(0u64, @guard[3u64..8u64], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_TUPLE);
-    assert_true(|pattern_rows|::classify_dispatch_row_path(0u64, @guard[3u64..5u64], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pattern_rows|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], destructure) == |pattern_rows|::ROW_PATH_DECOMPOSITION);
-    assert_true(|pattern_rows|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], value) == |pattern_rows|::ROW_PATH_SINGLE_VALUE);
-    assert_true(|pattern_rows|::classify_dispatch_row_path(1u64, @guard[0u64..9u64], value) == |pattern_rows|::ROW_PATH_MULTI_VALUE);
-    assert_true(|pattern_rows|::classify_dispatch_row_path(1u64, @guard[3u64..8u64], destructure) == |pattern_rows|::ROW_PATH_DECOMPOSITION);
-    assert_true(|pattern_rows|::classify_dispatch_row_path(2u64, @guard[3u64..8u64], value) == |pattern_rows|::ROW_PATH_TUPLE_PATTERN);
-    assert_true(|pattern_rows|::classify_dispatch_row_path(2u64, @guard[2u64..3u64], value) == |pattern_rows|::ROW_PATH_SINGLE_VALUE);
+    assert_true(fixture_row_path(0u64, @guard[..], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(fixture_row_path(0u64, @guard[2u64..8u64], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(fixture_row_path(0u64, @guard[3u64..8u64], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_TUPLE);
+    assert_true(fixture_row_path(0u64, @guard[3u64..5u64], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(fixture_row_path(1u64, @guard[2u64..3u64], destructure) == |pattern_rows|::ROW_PATH_DECOMPOSITION);
+    assert_true(fixture_row_path(1u64, @guard[2u64..3u64], value) == |pattern_rows|::ROW_PATH_SINGLE_VALUE);
+    assert_true(fixture_row_path(1u64, @guard[0u64..9u64], value) == |pattern_rows|::ROW_PATH_MULTI_VALUE);
+    assert_true(fixture_row_path(1u64, @guard[3u64..8u64], destructure) == |pattern_rows|::ROW_PATH_DECOMPOSITION);
+    assert_true(fixture_row_path(2u64, @guard[3u64..8u64], value) == |pattern_rows|::ROW_PATH_TUPLE_PATTERN);
+    assert_true(fixture_row_path(2u64, @guard[2u64..3u64], value) == |pattern_rows|::ROW_PATH_SINGLE_VALUE);
 
     assert_true(!|pattern_rows|::needs_arm_duplicate_check(0u64, 0u64));
     assert_true(!|pattern_rows|::needs_arm_duplicate_check(1u64, 0u64));
@@ -364,11 +365,13 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
                                     assert_true(|pattern_rows|::classify_dispatch_row_path(
                                         1u64,
                                         |compact|::stream_kinds_range(stream, 0u64, 6u64),
+                                        |compact|::stream_structure(stream),
                                         dispatch.pattern
                                     ) == |pattern_rows|::ROW_PATH_DECOMPOSITION);
                                     assert_true(|pattern_rows|::classify_dispatch_row_path(
                                         0u64,
                                         |compact|::stream_kinds_range(stream, 0u64, 6u64),
+                                        |compact|::stream_structure(stream),
                                         dispatch.pattern
                                     ) == |pattern_rows|::ROW_PATH_SUBJECTLESS_SINGLE);
                                     let pending: [|control_flow|::DispatchPattern; 1] = [dispatch];
@@ -753,4 +756,16 @@ public machine test_wired_all_pattern_rows_entrypoints()
             |compact|::compact_token_stream_release(move stream);
         }
     };
+}
+
+machine fixture_row_path(
+    subjects: u64,
+    kinds: @[u8],
+    pattern: |values|::MatchPattern
+) -> u8
+    crashes? Trap
+{
+    mutable words: [|structural|::StructuralWord; 1];
+    assert_true(|structural|::index_structure(kinds, @mutable words[..]));
+    |pattern_rows|::classify_dispatch_row_path(subjects, kinds, @words[..], pattern)
 }

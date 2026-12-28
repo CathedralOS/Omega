@@ -344,59 +344,6 @@ public machine compact_kinds(
     }
 }
 
-// Contiguous delimiter range: LEFT_BRACE (54), LEFT_BRACKET (55), LEFT_PAREN (56),
-// RIGHT_BRACE (57), RIGHT_BRACKET (58), RIGHT_PAREN (59).
-machine scan_top_level_direct(
-    kinds: @[u8],
-    index: u64,
-    limit: u64,
-    delimiter: u8,
-    stop_unmatched: bool8,
-    paren_depth: u64,
-    bracket_depth: u64,
-    brace_depth: u64
-) -> u64
-    requires index <= limit && limit <= kinds.length
-    ensures result >= index && result <= limit
-    terminates by limit - index
-{
-    let outcome: u64 = match index < limit {
-        false -> limit,
-        true -> {
-            let code: u8 = kinds[index];
-            let delim_offset: u8 = code -% |delimiters|::LEFT_BRACE;
-            match {
-                delim_offset >= 6u8 && code != delimiter ->
-                    scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth),
-                code == delimiter && (paren_depth | bracket_depth | brace_depth) == 0u64 -> index,
-                delim_offset >= 6u8 -> scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth),
-                delim_offset == 0u8 ->
-                    scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth +| 1u64),
-                delim_offset == 1u8 ->
-                    scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth +| 1u64, brace_depth),
-                delim_offset == 2u8 ->
-                    scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth +| 1u64, bracket_depth, brace_depth),
-                delim_offset == 3u8 ->
-                    match stop_unmatched && brace_depth == 0u64 {
-                        true -> limit,
-                        false -> scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth -| 1u64)
-                    },
-                delim_offset == 4u8 ->
-                    match stop_unmatched && bracket_depth == 0u64 {
-                        true -> limit,
-                        false -> scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth -| 1u64, brace_depth)
-                    },
-                _ ->
-                    match stop_unmatched && paren_depth == 0u64 {
-                        true -> limit,
-                        false -> scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth -| 1u64, bracket_depth, brace_depth)
-                    }
-            }
-        }
-    };
-    outcome
-}
-
 // Return the raw token offset from the cursor, including intervening trivia.
 public machine find_top_level_punctuation(
     stream: @|compact|::CompactTokenStream,
@@ -405,16 +352,20 @@ public machine find_top_level_punctuation(
 ) -> OptionalTokenOffset {
     let start: u64 = cursor.pos as u64;
     let limit: u64 = token_limit(stream, cursor.end as u64);
-    let kinds: @[u8] = |compact|::stream_kinds(stream);
-    let outcome: OptionalTokenOffset = match start < limit && limit <= kinds.length && |compact|::compact_is_punctuation(delimiter_code) {
-        true -> {
-            let found: u64 = scan_top_level_direct(kinds, start, limit, delimiter_code, false, 0u64, 0u64, 0u64);
-            match found < limit {
-                true -> OptionalTokenOffset { found: true, offset: found - start },
+    let kinds: @[u8] = |compact|::stream_kinds_range(stream, 0u64, limit);
+    let outcome: OptionalTokenOffset = match |delimiters|::select_delimiter(delimiter_code) {
+        |delimiters|::Selection::Unindexed -> OptionalTokenOffset { found: false, offset: 0u64 },
+        |delimiters|::Selection::Indexed { delimiter } ->
+            match start < limit && limit <= kinds.length {
+                true -> {
+                    let found: u64 = |delimiters|::scan_top_level(kinds, |compact|::stream_structure(stream), start, delimiter, |delimiters|::ScanScope::Input);
+                    match found >= start && found < limit {
+                        true -> OptionalTokenOffset { found: true, offset: found - start },
+                        false -> OptionalTokenOffset { found: false, offset: 0u64 }
+                    }
+                },
                 false -> OptionalTokenOffset { found: false, offset: 0u64 }
             }
-        },
-        false -> OptionalTokenOffset { found: false, offset: 0u64 }
     };
     outcome
 }
@@ -440,7 +391,7 @@ public machine after_static_argument_list_with_brace_mode(
                 true -> |delimiters|::BraceRole::OperandGroup,
                 false -> |delimiters|::BraceRole::BodyBoundary
             };
-            let closing: u64 = |delimiters|::closing_angle(kinds, (cursor.pos as u64), braces);
+            let closing: u64 = |delimiters|::closing_angle(kinds, |compact|::stream_structure(stream), (cursor.pos as u64), braces);
             match closing < limit {
                 false -> StaticArgumentEnd::Unclosed,
                 true -> {
@@ -468,9 +419,16 @@ public machine leading_paren_group_has_top_level_comma(
 ) -> bool8 {
     let start: u64 = cursor.pos as u64;
     let limit: u64 = token_limit(stream, cursor.end as u64);
-    let kinds: @[u8] = |compact|::stream_kinds(stream);
+    let kinds: @[u8] = |compact|::stream_kinds_range(stream, 0u64, limit);
     let outcome: bool8 = match start < limit && limit <= kinds.length && kinds[start] == PUNCT_LEFT_PAREN {
-        true -> scan_top_level_direct(kinds, start + 1u64, limit, PUNCT_COMMA, true, 0u64, 0u64, 0u64) < limit,
+        true ->
+            |delimiters|::scan_top_level(
+                kinds,
+                |compact|::stream_structure(stream),
+                start + 1u64,
+                |delimiters|::Delimiter::Comma,
+                |delimiters|::ScanScope::LeadingGroup
+            ) < limit,
         false -> false
     };
     outcome

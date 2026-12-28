@@ -317,6 +317,8 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     require_true(semicolon.found && semicolon.offset == 12u64);
     require_true(!|token_input|::find_top_level_punctuation(@bufs.stream, input, |token_input|::PUNCT_COMMA).found);
     require_true(!|token_input|::find_top_level_punctuation(@bufs.stream, input, |compact|::KIND_IDENTIFIER).found);
+    let plus: u8 = |compact|::PUNCT_BASE + |punctuation|::PUNCT_PLUS;
+    require_true(!|token_input|::find_top_level_punctuation(@bufs.stream, input, plus).found);
     let inside: |token_input|::ParserCursor = |token_input|::cursor_advance(@bufs.stream, |token_input|::cursor_advance(@bufs.stream, input));
     require_true(inside.pos == 3u64);
     let close_paren: |token_input|::OptionalTokenOffset = |token_input|::find_top_level_punctuation(@bufs.stream, inside, |token_input|::PUNCT_RIGHT_PAREN);

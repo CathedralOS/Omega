@@ -145,7 +145,7 @@ public machine named_implementation_prefix(
             let rest: u64 = |tokens|::following(kinds, name);
             let clause: u64 = match rest < end && rest < kinds.length && kinds[rest] == |delimiters|::LESS {
                 true -> {
-                    let closing: u64 = |delimiters|::closing_angle(kinds, rest, |delimiters|::BraceRole::BodyBoundary);
+                    let closing: u64 = |delimiters|::closing_angle(kinds, |tokens|::stream_structure(stream), rest, |delimiters|::BraceRole::BodyBoundary);
                     |tokens|::following(kinds, closing)
                 },
                 false -> rest

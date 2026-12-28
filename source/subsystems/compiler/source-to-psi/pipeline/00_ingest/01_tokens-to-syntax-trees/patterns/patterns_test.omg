@@ -2,6 +2,7 @@
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg;
+use {psi_tokens}/structural.omg;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
@@ -159,13 +160,13 @@ public machine test_starts_positional_arm_disambiguation(
         |delimiters|::RIGHT_PAREN,
         |positional|::PUNCT_ARROW
     ];
-    require_true(|positional|::starts_positional_arm(@pair[..]));
+    require_true(fixture_positional_arm(@pair[..]));
     let rest: [u8; 3] = [
         |delimiters|::LEFT_PAREN,
         |positional|::PUNCT_DOT_DOT,
         |delimiters|::RIGHT_PAREN
     ];
-    require_true(|positional|::starts_positional_arm(@rest[..]));
+    require_true(fixture_positional_arm(@rest[..]));
     let guard: [u8; 9] = [
         |compact|::KIND_WHITESPACE,
         |compact|::KIND_COMMENT_BLOCK,
@@ -177,14 +178,14 @@ public machine test_starts_positional_arm_disambiguation(
         |compact|::KIND_WHITESPACE,
         |positional|::KW_IF
     ];
-    require_true(|positional|::starts_positional_arm(@guard[..]));
+    require_true(fixture_positional_arm(@guard[..]));
     let grouped: [u8; 4] = [
         |delimiters|::LEFT_PAREN,
         |compact|::KIND_IDENTIFIER,
         |delimiters|::RIGHT_PAREN,
         |positional|::PUNCT_ARROW
     ];
-    require_true(!|positional|::starts_positional_arm(@grouped[..]));
+    require_true(!fixture_positional_arm(@grouped[..]));
     let range: [u8; 6] = [
         |delimiters|::LEFT_PAREN,
         |compact|::KIND_IDENTIFIER,
@@ -193,7 +194,7 @@ public machine test_starts_positional_arm_disambiguation(
         |delimiters|::RIGHT_PAREN,
         |positional|::PUNCT_ARROW
     ];
-    require_true(!|positional|::starts_positional_arm(@range[..]));
+    require_true(!fixture_positional_arm(@range[..]));
     let addition: [u8; 7] = [
         |delimiters|::LEFT_PAREN,
         |compact|::KIND_IDENTIFIER,
@@ -203,7 +204,7 @@ public machine test_starts_positional_arm_disambiguation(
         |compact|::PUNCT_BASE + |punctuation|::PUNCT_PLUS,
         |compact|::KIND_IDENTIFIER
     ];
-    require_true(!|positional|::starts_positional_arm(@addition[..]));
+    require_true(!fixture_positional_arm(@addition[..]));
     let nested: [u8; 8] = [
         |delimiters|::LEFT_PAREN,
         |delimiters|::LEFT_BRACKET,
@@ -214,7 +215,7 @@ public machine test_starts_positional_arm_disambiguation(
         |delimiters|::RIGHT_PAREN,
         |positional|::PUNCT_ARROW
     ];
-    require_true(!|positional|::starts_positional_arm(@nested[..]));
+    require_true(!fixture_positional_arm(@nested[..]));
     let tuple: [u8; 10] = [
         |delimiters|::LEFT_PAREN,
         |compact|::KIND_IDENTIFIER,
@@ -227,7 +228,7 @@ public machine test_starts_positional_arm_disambiguation(
         |delimiters|::RIGHT_PAREN,
         |delimiters|::COMMA
     ];
-    require_true(|positional|::starts_positional_arm(@tuple[..]));
+    require_true(fixture_positional_arm(@tuple[..]));
     let rest_in_tuple: [u8; 9] = [
         |delimiters|::LEFT_PAREN,
         |compact|::KIND_WHITESPACE,
@@ -239,7 +240,7 @@ public machine test_starts_positional_arm_disambiguation(
         |compact|::KIND_WHITESPACE,
         |delimiters|::RIGHT_PAREN
     ];
-    require_true(|positional|::starts_positional_arm(@rest_in_tuple[..]));
+    require_true(fixture_positional_arm(@rest_in_tuple[..]));
     let two_markers: [u8; 5] = [
         |delimiters|::LEFT_PAREN,
         |positional|::PUNCT_DOT_DOT,
@@ -247,18 +248,18 @@ public machine test_starts_positional_arm_disambiguation(
         |positional|::PUNCT_DOT_DOT,
         |delimiters|::RIGHT_PAREN
     ];
-    require_true(!|positional|::starts_positional_arm(@two_markers[..]));
+    require_true(!fixture_positional_arm(@two_markers[..]));
     let truncated_pair: [u8; 3] = [
         |delimiters|::LEFT_PAREN,
         |compact|::KIND_IDENTIFIER,
         |delimiters|::COMMA
     ];
-    require_true(|positional|::starts_positional_arm(@truncated_pair[..]));
+    require_true(fixture_positional_arm(@truncated_pair[..]));
     let truncated_group: [u8; 2] = [|delimiters|::LEFT_PAREN, |compact|::KIND_IDENTIFIER];
-    require_true(!|positional|::starts_positional_arm(@truncated_group[..]));
+    require_true(!fixture_positional_arm(@truncated_group[..]));
     // The slice ends before the operator, just as a parser input can end at an arm boundary.
-    require_true(|positional|::starts_positional_arm(@addition[..5u64]));
-    require_true(!|positional|::starts_positional_arm(@addition[..0u64]));
+    require_true(fixture_positional_arm(@addition[..5u64]));
+    require_true(!fixture_positional_arm(@addition[..0u64]));
 }
 
 public machine test_starts_positional_arm_and_parse(
@@ -278,7 +279,7 @@ public machine test_starts_positional_arm_and_parse(
     push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 11u32);
     push(@mutable bufs.stream, |positional|::PUNCT_ARROW, 12u32);
     |compact|::stream_finish(@mutable bufs.stream);
-    require_true(|positional|::starts_positional_arm(|compact|::stream_kinds_range(@bufs.stream, 0u64, 9u64)));
+    require_true(|positional|::starts_positional_arm(|compact|::stream_kinds_range(@bufs.stream, 0u64, 9u64), |compact|::stream_structure(@bufs.stream), 0u64));
     let parsed: |positional|::PositionalPatternResult = check_pattern(bufs, "(item,_,..) ->", 9u64, |positional|::POS_OK, 8u64);
     require_true(parsed.has_rest && parsed.row_len == 3u64);
     require_true(bufs.rows[0u64].selector.tag == |semantics|::PATTERN_SELECTOR_POSITION);
@@ -302,7 +303,7 @@ public machine test_starts_positional_arm_and_parse(
     push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 6u32);
     push(@mutable bufs.stream, |positional|::PUNCT_ARROW, 7u32);
     |compact|::stream_finish(@mutable bufs.stream);
-    require_true(!|positional|::starts_positional_arm(|compact|::stream_kinds_range(@bufs.stream, 0u64, 5u64)));
+    require_true(!|positional|::starts_positional_arm(|compact|::stream_kinds_range(@bufs.stream, 0u64, 5u64), |compact|::stream_structure(@bufs.stream), 0u64));
     _ = check_pattern(bufs, "(item) ->", 5u64, |positional|::POS_ERR_SINGLE_NAME_NO_COMMA, 0u64);
     match bufs.stream.finished && bufs.stream.token_len == 5u64 {
         true -> {
@@ -646,8 +647,8 @@ public machine test_wired_all_patterns_entrypoints(
         |positional|::PUNCT_ARROW
     ];
     let not_position: [u8; 2] = [|compact|::KIND_IDENTIFIER, |positional|::PUNCT_ARROW];
-    require_true(|pe|::pat_starts_positional_arm(@positional_arm[..]));
-    require_true(!|pe|::pat_starts_positional_arm(@not_position[..]));
+    require_true(fixture_positional_arm(@positional_arm[..]));
+    require_true(!fixture_positional_arm(@not_position[..]));
 
     // positional + properties through parse_positional_pattern and parse_property_brackets
     let property_source: @[u8] = "[copy]";
@@ -677,4 +678,14 @@ public machine test_wired_all_patterns_entrypoints(
             require_true(positional_failure.status == |positional|::POS_ERR_EXPECTED_OPEN);
         }
     };
+}
+
+machine fixture_positional_arm(
+    kinds: @[u8]
+) -> bool8
+    crashes? Trap
+{
+    mutable words: [|structural|::StructuralWord; 1];
+    require_true(|structural|::index_structure(kinds, @mutable words[..]));
+    |pe|::pat_starts_positional_arm(kinds, @words[..])
 }

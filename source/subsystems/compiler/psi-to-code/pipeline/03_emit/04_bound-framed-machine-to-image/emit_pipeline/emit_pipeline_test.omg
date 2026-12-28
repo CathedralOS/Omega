@@ -1,5 +1,6 @@
 use {system}/virtual_memory/dynamic_buffer.omg;
 use image/alpha_image.omg;
+use image/body_batch.omg as batch;
 use image/patches.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
@@ -5398,7 +5399,17 @@ public machine test_emit_instruction_forms(
     run_emit_subtest::<test_emit_x86_64_elides_redundant_rex_on_mat_bool_and_narrow_mem>();
     run_emit_subtest::<test_emit_arm64_multireg_pre_post_index_stp_ldp>();
     run_emit_subtest::<test_emit_x86_64_push_pop_callee_saved_prologue_and_epilogue>();
-    run_emit_subtest::<test_emit_aarch64_sel_op_mneg>();
+}
+
+// Give the arithmetic and flag cases their own interpreter work budget.
+// The group fixture supplies the same fresh buffer as run_emit_subtest.
+public machine test_emit_arithmetic_and_flags(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    test_emit_aarch64_sel_op_mneg(bufs);
     run_emit_subtest::<test_emit_x86_64_scaled_index_lea>();
     run_emit_subtest::<test_emit_x86_64_compact_and_masks_movzx_mov32_and32>();
     run_emit_subtest::<test_emit_mat_bool_ge_gt_conditions_x86_64_and_aarch64>();
@@ -6877,19 +6888,11 @@ public machine test_caller_sized_hosted_rows(
         text_len: 0u64,
         encoded_count: 0u64
     };
-    let a64_cp: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
-        @empty_imports,
-        @bufs.bound.trapping,
-        @bufs.bf_trapping[..],
-        code,
-        @copy64,
-        0u64,
-        init_current,
-        scratch,
-        @mutable bufs.workspace.slot_calls[..],
-        @mutable sites[..],
-        @mutable calls[..]
-    );
+    mutable copy_tile: |batch|::Tile;
+    let copy_rows: [|bound_ir|::BoundInstructionEntry; 1] = [copy64];
+    let copy_events: [u8; 1] = [0];
+    require_ok(|batch|::encode_tile(@mutable copy_tile, @copy_rows[..], |bound_ir|::BOUND_ARCH_AARCH64, 0, @copy_events[..], 0, true, true));
+    let a64_cp: |text|::EncodeCursor = |batch|::publish(code, copy_tile.rows[0], init_current, 0);
     require_ok(a64_cp.status == |emitter|::EMIT_OK && a64_cp.text_len == 16u64 && a64_cp.encoded_count == 1u64);
     require_ok(code[0u64] == 0x40u8 && code[1u64] == 0x04u8 && code[2u64] == 0x40u8 && code[3u64] == 0xadu8 && code[8u64] == 0x00u8 && code[9u64] == 0x04u8
         && code[10u64] == 0x00u8 && code[11u64] == 0xadu8);
@@ -6938,21 +6941,8 @@ public machine test_caller_sized_hosted_rows(
         @mutable calls[..]
     );
     require_ok(x86_zb.status == |emitter|::EMIT_OK && x86_zb.text_len == 34u64 && code[0u64] == 0x31u8 && code[1u64] == 0xd2u8);
-    let x86_cp: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
-        @empty_imports,
-        @bufs.bound.trapping,
-        @bufs.bf_trapping[..],
-        |bound_ir|::ScalarCallLayout { .. },
-        code,
-        true,
-        @copy64,
-        4u64,
-        init_current,
-        scratch,
-        @mutable bufs.workspace.slot_calls[..],
-        @mutable sites[..],
-        @mutable calls[..]
-    );
+    require_ok(|batch|::encode_tile(@mutable copy_tile, @copy_rows[..], |bound_ir|::BOUND_ARCH_X86_64, 0, @copy_events[..], 0, true, true));
+    let x86_cp: |text|::EncodeCursor = |batch|::publish(code, copy_tile.rows[0], init_current, 4);
     require_ok(x86_cp.status == |emitter|::EMIT_OK && x86_cp.text_len == 64u64);
     let x86_bad: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,

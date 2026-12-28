@@ -6,127 +6,148 @@ use byte_buffers.omg;
 
 machine lowering_body_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/body"
 }
 
 machine inhabitation_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "psi/semantics/proofs/claims/inhabitation"
 }
 
 machine compiler_prefix_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "source/subsystems/compiler/"
 }
 
 machine execution_inputs_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "build/inputs/build_execution/build-execution-inputs"
 }
 
 machine symbols_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "source-to-psi/representations/symbol-resolved-trees/symbol-table"
 }
 
 machine type_analysis_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
 }
 
 machine host_results_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "build/evaluation/host/results"
 }
 
 machine services_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "codecs/sections/contracts/service_reach_catalog.omg"
 }
 
 machine build_result_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "build/evaluation/result"
 }
 
 machine selection_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "build/inputs/package/selection-and-generated"
 }
 
 machine publish_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "source-to-psi/pipeline/03_check/07_checked-program-to-psi"
 }
 
 machine native_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "psi-to-code/driver/canonical_native_pipeline"
 }
 
 machine wasm_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "psi-to-code/targets/wasm"
 }
 
 machine admit_native_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline"
 }
 
 machine emit_native_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image"
 }
 
 machine hosted_abi_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "psi-to-code/targets/runtime-abi"
 }
 
 machine codec_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "psi/artifact/codec"
 }
 
 machine scalars_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "psi/semantics/scalars/proof-bearing-scalar"
 }
 
 machine wire_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "psi/artifact/wire"
 }
 
 machine arena_table_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "tables/fnv_table.omg"
 }
 
 machine passes_path(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes"
 }
 
@@ -135,7 +156,8 @@ machine reads_one(
     imported: @[u8],
     allowed: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     !has_imported || |byte_buffers|::slice_equal(imported, allowed)
 }
 
@@ -145,7 +167,8 @@ machine reads_two(
     first: @[u8],
     second: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     !has_imported || |byte_buffers|::slice_equal(imported, first) || |byte_buffers|::slice_equal(imported, second)
 }
 
@@ -156,7 +179,8 @@ machine reads_three(
     second: @[u8],
     third: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     !has_imported || |byte_buffers|::slice_equal(imported, first) || |byte_buffers|::slice_equal(imported, second) || |byte_buffers|::slice_equal(
         imported,
         third
@@ -169,7 +193,8 @@ machine fixture_one(
     imported: @[u8],
     first: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     !has_imported || (|byte_buffers|::ends_with(file, "_test.omg") && reads_one(true, imported, first))
 }
 
@@ -180,7 +205,8 @@ machine fixture_two(
     first: @[u8],
     second: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     !has_imported || (|byte_buffers|::ends_with(file, "_test.omg") && reads_two(true, imported, first, second))
 }
 
@@ -192,7 +218,8 @@ machine fixture_three(
     second: @[u8],
     third: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     !has_imported || (|byte_buffers|::ends_with(file, "_test.omg") && reads_three(true, imported, first, second, third))
 }
 
@@ -201,7 +228,8 @@ machine file_tail_equals(
     file: @[u8],
     expected_consumer: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match file.length >= owner.length && |byte_buffers|::starts_with(file, owner) {
         true -> |byte_buffers|::slice_equal(@file[owner.length..file.length], expected_consumer),
         false -> |byte_buffers|::slice_equal(@file[file.length..file.length], expected_consumer)
@@ -217,7 +245,8 @@ machine reads_from(
     expected_consumer: @[u8],
     expected_module: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     !has_imported || (|byte_buffers|::starts_with(file, owner) && file_tail_equals(owner, file, expected_consumer) && |byte_buffers|::slice_equal(
         imported,
         expected_module
@@ -227,7 +256,8 @@ machine reads_from(
 machine counts_output(
     consumer: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let direct_match: bool8 = |byte_buffers|::slice_equal(consumer, passes_path()) || |byte_buffers|::slice_equal(
         consumer,
         "source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict/verdict_checks"
@@ -267,7 +297,8 @@ machine permits_arena(
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let type_prefix: @[u8] = type_analysis_path();
     let outcome: bool8 = match consumer.length >= type_prefix.length && |byte_buffers|::starts_with(consumer, type_prefix) {
         false -> false,
@@ -300,7 +331,8 @@ machine is_codec_portable_propositions_consumer(
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     reads_from(owner, file, has_imported, imported, "/publication/sections/contracts/contract_digest.omg", "integer_comparisons.omg")
 }
 
@@ -311,7 +343,8 @@ machine permits_interpreter_owner(
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/memory/memory-custody") {
         true ->
             |byte_buffers|::slice_equal(provider, "source/subsystems/compiler/psi/semantics/structural/projections") && reads_one(
@@ -375,7 +408,8 @@ machine permits_interpreter_owner(
 machine uses_page_slab(
     consumer: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_buffers|::slice_equal(consumer, native_path()) || |byte_buffers|::slice_equal(consumer, "psi-to-code/driver/alpha_native_pipeline")
         || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline")
         || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline")
@@ -391,7 +425,8 @@ machine permits_non_compiler_provider(
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match |byte_buffers|::slice_equal(consumer, "facade/geometry") && |byte_buffers|::slice_equal(
             provider,
             "source/subsystems/source/analysis"
@@ -436,7 +471,26 @@ machine permits_non_compiler_provider(
                     }
             }
     };
-    outcome
+    outcome || (|byte_buffers|::slice_equal(provider, "source/library/hardware") && encoder_lane_import(consumer, has_imported, imported))
+}
+
+// The hosted batch and both ISA encoders share word lanes. Only x86-64
+// uses the four-lane register fields of the variable-length copy template.
+machine encoder_lane_import(
+    consumer: @[u8],
+    has_imported: bool8,
+    imported: @[u8]
+) -> bool8
+    reaches none
+{
+    let allowed: bool8 = match {
+        |byte_buffers|::slice_equal(consumer, "psi-to-code/targets/isa-x86_64") ->
+            reads_three(has_imported, imported, "simd/simd.omg", "simd/u32x16.omg", "simd/u32x4.omg"),
+        |byte_buffers|::slice_equal(consumer, "psi-to-code/targets/isa-aarch64") || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline") ->
+            reads_two(has_imported, imported, "simd/simd.omg", "simd/u32x16.omg"),
+        _ -> false
+    };
+    allowed
 }
 
 machine permits_facade_modular_proof_pipeline(
@@ -447,7 +501,8 @@ machine permits_facade_modular_proof_pipeline(
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     false
 }
 
@@ -457,7 +512,8 @@ machine permits_facade_installed_entry(
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match |byte_buffers|::slice_equal(consumer, "facade/installed_entry") {
         false -> false,
         true ->
@@ -534,7 +590,8 @@ machine permits_facade_geometry_and_test_support(
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match |byte_buffers|::slice_equal(consumer, "facade/test_support") {
         true ->
             match |byte_buffers|::slice_equal(input, "source-to-psi") {
@@ -606,7 +663,8 @@ machine reads_provider_contract(
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let selections: bool8 = |byte_buffers|::slice_equal(consumer, "psi/execution-inputs/providers");
     let component: bool8 = selections && (!has_imported || |byte_buffers|::slice_equal(tail, "/bindings/component.omg") || |byte_buffers|::slice_equal(
         tail,
@@ -643,7 +701,8 @@ machine reads_view_contract(
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let lifecycles: bool8 = |byte_buffers|::slice_equal(input, "psi/semantics/access/lifecycles");
     let outcome: bool8 = match {
         |byte_buffers|::slice_equal(consumer, "psi-to-code/representations/structural-storage/queries") ->
@@ -666,7 +725,8 @@ machine reads_native_binding_contract(
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_buffers|::slice_equal(consumer, "psi-to-code/verification/native-bindings") && |byte_buffers|::slice_equal(
         input,
         "psi-to-code/representations/target-operations/target-vocabulary"
@@ -686,7 +746,8 @@ machine permits_compiler_pair_part_one(
     imported: @[u8],
     publication_input: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let is_build_execution_or_selection: bool8 = |byte_buffers|::slice_equal(consumer, "build") || |byte_buffers|::slice_equal(
         consumer,
         execution_inputs_path()
@@ -824,7 +885,8 @@ machine permits_compiler_pair_part_two(
     imported: @[u8],
     publication_input: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let tail: @[u8] = match file.length >= owner.length && |byte_buffers|::starts_with(file, owner) {
         true -> @file[owner.length..file.length],
         false -> @file[file.length..file.length]
@@ -983,7 +1045,8 @@ public machine permits(
     has_imported: bool8,
     imported: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/memory/memory-custody") || |byte_buffers|::slice_equal(
             owner,
             "source/subsystems/interpreter/memory/memory-references"

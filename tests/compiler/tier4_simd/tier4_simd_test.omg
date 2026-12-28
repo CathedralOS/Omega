@@ -1,0 +1,311 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {psi_tokens}/structural.omg;
+use {psi_tokens}/delimiters.omg;
+use {stage06_proof_search}/combinators_test.omg as proofs;
+use {emit_native_pipeline}/image/body_batch.omg as batch;
+use {emit_native_pipeline}/emit_pipeline.omg as emitter;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
+use {native_machine_forms}/opcodes.omg as forms;
+
+public trait SimdTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine structural_word_boundary()
+    satisfies SimdTests::run
+    crashes? Trap
+{
+    mutable kinds: [u8; 68];
+    kinds[62] = |delimiters|::LEFT_PAREN;
+    kinds[63] = |delimiters|::LEFT_BRACKET;
+    kinds[64] = |delimiters|::COMMA;
+    kinds[65] = |delimiters|::RIGHT_BRACKET;
+    kinds[66] = |delimiters|::RIGHT_PAREN;
+    kinds[67] = |delimiters|::COMMA;
+    mutable words: [|structural|::StructuralWord; 2];
+    expect(!|structural|::index_structure(@kinds[..], @mutable words[..1]));
+    expect(|structural|::index_structure(@kinds[..], @mutable words[..]));
+    expect(words[0].opens == 0xc000000000000000u64 && words[1].any == 15);
+    expect(|delimiters|::scan_top_level(@kinds[..], @words[..], 0, |delimiters|::Delimiter::Comma, |delimiters|::ScanScope::Input) == 67);
+}
+
+public machine translated_order()
+    satisfies SimdTests::run
+    crashes? Trap
+{
+    |proofs|::simd_order_discharge();
+    |proofs|::equality_order_translation();
+}
+
+public machine scoped_premises()
+    satisfies SimdTests::run
+    crashes? Trap
+{
+    |proofs|::structural_implication_scope();
+    |proofs|::pruned_rows_cannot_prove_or_contradict();
+    |proofs|::exhaustive_arms_and_strict_cycle();
+}
+
+public machine mixed_x86_forms()
+    satisfies SimdTests::run
+    crashes? Trap
+{
+    mutable tile: |batch|::Tile;
+    mutable instructions: [|bound|::BoundInstructionEntry; 14];
+    mutable events: [u8; 14];
+    instructions[0] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_COPY_I64,
+        destination_preg: 9,
+        source_left_preg: 10,
+        ..
+    };
+    instructions[1] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_MOV_IMM64,
+        destination_preg: 2,
+        immediate_value: 42,
+        ..
+    };
+    instructions[2] = |bound|::BoundInstructionEntry { opcode: |forms|::OP_CMP_ZERO, source_left_preg: 8, .. };
+    instructions[3] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_STORE_MEM,
+        source_left_preg: 4,
+        source_right_preg: 6,
+        memory_width_bytes: 1,
+        ..
+    };
+    instructions[4] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_LOAD_MEM,
+        destination_preg: 3,
+        source_left_preg: 5,
+        memory_width_bytes: 2,
+        ..
+    };
+    instructions[5] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_CMP_RI,
+        source_left_preg: 7,
+        immediate_value: 127,
+        ..
+    };
+    instructions[6] = |bound|::BoundInstructionEntry { opcode: |forms|::OP_COPY_I64, destination_preg: 16, .. };
+    instructions[7] = |bound|::BoundInstructionEntry { opcode: |forms|::OP_MOV_IMM64, destination_preg: 12, .. };
+    // Check both sides of the sign extension and register-width cutoffs.
+    instructions[8] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_MOV_IMM64,
+        destination_preg: 8,
+        immediate_value: 0xffffffffu64,
+        ..
+    };
+    instructions[9] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_MOV_IMM64,
+        destination_preg: 15,
+        immediate_value: 0xffffffff80000000u64,
+        ..
+    };
+    instructions[10] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_MOV_IMM64,
+        destination_preg: 7,
+        immediate_value: 0xffffffff7fffffffu64,
+        ..
+    };
+    instructions[11] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_CMP_RI,
+        source_left_preg: 9,
+        immediate_value: 0xffffffffffffff80u64,
+        ..
+    };
+    instructions[12] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_CMP_RI,
+        source_left_preg: 9,
+        immediate_value: 0xffffffffffffff7fu64,
+        ..
+    };
+    instructions[13] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_CMP_RI,
+        source_left_preg: 0,
+        immediate_value: 128u64,
+        ..
+    };
+    expect(|batch|::encode_tile(@mutable tile, @instructions[..], |bound|::BOUND_ARCH_X86_64, 0, @events[..], 0, true, true));
+    expect(tile.rows[0].header == 0xd1894d && tile.rows[0].header_bytes == 3);
+    expect(tile.rows[1].header == 0xba && tile.rows[1].header_bytes == 1 && tile.rows[1].payload == 42);
+    expect(tile.rows[2].header == 0xc0854d);
+    expect(tile.rows[3].header == 0x348840 && tile.rows[3].payload == 0x24 && tile.rows[3].payload_bytes == 1);
+    expect(tile.rows[4].header == 0x5db70f && tile.rows[4].header_bytes == 3 && tile.rows[4].payload_bytes == 1);
+    expect(tile.rows[5].header == 0xff8348 && tile.rows[5].payload == 127);
+    expect(tile.rows[6].error == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+    expect(tile.rows[7].header == 0xe43145);
+    expect(tile.rows[8].header == 0xb841 && tile.rows[8].header_bytes == 2 && tile.rows[8].payload_bytes == 4);
+    expect(tile.rows[9].header == 0xc7c749 && tile.rows[9].header_bytes == 3 && tile.rows[9].payload_bytes == 4);
+    expect(tile.rows[10].header == 0xbf48 && tile.rows[10].header_bytes == 2 && tile.rows[10].payload_bytes == 8);
+    expect(tile.rows[11].header == 0xf98349 && tile.rows[11].payload_bytes == 1);
+    expect(tile.rows[12].header == 0xf98149 && tile.rows[12].payload_bytes == 4);
+    expect(tile.rows[13].header == 0x3d48 && tile.rows[13].header_bytes == 2 && tile.rows[13].payload_bytes == 4);
+    frame_and_copy(|bound|::BOUND_ARCH_X86_64);
+    mutable output: [u8; 5];
+    expect(|batch|::append(@mutable output[..], 0, tile.rows[1]) == 5);
+    expect(output[0] == 0xba && output[1] == 42 && output[4] == 0);
+    expect(|batch|::append(@mutable output[..], 1, tile.rows[1]) > output.length);
+}
+
+public machine mixed_arm64_forms()
+    satisfies SimdTests::run
+    crashes? Trap
+{
+    mutable tile: |batch|::Tile;
+    mutable instructions: [|bound|::BoundInstructionEntry; 7];
+    mutable events: [u8; 0];
+    instructions[0] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_COPY_I64,
+        destination_preg: 9,
+        source_left_preg: 10,
+        ..
+    };
+    instructions[1] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_MOV_IMM64,
+        destination_preg: 2,
+        immediate_value: 42,
+        ..
+    };
+    instructions[2] = |bound|::BoundInstructionEntry { opcode: |forms|::OP_CMP_ZERO, source_left_preg: 8, .. };
+    instructions[3] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_ADD_RR,
+        destination_preg: 3,
+        source_left_preg: 4,
+        source_right_preg: 5,
+        ..
+    };
+    instructions[4] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_LOAD_MEM,
+        destination_preg: 3,
+        source_left_preg: 5,
+        memory_offset: 16,
+        ..
+    };
+    instructions[5] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_CMP_RI,
+        source_left_preg: 7,
+        immediate_value: 4095,
+        ..
+    };
+    instructions[6] = |bound|::BoundInstructionEntry {
+        opcode: |forms|::OP_STORE_MEM,
+        source_left_preg: 6,
+        memory_offset: 7,
+        ..
+    };
+    expect(|batch|::encode_tile(@mutable tile, @instructions[..], |bound|::BOUND_ARCH_AARCH64, 0, @events[..], 0, false, false));
+    expect(tile.rows[0].header == 0xaa0a03e9 && tile.rows[1].header == 0xd2800542);
+    expect(tile.rows[2].header == 0xf100011f && tile.rows[3].header == 0x8b050083);
+    expect(tile.rows[4].header == 0xf94008a3 && tile.rows[5].header == 0xf13ffcff);
+    expect(tile.rows[6].error == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+    frame_and_copy(|bound|::BOUND_ARCH_AARCH64);
+}
+
+public machine full_group_and_partial_group()
+    satisfies SimdTests::run
+    crashes? Trap
+{
+    mutable tile: |batch|::Tile;
+    mutable instructions: [|bound|::BoundInstructionEntry; 17];
+    mutable events: [u8; 17];
+    fill(@mutable instructions, 17);
+    instructions[16].source_left_preg = |bound|::PHYS_REG_NONE;
+    instructions[16].source_left_spill_slot = 1;
+    expect(|batch|::encode_tile(@mutable tile, @instructions[..], |bound|::BOUND_ARCH_X86_64, 1, @events[..], 0, false, false));
+    expect(tile.rows[0].header == 0xc08548 && tile.rows[15].header == 0xff854d);
+    expect(tile.operands[16].reload_left && tile.rows[16].header == 0xd2854d);
+    expect(tile.left_loads[16].header == 0x148b4c && tile.left_loads[16].payload == 0x24 && tile.left_loads[16].payload_bytes == 1);
+
+    machine fill(
+        rows: @mutable [|bound|::BoundInstructionEntry; 17],
+        remaining: u64
+    )
+        requires remaining <= 17
+        terminates by remaining
+    {
+        match remaining > 0 {
+            true -> {
+                rows[remaining - 1] = |bound|::BoundInstructionEntry {
+                    opcode: |forms|::OP_CMP_ZERO,
+                    source_left_preg: (remaining - 1) as u8,
+                    ..
+                };
+                fill(rows, remaining - 1)
+            },
+            false -> {}
+        };
+    }
+}
+
+// Exercise the same bound operands on both targets. Check the actual byte
+// stream, including the first displacement that no longer fits in a disp8.
+machine frame_and_copy(
+    arch: u8
+)
+    crashes? Trap
+{
+    mutable tile: |batch|::Tile;
+    mutable events: [u8; 4];
+    let rows: [|bound|::BoundInstructionEntry; 4] = [
+        |bound|::BoundInstructionEntry {
+            opcode: |forms|::OP_FRAME_ADDRESS,
+            destination_preg: 9,
+            memory_offset: 128,
+            ..
+        },
+        |bound|::BoundInstructionEntry {
+            opcode: |forms|::OP_COPY_BYTES,
+            destination_preg: 3,
+            source_left_preg: 2,
+            source_right_preg: 0,
+            immediate_value: 64,
+            ..
+        },
+        |bound|::BoundInstructionEntry {
+            opcode: |forms|::OP_FRAME_ADDRESS,
+            destination_preg: 9,
+            memory_offset: 130,
+            ..
+        },
+        |bound|::BoundInstructionEntry {
+            opcode: |forms|::OP_CMP_ZERO,
+            source_left_preg: |bound|::PHYS_REG_NONE,
+            source_left_spill_slot: 4097,
+            ..
+        }
+    ];
+    expect(|batch|::encode_tile(@mutable tile, @rows[..], arch, 4097, @events[..], 0, false, false));
+    expect(tile.rows[2].error == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+    mutable output: [u8; 64];
+    let end: u64 = |batch|::append(@mutable output[..], 0, tile.rows[1]);
+    match arch == |bound|::BOUND_ARCH_X86_64 {
+        true -> {
+            expect(tile.rows[0].header == 0x8c8d4c && tile.rows[0].payload == 0x8024 && tile.rows[0].payload_bytes == 5);
+            expect(end == 64);
+            expect(|bytes|::load_u64_le(@output[..], 0) == 0x00588948005a8b48u64);
+            expect(|bytes|::load_u64_le(@output[..], 56) == 0x38588948385a8b48u64);
+        },
+        false -> {
+            expect(tile.rows[0].header == 0x910203e9);
+            expect(tile.left_loads[3].header == 0x914023f1 && tile.left_loads[3].payload == 0xf940022e && tile.left_loads[3].payload_bytes == 4);
+            expect(end == 16);
+            expect(|bytes|::load_u64_le(@output[..], 0) == 0xad410c42ad400440u64);
+            expect(|bytes|::load_u64_le(@output[..], 8) == 0xad010c02ad000400u64);
+        }
+    };
+    expect(|batch|::append(@mutable output[..15], 0, tile.rows[1]) > 15);
+}

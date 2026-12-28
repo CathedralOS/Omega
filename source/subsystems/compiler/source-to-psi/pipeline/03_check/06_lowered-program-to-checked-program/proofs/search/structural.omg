@@ -235,8 +235,6 @@ machine step(
                 node.kind == |tables|::PROP_IMPLICATION -> rows[left].node.kind == |tables|::PROP_FALSEHOOD || rows[right].level != 0u64,
                 node.kind == |tables|::PROP_EQUAL -> |transport|::value_equality_transport(rows, node),
                 node.kind == |graph|::MODULAR_EQUAL -> modular_offset(rows, node),
-                node.kind == |tables|::PROP_LESS_THAN || node.kind == |tables|::PROP_LESS_OR_EQUAL ->
-                    |graph|::proves_order(rows, node.left, node.right, node.kind == |tables|::PROP_LESS_THAN),
                 _ -> false
             };
             match proved {
@@ -277,7 +275,8 @@ public machine close(
 )
     terminates by remaining
 {
-    let selected_branch: bool8 = remaining > 0u64 && pass(rows, 0u64, level, false);
+    let orders: bool8 = remaining > 0u64 && |graph|::discharge_orders(rows, level);
+    let selected_branch: bool8 = remaining > 0u64 && (pass(rows, 0u64, level, false) || orders);
     transition selected_branch {
         true -> close(rows, level, remaining - 1u64),
         false -> {}

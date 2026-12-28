@@ -3,12 +3,14 @@
 // Directory map:
 // - `tokens.omg`: package entry facade
 // - `compact.omg`: compact token encoding and trivia classification
+// - `structural.omg`: SIMD event indexing for bounded lookahead
 // - `delimiters.omg`: top-level delimiter scanning
 // - `keywords.omg`: reserved keyword lookup
 // - `punctuation.omg`: operator and punctuation classification
 // - `token_stream.omg`: token stream cursor and inspection
 
 use compact.omg;
+use structural.omg;
 use delimiters.omg as delim;
 use keywords.omg;
 use punctuation.omg as punct;
@@ -24,12 +26,13 @@ public machine tokens_compact_is_trivia(
 // 2. delimiters.omg
 public machine tokens_scan_top_level(
     kinds: @[u8],
-    delimiter: u8,
+    words: @[|structural|::StructuralWord],
+    delimiter: |delim|::Delimiter,
     scope: |delim|::ScanScope
 ) -> u64
     ensures result <= kinds.length
 {
-    |delim|::scan_top_level(kinds, delimiter, scope)
+    |delim|::scan_top_level(kinds, words, 0u64, delimiter, scope)
 }
 
 // 3. keywords.omg

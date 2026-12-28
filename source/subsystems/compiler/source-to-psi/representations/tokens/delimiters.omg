@@ -2,6 +2,7 @@
 // Positions include trivia. The slice length is the end-of-range sentinel.
 use compact.omg as tokens;
 use punctuation.omg;
+use structural.omg;
 
 public const LEFT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
 public const RIGHT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
@@ -15,6 +16,74 @@ public const LESS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
 const GREATER: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
 const SEMICOLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
 
+const ARROW: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW;
+const AND_AND: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AND_AND;
+const PIPE_PIPE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE_PIPE;
+
+// The scanner can only accept punctuation present in the structural column.
+// Decode a raw token once at the parser boundary, before scanning any words.
+public data Delimiter [copy] {
+    case LeftBrace;
+    case LeftBracket;
+    case LeftParen;
+    case RightBrace;
+    case RightBracket;
+    case RightParen;
+    case Semicolon;
+    case Less;
+    case Greater;
+    case Comma;
+    case Arrow;
+    case AndAnd;
+    case PipePipe;
+}
+
+public data Selection [copy] {
+    case Unindexed;
+    case Indexed(delimiter: Delimiter);
+}
+
+public machine select_delimiter(
+    code: u8
+) -> Selection {
+    transition {
+        code == LEFT_BRACE -> Selection::Indexed { delimiter: Delimiter::LeftBrace },
+        code == LEFT_BRACKET -> Selection::Indexed { delimiter: Delimiter::LeftBracket },
+        code == LEFT_PAREN -> Selection::Indexed { delimiter: Delimiter::LeftParen },
+        code == RIGHT_BRACE -> Selection::Indexed { delimiter: Delimiter::RightBrace },
+        code == RIGHT_BRACKET -> Selection::Indexed { delimiter: Delimiter::RightBracket },
+        code == RIGHT_PAREN -> Selection::Indexed { delimiter: Delimiter::RightParen },
+        code == SEMICOLON -> Selection::Indexed { delimiter: Delimiter::Semicolon },
+        code == LESS -> Selection::Indexed { delimiter: Delimiter::Less },
+        code == GREATER -> Selection::Indexed { delimiter: Delimiter::Greater },
+        code == COMMA -> Selection::Indexed { delimiter: Delimiter::Comma },
+        code == ARROW -> Selection::Indexed { delimiter: Delimiter::Arrow },
+        code == AND_AND -> Selection::Indexed { delimiter: Delimiter::AndAnd },
+        code == PIPE_PIPE -> Selection::Indexed { delimiter: Delimiter::PipePipe },
+        _ -> Selection::Unindexed
+    }
+}
+
+public machine delimiter_code(
+    delimiter: Delimiter
+) -> u8 {
+    transition delimiter {
+        Delimiter::LeftBrace -> LEFT_BRACE,
+        Delimiter::LeftBracket -> LEFT_BRACKET,
+        Delimiter::LeftParen -> LEFT_PAREN,
+        Delimiter::RightBrace -> RIGHT_BRACE,
+        Delimiter::RightBracket -> RIGHT_BRACKET,
+        Delimiter::RightParen -> RIGHT_PAREN,
+        Delimiter::Semicolon -> SEMICOLON,
+        Delimiter::Less -> LESS,
+        Delimiter::Greater -> GREATER,
+        Delimiter::Comma -> COMMA,
+        Delimiter::Arrow -> ARROW,
+        Delimiter::AndAnd -> AND_AND,
+        Delimiter::PipePipe -> PIPE_PIPE
+    }
+}
+
 public data BraceRole [copy] {
     case OperandGroup;
     case BodyBoundary;
@@ -25,18 +94,20 @@ public data BraceRole [copy] {
 // semicolons. A top-level brace ends a declaration prefix.
 public machine closing_angle(
     kinds: @[u8],
+    words: @[|structural|::StructuralWord],
     opening: u64,
     braces: BraceRole
 ) -> u64
     ensures result <= kinds.length
 {
     transition opening < kinds.length && kinds[opening] == LESS {
-        true -> scan(kinds, opening + 1, braces, 1, 0),
+        true -> scan(kinds, words, opening + 1, braces, 1, 0),
         false -> kinds.length
     }
 
     machine scan(
         kinds: @[u8],
+        words: @[|structural|::StructuralWord],
         index: u64,
         braces: BraceRole,
         angle_depth: u64,
@@ -46,25 +117,26 @@ public machine closing_angle(
         ensures result <= kinds.length
         terminates by kinds.length - index
     {
-        let outcome: u64 = match index < kinds.length {
+        let event: |structural|::Event = |structural|::next_event(words, index, kinds.length);
+        let position: u64 = event.position;
+        let outcome: u64 = match position >= index && position < kinds.length {
             false -> kinds.length,
             true -> {
-                let code: u8 = kinds[index];
-                let next: u64 = index + 1;
+                let code: u8 = kinds[position];
+                let next: u64 = position + 1;
                 match {
-                    code == LEFT_PAREN || code == LEFT_BRACKET || (code == LEFT_BRACE && braces in BraceRole::OperandGroup) ->
-                        scan(kinds, next, braces, angle_depth, group_depth + 1),
+                    event.opens && (code != LEFT_BRACE || braces in BraceRole::OperandGroup) -> scan(kinds, words, next, braces, angle_depth, group_depth + 1),
                     code == RIGHT_PAREN || code == RIGHT_BRACKET || (code == RIGHT_BRACE && braces in BraceRole::OperandGroup) ->
                         match group_depth > 0 {
-                            true -> scan(kinds, next, braces, angle_depth, group_depth - 1),
+                            true -> scan(kinds, words, next, braces, angle_depth, group_depth - 1),
                             false -> kinds.length
                         },
-                    group_depth != 0 -> scan(kinds, next, braces, angle_depth, group_depth),
-                    code == LESS -> scan(kinds, next, braces, angle_depth + 1, 0),
-                    code == GREATER && angle_depth > 1 -> scan(kinds, next, braces, angle_depth - 1, 0),
-                    code == GREATER -> index,
+                    group_depth != 0 -> scan(kinds, words, next, braces, angle_depth, group_depth),
+                    code == LESS -> scan(kinds, words, next, braces, angle_depth + 1, 0),
+                    code == GREATER && angle_depth > 1 -> scan(kinds, words, next, braces, angle_depth - 1, 0),
+                    code == GREATER -> position,
                     code == LEFT_BRACE || code == RIGHT_BRACE || code == SEMICOLON -> kinds.length,
-                    _ -> scan(kinds, next, braces, angle_depth, 0)
+                    _ -> scan(kinds, words, next, braces, angle_depth, 0)
                 }
             }
         };
@@ -81,6 +153,7 @@ public data ScanScope [copy] {
 // Return the raw index of the closing parenthesis or kinds.length.
 public machine closing_parenthesis(
     kinds: @[u8],
+    words: @[|structural|::StructuralWord],
     opening: u64
 ) -> u64
     ensures result <= kinds.length
@@ -89,8 +162,7 @@ public machine closing_parenthesis(
         false -> kinds.length,
         true -> {
             let first: u64 = opening + 1;
-            let body: @[u8] = @kinds[first..];
-            first + scan_top_level(body, RIGHT_PAREN, ScanScope::LeadingGroup)
+            scan_top_level(kinds, words, first, Delimiter::RightParen, ScanScope::LeadingGroup)
         }
     };
     outcome
@@ -98,15 +170,22 @@ public machine closing_parenthesis(
 
 public machine scan_top_level(
     kinds: @[u8],
-    delimiter: u8,
+    words: @[|structural|::StructuralWord],
+    start: u64,
+    delimiter: Delimiter,
     scope: ScanScope
 ) -> u64
     ensures result <= kinds.length
 {
-    scan(kinds, 0u64, delimiter, scope, 0u64, 0u64, 0u64)
+    let code: u8 = delimiter_code(delimiter);
+    transition start < kinds.length {
+        true -> scan(kinds, words, start, code, scope, 0u64, 0u64, 0u64),
+        false -> kinds.length
+    }
 
     machine scan(
         kinds: @[u8],
+        words: @[|structural|::StructuralWord],
         index: u64,
         delimiter: u8,
         scope: ScanScope,
@@ -118,19 +197,21 @@ public machine scan_top_level(
         ensures result <= kinds.length
         terminates by kinds.length - index
     {
-        let outcome: u64 = match index < kinds.length {
+        let event: |structural|::Event = |structural|::next_event(words, index, kinds.length);
+        let position: u64 = event.position;
+        let outcome: u64 = match position >= index && position < kinds.length {
             false -> kinds.length,
             true -> {
-                let code: u8 = kinds[index];
+                let code: u8 = kinds[position];
                 match {
-                    !|tokens|::compact_is_punctuation(code) -> scan(kinds, index + 1u64, delimiter, scope, paren_depth, bracket_depth, brace_depth),
-                    code == delimiter && (paren_depth | bracket_depth | brace_depth) == 0u64 -> index,
+                    code == delimiter && (paren_depth | bracket_depth | brace_depth) == 0u64 -> position,
                     (scope in ScanScope::LeadingGroup) && ((code == RIGHT_BRACKET && bracket_depth == 0u64) || (code == RIGHT_PAREN && paren_depth == 0u64) || (code == RIGHT_BRACE && brace_depth == 0u64)) ->
                         kinds.length,
                     _ ->
                         scan(
                             kinds,
-                            index + 1u64,
+                            words,
+                            position + 1u64,
                             delimiter,
                             scope,
                             next_depth(paren_depth, code, LEFT_PAREN, RIGHT_PAREN),

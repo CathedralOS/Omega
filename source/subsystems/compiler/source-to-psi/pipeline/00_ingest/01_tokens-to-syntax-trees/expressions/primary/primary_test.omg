@@ -1,4 +1,5 @@
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/structural.omg;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
@@ -36,7 +37,7 @@ public machine test_fixed_array_and_lifetime_reference_lookahead()
         |tokens|::INT_BASE,
         |delimiters|::RIGHT_BRACKET
     ];
-    assert_true(|primary|::starts_fixed_array_type(@simple_array_type[..], 0u64));
+    assert_true(fixture_fixed_array(@simple_array_type[..], 0u64));
 
     // Only the outer semicolon distinguishes `[[u8; 2]; 4]` from `[[u8; 2]]`.
     let nested_array_type: [u8; 9] = [
@@ -50,8 +51,8 @@ public machine test_fixed_array_and_lifetime_reference_lookahead()
         |tokens|::INT_BASE,
         |delimiters|::RIGHT_BRACKET
     ];
-    assert_true(|primary|::starts_fixed_array_type(@nested_array_type[..], 0u64));
-    assert_true(!|primary|::starts_fixed_array_type(@nested_array_type[..6u64], 0u64));
+    assert_true(fixture_fixed_array(@nested_array_type[..], 0u64));
+    assert_true(!fixture_fixed_array(@nested_array_type[..6u64], 0u64));
 
     // `[1, 2]` -> array value literal (no top-level semicolon)
     let array_literal: [u8; 5] = [
@@ -61,7 +62,7 @@ public machine test_fixed_array_and_lifetime_reference_lookahead()
         |tokens|::INT_BASE,
         |delimiters|::RIGHT_BRACKET
     ];
-    assert_true(!|primary|::starts_fixed_array_type(@array_literal[..], 0u64));
+    assert_true(!fixture_fixed_array(@array_literal[..], 0u64));
 
     // `[{ a; }]` -> semicolon inside braces does NOT trigger fixed-array detection
     let block_inside_array: [u8; 6] = [
@@ -72,7 +73,7 @@ public machine test_fixed_array_and_lifetime_reference_lookahead()
         |delimiters|::RIGHT_BRACE,
         |delimiters|::RIGHT_BRACKET
     ];
-    assert_true(!|primary|::starts_fixed_array_type(@block_inside_array[..], 0u64));
+    assert_true(!fixture_fixed_array(@block_inside_array[..], 0u64));
 
     // Non-`[` start bails out immediately even if `[u8; 4]` appears later.
     let later_array: [u8; 6] = [
@@ -83,21 +84,21 @@ public machine test_fixed_array_and_lifetime_reference_lookahead()
         |tokens|::INT_BASE,
         |delimiters|::RIGHT_BRACKET
     ];
-    assert_true(!|primary|::starts_fixed_array_type(@later_array[..], 0u64));
-    assert_true(|primary|::starts_fixed_array_type(@later_array[..], 1u64));
+    assert_true(!fixture_fixed_array(@later_array[..], 0u64));
+    assert_true(fixture_fixed_array(@later_array[..], 1u64));
 
     let malformed: [u8; 3] = [
         |delimiters|::LEFT_BRACKET,
         |delimiters|::RIGHT_PAREN,
         |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_SEMICOLON)
     ];
-    assert_true(!|primary|::starts_fixed_array_type(@malformed[..], 0u64));
+    assert_true(!fixture_fixed_array(@malformed[..], 0u64));
     let closed: [u8; 3] = [
         |delimiters|::LEFT_BRACKET,
         |delimiters|::RIGHT_BRACKET,
         |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_SEMICOLON)
     ];
-    assert_true(!|primary|::starts_fixed_array_type(@closed[..], 0u64));
+    assert_true(!fixture_fixed_array(@closed[..], 0u64));
 
     let lifetime_reference: [u8; 4] = [
         |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_AT),
@@ -222,4 +223,16 @@ public machine test_single_dispatch_primary()
         let kinds: [u8; 1] = [code];
         assert_true(|primary|::classify_primary_head(@kinds[..], false, false) == expected);
     }
+}
+
+machine fixture_fixed_array(
+    kinds: @[u8],
+    start: u64
+) -> bool8
+    requires start <= kinds.length
+    crashes? Trap
+{
+    mutable words: [|structural|::StructuralWord; 1];
+    assert_true(|structural|::index_structure(kinds, @mutable words[..]));
+    |primary|::starts_fixed_array_type(kinds, @words[..], start)
 }

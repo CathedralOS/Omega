@@ -367,3 +367,108 @@ public machine matching_literal_definitions_close_later_disjunct()
     let full_requirement: |graph|::Frame = |graph|::Frame { goal: 11u32, extra: |graph|::INVALID, cases: 64u64, .. };
     expect(!|splitting|::prove_under(@mutable rows[..], full_requirement, 200u64));
 }
+
+public machine simd_order_discharge()
+    satisfies CombinatorTests::run
+    crashes? Trap
+{
+    // Eight independent edges, a reverse equality, and a weaker duplicate
+    // destination. The conjunction spans a full goal bucket and its tail.
+    mutable rows: [|graph|::Cell; 30] = [
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, true),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 2u32, true),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 3u32, true),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 4u32, true),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 5u32, true),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 6u32, true),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 7u32, true),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 8u32, true),
+        pair(|tables|::PROP_EQUAL, 9u32, 8u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 3u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 4u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 5u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 6u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 7u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 8u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 9u32, false),
+        pair(|tables|::PROP_CONJUNCTION, 26u32, 27u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 8u32, true)
+    ];
+    rows[26].node.left.offset = 1i64;
+    rows[27].node.left.offset = 1i64;
+    expect(|search|::prove_combinators(@mutable rows[..], 28u32));
+    rows[27].node.left.offset = 2i64;
+    expect(!|search|::prove_combinators(@mutable rows[..], 28u32));
+    rows[27].node.left.offset = 1i64;
+    rows[17].pruned = true;
+    expect(!|search|::prove_combinators(@mutable rows[..], 28u32));
+
+    // A wrapped difference, strict successor or path sum is never proof.
+    mutable bounds: [|graph|::Cell; 6] = [
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false)
+    ];
+    bounds[3].node.left.offset = |order|::I64_MIN_VAL;
+    bounds[5].node.left.offset = |order|::I64_MIN_VAL;
+    expect(|search|::prove_combinators(@mutable bounds[..], 5u32));
+    bounds[4].node.left.offset = -1i64;
+    expect(!|search|::prove_combinators(@mutable bounds[..], 5u32));
+    bounds[3].node.right.offset = -1i64;
+    expect(|search|::prove_combinators(@mutable bounds[..], 5u32));
+    bounds[4].node.left.offset = 0i64;
+    bounds[3].node.right.offset = 1i64;
+    expect(!|search|::prove_combinators(@mutable bounds[..], 5u32));
+    bounds[3].node.right.offset = 0i64;
+    bounds[3].node.left.offset = |order|::I64_MAX_VAL;
+    bounds[5].node.left.offset = |order|::I64_MAX_VAL;
+    expect(|search|::prove_combinators(@mutable bounds[..], 5u32));
+    bounds[3].node.kind = |tables|::PROP_LESS_THAN;
+    expect(!|search|::prove_combinators(@mutable bounds[..], 5u32));
+    bounds[3].node.kind = |tables|::PROP_LESS_OR_EQUAL;
+    bounds[4].node.left.offset = 1i64;
+    bounds[5].node.left.offset = |order|::I64_MIN_VAL;
+    expect(!|search|::prove_combinators(@mutable bounds[..], 5u32));
+    // The two sources alternate. Each source must see only its own
+    // witnessed distance, including when the goal lies at INT64_MAX.
+    mutable interleaved: [|graph|::Cell; 10] = [
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false),
+        pair(|tables|::PROP_LESS_THAN, 1u32, 2u32, false),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 2u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, false),
+        pair(|tables|::PROP_CONJUNCTION, 5u32, 6u32, false)
+    ];
+    interleaved[3].node.left.offset = |order|::I64_MAX_VAL;
+    interleaved[4].node.left.offset = -1i64;
+    interleaved[5].node.left.offset = |order|::I64_MAX_VAL;
+    interleaved[6].node.left.offset = -2i64;
+    interleaved[7].node.left.offset = |order|::I64_MAX_VAL;
+    interleaved[8].node.left.offset = -1i64;
+    expect(|search|::prove_combinators(@mutable interleaved[..], 9u32));
+    expect(!|search|::prove_combinators(@mutable interleaved[..], 7u32));
+    interleaved[6].node.left.offset = -1i64;
+    expect(!|search|::prove_combinators(@mutable interleaved[..], 9u32));
+    interleaved[6].node.left.offset = -2i64;
+    interleaved[4].pruned = true;
+    expect(!|search|::prove_combinators(@mutable interleaved[..], 9u32));
+}

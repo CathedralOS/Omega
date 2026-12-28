@@ -1,0 +1,121 @@
+// All integer carriers in this checker use exact signed displacements.
+// A lane represents (left - right + strict) + origin. In a propagation
+// wave origin is a witnessed distance. For a goal it is zero and the
+// limit is the distance that must cover the required displacement.
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/u64x8.omg;
+use {hardware}/simd/mask.omg;
+
+public data Relations {
+    left: [i64; 8];
+    right: [i64; 8];
+    strict: [u64; 8];
+    origin: [i64; 8];
+    limit: [i64; 8];
+    slots: [u64; 8];
+    unseen: u64;
+    pending: u64;
+    count: u64;
+}
+
+public data Evaluation [copy] {
+    values: [i64; 8];
+    valid: u64;
+    greater: u64;
+}
+
+machine bits(
+    input: @[i64; 8]
+) -> |simd|::Lanes<u64, 8> {
+    let words: @[u64; 8] = input as @[u64; 8];
+    |u64x8|::load(words)
+}
+
+machine sign_mask(
+    words: @|simd|::Lanes<u64, 8>
+) -> u64 {
+    let high: |simd|::Lanes<u64, 8> = |u64x8|::shift_right::<63u64>(words);
+    let expanded: |simd|::Lanes<u64, 8> = |u64x8|::wrapping_sub(@|u64x8|::splat(0u64), @high);
+    let signs: |mask|::Mask<u64, 8> = |mask|::Mask { lanes: expanded.values };
+    |mask|::to_bitmask_u64x8(@signs)
+}
+
+machine active_lanes(
+    count: u64
+) -> u64 {
+    transition count <= 8u64 {
+        true -> (1u64 << count) -| 1u64,
+        false -> 0u64
+    }
+}
+
+// The two unsigned math goals share one predicate. Without wraparound,
+// left + right <= limit is equivalent to right <= limit - left. The
+// first comparison rules out a borrow in that subtraction.
+machine bounded_sum(
+    left: @|simd|::Lanes<u64, 8>,
+    right: @|simd|::Lanes<u64, 8>,
+    limit: @|simd|::Lanes<u64, 8>
+) -> u64 {
+    let room: |simd|::Lanes<u64, 8> = |u64x8|::wrapping_sub(limit, left);
+    let borrow: u64 = |mask|::to_bitmask_u64x8(@|u64x8|::cmp_lt(limit, left));
+    let excess: u64 = |mask|::to_bitmask_u64x8(@|u64x8|::cmp_gt(right, @room));
+    255u64 ^ (borrow | excess)
+}
+
+// Flipping the sign bit translates the entire i64 range into unsigned
+// order. Subtracting a negative operand must borrow and adding one must
+// carry. Opposite outcomes cross a signed endpoint and invalidate the lane.
+// Check each intermediate separately, including the strict successor.
+data Difference [copy] {
+    biased: [u64; 8];
+    valid: u64;
+}
+
+machine difference(
+    batch: @Relations
+) -> Difference {
+    let bias: |simd|::Lanes<u64, 8> = |u64x8|::splat(9223372036854775808u64);
+    let left: |simd|::Lanes<u64, 8> = |u64x8|::bit_xor(@bits(@batch.left), @bias);
+    let right: |simd|::Lanes<u64, 8> = bits(@batch.right);
+    let delta: |simd|::Lanes<u64, 8> = |u64x8|::wrapping_sub(@left, @right);
+    let borrow: u64 = |mask|::to_bitmask_u64x8(@|u64x8|::cmp_lt(@left, @right));
+    let sub_error: u64 = borrow ^ sign_mask(@right);
+    Difference {
+        biased: delta.values,
+        valid: active_lanes(batch.count) & (255u64 ^ sub_error)
+    }
+}
+
+// A goal has no path addend. Check the strict successor against the
+// available distance directly, so even the upper endpoint cannot wrap.
+public machine covered(
+    batch: @Relations
+) -> u64 {
+    let delta: Difference = difference(batch);
+    let limit: |simd|::Lanes<u64, 8> = |u64x8|::bit_xor(@bits(@batch.limit), @|u64x8|::splat(9223372036854775808u64));
+    delta.valid & bounded_sum(@|u64x8|::load(@delta.biased), @|u64x8|::load(@batch.strict), @limit)
+}
+
+public machine evaluate(
+    batch: @Relations
+) -> Evaluation {
+    let bias: |simd|::Lanes<u64, 8> = |u64x8|::splat(9223372036854775808u64);
+    let displacement: Difference = difference(batch);
+    let delta: |simd|::Lanes<u64, 8> = |u64x8|::load(@displacement.biased);
+    let weight: |simd|::Lanes<u64, 8> = |u64x8|::wrapping_add(@delta, @|u64x8|::load(@batch.strict));
+    let strict_error: u64 = |mask|::to_bitmask_u64x8(@|u64x8|::cmp_lt(@weight, @delta));
+    let origin: |simd|::Lanes<u64, 8> = bits(@batch.origin);
+    let sum: |simd|::Lanes<u64, 8> = |u64x8|::wrapping_add(@weight, @origin);
+    let carry: u64 = |mask|::to_bitmask_u64x8(@|u64x8|::cmp_lt(@sum, @weight));
+    let add_error: u64 = carry ^ sign_mask(@origin);
+    let limit: |simd|::Lanes<u64, 8> = |u64x8|::bit_xor(@bits(@batch.limit), @bias);
+    let greater: u64 = |mask|::to_bitmask_u64x8(@|u64x8|::cmp_gt(@sum, @limit));
+    let signed_sum: |simd|::Lanes<u64, 8> = |u64x8|::bit_xor(@sum, @bias);
+    let values: @[i64; 8] = @signed_sum.values as @[i64; 8];
+    Evaluation {
+        values: $values,
+        valid: displacement.valid & (255u64 ^ (strict_error | add_error)),
+        greater: greater
+    }
+}

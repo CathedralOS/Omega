@@ -3,6 +3,7 @@
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/structural.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/delimiters.omg;
@@ -35,12 +36,6 @@ public data PositionalPatternResult [copy] {
     row_len: u64;
 }
 
-machine is_opener_code(
-    code: u8
-) -> bool8 {
-    code == |delimiters|::LEFT_PAREN || code == |delimiters|::LEFT_BRACKET || code == |delimiters|::LEFT_BRACE
-}
-
 machine is_closer_code(
     code: u8
 ) -> bool8 {
@@ -53,61 +48,57 @@ machine is_arm_follow_code(
     code == PUNCT_ARROW || code == |delimiters|::COMMA || code == |delimiters|::RIGHT_PAREN || code == KW_IF
 }
 
-data GroupContents [copy] {
-    case Empty;
-    case OnlyRest;
-    case Grouped;
-    case Separated;
-}
-
-// Borrow only the compact kind bytes in the current parser input. The input
-// may stop just before the arrow, even when the backing stream continues.
+// Walk only structural events through the matching closer. An empty group
+// or a lone rest also forms a pattern without a separating comma.
 public machine starts_positional_arm(
-    kinds: @[u8]
+    kinds: @[u8],
+    words: @[|structural|::StructuralWord],
+    start: u64
 ) -> bool8 {
-    let opening: u64 = |cm|::next_semantic(kinds, 0u64);
-    transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_PAREN {
-        true -> scan(kinds, opening + 1u64, 0u64, GroupContents::Empty),
-        false -> false
-    }
+    let outcome: bool8 = match start < kinds.length {
+        false -> false,
+        true -> {
+            let opening: u64 = |cm|::next_semantic(kinds, start);
+            match opening < kinds.length && kinds[opening] == |delimiters|::LEFT_PAREN {
+                true -> scan(kinds, words, opening + 1u64, opening + 1u64, 0u64, false),
+                false -> false
+            }
+        }
+    };
+    outcome
 
     machine scan(
         kinds: @[u8],
+        words: @[|structural|::StructuralWord],
+        body: u64,
         index: u64,
         depth: u64,
-        contents: GroupContents
+        separated: bool8
     ) -> bool8
-        requires index <= kinds.length && depth <= index
+        requires body <= index && index <= kinds.length, depth <= index
         terminates by kinds.length - index
     {
-        let outcome: bool8 = match index < kinds.length {
-            false -> !(contents in GroupContents::Grouped),
-            true -> {
-                let code: u8 = kinds[index];
-                match {
-                    |cm|::compact_is_trivia(code) -> scan(kinds, index + 1u64, depth, contents),
-                    is_closer_code(code) && depth == 0u64 -> {
-                        let following: u64 = |cm|::next_semantic(kinds, index + 1u64);
-                        !(contents in GroupContents::Grouped) && (following == kinds.length || is_arm_follow_code(kinds[following]))
-                    },
-                    code == |delimiters|::COMMA && depth == 0u64 -> scan(kinds, index + 1u64, depth, GroupContents::Separated),
-                    code == PUNCT_DOT_DOT && (contents in GroupContents::Empty) -> scan(kinds, index + 1u64, depth, GroupContents::OnlyRest),
-                    _ -> {
-                        let next_contents: GroupContents = match contents {
-                            GroupContents::Separated -> GroupContents::Separated,
-                            _ -> GroupContents::Grouped
-                        };
-                        let next_depth: u64 = match {
-                            is_opener_code(code) -> depth + 1u64,
-                            is_closer_code(code) && depth > 0u64 -> depth - 1u64,
-                            _ -> depth
-                        };
-                        scan(kinds, index + 1u64, next_depth, next_contents)
-                    }
-                }
-            }
+        let event: |structural|::Event = |structural|::next_event(words, index, kinds.length);
+        let position: u64 = event.position;
+        let outcome: bool8 = match {
+            position >= kinds.length -> separated || empty_or_rest(@kinds[body..]),
+            position < index -> false,
+            is_closer_code(kinds[position]) && depth == 0u64 -> {
+                let following: u64 = |cm|::next_semantic(kinds, position + 1u64);
+                (separated || empty_or_rest(@kinds[body..position])) && (following == kinds.length || is_arm_follow_code(kinds[following]))
+            },
+            event.opens -> scan(kinds, words, body, position + 1u64, depth + 1u64, separated),
+            is_closer_code(kinds[position]) && depth > 0u64 -> scan(kinds, words, body, position + 1u64, depth - 1u64, separated),
+            _ -> scan(kinds, words, body, position + 1u64, depth, separated || (depth == 0u64 && kinds[position] == |delimiters|::COMMA))
         };
         outcome
+    }
+
+    machine empty_or_rest(
+        group: @[u8]
+    ) -> bool8 {
+        let first: u64 = |cm|::next_semantic(group, 0u64);
+        first == group.length || (group[first] == PUNCT_DOT_DOT && |cm|::following(group, first) == group.length)
     }
 }
 

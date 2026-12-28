@@ -3,6 +3,7 @@
 use {stage06_proof_arithmetic}/linear.omg;
 use {stage06_proof_ordering}/premise_order.omg as order;
 use fact_tables.omg as tables;
+use simd_kernels.omg as kernels;
 
 public const INVALID: u32 = 4294967295u32;
 public const TERM: u64 = 11u64;
@@ -37,7 +38,9 @@ public data Frame [copy] {
     continuation: u8;
 }
 
-// Reverse adjacency ranges used only while narrowing a query.
+// Narrowing owns these reverse adjacency ranges until it sets pruned.
+// During search the same storage holds relation and goal indices. No
+// assumptions or distances are retained between searches.
 public data ValueRows [copy] {
     start: u32;
     end: u32;
@@ -93,41 +96,171 @@ public machine required(
     right: Endpoint,
     strict: bool8
 ) -> |order|::OptI64 {
-    |order|::edge_required(
-        |order|::OrderEdge {
-            left: |order|::Endpoint { subject: left.subject as u64, offset: left.offset },
-            right: |order|::Endpoint { subject: right.subject as u64, offset: right.offset },
-            relation: match strict {
-                true -> |order|::REL_LESS_THAN,
-                false -> |order|::REL_LESS_OR_EQUAL
-            },
-            fact_index: |order|::INVALID_INDEX
-        }
-    )
+    mutable goal: |kernels|::Relations;
+    pack(@mutable goal, 0u64, left, right, strict, 0i64, 0i64, 0u64);
+    let evaluation: |kernels|::Evaluation = |kernels|::evaluate(@goal);
+    transition evaluation.valid == 1u64 {
+        true -> |order|::OptI64 { present: true, value: evaluation.values[0] },
+        false -> |order|::OptI64 { .. }
+    }
 }
 
-machine relax(
+// Publish only covered lanes. A nonzero level names the current proof
+// scope. Level zero updates a witnessed distance, never an assumption.
+machine publish(
     rows: @mutable [Cell],
+    batch: @|kernels|::Relations,
+    result_rows: @|kernels|::Evaluation,
+    selected: u64,
+    level: u64,
+    lane: u64
+)
+    requires lane <= 8u64
+    terminates by 8u64 - lane
+{
+    match lane < 8u64 && (selected >> lane) != 0u64 {
+        false -> {},
+        true -> {
+            let target: u64 = batch.slots[lane];
+            match target < rows.length && (selected & (1u64 << lane)) != 0u64 {
+                false -> {},
+                true -> {
+                    match level == 0u64 {
+                        true -> {
+                            rows[target].distance = result_rows.values[lane];
+                            rows[target].reached = true;
+                        },
+                        false -> {
+                            rows[target].level = level;
+                        }
+                    };
+                }
+            };
+            publish(rows, batch, result_rows, selected, level, lane + 1u64)
+        }
+    };
+}
+
+machine flush(
+    rows: @mutable [Cell],
+    batch: @mutable |kernels|::Relations,
+    level: u64
+) -> bool8 {
+    let changed: bool8 = match batch.count > 0u64 {
+        false -> false,
+        true -> {
+            let evaluation: |kernels|::Evaluation = match level == 0u64 {
+                true -> |kernels|::evaluate(batch),
+                false -> |kernels|::Evaluation { valid: |kernels|::covered(batch), .. }
+            };
+            let selected: u64 = match level == 0u64 {
+                true -> evaluation.valid & (evaluation.greater | batch.unseen),
+                false -> evaluation.valid
+            };
+            publish(rows, batch, @evaluation, selected, level, 0u64);
+            batch.count = 0u64;
+            batch.unseen = 0u64;
+            batch.pending = 0u64;
+            selected != 0u64
+        }
+    };
+    changed
+}
+
+machine pack(
+    batch: @mutable |kernels|::Relations,
+    lane: u64,
+    left: Endpoint,
+    right: Endpoint,
+    strict: bool8,
+    origin: i64,
+    limit: i64,
+    slot: u64
+)
+    requires lane < 8u64
+{
+    batch.left[lane] = left.offset;
+    batch.right[lane] = right.offset;
+    batch.strict[lane] = match strict {
+        true -> 1u64,
+        false -> 0u64
+    };
+    batch.origin[lane] = origin;
+    batch.limit[lane] = limit;
+    batch.slots[lane] = slot;
+    batch.count = lane + 1u64;
+}
+
+// All strict, weak and bidirectional equality premises lower to one
+// homogeneous displacement bucket. Flush before reading or replacing a
+// pending destination to preserve the graph's ordered relaxation even
+// for cycles and duplicate edges. Bit collisions only split batches.
+machine queue_edge(
+    rows: @mutable [Cell],
+    batch: @mutable |kernels|::Relations,
     left: Endpoint,
     right: Endpoint,
     strict: bool8
 ) -> bool8 {
     let source: u64 = left.subject as u64;
     let target: u64 = right.subject as u64;
-    let outcome: bool8 = match {
-        source >= rows.length || target >= rows.length -> false,
-        !rows[source].reached -> false,
-        _ -> {
-            let weight: |order|::OptI64 = required(left, right, strict);
-            let step: |order|::OptI64 = |order|::checked_add_i64(rows[source].distance, weight.value);
-            match weight.present && step.present && (!rows[target].reached || step.value > rows[target].distance) {
-                false -> false,
+    let read_bit: u64 = 1u64 << (source % 64u64);
+    let write_bit: u64 = 1u64 << (target % 64u64);
+    let hazard: bool8 = (batch.pending & (read_bit | write_bit)) != 0u64;
+    let changed: bool8 = (hazard || batch.count == 8u64) && flush(rows, batch, 0u64);
+    let lane: u64 = batch.count;
+    match source < rows.length && target < rows.length && rows[source].reached && lane < 8u64 {
+        false -> {},
+        true -> {
+            pack(batch, lane, left, right, strict, rows[source].distance, rows[target].distance, target);
+            batch.pending = batch.pending | write_bit;
+            match !rows[target].reached {
                 true -> {
-                    rows[target].reached = true;
-                    rows[target].distance = step.value;
-                    true
-                }
-            }
+                    batch.unseen = batch.unseen | (1u64 << lane);
+                },
+                false -> {}
+            };
+        }
+    };
+    changed
+}
+
+// Index the active relations once, in premise order, for every wave of
+// this closure. Orders with a common source share one set of witnesses
+// even when other source terms intervene. A goal is always later than
+// its endpoints, so zero can terminate each descending chain of goals.
+machine collect(
+    rows: @mutable [Cell],
+    index: u64,
+    edge_count: u64,
+    group_goals: bool8
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index < rows.length && index < 4294967295u64 {
+        false -> edge_count,
+        true -> {
+            let node: Node = rows[index].node;
+            let source: u64 = node.left.subject as u64;
+            let target: u64 = node.right.subject as u64;
+            rows[index].links.start = 0u32;
+            let next: u64 = match {
+                rows[index].pruned || !relation(node.kind) || source >= index || target >= index -> edge_count,
+                rows[source].pruned || rows[target].pruned -> edge_count,
+                rows[index].level != 0u64 && edge_count < rows.length -> {
+                    rows[edge_count].links.second = index as u32;
+                    edge_count + 1u64
+                },
+                group_goals && node.kind != |tables|::PROP_EQUAL -> {
+                    let head: u32 = rows[source].links.start;
+                    rows[index].links.first = head;
+                    rows[source].links.start = index as u32;
+                    edge_count
+                },
+                _ -> edge_count
+            };
+            collect(rows, index + 1u64, next, group_goals)
         }
     };
     outcome
@@ -151,20 +284,27 @@ machine clear(
 
 machine scan(
     rows: @mutable [Cell],
+    batch: @mutable |kernels|::Relations,
     index: u64,
+    edge_count: u64,
     changed: bool8
 ) -> bool8
     requires index <= rows.length
     terminates by rows.length - index
 {
-    let outcome: bool8 = match index < rows.length {
-        false -> changed,
+    let outcome: bool8 = match index < edge_count && index < rows.length {
+        false -> flush(rows, batch, 0u64) || changed,
         true -> {
-            let row: Cell = rows[index];
-            let active: bool8 = !row.pruned && row.level != 0u64 && relation(row.node.kind);
-            let forward: bool8 = active && relax(rows, row.node.left, row.node.right, row.node.kind == |tables|::PROP_LESS_THAN);
-            let reverse: bool8 = active && row.node.kind == |tables|::PROP_EQUAL && relax(rows, row.node.right, row.node.left, false);
-            scan(rows, index + 1u64, changed || forward || reverse)
+            let slot: u64 = rows[index].links.second as u64;
+            match slot < rows.length {
+                false -> false,
+                true -> {
+                    let node: Node = rows[slot].node;
+                    let forward: bool8 = queue_edge(rows, batch, node.left, node.right, node.kind == |tables|::PROP_LESS_THAN);
+                    let reverse: bool8 = node.kind == |tables|::PROP_EQUAL && queue_edge(rows, batch, node.right, node.left, false);
+                    scan(rows, batch, index + 1u64, edge_count, changed || forward || reverse)
+                }
+            }
         }
     };
     outcome
@@ -172,19 +312,35 @@ machine scan(
 
 machine close_paths(
     rows: @mutable [Cell],
+    batch: @mutable |kernels|::Relations,
+    edge_count: u64,
     remaining: u64
 )
     terminates by remaining
 {
-    let selected_branch: bool8 = remaining > 0u64 && scan(rows, 0u64, false);
+    let selected_branch: bool8 = remaining > 0u64 && scan(rows, batch, 0u64, edge_count, false);
     transition selected_branch {
-        true -> close_paths(rows, remaining - 1u64),
+        true -> close_paths(rows, batch, edge_count, remaining - 1u64),
         false -> {}
     }
 }
 
 // Every successful relaxation is a witnessed path. The pass limit is the
 // number of nodes. Exhaustion alone is never evidence of a contradiction.
+machine paths(
+    rows: @mutable [Cell],
+    edge_count: u64,
+    start: u64
+)
+    requires start < rows.length
+{
+    mutable edges: |kernels|::Relations;
+    clear(rows, rows.length);
+    rows[start].distance = 0i64;
+    rows[start].reached = true;
+    close_paths(rows, @mutable edges, edge_count, rows.length);
+}
+
 public machine distance(
     rows: @mutable [Cell],
     source: u32,
@@ -192,14 +348,87 @@ public machine distance(
 ) -> |order|::OptI64 {
     let start: u64 = source as u64;
     let finish: u64 = target as u64;
-    let outcome: |order|::OptI64 = match start < rows.length && finish < rows.length {
+    let outcome: |order|::OptI64 = match rows.length <= 4294967295u64 && start < rows.length && finish < rows.length && !rows[start].pruned && !rows[finish].pruned {
         false -> |order|::OptI64 { .. },
         true -> {
-            clear(rows, rows.length);
-            rows[start].distance = 0i64;
-            rows[start].reached = true;
-            close_paths(rows, rows.length);
+            let edge_count: u64 = collect(rows, 0u64, 0u64, false);
+            paths(rows, edge_count, start);
             |order|::OptI64 { present: rows[finish].reached, value: rows[finish].distance }
+        }
+    };
+    outcome
+}
+
+// Only reachable destinations contribute bounds. Publishing a proved
+// goal makes it available as a premise in the next structural round.
+machine compare_source(
+    rows: @mutable [Cell],
+    goals: @mutable |kernels|::Relations,
+    index: u64,
+    level: u64,
+    changed: bool8
+) -> bool8
+    terminates by index
+{
+    let outcome: bool8 = match index > 0u64 && index < rows.length {
+        false -> changed,
+        true -> {
+            let node: Node = rows[index].node;
+            let finish: u64 = node.right.subject as u64;
+            let next: u64 = rows[index].links.first as u64;
+            let added: bool8 = goals.count == 8u64 && flush(rows, goals, level);
+            let lane: u64 = goals.count;
+            match finish < rows.length && rows[finish].reached && lane < 8u64 {
+                true -> pack(goals, lane, node.left, node.right, node.kind == |tables|::PROP_LESS_THAN, 0i64, rows[finish].distance, index),
+                false -> {}
+            };
+            match next < index {
+                true -> compare_source(rows, goals, next, level, changed || added),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine compare_orders(
+    rows: @mutable [Cell],
+    goals: @mutable |kernels|::Relations,
+    edge_count: u64,
+    source: u64,
+    level: u64,
+    changed: bool8
+) -> bool8
+    requires source <= rows.length
+    terminates by rows.length - source
+{
+    let outcome: bool8 = match source < rows.length {
+        false -> flush(rows, goals, level) || changed,
+        true -> {
+            let head: u64 = rows[source].links.start as u64;
+            let added: bool8 = match head == 0u64 {
+                true -> false,
+                false -> {
+                    paths(rows, edge_count, source);
+                    compare_source(rows, goals, head, level, false)
+                }
+            };
+            compare_orders(rows, goals, edge_count, source + 1u64, level, changed || added)
+        }
+    };
+    outcome
+}
+
+public machine discharge_orders(
+    rows: @mutable [Cell],
+    level: u64
+) -> bool8 {
+    mutable goals: |kernels|::Relations;
+    let outcome: bool8 = match level != 0u64 && rows.length <= 4294967295u64 {
+        false -> false,
+        true -> {
+            let edge_count: u64 = collect(rows, 0u64, 0u64, true);
+            compare_orders(rows, @mutable goals, edge_count, 0u64, level, false)
         }
     };
     outcome
@@ -211,7 +440,14 @@ public machine proves_order(
     right: Endpoint,
     strict: bool8
 ) -> bool8 {
-    let wanted: |order|::OptI64 = required(left, right, strict);
     let path: |order|::OptI64 = distance(rows, left.subject, right.subject);
-    wanted.present && path.present && path.value >= wanted.value
+    let outcome: bool8 = match path.present {
+        false -> false,
+        true -> {
+            mutable goal: |kernels|::Relations;
+            pack(@mutable goal, 0u64, left, right, strict, 0i64, path.value, 0u64);
+            |kernels|::covered(@goal) == 1u64
+        }
+    };
+    outcome
 }

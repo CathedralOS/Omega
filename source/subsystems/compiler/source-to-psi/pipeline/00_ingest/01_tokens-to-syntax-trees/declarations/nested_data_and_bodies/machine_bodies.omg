@@ -101,7 +101,7 @@ machine starts_retired_entry_member(
     let outcome: bool8 = match {
         |tokens|::compact_is_identifier_for_parser(kind) -> true,
         kind == |delimiters|::LEFT_PAREN -> {
-            let close: u64 = |delimiters|::closing_parenthesis(kinds, after_name);
+            let close: u64 = |delimiters|::closing_parenthesis(kinds, |tokens|::stream_structure(stream), after_name);
             is_retired_entry_signature_tail(source, stream, kinds, |tokens|::following(kinds, close))
         },
         _ -> false

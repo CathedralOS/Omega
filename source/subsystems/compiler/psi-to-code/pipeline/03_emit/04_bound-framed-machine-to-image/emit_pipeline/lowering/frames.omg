@@ -694,6 +694,53 @@ machine emit_callee_saved_slots(
 
 // Both x86 calling conventions allocate a word per argument. Only the
 // low payload bits belong to the parameter, including for a spilled home.
+data MemoryForm [copy] {
+    valid: bool8;
+    opcode: u32;
+    scaled: u32;
+}
+
+machine arm64_memory_form(
+    is_load: bool8,
+    width: u8,
+    offset: u32
+) -> MemoryForm {
+    let valid_memory: bool8 = match width {
+        8u8 -> (offset & 7u32) == 0u32 && (offset >> 3u32) <= 4095u32,
+        4u8 -> (offset & 3u32) == 0u32 && (offset >> 2u32) <= 4095u32,
+        2u8 -> (offset & 1u32) == 0u32 && (offset >> 1u32) <= 4095u32,
+        1u8 -> offset <= 4095u32,
+        _ -> false
+    };
+    let scaled_offset: u32 = match width {
+        8u8 -> offset >> 3u32,
+        4u8 -> offset >> 2u32,
+        2u8 -> offset >> 1u32,
+        _ -> offset
+    };
+    let base_opcode: u32 = match is_load {
+        true ->
+            match width {
+                8u8 -> |opcodes|::ARM64_OPC_LDR_X_OFF,
+                4u8 -> |opcodes|::ARM64_OPC_LDR_W_OFF,
+                2u8 -> |opcodes|::ARM64_OPC_LDRH_OFF,
+                _ -> |opcodes|::ARM64_OPC_LDRB_OFF
+            },
+        false ->
+            match width {
+                8u8 -> |opcodes|::ARM64_OPC_STR_X_OFF,
+                4u8 -> |opcodes|::ARM64_OPC_STR_W_OFF,
+                2u8 -> |opcodes|::ARM64_OPC_STRH_OFF,
+                _ -> |opcodes|::ARM64_OPC_STRB_OFF
+            }
+    };
+    MemoryForm {
+        valid: valid_memory,
+        opcode: base_opcode,
+        scaled: scaled_offset
+    }
+}
+
 machine arm64_memory(
     text_store: @mutable [u8],
     is_load: bool8,
@@ -703,39 +750,11 @@ machine arm64_memory(
     value_register: u8,
     position: u64
 ) -> u64 {
-    let valid_memory: bool8 = match width {
-        8u8 -> (offset & 7u32) == 0u32 && (offset >> 3u32) <= 4095u32,
-        4u8 -> (offset & 3u32) == 0u32 && (offset >> 2u32) <= 4095u32,
-        2u8 -> (offset & 1u32) == 0u32 && (offset >> 1u32) <= 4095u32,
-        1u8 -> offset <= 4095u32,
-        _ -> false
-    };
-    let outcome: u64 = match !valid_memory || position > |text|::REL32_SPAN || left_operand > 31 || value_register > 30 {
+    let form: MemoryForm = arm64_memory_form(is_load, width, offset);
+    let outcome: u64 = match !form.valid || position > |text|::REL32_SPAN || left_operand > 31 || value_register > 30 {
         true -> |text|::INVALID_OFFSET,
         false -> {
-            let scaled_offset: u32 = match width {
-                8u8 -> offset >> 3u32,
-                4u8 -> offset >> 2u32,
-                2u8 -> offset >> 1u32,
-                _ -> offset
-            };
-            let base_opcode: u32 = match is_load {
-                true ->
-                    match width {
-                        8u8 -> |opcodes|::ARM64_OPC_LDR_X_OFF,
-                        4u8 -> |opcodes|::ARM64_OPC_LDR_W_OFF,
-                        2u8 -> |opcodes|::ARM64_OPC_LDRH_OFF,
-                        _ -> |opcodes|::ARM64_OPC_LDRB_OFF
-                    },
-                false ->
-                    match width {
-                        8u8 -> |opcodes|::ARM64_OPC_STR_X_OFF,
-                        4u8 -> |opcodes|::ARM64_OPC_STR_W_OFF,
-                        2u8 -> |opcodes|::ARM64_OPC_STRH_OFF,
-                        _ -> |opcodes|::ARM64_OPC_STRB_OFF
-                    }
-            };
-            let word: u32 = base_opcode | ((scaled_offset & 4095u32) << 10u32) | ((left_operand as u32) << 5u32) | (value_register as u32);
+            let word: u32 = form.opcode | ((form.scaled & 4095u32) << 10u32) | ((left_operand as u32) << 5u32) | (value_register as u32);
             |text|::append_u32_le_text(word, position, text_store)
         }
     };
