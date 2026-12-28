@@ -303,11 +303,12 @@ machine resolve_shape_path_bottom_up(
     outcome
 }
 
-public machine resolve_shape_path(
+public machine resolve_shape_path_into(
     shapes: @[BoundaryShapeNode],
     fields: @[BoundaryShapeField],
     root_shape_index: u64,
-    target_shape_index: u64
+    target_shape_index: u64,
+    resolved: @mutable [ShapePathSummary]
 ) -> ShapePathSummary {
     let outcome: ShapePathSummary = match root_shape_index >= shapes.length || target_shape_index >= shapes.length {
         true -> {
@@ -327,7 +328,7 @@ public machine resolve_shape_path(
                     }
                 },
                 false -> {
-                    match shapes.length > 64u64 {
+                    match shapes.length > resolved.length {
                         true -> {
                             ShapePathSummary {
                                 status_code: SHAPE_PATH_OUT_OF_RANGE,
@@ -335,16 +336,23 @@ public machine resolve_shape_path(
                                 first_step_ordinal: 0u64
                             }
                         },
-                        false -> {
-                            mutable resolved: [ShapePathSummary; 64];
-                            resolve_shape_path_bottom_up(shapes, fields, root_shape_index, target_shape_index, 0u64, @mutable resolved[..])
-                        }
+                        false -> resolve_shape_path_bottom_up(shapes, fields, root_shape_index, target_shape_index, 0u64, resolved)
                     }
                 }
             }
         }
     };
     outcome
+}
+
+public machine resolve_shape_path(
+    shapes: @[BoundaryShapeNode],
+    fields: @[BoundaryShapeField],
+    root_shape_index: u64,
+    target_shape_index: u64
+) -> ShapePathSummary {
+    mutable resolved: [ShapePathSummary; 64];
+    resolve_shape_path_into(shapes, fields, root_shape_index, target_shape_index, @mutable resolved[..])
 }
 
 data ParameterMatchState [copy] {
@@ -364,7 +372,8 @@ machine scan_parameter_roots_for_opaque(
     match_count: u64,
     matched_formal_ordinal: u64,
     matched_root_shape: u64,
-    matched_path_depth: u64
+    matched_path_depth: u64,
+    resolved: @mutable [ShapePathSummary]
 ) -> ParameterMatchState
     requires parameter_index <= parameter_roots.length
     requires match_count <= parameter_index
@@ -382,7 +391,7 @@ machine scan_parameter_roots_for_opaque(
         },
         false -> {
             let root_shape: u64 = parameter_roots[parameter_index];
-            let path_summary: ShapePathSummary = resolve_shape_path(shapes, fields, root_shape, target_shape_index);
+            let path_summary: ShapePathSummary = resolve_shape_path_into(shapes, fields, root_shape, target_shape_index, resolved);
             match path_summary.status_code == SHAPE_PATH_FOUND {
                 true -> {
                     scan_parameter_roots_for_opaque(
@@ -394,7 +403,8 @@ machine scan_parameter_roots_for_opaque(
                         match_count + 1u64,
                         parameter_index,
                         root_shape,
-                        path_summary.path_depth
+                        path_summary.path_depth,
+                        resolved
                     )
                 },
                 false -> {
@@ -409,7 +419,8 @@ machine scan_parameter_roots_for_opaque(
                                 match_count,
                                 matched_formal_ordinal,
                                 matched_root_shape,
-                                matched_path_depth
+                                matched_path_depth,
+                                resolved
                             )
                         },
                         false -> {
@@ -483,14 +494,15 @@ machine match_native_parameter_for_formal(
     outcome
 }
 
-public machine resolve_opaque_movement(
+public machine resolve_opaque_movement_into(
     shapes: @[BoundaryShapeNode],
     fields: @[BoundaryShapeField],
     parameter_roots: @[u64],
     has_result: bool8,
     result_root: u64,
     native_parameters: @[NativeParameterMapping],
-    target_shape_index: u64
+    target_shape_index: u64,
+    resolved: @mutable [ShapePathSummary]
 ) -> OpaqueMovementSummary {
     let parameter_matches: ParameterMatchState = scan_parameter_roots_for_opaque(
         shapes,
@@ -501,7 +513,8 @@ public machine resolve_opaque_movement(
         0u64,
         0u64,
         0u64,
-        0u64
+        0u64,
+        resolved
     );
     let outcome: OpaqueMovementSummary = match parameter_matches.had_shape_error {
         true -> {
@@ -514,7 +527,7 @@ public machine resolve_opaque_movement(
         },
         false -> {
             let result_summary: ShapePathSummary = match has_result {
-                true -> resolve_shape_path(shapes, fields, result_root, target_shape_index),
+                true -> resolve_shape_path_into(shapes, fields, result_root, target_shape_index, resolved),
                 false -> ShapePathSummary {
                         status_code: SHAPE_PATH_NOT_FOUND,
                         path_depth: 0u64,
@@ -590,6 +603,19 @@ public machine resolve_opaque_movement(
         }
     };
     outcome
+}
+
+public machine resolve_opaque_movement(
+    shapes: @[BoundaryShapeNode],
+    fields: @[BoundaryShapeField],
+    parameter_roots: @[u64],
+    has_result: bool8,
+    result_root: u64,
+    native_parameters: @[NativeParameterMapping],
+    target_shape_index: u64
+) -> OpaqueMovementSummary {
+    mutable resolved: [ShapePathSummary; 64];
+    resolve_opaque_movement_into(shapes, fields, parameter_roots, has_result, result_root, native_parameters, target_shape_index, @mutable resolved[..])
 }
 
 machine validate_policy_roster_loop(

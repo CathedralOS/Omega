@@ -5,6 +5,8 @@ use solver/recolor.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
+// Legacy batch-mode default dimensions kept for `hosted_storage.omg`.
+// `place_homes` and `place_homes_with_scratch` size dynamically to caller slices with zero ceiling.
 public const DOMAIN_LIMIT: u64 = 1024u64;
 public const CONFLICT_LIMIT: u64 = 4096u64;
 public const COPY_LIMIT: u64 = 1024u64;
@@ -97,13 +99,13 @@ machine endpoint(
     copy: bool8,
     scatter: bool8
 ) -> bool8
-    requires domains.length == DOMAIN_LIMIT && neighbors.length == 8192u64 && affinities.length == 2048u64 && domain < DOMAIN_LIMIT && peer < DOMAIN_LIMIT
+    requires domain < domains.length && peer < domains.length && peer <= 1073741823u64
 {
     let row: |recolor|::RecolorDomain = domains[domain];
     let outcome: bool8 = match copy {
         true -> {
             let slot: u64 = (row.affinities_start as u64) + (row.affinities_len as u64);
-            match slot < 2048u64 {
+            match slot < affinities.length && (row.affinities_len as u64) < 4294967295u64 {
                 false -> false,
                 true -> {
                     match scatter {
@@ -124,7 +126,7 @@ machine endpoint(
         },
         false -> {
             let slot: u64 = (row.conflicts_start as u64) + (row.conflicts_len as u64);
-            match slot < 8192u64 {
+            match slot < neighbors.length && (row.conflicts_len as u64) < 4294967295u64 {
                 false -> false,
                 true -> {
                     match scatter {
@@ -153,7 +155,7 @@ machine index_edges(
     scatter: bool8,
     index: u64
 ) -> bool8
-    requires domains.length == DOMAIN_LIMIT && neighbors.length == 8192u64 && affinities.length == 2048u64 && index <= edges.length && count <= DOMAIN_LIMIT
+    requires index <= edges.length && count <= domains.length && count <= 1073741823u64
     terminates by edges.length - index
 {
     let outcome: bool8 = match index < edges.length {
@@ -196,7 +198,7 @@ machine rows(
     copies: u32,
     prefix: bool8
 )
-    requires domains.length == DOMAIN_LIMIT && p_homes.length == DOMAIN_LIMIT && index <= masks.length && masks.length <= DOMAIN_LIMIT
+    requires index <= masks.length && masks.length <= domains.length && masks.length <= p_homes.length && masks.length <= 1073741823u64
     terminates by masks.length - index
 {
     match index < masks.length {
@@ -231,7 +233,7 @@ machine available_views(
     end: u64,
     available: u64
 ) -> u64
-    requires neighbors.length == 8192u64 && aliases.length == 192u64 && p_homes.length == DOMAIN_LIMIT && cursor <= end && end <= 8192u64
+    requires aliases.length == 192u64 && cursor <= end && end <= neighbors.length
     terminates by end - cursor
 {
     let outcome: u64 = match cursor < end {
@@ -239,7 +241,7 @@ machine available_views(
         true -> {
             let neighbor: u32 = neighbors[cursor];
             let peer: u64 = (neighbor & 0x3fffffffu32) as u64;
-            let view: u64 = match peer < DOMAIN_LIMIT {
+            let view: u64 = match peer < p_homes.length {
                 true -> p_homes[peer] as u64,
                 false -> 64u64
             };
@@ -279,14 +281,13 @@ machine preferred_view(
     cursor: u64,
     remaining: u64
 ) -> u16
-    requires affinities.length == 2048u64 && p_homes.length == DOMAIN_LIMIT
     terminates by remaining
 {
-    let outcome: u16 = match remaining > 0u64 && cursor < 2048u64 {
+    let outcome: u16 = match remaining > 0u64 && cursor < affinities.length {
         false -> first_view(choices, 0u64),
         true -> {
             let peer: u64 = affinities[cursor].partner_domain as u64;
-            let view: u64 = match peer < DOMAIN_LIMIT {
+            let view: u64 = match peer < p_homes.length {
                 true -> p_homes[peer] as u64,
                 false -> 64u64
             };
@@ -311,23 +312,22 @@ machine assign(
     domain: u64,
     missing: u64
 ) -> u64
-    requires domains.length == DOMAIN_LIMIT
-        && neighbors.length == 8192u64
-        && affinities.length == 2048u64
-        && aliases.length == 192u64
-        && p_homes.length == DOMAIN_LIMIT
+    requires aliases.length == 192u64
         && domain <= homes.length
-        && homes.length <= DOMAIN_LIMIT
+        && homes.length <= domains.length
+        && homes.length <= p_homes.length
+        && homes.length < 18446744073709551615u64
     terminates by homes.length - domain
 {
-    let outcome: u64 = match domain < homes.length {
+    let count: u64 = homes.length;
+    let outcome: u64 = match domain < count {
         false -> missing,
         true -> {
             let row: |recolor|::RecolorDomain = domains[domain];
             let start: u64 = row.conflicts_start as u64;
             let end: u64 = start + (row.conflicts_len as u64);
-            match start <= end && end <= 8192u64 {
-                false -> DOMAIN_LIMIT + 1u64,
+            match start <= end && end <= neighbors.length {
+                false -> count + 1u64,
                 true -> {
                     let available: u64 = available_views(neighbors, aliases, @p_homes[..], start, end, row.candidates_mask);
                     let volatile: u64 = available & volatile_views;
@@ -352,9 +352,9 @@ machine assign(
                     p_homes[domain] = view;
                     let next_missing: u64 = match view == |recolor|::RECOLOR_VIEW_NONE {
                         true ->
-                            match missing == DOMAIN_LIMIT {
+                            match missing == count {
                                 true -> domain,
-                                false -> DOMAIN_LIMIT + 1u64
+                                false -> count + 1u64
                             },
                         false -> missing
                     };
@@ -374,12 +374,7 @@ machine verify(
     count: u64,
     domain: u64
 ) -> bool8
-    requires domains.length == DOMAIN_LIMIT
-        && neighbors.length == 8192u64
-        && aliases.length == 192u64
-        && p_homes.length == DOMAIN_LIMIT
-        && domain <= count
-        && count <= DOMAIN_LIMIT
+    requires aliases.length == 192u64 && domain <= count && count <= domains.length && count <= p_homes.length
     terminates by count - domain
 {
     let outcome: bool8 = match domain < count {
@@ -389,7 +384,7 @@ machine verify(
             let start: u64 = row.conflicts_start as u64;
             let end: u64 = start + (row.conflicts_len as u64);
             let view: u64 = p_homes[domain] as u64;
-            match start <= end && end <= 8192u64 && view < 64u64 && (available_views(neighbors, aliases, @p_homes[..], start, end, row.candidates_mask) & (1u64 <<% view)) != 0u64 {
+            match start <= end && end <= neighbors.length && view < 64u64 && (available_views(neighbors, aliases, @p_homes[..], start, end, row.candidates_mask) & (1u64 <<% view)) != 0u64 {
                 false -> false,
                 true -> verify(domains, neighbors, aliases, p_homes, count, domain + 1u64)
             }
@@ -403,7 +398,7 @@ machine publish(
     homes: @mutable [u64],
     domain: u64
 )
-    requires p_homes.length == DOMAIN_LIMIT && domain <= homes.length && homes.length <= DOMAIN_LIMIT
+    requires domain <= homes.length && homes.length <= p_homes.length
     terminates by homes.length - domain
 {
     match domain < homes.length {
@@ -478,68 +473,84 @@ machine release_place_homes_bufs(
 }
 
 machine alloc_place_homes_bufs(
+    domain_cap: u64,
+    neighbor_cap: u64,
+    affinity_cap: u64,
+    change_cap: u64
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<|recolor|::RecolorDomain>(DOMAIN_LIMIT) {
+    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<|recolor|::RecolorDomain>(domain_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> PlaceHomesBufsOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as domains } -> alloc_ph_neighbors(move domains)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as domains } -> alloc_ph_neighbors(domain_cap, neighbor_cap, affinity_cap, change_cap, move domains)
     };
     outcome
 }
 
 machine alloc_ph_neighbors(
+    domain_cap: u64,
+    neighbor_cap: u64,
+    affinity_cap: u64,
+    change_cap: u64,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(8192u64) {
+    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(neighbor_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move domains);
             PlaceHomesBufsOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as neighbors } -> alloc_ph_affinities(move domains, move neighbors)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as neighbors } -> alloc_ph_affinities(domain_cap, affinity_cap, change_cap, move domains, move neighbors)
     };
     outcome
 }
 
 machine alloc_ph_affinities(
+    domain_cap: u64,
+    affinity_cap: u64,
+    change_cap: u64,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<|recolor|::WeightedAffinity>(2048u64) {
+    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<|recolor|::WeightedAffinity>(affinity_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u32>(move neighbors);
             |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move domains);
             PlaceHomesBufsOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as affinities } -> alloc_ph_homes(move domains, move neighbors, move affinities)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as affinities } -> alloc_ph_homes(domain_cap, change_cap, move domains, move neighbors, move affinities)
     };
     outcome
 }
 
 machine alloc_ph_homes(
+    domain_cap: u64,
+    change_cap: u64,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>,
     affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
+    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(domain_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|recolor|::WeightedAffinity>(move affinities);
             |dynamic_buffer|::release::<u32>(move neighbors);
             |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move domains);
             PlaceHomesBufsOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as homes } -> alloc_ph_colors(move domains, move neighbors, move affinities, move homes)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as homes } ->
+            alloc_ph_colors(domain_cap, change_cap, move domains, move neighbors, move affinities, move homes)
     };
     outcome
 }
 
 machine alloc_ph_colors(
+    domain_cap: u64,
+    change_cap: u64,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>,
     affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>,
@@ -547,7 +558,7 @@ machine alloc_ph_colors(
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
+    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(domain_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u16>(move homes);
             |dynamic_buffer|::release::<|recolor|::WeightedAffinity>(move affinities);
@@ -556,12 +567,14 @@ machine alloc_ph_colors(
             PlaceHomesBufsOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as colors } ->
-            alloc_ph_change_domain(move domains, move neighbors, move affinities, move homes, move colors)
+            alloc_ph_change_domain(domain_cap, change_cap, move domains, move neighbors, move affinities, move homes, move colors)
     };
     outcome
 }
 
 machine alloc_ph_change_domain(
+    domain_cap: u64,
+    change_cap: u64,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>,
     affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>,
@@ -570,7 +583,7 @@ machine alloc_ph_change_domain(
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(2048u64) {
+    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(change_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u16>(move colors);
             |dynamic_buffer|::release::<u16>(move homes);
@@ -580,12 +593,14 @@ machine alloc_ph_change_domain(
             PlaceHomesBufsOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as change_domain } ->
-            alloc_ph_change_old_view(move domains, move neighbors, move affinities, move homes, move colors, move change_domain)
+            alloc_ph_change_old_view(domain_cap, change_cap, move domains, move neighbors, move affinities, move homes, move colors, move change_domain)
     };
     outcome
 }
 
 machine alloc_ph_change_old_view(
+    domain_cap: u64,
+    change_cap: u64,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>,
     affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>,
@@ -595,7 +610,7 @@ machine alloc_ph_change_old_view(
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(2048u64) {
+    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(change_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u64>(move change_domain);
             |dynamic_buffer|::release::<u16>(move colors);
@@ -606,12 +621,13 @@ machine alloc_ph_change_old_view(
             PlaceHomesBufsOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as change_old_view } ->
-            alloc_ph_epoch(move domains, move neighbors, move affinities, move homes, move colors, move change_domain, move change_old_view)
+            alloc_ph_epoch(domain_cap, move domains, move neighbors, move affinities, move homes, move colors, move change_domain, move change_old_view)
     };
     outcome
 }
 
 machine alloc_ph_epoch(
+    domain_cap: u64,
     domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dynamic_buffer|::DynamicBuffer<u32>,
     affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>,
@@ -622,7 +638,7 @@ machine alloc_ph_epoch(
 ) -> PlaceHomesBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(DOMAIN_LIMIT) {
+    let outcome: PlaceHomesBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(domain_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u16>(move change_old_view);
             |dynamic_buffer|::release::<u64>(move change_domain);
@@ -661,7 +677,27 @@ public machine place_homes(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match alloc_place_homes_bufs() {
+    let domain_cap: u64 = match masks.length > 0u64 {
+        true -> masks.length,
+        false -> 1u64
+    };
+    let total_conflicts: u64 = interference.length +| early.length;
+    let raw_neighbors: u64 = total_conflicts *| 2u64;
+    let neighbor_cap: u64 = match raw_neighbors > 0u64 {
+        true -> raw_neighbors,
+        false -> 1u64
+    };
+    let raw_affinities: u64 = copies.length *| 2u64;
+    let affinity_cap: u64 = match raw_affinities > 0u64 {
+        true -> raw_affinities,
+        false -> 1u64
+    };
+    let doubled_domains: u64 = domain_cap *| 2u64;
+    let change_cap: u64 = match doubled_domains > 2048u64 {
+        true -> doubled_domains,
+        false -> 2048u64
+    };
+    let outcome: bool8 = match alloc_place_homes_bufs(domain_cap, neighbor_cap, affinity_cap, change_cap) {
         PlaceHomesBufsOutcome::Failed -> false,
         PlaceHomesBufsOutcome::Ok { bufs as raw_bufs } -> {
             mutable buffers: PlaceHomesBufs = move raw_bufs;
@@ -726,20 +762,24 @@ public machine place_homes_with_scratch(
     b_change_old_view: @mutable [u16],
     b_membership_epoch: @mutable [u64]
 ) -> bool8 {
-    let outcome: bool8 = match b_domains.length == DOMAIN_LIMIT && b_neighbors.length == 8192u64 && b_affinities.length == 2048u64 && b_aliases.length == 192u64
-            && b_homes.length == DOMAIN_LIMIT && b_colors.length == DOMAIN_LIMIT && b_change_domain.length == 2048u64 && b_change_old_view.length == 2048u64
-            && b_membership_epoch.length == DOMAIN_LIMIT {
+    let count: u64 = masks.length;
+    let total_conflict_edges: u64 = interference.length +| early.length;
+    let needed_neighbors: u64 = total_conflict_edges *| 2u64;
+    let needed_affinities: u64 = copies.length *| 2u64;
+    let edge_math_ok: bool8 = interference.length <= 2147483647u64 && early.length <= 2147483647u64 - interference.length && copies.length <= 2147483647u64
+        && count <= 1073741823u64;
+    let outcome: bool8 = match edge_math_ok && homes.length == count && views.length <= 64u64 && b_aliases.length == 192u64 && count <= b_domains.length
+            && count <= b_homes.length && count <= b_colors.length && count <= b_membership_epoch.length && needed_neighbors <= b_neighbors.length
+            && needed_affinities <= b_affinities.length && b_change_domain.length >= 2048u64 && b_change_old_view.length >= 2048u64 {
         false -> false,
         true -> {
             mutable placement: Placement;
             placement.volatile_views = 0u64;
-            let count: u64 = masks.length;
             let allowed: u64 = match views.length < 64u64 {
                 true -> (1u64 << views.length) -% 1u64,
                 false -> 18446744073709551615u64
             };
-            match count <= DOMAIN_LIMIT && homes.length == count && views.length <= 64u64 && interference.length <= CONFLICT_LIMIT && early.length <= CONFLICT_LIMIT - interference.length
-                    && copies.length <= COPY_LIMIT && valid_masks(masks, allowed, 0u64) {
+            match valid_masks(masks, allowed, 0u64) {
                 false -> false,
                 true -> {
                     prepare_views(views, @mutable placement, b_aliases, 0u64);
@@ -779,10 +819,10 @@ public machine place_homes_with_scratch(
                                 @homes[..],
                                 use_incumbent,
                                 0u64,
-                                DOMAIN_LIMIT
+                                count
                             );
                             let members: [u32; 1] = [0u32];
-                            let repaired: bool8 = missing == DOMAIN_LIMIT || (!use_incumbent && missing < count && |recolor|::recolor_repair(
+                            let repaired: bool8 = missing == count || (!use_incumbent && missing < count && |recolor|::recolor_repair(
                                 count,
                                 @b_domains[..],
                                 @members[..],

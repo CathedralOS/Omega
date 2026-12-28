@@ -1,6 +1,10 @@
 // Tests for native Stage 03 frame protocol planning and physical stack demand projection.
 
 use frame_protocol.omg;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as call_plan;
+use {backend_calling_conventions}/plans/plan_identity.omg as placement;
+use {backend_calling_conventions}/vocabulary.omg as convention;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use physical_stack_demand.omg;
 
@@ -1571,4 +1575,89 @@ public machine test_riscv64_frame_protocol_and_stack_demand()
         @mutable out_sd_cbs[..]
     );
     expect(sd_bad.status == |physical_stack_demand|::STACK_ERR_UNSUPPORTED_ARCH);
+}
+
+machine fill_u16_loop(
+    values: @mutable [u16],
+    value: u16,
+    index: u64
+)
+    requires index <= values.length
+    terminates by values.length - index
+{
+    match index == values.length {
+        true -> {},
+        false -> {
+            values[index] = value;
+            fill_u16_loop(values, value, index + 1u64)
+        }
+    };
+}
+
+public machine test_direct_inputs_into_scales_beyond_64_parameters()
+    satisfies FrameProtocolTests::run
+    crashes? Trap
+{
+    mutable bits80: [u16; 80];
+    fill_u16_loop(@mutable bits80[..], 64u16, 0u64);
+    mutable rows80: [|bound_ir|::ScalarInput; 80];
+    mutable inputs80: |frame_protocol|::ScalarInputs;
+    mutable shapes80: [|convention|::ValueShape; 80];
+    mutable params80: [|placement|::PlacementRef; 80];
+    mutable locs80: [|convention|::ValueLocation; 80];
+    mutable clobbers: [|arch|::MachineRegister; 256];
+    mutable ranges80: [|call_plan|::ByteInterval; 80];
+    mutable stack80: [|call_plan|::ByteInterval; 80];
+
+    // Positive 1: 80 integer parameters (> legacy MAX_PARAMETERS = 64 and > legacy 512 B extent)
+    // on AAPCS64 (15 extended bank regs + 65 stack slots = 520 B -> 528 B aligned).
+    expect(|frame_protocol|::direct_inputs_into(
+        |frame_protocol|::ABI_AAPCS64,
+        @bits80[..],
+        @mutable rows80[..],
+        @mutable inputs80,
+        @mutable shapes80[..],
+        @mutable params80[..],
+        @mutable locs80[..],
+        @mutable clobbers[..],
+        @mutable ranges80[..],
+        @mutable stack80[..]
+    ));
+    expect(inputs80.stack_bytes == 528u16);
+    expect(rows80[0u64].register == 0u8 && rows80[14u64].register == 15u8);
+    expect(rows80[15u64].register == |bound_ir|::PHYS_REG_NONE && rows80[15u64].offset == 0u16 && rows80[15u64].bytes == 8u8);
+    expect(rows80[79u64].register == |bound_ir|::PHYS_REG_NONE && rows80[79u64].offset == 512u16 && rows80[79u64].bytes == 8u8);
+
+    // Positive 2: 80 integer parameters on RISC-V LP64D (8 reg + 72 stack slots = 576 B, 16-byte aligned).
+    expect(|frame_protocol|::direct_inputs_into(
+        |frame_protocol|::ABI_RISCV_LP64D,
+        @bits80[..],
+        @mutable rows80[..],
+        @mutable inputs80,
+        @mutable shapes80[..],
+        @mutable params80[..],
+        @mutable locs80[..],
+        @mutable clobbers[..],
+        @mutable ranges80[..],
+        @mutable stack80[..]
+    ));
+    expect(inputs80.stack_bytes == 576u16);
+    expect(rows80[0u64].register == 10u8 && rows80[7u64].register == 17u8);
+    expect(rows80[8u64].register == |bound_ir|::PHYS_REG_NONE && rows80[8u64].offset == 0u16 && rows80[8u64].bytes == 8u8);
+    expect(rows80[79u64].register == |bound_ir|::PHYS_REG_NONE && rows80[79u64].offset == 568u16 && rows80[79u64].bytes == 8u8);
+
+    // Negative twin: undersized 64-entry caller scratch fails closed cleanly on 80 parameters.
+    mutable shapes64: [|convention|::ValueShape; 64];
+    expect(!|frame_protocol|::direct_inputs_into(
+        |frame_protocol|::ABI_AAPCS64,
+        @bits80[..],
+        @mutable rows80[..],
+        @mutable inputs80,
+        @mutable shapes64[..],
+        @mutable params80[..],
+        @mutable locs80[..],
+        @mutable clobbers[..],
+        @mutable ranges80[..],
+        @mutable stack80[..]
+    ));
 }

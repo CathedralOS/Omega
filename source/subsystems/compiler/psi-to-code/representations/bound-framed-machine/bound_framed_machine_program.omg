@@ -88,6 +88,8 @@ public const ALLOC_REFUSAL_REGISTER_EXHAUSTED: u32 = 306u32;
 public const ALLOC_REFUSAL_FRAME_ALIGNMENT: u32 = 307u32;
 public const ALLOC_REFUSAL_CAPACITY: u32 = 308u32;
 
+// Legacy batch-dimension constants kept for external callers (`driver/`, `03_emit/`, `targets/isa-alpha/`).
+// Helpers in this representation operate on caller slices without enforcing these ceilings.
 public const MAX_BOUND_FUNCTIONS: u64 = 128u64;
 public const MAX_BOUND_INSTRUCTIONS: u64 = 8192u64;
 public const MAX_BOUND_BLOCKS: u64 = 2048u64;
@@ -267,10 +269,9 @@ public machine contains_arguments(
 ) -> bool8
     ensures !result || (start <= rows.length && count <= rows.length - start)
 {
-    transition {
-        start > rows.length || count > rows.length - start -> false,
-        table.count > rows.length || start > table.count || count > table.count - start -> false,
-        _ -> count <= MAX_PARAMETERS
+    transition start <= rows.length && count <= rows.length - start && table.count <= rows.length && start <= table.count && count <= table.count - start {
+        true -> true,
+        false -> false
     }
 }
 

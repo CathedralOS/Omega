@@ -374,3 +374,20 @@ public machine test_riscv64_constants_and_abi_helpers()
     );
     require_true(unchanged_a64.register_count == 8u64 && unchanged_a64.registers[0] == 10u8);
 }
+
+public machine test_contains_arguments_beyond_legacy_max_parameters()
+    satisfies BoundFramedMachineTests::run
+    crashes? Trap
+{
+    mutable rows: [|bound_framed_machine_program|::CallArgument; 96];
+    let table: |bound_framed_machine_program|::CallArguments = |bound_framed_machine_program|::CallArguments { count: 96u64 };
+    // Positive: 96 arguments (> legacy MAX_PARAMETERS = 64) and sliced tail spans are admitted.
+    require_true(|bound_framed_machine_program|::contains_arguments(@table, @rows[..], 0u64, 96u64));
+    require_true(|bound_framed_machine_program|::contains_arguments(@table, @rows[..], 16u64, 80u64));
+
+    // Negative twins: count beyond table.count, start beyond table.count, and corrupted table.count > rows.length fail closed.
+    require_true(!|bound_framed_machine_program|::contains_arguments(@table, @rows[..], 1u64, 96u64));
+    require_true(!|bound_framed_machine_program|::contains_arguments(@table, @rows[..], 97u64, 0u64));
+    let oversized_table: |bound_framed_machine_program|::CallArguments = |bound_framed_machine_program|::CallArguments { count: 97u64 };
+    require_true(!|bound_framed_machine_program|::contains_arguments(@oversized_table, @rows[..], 0u64, 1u64));
+}

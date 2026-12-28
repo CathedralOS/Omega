@@ -135,8 +135,8 @@ machine sync_to_batch(
 // table allocation; non-contiguous functions share one `omega_arena`
 // `direct_probe` table so each function resets in O(1) with wrap-safe epochs.
 const MAX_ADMITTED_SLICE_LEN: u64 = 4294967295u64;
-const SMALL_PROBE_SLOTS: u64 = 512u64;
-const SMALL_PROBE_LIMIT: u64 = 256u64;
+const INLINE_PROBE_SLOTS: u64 = 128u64;
+const INLINE_PROBE_ENTRIES: u64 = 64u64;
 const MAX_DYNAMIC_PROBE_SLOTS: u64 = 67108864u64;
 const MAX_U64: u64 = 0xffffffffffffffffu64;
 
@@ -1269,10 +1269,10 @@ machine has_duplicate_machine_id(
             && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match limit <= SMALL_PROBE_LIMIT {
+        let outcome: bool8 = match limit <= INLINE_PROBE_ENTRIES {
             true -> {
-                mutable slots: [|direct_probe|::DirectProbeSlotU64U32; SMALL_PROBE_SLOTS];
-                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: SMALL_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+                mutable slots: [|direct_probe|::DirectProbeSlotU64U32; INLINE_PROBE_SLOTS];
+                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: INLINE_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
                 probe_loop(
                     input,
                     admitted_types,
@@ -1494,29 +1494,37 @@ machine admit_edge(
     machine distinct(
         rows: @[|abstract_ir|::ScalarBinding]
     ) -> bool8 {
-        mutable assigned: [bool8; |abstract_ir|::MAX_ABSTRACT_VREGS];
-        mark(rows, @mutable assigned[..], 0u64)
+        check_outer(rows, 0u64)
 
-        machine mark(
+        machine has_duplicate_after(
             rows: @[|abstract_ir|::ScalarBinding],
-            assigned: @mutable [bool8],
+            parameter: u32,
+            scan_index: u64
+        ) -> bool8
+            requires scan_index <= rows.length
+            terminates by rows.length - scan_index
+        {
+            transition {
+                scan_index == rows.length -> false,
+                rows[scan_index].parameter == parameter -> true,
+                _ -> has_duplicate_after(rows, parameter, scan_index + 1u64)
+            }
+        }
+
+        machine check_outer(
+            rows: @[|abstract_ir|::ScalarBinding],
             index: u64
         ) -> bool8
             requires index <= rows.length
             terminates by rows.length - index
         {
-            let outcome: bool8 = match index < rows.length {
-                false -> true,
-                true -> {
-                    let parameter: u64 = rows[index].parameter as u64;
-                    match {
-                        parameter >= assigned.length || assigned[parameter] -> false,
-                        _ -> {
-                            assigned[parameter] = true;
-                            mark(rows, assigned, index + 1u64)
-                        }
+            let outcome: bool8 = match index == rows.length {
+                true -> true,
+                false ->
+                    match has_duplicate_after(rows, rows[index].parameter, index + 1u64) {
+                        true -> false,
+                        false -> check_outer(rows, index + 1u64)
                     }
-                }
             };
             outcome
         }
@@ -2176,12 +2184,12 @@ machine emit_function_with_lookup(
                     )
                 },
                 true ->
-                    match scan.op_count <= SMALL_PROBE_LIMIT {
+                    match scan.op_count <= INLINE_PROBE_ENTRIES {
                         true -> {
-                            mutable type_slots: [|direct_probe|::DirectProbeSlotU64U32; SMALL_PROBE_SLOTS];
+                            mutable type_slots: [|direct_probe|::DirectProbeSlotU64U32; INLINE_PROBE_SLOTS];
                             mutable type_header: |direct_probe|::DirectProbeHeader = |direct_probe|::direct_probe_u64_u32_init(
                                 @mutable type_slots[..],
-                                SMALL_PROBE_SLOTS
+                                INLINE_PROBE_SLOTS
                             );
                             lower_function_blocks_loop(
                                 function_input.machine_id,
@@ -2684,11 +2692,11 @@ machine lower_functions_indexed(
         && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
     reaches |virtual_memory|::OsPageMemory
 {
-    // Fast path (8 KiB vs 1 MiB exact / 32 KiB batch): covers ordinary functions with zero syscalls.
-    let outcome: u32 = match block_limit <= SMALL_PROBE_LIMIT {
+    // Fast path (2 KiB stack vs dynamic heap allocation): covers ordinary functions with zero syscalls.
+    let outcome: u32 = match block_limit <= INLINE_PROBE_ENTRIES {
         true -> {
-            mutable slots: [|direct_probe|::DirectProbeSlotU64U32; SMALL_PROBE_SLOTS];
-            mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: SMALL_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+            mutable slots: [|direct_probe|::DirectProbeSlotU64U32; INLINE_PROBE_SLOTS];
+            mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: INLINE_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
             lower_functions_with_index(
                 input,
                 ad_types,
@@ -3996,10 +4004,10 @@ machine emit_single_admitted_function(
             && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: u32 = match blocks_length <= SMALL_PROBE_LIMIT {
+        let outcome: u32 = match blocks_length <= INLINE_PROBE_ENTRIES {
             true -> {
-                mutable slots: [|direct_probe|::DirectProbeSlotU64U32; SMALL_PROBE_SLOTS];
-                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: SMALL_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+                mutable slots: [|direct_probe|::DirectProbeSlotU64U32; INLINE_PROBE_SLOTS];
+                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: INLINE_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
                 match !index_blocks(
                         input,
                         ad_types,

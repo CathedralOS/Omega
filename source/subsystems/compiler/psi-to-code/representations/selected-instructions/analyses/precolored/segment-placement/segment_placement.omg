@@ -969,12 +969,11 @@ public machine partner_outlook_increment_sorted(
 }
 
 // 1:1 mirror of `domains.rs::BlockDomainTable` and `partition.rs::BlockClosingTable`:
-// inline-16 linear scan that promotes to a 128-slot open-addressed table keyed by `block_id`.
+// pure caller-slice inline-16 linear scan that promotes to a power-of-two open-addressed
+// table keyed by `block_id` without a fixed entry or slot ceiling.
 public const BLOCK_CLOSING_INLINE_LIMIT: u64 = 16u64;
-public const BLOCK_CLOSING_MAX_ENTRIES: u64 = 64u64;
-public const BLOCK_CLOSING_SLOT_COUNT: u64 = 128u64;
-const BLOCK_CLOSING_SLOT_MASK: u64 = 127u64;
 const BLOCK_CLOSING_ABSENT: u64 = 18446744073709551615u64;
+const BLOCK_CLOSING_U32_INDEX_CEILING: u64 = 4294967294u64;
 
 public data BlockClosingEntry [copy] {
     block_id: u32;
@@ -986,26 +985,33 @@ public data BlockClosingLookup [copy] {
     domain_index: u64;
 }
 
-public data BlockClosingTable [copy] {
-    entries: [BlockClosingEntry; 64];
+public data BlockClosingHeader [copy] {
     entry_count: u64;
     use_slots: bool8;
-    slots: [u16; 128];
 }
 
-public machine block_closing_table_empty(
-) -> BlockClosingTable
+public machine block_closing_header_empty(
+) -> BlockClosingHeader
     reaches none
 {
-    zero_value::<BlockClosingTable>()
+    BlockClosingHeader { entry_count: 0u64, use_slots: false }
+}
+
+machine block_closing_is_power_of_two(
+    slot_count: u64
+) -> bool8
+    ensures !result || slot_count > 0u64
+    reaches none
+{
+    slot_count > 0u64 && (slot_count & (slot_count - 1u64)) == 0u64
 }
 
 machine block_closing_clear_slots_loop(
-    table: @mutable BlockClosingTable,
+    slots: @mutable [u32],
     slot_index: u64,
     limit: u64
 )
-    requires limit <= BLOCK_CLOSING_SLOT_COUNT
+    requires limit <= slots.length
     requires slot_index <= limit
     reaches none
     terminates by limit - slot_index
@@ -1013,21 +1019,23 @@ machine block_closing_clear_slots_loop(
     match slot_index == limit {
         true -> {},
         false -> {
-            table.slots[slot_index] = 0u16;
-            block_closing_clear_slots_loop(table, slot_index + 1u64, limit)
+            slots[slot_index] = 0u32;
+            block_closing_clear_slots_loop(slots, slot_index + 1u64, limit)
         }
     };
 }
 
-public machine block_closing_table_clear(
-    table: @mutable BlockClosingTable
+public machine block_closing_clear(
+    header: @mutable BlockClosingHeader,
+    slots: @mutable [u32]
 )
     reaches none
 {
-    table.entry_count = 0u64;
-    match table.use_slots {
+    header.entry_count = 0u64;
+    match header.use_slots {
         true -> {
-            block_closing_clear_slots_loop(table, 0u64, BLOCK_CLOSING_SLOT_COUNT);
+            block_closing_clear_slots_loop(slots, 0u64, slots.length);
+            header.use_slots = false;
         },
         false -> {}
     };
@@ -1044,12 +1052,12 @@ machine block_closing_hash(
 }
 
 machine block_closing_linear_find(
-    table: @BlockClosingTable,
+    entries: @[BlockClosingEntry],
     block_id: u32,
     entry_index: u64,
     limit: u64
 ) -> u64
-    requires limit <= BLOCK_CLOSING_MAX_ENTRIES
+    requires limit <= entries.length
     requires entry_index <= limit
     reaches none
     terminates by limit - entry_index
@@ -1057,38 +1065,50 @@ machine block_closing_linear_find(
     let outcome: u64 = match entry_index == limit {
         true -> BLOCK_CLOSING_ABSENT,
         false ->
-            match table.entries[entry_index].block_id == block_id {
+            match entries[entry_index].block_id == block_id {
                 true -> entry_index,
-                false -> block_closing_linear_find(table, block_id, entry_index + 1u64, limit)
+                false -> block_closing_linear_find(entries, block_id, entry_index + 1u64, limit)
             }
     };
     outcome
 }
 
 machine block_closing_probe_find(
-    table: @BlockClosingTable,
+    entries: @[BlockClosingEntry],
+    entry_count: u64,
+    slots: @[u32],
+    slot_mask: u64,
     block_id: u32,
     slot_position: u64,
     probes_left: u64
 ) -> u64
-    requires slot_position < BLOCK_CLOSING_SLOT_COUNT
+    requires entry_count <= entries.length
+    requires slots.length > 0u64
+    requires slot_mask == slots.length - 1u64
+    requires slot_position < slots.length
     reaches none
     terminates by probes_left
 {
     let outcome: u64 = match probes_left == 0u64 {
         true -> BLOCK_CLOSING_ABSENT,
         false -> {
-            let encoded: u64 = table.slots[slot_position] as u64;
+            let encoded: u64 = slots[slot_position] as u64;
             match encoded > 0u64 {
                 false -> BLOCK_CLOSING_ABSENT,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index >= table.entry_count || entry_index >= BLOCK_CLOSING_MAX_ENTRIES {
+                    match entry_index >= entry_count {
                         true -> BLOCK_CLOSING_ABSENT,
                         false ->
-                            match table.entries[entry_index].block_id == block_id {
+                            match entries[entry_index].block_id == block_id {
                                 true -> entry_index,
-                                false -> block_closing_probe_find(table, block_id, (slot_position + 1u64) & BLOCK_CLOSING_SLOT_MASK, probes_left - 1u64)
+                                false -> {
+                                    let next_pos: u64 = match slot_position + 1u64 < slots.length {
+                                        true -> slot_position + 1u64,
+                                        false -> 0u64
+                                    };
+                                    block_closing_probe_find(entries, entry_count, slots, slot_mask, block_id, next_pos, probes_left - 1u64)
+                                }
                             }
                     }
                 }
@@ -1099,72 +1119,93 @@ machine block_closing_probe_find(
 }
 
 machine block_closing_find_entry(
-    table: @BlockClosingTable,
+    header: @BlockClosingHeader,
+    entries: @[BlockClosingEntry],
+    slots: @[u32],
     block_id: u32
 ) -> u64
     reaches none
 {
-    let outcome: u64 = match table.entry_count > BLOCK_CLOSING_MAX_ENTRIES {
+    let outcome: u64 = match header.entry_count > entries.length {
         true -> BLOCK_CLOSING_ABSENT,
         false ->
-            match table.use_slots {
-                false -> block_closing_linear_find(table, block_id, 0u64, table.entry_count),
-                true -> {
-                    let start_slot: u64 = block_closing_hash(block_id) & BLOCK_CLOSING_SLOT_MASK;
-                    block_closing_probe_find(table, block_id, start_slot, BLOCK_CLOSING_SLOT_COUNT)
-                }
+            match header.use_slots {
+                false -> block_closing_linear_find(entries, block_id, 0u64, header.entry_count),
+                true ->
+                    match block_closing_is_power_of_two(slots.length) {
+                        false -> BLOCK_CLOSING_ABSENT,
+                        true -> {
+                            let slot_mask: u64 = slots.length - 1u64;
+                            let start_slot: u64 = block_closing_hash(block_id) & slot_mask;
+                            match start_slot < slots.length {
+                                false -> BLOCK_CLOSING_ABSENT,
+                                true -> block_closing_probe_find(entries, header.entry_count, slots, slot_mask, block_id, start_slot, slots.length)
+                            }
+                        }
+                    }
             }
     };
     outcome
 }
 
-public machine block_closing_table_get(
-    table: @BlockClosingTable,
+public machine block_closing_get(
+    header: @BlockClosingHeader,
+    entries: @[BlockClosingEntry],
+    slots: @[u32],
     block_id: u32
 ) -> BlockClosingLookup
     reaches none
 {
-    let entry_index: u64 = block_closing_find_entry(table, block_id);
-    transition entry_index == BLOCK_CLOSING_ABSENT || entry_index >= table.entry_count || entry_index >= BLOCK_CLOSING_MAX_ENTRIES {
+    let entry_index: u64 = block_closing_find_entry(header, entries, slots, block_id);
+    transition entry_index == BLOCK_CLOSING_ABSENT || entry_index >= header.entry_count || entry_index >= entries.length {
         true -> BlockClosingLookup { found: false, domain_index: 0u64 },
-        false -> BlockClosingLookup {
-                found: true,
-                domain_index: table.entries[entry_index].domain_index
-            }
+        false -> BlockClosingLookup { found: true, domain_index: entries[entry_index].domain_index }
     }
 }
 
 machine block_closing_place_slot(
-    table: @mutable BlockClosingTable,
+    slots: @mutable [u32],
     entry_index: u64,
     slot_position: u64,
     probes_left: u64
 ) -> bool8
-    requires entry_index < BLOCK_CLOSING_MAX_ENTRIES
-    requires slot_position < BLOCK_CLOSING_SLOT_COUNT
+    requires entry_index <= BLOCK_CLOSING_U32_INDEX_CEILING
+    requires slots.length > 0u64
+    requires slot_position < slots.length
     reaches none
     terminates by probes_left
 {
     let outcome: bool8 = match probes_left == 0u64 {
         true -> false,
         false ->
-            match table.slots[slot_position] == 0u16 {
+            match slots[slot_position] == 0u32 {
                 true -> {
-                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                    slots[slot_position] = (entry_index + 1u64) as u32;
                     true
                 },
-                false -> block_closing_place_slot(table, entry_index, (slot_position + 1u64) & BLOCK_CLOSING_SLOT_MASK, probes_left - 1u64)
+                false -> {
+                    let next_pos: u64 = match slot_position + 1u64 < slots.length {
+                        true -> slot_position + 1u64,
+                        false -> 0u64
+                    };
+                    block_closing_place_slot(slots, entry_index, next_pos, probes_left - 1u64)
+                }
             }
     };
     outcome
 }
 
 machine block_closing_rehash_loop(
-    table: @mutable BlockClosingTable,
+    entries: @[BlockClosingEntry],
+    slots: @mutable [u32],
+    slot_mask: u64,
     entry_index: u64,
     limit: u64
 ) -> bool8
-    requires limit <= BLOCK_CLOSING_MAX_ENTRIES
+    requires limit <= entries.length
+    requires limit <= BLOCK_CLOSING_U32_INDEX_CEILING + 1u64
+    requires slots.length > 0u64
+    requires slot_mask == slots.length - 1u64
     requires entry_index <= limit
     reaches none
     terminates by limit - entry_index
@@ -1172,64 +1213,82 @@ machine block_closing_rehash_loop(
     let outcome: bool8 = match entry_index == limit {
         true -> true,
         false -> {
-            let entry_block: u32 = table.entries[entry_index].block_id;
-            let start_slot: u64 = block_closing_hash(entry_block) & BLOCK_CLOSING_SLOT_MASK;
-            match block_closing_place_slot(table, entry_index, start_slot, BLOCK_CLOSING_SLOT_COUNT) {
+            let entry_block: u32 = entries[entry_index].block_id;
+            let start_slot: u64 = block_closing_hash(entry_block) & slot_mask;
+            match start_slot < slots.length && block_closing_place_slot(slots, entry_index, start_slot, slots.length) {
                 false -> false,
-                true -> block_closing_rehash_loop(table, entry_index + 1u64, limit)
+                true -> block_closing_rehash_loop(entries, slots, slot_mask, entry_index + 1u64, limit)
             }
         }
     };
     outcome
 }
 
-public machine block_closing_table_insert(
-    table: @mutable BlockClosingTable,
+public machine block_closing_insert(
+    header: @mutable BlockClosingHeader,
+    entries: @mutable [BlockClosingEntry],
+    slots: @mutable [u32],
     block_id: u32,
     domain_index: u64
 ) -> bool8
     reaches none
 {
-    let existing_index: u64 = block_closing_find_entry(table, block_id);
-    let outcome: bool8 = match existing_index != BLOCK_CLOSING_ABSENT && existing_index < table.entry_count && existing_index < BLOCK_CLOSING_MAX_ENTRIES {
+    let existing_index: u64 = block_closing_find_entry(@$header, @entries[..], @slots[..], block_id);
+    let outcome: bool8 = match existing_index != BLOCK_CLOSING_ABSENT && existing_index < header.entry_count && existing_index < entries.length {
         true -> {
-            table.entries[existing_index].domain_index = domain_index;
+            entries[existing_index].domain_index = domain_index;
             true
         },
         false ->
-            match table.entry_count >= BLOCK_CLOSING_MAX_ENTRIES {
+            match header.entry_count >= entries.length || header.entry_count > BLOCK_CLOSING_U32_INDEX_CEILING {
                 true -> false,
                 false -> {
-                    let entry_index: u64 = table.entry_count;
+                    let entry_index: u64 = header.entry_count;
                     let next_count: u64 = entry_index + 1u64;
-                    table.entries[entry_index] = BlockClosingEntry { block_id: block_id, domain_index: domain_index };
-                    table.entry_count = next_count;
-                    match table.use_slots {
-                        true -> {
-                            let start_slot: u64 = block_closing_hash(block_id) & BLOCK_CLOSING_SLOT_MASK;
-                            match block_closing_place_slot(table, entry_index, start_slot, BLOCK_CLOSING_SLOT_COUNT) {
-                                true -> true,
-                                false -> {
-                                    table.entry_count = entry_index;
-                                    false
-                                }
-                            }
-                        },
-                        false ->
-                            match next_count > BLOCK_CLOSING_INLINE_LIMIT {
+                    entries[entry_index] = BlockClosingEntry { block_id: block_id, domain_index: domain_index };
+                    header.entry_count = next_count;
+                    match header.use_slots {
+                        true ->
+                            match !block_closing_is_power_of_two(slots.length) || next_count > slots.length {
                                 true -> {
-                                    block_closing_clear_slots_loop(table, 0u64, BLOCK_CLOSING_SLOT_COUNT);
-                                    match block_closing_rehash_loop(table, 0u64, next_count) {
-                                        true -> {
-                                            table.use_slots = true;
-                                            true
-                                        },
+                                    header.entry_count = entry_index;
+                                    false
+                                },
+                                false -> {
+                                    let slot_mask: u64 = slots.length - 1u64;
+                                    let start_slot: u64 = block_closing_hash(block_id) & slot_mask;
+                                    match start_slot < slots.length && block_closing_place_slot(slots, entry_index, start_slot, slots.length) {
+                                        true -> true,
                                         false -> {
-                                            table.entry_count = entry_index;
+                                            header.entry_count = entry_index;
                                             false
                                         }
                                     }
-                                },
+                                }
+                            },
+                        false ->
+                            match next_count > BLOCK_CLOSING_INLINE_LIMIT {
+                                true ->
+                                    match !block_closing_is_power_of_two(slots.length) || next_count > slots.length {
+                                        true -> {
+                                            header.entry_count = entry_index;
+                                            false
+                                        },
+                                        false -> {
+                                            let slot_mask: u64 = slots.length - 1u64;
+                                            block_closing_clear_slots_loop(slots, 0u64, slots.length);
+                                            match block_closing_rehash_loop(@entries[..], slots, slot_mask, 0u64, next_count) {
+                                                true -> {
+                                                    header.use_slots = true;
+                                                    true
+                                                },
+                                                false -> {
+                                                    header.entry_count = entry_index;
+                                                    false
+                                                }
+                                            }
+                                        }
+                                    },
                                 false -> true
                             }
                     }

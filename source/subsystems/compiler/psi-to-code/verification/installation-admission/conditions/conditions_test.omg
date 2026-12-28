@@ -496,6 +496,21 @@ public machine test_description_and_interrupt_stack_validation(
     requirement.bridge_bytes = 1u32;
     let ov: |target_profile|::OptU64 = |interrupt_stack|::requirement_required_bytes(@requirement);
     require_true(!ov.some);
+
+    // Unbounded CSR simultaneous placement span accepts 96 placements (> legacy 64 cap) and refuses OOB spans.
+    mutable placements96: [u64; 96];
+    requirement.arrival.simultaneous_start = 0u64;
+    requirement.arrival.simultaneous_count = 96u64;
+    require_true(|interrupt_stack|::arrival_simultaneous_span_valid(@requirement.arrival, @placements96[..]));
+    requirement.arrival.simultaneous_start = 16u64;
+    requirement.arrival.simultaneous_count = 80u64;
+    require_true(|interrupt_stack|::arrival_simultaneous_span_valid(@requirement.arrival, @placements96[..]));
+    requirement.arrival.simultaneous_start = 1u64;
+    requirement.arrival.simultaneous_count = 96u64;
+    require_true(!|interrupt_stack|::arrival_simultaneous_span_valid(@requirement.arrival, @placements96[..]));
+    requirement.arrival.simultaneous_start = 97u64;
+    requirement.arrival.simultaneous_count = 0u64;
+    require_true(!|interrupt_stack|::arrival_simultaneous_span_valid(@requirement.arrival, @placements96[..]));
 }
 
 public machine test_wired_all_installation_conditions_entrypoints(

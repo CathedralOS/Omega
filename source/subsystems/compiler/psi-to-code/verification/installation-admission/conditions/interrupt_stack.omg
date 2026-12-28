@@ -4,8 +4,6 @@
 use {backend_target}/target_profile.omg;
 use {psi_program_identity}/identity.omg as pid;
 
-public const MAX_SIMULTANEOUS_PLACEMENTS: u64 = 64u64;
-
 public const INTERRUPT_FRAME_NO_ERROR_CODE: u8 = 0u8;
 public const INTERRUPT_FRAME_ERROR_CODE: u8 = 1u8;
 public const INTERRUPT_FRAME_OPAQUE_FATAL: u8 = 2u8;
@@ -33,12 +31,27 @@ public data InstalledPhysicalStackRoot [copy] {
     adapter: u64;
 }
 
+// References a caller-owned CSR slice of simultaneous dedicated placements
+// (`placements[simultaneous_start..simultaneous_start + simultaneous_count]`)
+// without a fixed entry ceiling.
 public data InstalledArrivalStackDemand [copy] {
     physical_entry: InstalledPhysicalStackRoot;
     root_reserve_bytes: u64;
     domain_bytes: u64;
+    simultaneous_start: u64;
     simultaneous_count: u64;
-    simultaneous_placements: [u64; 64];
+}
+
+public machine arrival_simultaneous_span_valid(
+    demand: @InstalledArrivalStackDemand,
+    placements: @[u64]
+) -> bool8
+    ensures !result || (demand.simultaneous_start <= placements.length && demand.simultaneous_count <= placements.length - demand.simultaneous_start)
+{
+    transition demand.simultaneous_start <= placements.length && demand.simultaneous_count <= placements.length - demand.simultaneous_start {
+        true -> true,
+        false -> false
+    }
 }
 
 public data InstalledInterruptStackRequirement [copy] {

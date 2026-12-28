@@ -54,7 +54,7 @@ public data PhysicalStackRoot [copy] {
 }
 
 public const DOMAIN_PEAK_INLINE_LIMIT: u64 = 16u64;
-public const DOMAIN_PEAK_OVERFLOW_BUCKETS: u64 = 128u64;
+const DOMAIN_PEAK_MIN_OVERFLOW_BUCKETS: u64 = 128u64;
 
 public data DomainPeakTable {
     root_peak: u64;
@@ -88,7 +88,48 @@ machine release_arrivaldynbufs(
     |dynamic_buffer|::release::<bool8>(move buffers.seen_vectors);
 }
 
+machine is_pow2_u64(
+    value: u64
+) -> bool8
+    ensures !result || value > 0u64
+{
+    value > 0u64 && (value & (value - 1u64)) == 0u64
+}
+
+machine dynamic_overflow_bucket_count(
+    entry_count: u64
+) -> u64
+    ensures result == 0u64 || result >= DOMAIN_PEAK_MIN_OVERFLOW_BUCKETS
+{
+    let outcome: u64 = match entry_count > 18446744073709551615u64 / 2u64 {
+        true -> 0u64,
+        false -> grow_pow2(DOMAIN_PEAK_MIN_OVERFLOW_BUCKETS, entry_count * 2u64, 57u64)
+    };
+    outcome
+
+    machine grow_pow2(
+        current: u64,
+        target: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires current >= DOMAIN_PEAK_MIN_OVERFLOW_BUCKETS
+        ensures result == 0u64 || result >= DOMAIN_PEAK_MIN_OVERFLOW_BUCKETS
+        terminates by steps_remaining
+    {
+        let outcome: u64 = match current >= target {
+            true -> current,
+            false ->
+                match steps_remaining == 0u64 || current > 18446744073709551615u64 / 2u64 {
+                    true -> 0u64,
+                    false -> grow_pow2(current * 2u64, target, steps_remaining - 1u64)
+                }
+        };
+        outcome
+    }
+}
+
 machine alloc_arrivaldynbufs(
+    overflow_buckets: u64
 ) -> ArrivalDynAlloc
     reaches |virtual_memory|::OsPageMemory
 {
@@ -96,52 +137,55 @@ machine alloc_arrivaldynbufs(
         |dynamic_buffer|::CreateOutcome::Failed -> {
             ArrivalDynAlloc::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_seen_vectors } -> alloc_arrivaldynbufs_1(move ok_seen_vectors)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_seen_vectors } -> alloc_arrivaldynbufs_1(overflow_buckets, move ok_seen_vectors)
     };
     outcome
 }
 
 machine alloc_arrivaldynbufs_1(
+    overflow_buckets: u64,
     seen_vectors: |dynamic_buffer|::DynamicBuffer<bool8>
 ) -> ArrivalDynAlloc
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ArrivalDynAlloc = match |dynamic_buffer|::allocate_zeroed::<bool8>(128u64) {
+    let outcome: ArrivalDynAlloc = match |dynamic_buffer|::allocate_zeroed::<bool8>(overflow_buckets) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<bool8>(move seen_vectors);
             ArrivalDynAlloc::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_overflow_used } -> alloc_arrivaldynbufs_2(move seen_vectors, move ok_overflow_used)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_overflow_used } -> alloc_arrivaldynbufs_2(overflow_buckets, move seen_vectors, move ok_overflow_used)
     };
     outcome
 }
 
 machine alloc_arrivaldynbufs_2(
+    overflow_buckets: u64,
     seen_vectors: |dynamic_buffer|::DynamicBuffer<bool8>,
     overflow_used: |dynamic_buffer|::DynamicBuffer<bool8>
 ) -> ArrivalDynAlloc
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ArrivalDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u16>(128u64) {
+    let outcome: ArrivalDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u16>(overflow_buckets) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<bool8>(move overflow_used);
             |dynamic_buffer|::release::<bool8>(move seen_vectors);
             ArrivalDynAlloc::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_overflow_keys } ->
-            alloc_arrivaldynbufs_3(move seen_vectors, move overflow_used, move ok_overflow_keys)
+            alloc_arrivaldynbufs_3(overflow_buckets, move seen_vectors, move overflow_used, move ok_overflow_keys)
     };
     outcome
 }
 
 machine alloc_arrivaldynbufs_3(
+    overflow_buckets: u64,
     seen_vectors: |dynamic_buffer|::DynamicBuffer<bool8>,
     overflow_used: |dynamic_buffer|::DynamicBuffer<bool8>,
     overflow_keys: |dynamic_buffer|::DynamicBuffer<u16>
 ) -> ArrivalDynAlloc
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ArrivalDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u64>(128u64) {
+    let outcome: ArrivalDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u64>(overflow_buckets) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u16>(move overflow_keys);
             |dynamic_buffer|::release::<bool8>(move overflow_used);
@@ -250,12 +294,19 @@ machine max_u64(
 }
 
 machine domain_peak_bucket(
-    domain_class: u16
+    domain_class: u16,
+    bucket_count: u64
 ) -> u64
-    ensures result < DOMAIN_PEAK_OVERFLOW_BUCKETS
+    requires bucket_count > 0u64
+    ensures result < bucket_count
 {
     let folded: u64 = domain_class as u64;
-    (folded ^ (folded >> 5u64) ^ (folded >> 11u64)) & 127u64
+    let mixed: u64 = folded ^ (folded >> 5u64) ^ (folded >> 11u64);
+    let masked: u64 = mixed & (bucket_count - 1u64);
+    transition masked < bucket_count {
+        true -> masked,
+        false -> 0u64
+    }
 }
 
 machine clear_inline_peaks_iter(
@@ -296,7 +347,7 @@ machine domain_peak_table_clear(
     overflow_keys: @mutable [u16],
     overflow_peaks: @mutable [u64]
 )
-    requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires overflow_used.length > 0u64 && overflow_keys.length == overflow_used.length && overflow_peaks.length == overflow_used.length
 {
     domain_peaks.root_peak = 0u64;
     clear_inline_peaks_iter(@mutable domain_peaks.inline_peaks[..], 0u64);
@@ -318,8 +369,8 @@ machine domain_peak_record_overflow_probe(
     bucket_index: u64,
     steps_remaining: u64
 ) -> bool8
-    requires bucket_index < DOMAIN_PEAK_OVERFLOW_BUCKETS
-    requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires overflow_used.length > 0u64 && overflow_keys.length == overflow_used.length && overflow_peaks.length == overflow_used.length
+    requires bucket_index < overflow_used.length
     terminates by steps_remaining
 {
     let outcome: bool8 = match steps_remaining > 0u64 {
@@ -338,7 +389,10 @@ machine domain_peak_record_overflow_probe(
                             true
                         },
                         false -> {
-                            let next_bucket: u64 = (bucket_index + 1u64) & 127u64;
+                            let next_bucket: u64 = match bucket_index + 1u64 < overflow_used.length {
+                                true -> bucket_index + 1u64,
+                                false -> 0u64
+                            };
                             domain_peak_record_overflow_probe(
                                 domain_peaks,
                                 overflow_used,
@@ -366,8 +420,8 @@ machine domain_peak_get_overflow_probe(
     bucket_index: u64,
     steps_remaining: u64
 ) -> DomainPeakLookup
-    requires bucket_index < DOMAIN_PEAK_OVERFLOW_BUCKETS
-    requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires overflow_used.length > 0u64 && overflow_keys.length == overflow_used.length && overflow_peaks.length == overflow_used.length
+    requires bucket_index < overflow_used.length
     terminates by steps_remaining
 {
     let outcome: DomainPeakLookup = match steps_remaining > 0u64 {
@@ -378,7 +432,10 @@ machine domain_peak_get_overflow_probe(
                     match overflow_keys[bucket_index] == domain_class {
                         true -> DomainPeakLookup { found: true, value: overflow_peaks[bucket_index] },
                         false -> {
-                            let next_bucket: u64 = (bucket_index + 1u64) & 127u64;
+                            let next_bucket: u64 = match bucket_index + 1u64 < overflow_used.length {
+                                true -> bucket_index + 1u64,
+                                false -> 0u64
+                            };
                             domain_peak_get_overflow_probe(
                                 domain_peaks,
                                 overflow_used,
@@ -405,7 +462,7 @@ machine domain_peak_table_record(
     domain_class: u16,
     bytes: u64
 ) -> bool8
-    requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires overflow_used.length > 0u64 && overflow_keys.length == overflow_used.length && overflow_peaks.length == overflow_used.length
 {
     let outcome: bool8 = match !has_domain {
         true -> {
@@ -420,7 +477,8 @@ machine domain_peak_table_record(
                     true
                 },
                 false -> {
-                    let start_bucket: u64 = domain_peak_bucket(domain_class);
+                    let bucket_count: u64 = overflow_used.length;
+                    let start_bucket: u64 = domain_peak_bucket(domain_class, bucket_count);
                     domain_peak_record_overflow_probe(
                         domain_peaks,
                         overflow_used,
@@ -429,7 +487,7 @@ machine domain_peak_table_record(
                         domain_class,
                         bytes,
                         start_bucket,
-                        DOMAIN_PEAK_OVERFLOW_BUCKETS
+                        bucket_count
                     )
                 }
             }
@@ -446,7 +504,7 @@ machine domain_peak_table_get(
     has_domain: bool8,
     domain_class: u16
 ) -> DomainPeakLookup
-    requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires overflow_used.length > 0u64 && overflow_keys.length == overflow_used.length && overflow_peaks.length == overflow_used.length
 {
     let outcome: DomainPeakLookup = match !has_domain {
         true -> DomainPeakLookup { found: true, value: domain_peaks.root_peak },
@@ -455,16 +513,9 @@ machine domain_peak_table_get(
             match class_index < DOMAIN_PEAK_INLINE_LIMIT {
                 true -> DomainPeakLookup { found: true, value: domain_peaks.inline_peaks[class_index] },
                 false -> {
-                    let start_bucket: u64 = domain_peak_bucket(domain_class);
-                    domain_peak_get_overflow_probe(
-                        domain_peaks,
-                        overflow_used,
-                        overflow_keys,
-                        overflow_peaks,
-                        domain_class,
-                        start_bucket,
-                        DOMAIN_PEAK_OVERFLOW_BUCKETS
-                    )
+                    let bucket_count: u64 = overflow_used.length;
+                    let start_bucket: u64 = domain_peak_bucket(domain_class, bucket_count);
+                    domain_peak_get_overflow_probe(domain_peaks, overflow_used, overflow_keys, overflow_peaks, domain_class, start_bucket, bucket_count)
                 }
             }
         }
@@ -518,7 +569,7 @@ machine evaluate_history(
     overflow_peaks: @mutable [u64]
 ) -> u32
     requires hist_length <= hist.length && hist_length <= 3u64
-    requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires overflow_used.length > 0u64 && overflow_keys.length == overflow_used.length && overflow_peaks.length == overflow_used.length
 {
     let zero_slot: OccupancySlot = OccupancySlot {
         used: false,
@@ -662,7 +713,7 @@ machine update_all_slot_peaks_iter(
     overflow_peaks: @mutable [u64]
 ) -> bool8
     requires slot_index <= slots.length
-    requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires overflow_used.length > 0u64 && overflow_keys.length == overflow_used.length && overflow_peaks.length == overflow_used.length
     terminates by slots.length - slot_index
 {
     let outcome: bool8 = match (slot_index >= slots.length) {
@@ -789,7 +840,7 @@ machine run_nmi_branch(
     overflow_peaks: @mutable [u64],
     previous_status: u32
 ) -> u32
-    requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires overflow_used.length > 0u64 && overflow_keys.length == overflow_used.length && overflow_peaks.length == overflow_used.length
 {
     let outcome: u32 = match (!has_nmi) {
         true -> previous_status,
@@ -820,7 +871,7 @@ machine run_histories_for_first(
     overflow_peaks: @mutable [u64]
 ) -> u32
     requires first < entries.length
-    requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires overflow_used.length > 0u64 && overflow_keys.length == overflow_used.length && overflow_peaks.length == overflow_used.length
 {
     let h1: [u64; 3] = [first, 0u64, 0u64];
     let second_value: u32 = evaluate_history(entries, @h1[..], 1u64, domain_peaks, overflow_used, overflow_keys, overflow_peaks);
@@ -872,7 +923,7 @@ machine run_all_histories_iter(
     overflow_peaks: @mutable [u64]
 ) -> u32
     requires first <= entries.length
-    requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires overflow_used.length > 0u64 && overflow_keys.length == overflow_used.length && overflow_peaks.length == overflow_used.length
     terminates by entries.length - first
 {
     let selected_outcome: u32 = match (first >= entries.length) {
@@ -898,7 +949,7 @@ machine apply_results_to_reqs_iter(
     reqs: @mutable [|admit_installation_guards|::InstalledStackRequirement]
 ) -> u32
     requires entries.length == reqs.length && index <= entries.length
-    requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires overflow_used.length > 0u64 && overflow_keys.length == overflow_used.length && overflow_peaks.length == overflow_used.length
     terminates by entries.length - index
 {
     let outcome: u32 = match (index >= entries.length) {
@@ -1026,21 +1077,26 @@ public machine compose_arrival_domains(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let selected_outcome: u32 = match alloc_arrivaldynbufs() {
-        ArrivalDynAlloc::Failed -> ARRIVAL_ERR_ENTRY_MISMATCH,
-        ArrivalDynAlloc::Ok { bufs as ab_raw } -> {
-            mutable ab: ArrivalDynBufs = move ab_raw;
-            let s_sv: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable ab.seen_vectors);
-            let s_ou: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable ab.overflow_used);
-            let s_ok: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable ab.overflow_keys);
-            let s_op: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ab.overflow_peaks);
-            let outcome: u32 = match s_sv.length != 256u64 || s_ou.length != 128u64 || s_ok.length != 128u64 || s_op.length != 128u64 {
-                true -> ARRIVAL_ERR_ENTRY_MISMATCH,
-                false -> compose_arrival_domains_with_bufs(scope, entries, requirements, physical_root, scratch, s_sv, s_ou, s_ok, s_op)
-            };
-            release_arrivaldynbufs(move ab);
-            outcome
-        }
+    let overflow_buckets: u64 = dynamic_overflow_bucket_count(entries.length);
+    let selected_outcome: u32 = match overflow_buckets == 0u64 || !is_pow2_u64(overflow_buckets) {
+        true -> ARRIVAL_ERR_CAPACITY,
+        false ->
+            match alloc_arrivaldynbufs(overflow_buckets) {
+                ArrivalDynAlloc::Failed -> ARRIVAL_ERR_ENTRY_MISMATCH,
+                ArrivalDynAlloc::Ok { bufs as ab_raw } -> {
+                    mutable ab: ArrivalDynBufs = move ab_raw;
+                    let s_sv: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable ab.seen_vectors);
+                    let s_ou: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable ab.overflow_used);
+                    let s_ok: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable ab.overflow_keys);
+                    let s_op: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ab.overflow_peaks);
+                    let outcome: u32 = match s_sv.length != 256u64 || s_ou.length == 0u64 || s_ok.length != s_ou.length || s_op.length != s_ou.length {
+                        true -> ARRIVAL_ERR_ENTRY_MISMATCH,
+                        false -> compose_arrival_domains_with_bufs(scope, entries, requirements, physical_root, scratch, s_sv, s_ou, s_ok, s_op)
+                    };
+                    release_arrivaldynbufs(move ab);
+                    outcome
+                }
+            }
     };
     selected_outcome
 }
@@ -1056,7 +1112,10 @@ machine compose_arrival_domains_with_bufs(
     overflow_keys: @mutable [u16],
     overflow_peaks: @mutable [u64]
 ) -> u32
-    requires seen_vectors.length == 256u64 && overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
+    requires seen_vectors.length == 256u64
+        && overflow_used.length > 0u64
+        && overflow_keys.length == overflow_used.length
+        && overflow_peaks.length == overflow_used.length
 {
     let outcome: u32 = match (scope.fatal_count == 0u64) {
         true -> {
