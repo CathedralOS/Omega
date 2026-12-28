@@ -418,6 +418,8 @@ public data TruthOnReturn [copy] {
 }
 
 public data LoweredLocal [copy] {
+    // One-based store instruction, zero if absent, u32::MAX if ambiguous.
+    defining_store: u32;
     sym_id: u32;
     // Widened to `u32` so type pools beyond 65,535 entries never fail closed.
     type_id: u32;
@@ -3060,6 +3062,7 @@ machine sparse_deref_set_in(
 }
 
 public data LoweredProgram [linear] {
+    local_stores_indexed: bool8;
     types: |lowered_types|::LoweredTypes;
     initialized: bool8;
     exposed_record_symbols: ProgramExtent;
@@ -4959,6 +4962,7 @@ public machine lowered_program_create(
                     } = move boundary_b;
                     LoweredProgramCreateOutcome::Ok {
                         program: LoweredProgram {
+                            local_stores_indexed: false,
                             types: move types,
                             initialized: false,
                             exposed_record_symbols: ProgramExtent::Unknown,
@@ -5122,6 +5126,7 @@ public machine lowered_program_release(
     let {
         types,
         initialized as _,
+        local_stores_indexed as _,
         exposed_record_symbols as _,
         exposed_machines as _,
         sparse_u64,
@@ -5357,6 +5362,7 @@ public machine machines_mut_slice(
     reaches none
     ensures result.length == program.machines.length
 {
+    program.local_stores_indexed = false;
     |dynamic_buffer|::as_mut_slice::<LoweredMachine>(@mutable program.machines)
 }
 
@@ -5393,6 +5399,7 @@ public machine locals_mut_slice(
     reaches none
     ensures result.length == program.locals.length
 {
+    program.local_stores_indexed = false;
     |dynamic_buffer|::as_mut_slice::<LoweredLocal>(@mutable program.locals)
 }
 
@@ -5413,6 +5420,7 @@ public machine blocks_mut_slice(
     ensures result.length == program.
     blocks.length
 {
+    program.local_stores_indexed = false;
     |dynamic_buffer|::as_mut_slice::<LoweredBlock>(@mutable program.blocks)
 }
 
@@ -5431,6 +5439,7 @@ public machine insts_mut_slice(
     reaches none
     ensures result.length == program.insts.length
 {
+    program.local_stores_indexed = false;
     |dynamic_buffer|::as_mut_slice::<LoweredInst>(@mutable program.insts)
 }
 
@@ -7710,6 +7719,7 @@ machine init_lowered_program_with_extents(
 )
     reaches none
 {
+    program.local_stores_indexed = false;
     program.initialized = true;
     program.exposed_record_symbols = next_symbol_extent;
     program.exposed_machines = next_machine_extent;
@@ -9608,6 +9618,7 @@ public machine append_machine(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    program.local_stores_indexed = false;
     let slot: u64 = program.machine_count as u64;
     let outcome: u32 = match slot >= 4294967294u64 {
         true -> {
@@ -9638,6 +9649,148 @@ public machine append_machine(
     outcome
 }
 
+// Freeze the unique defining store for each local after lowering has
+// finished rewriting instructions. A second write anywhere in the
+// owning machine, including a different branch, makes it ambiguous.
+// Hand-built or edited programs use the checker's scanning path until
+// all spans have been validated and indexed again.
+public machine index_local_stores(
+    program: @mutable LoweredProgram
+) {
+    let machine_count: u64 = program.machine_count as u64;
+    let local_count: u64 = program.local_count as u64;
+    let block_count: u64 = program.block_count as u64;
+    let inst_count: u64 = program.inst_count as u64;
+    let machines: @[LoweredMachine] = |dynamic_buffer|::as_slice::<LoweredMachine>(@program.machines);
+    let blocks: @[LoweredBlock] = |dynamic_buffer|::as_slice::<LoweredBlock>(@program.blocks);
+    let insts: @[LoweredInst] = |dynamic_buffer|::as_slice::<LoweredInst>(@program.insts);
+    let locals: @mutable [LoweredLocal] = |dynamic_buffer|::as_mut_slice::<LoweredLocal>(@mutable program.locals);
+    let ready: bool8 = match machine_count <= machines.length && local_count <= locals.length && block_count <= blocks.length && inst_count <= insts.length {
+        false -> false,
+        true -> {
+            clear(locals, 0, local_count);
+            index_machines(machines, blocks, insts, locals, 0, machine_count, local_count, block_count, inst_count, 0)
+        }
+    };
+    program.local_stores_indexed = ready;
+
+    machine clear(
+        locals: @mutable [LoweredLocal],
+        slot: u64,
+        end: u64
+    )
+        requires slot <= end && end <= locals.length
+        terminates by end - slot
+    {
+        match slot < end {
+            true -> {
+                locals[slot].defining_store = 0;
+                clear(locals, slot + 1, end)
+            },
+            false -> {}
+        };
+    }
+
+    machine index_machines(
+        machines: @[LoweredMachine],
+        blocks: @[LoweredBlock],
+        insts: @[LoweredInst],
+        locals: @mutable [LoweredLocal],
+        slot: u64,
+        end: u64,
+        local_count: u64,
+        block_count: u64,
+        inst_count: u64,
+        previous_end: u64
+    ) -> bool8
+        requires slot <= end && end <= machines.length && local_count <= locals.length && block_count <=
+        blocks.length && inst_count <= insts.length
+        terminates by end - slot
+    {
+        let outcome: bool8 = match slot == end {
+            true -> true,
+            false -> {
+                let owner: LoweredMachine = machines[slot];
+                let first: u64 = owner.local_start as u64;
+                let limit: u64 = first + owner.local_count as u64;
+                let start: u64 = owner.block_start as u64;
+                let stop: u64 = start + owner.block_count as u64;
+                match first < previous_end || limit > local_count || stop > block_count {
+                    true -> false,
+                    false ->
+                        match index_blocks(blocks, insts, locals, start, stop, first, limit, inst_count) {
+                            false -> false,
+                            true -> index_machines(machines, blocks, insts, locals, slot + 1, end, local_count, block_count, inst_count, limit)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine index_blocks(
+        blocks: @[LoweredBlock],
+        insts: @[LoweredInst],
+        locals: @mutable [LoweredLocal],
+        slot: u64,
+        end: u64,
+        first: u64,
+        limit: u64,
+        inst_count: u64
+    ) -> bool8
+        requires slot <= end && end <=
+        blocks.length && limit <= locals.length && inst_count <= insts.length
+        terminates by end - slot
+    {
+        let outcome: bool8 = match slot == end {
+            true -> true,
+            false -> {
+                let block: LoweredBlock = blocks[slot];
+                let start: u64 = block.inst_start as u64;
+                let stop: u64 = start + block.inst_count as u64;
+                match stop > inst_count {
+                    true -> false,
+                    false -> {
+                        index_stores(insts, locals, start, stop, first, limit);
+                        index_blocks(blocks, insts, locals, slot + 1, end, first, limit, inst_count)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine index_stores(
+        insts: @[LoweredInst],
+        locals: @mutable [LoweredLocal],
+        slot: u64,
+        end: u64,
+        first: u64,
+        limit: u64
+    )
+        requires slot <= end && end <= insts.length && limit <= locals.length
+        terminates by end - slot
+    {
+        match slot < end {
+            true -> {
+                let row: LoweredInst = insts[slot];
+                let local: u64 = row.arg_a as u64;
+                match row.op == OP_STORE_LOCAL && local > first && local <= limit {
+                    true -> {
+                        locals[local - 1].defining_store = match slot < 4294967294u64 && locals[local - 1].defining_store == 0 {
+                            true -> (slot + 1) as u32,
+                            false -> 4294967295u32
+                        };
+                    },
+                    false -> {}
+                };
+                index_stores(insts, locals, slot + 1, end, first, limit)
+            },
+            false -> {}
+        };
+    }
+}
+
 public machine append_local(
     program: @mutable LoweredProgram,
     sym_id: u32,
@@ -9647,6 +9800,7 @@ public machine append_local(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    program.local_stores_indexed = false;
     let slot: u64 = program.local_count as u64;
     let outcome: u32 = match slot >= 4294967294u64 {
         true -> {
@@ -9662,6 +9816,7 @@ public machine append_local(
                 true -> {
                     let mutable_locals: @mutable [LoweredLocal] = |dynamic_buffer|::as_mut_slice::<LoweredLocal>(@mutable program.locals);
                     mutable_locals[slot] = LoweredLocal {
+                        defining_store: 0,
                         truth_on_return: TruthOnReturn::Unspecified,
                         numeric_policy: 0u8,
                         defaulted: false,
@@ -9687,6 +9842,7 @@ public machine append_block(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    program.local_stores_indexed = false;
     let slot: u64 = program.block_count as u64;
     let outcome: u32 = match slot >= 4294967294u64 {
         true -> {
@@ -9726,6 +9882,7 @@ public machine begin_block_insts(
 )
     reaches none
 {
+    program.local_stores_indexed = false;
     match block_id > 0u32 {
         true -> {
             let bslot: u64 = (block_id - 1u32) as u64;
@@ -9782,6 +9939,7 @@ public machine append_inst(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    program.local_stores_indexed = false;
     let slot: u64 = program.inst_count as u64;
     let outcome: u32 = match slot >= 4294967294u64 {
         true -> {
@@ -11702,6 +11860,7 @@ public machine set_machines_at(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    program.local_stores_indexed = false;
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
@@ -11728,6 +11887,7 @@ public machine set_locals_at(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    program.local_stores_indexed = false;
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
@@ -11756,6 +11916,7 @@ public machine set_blocks_at(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    program.local_stores_indexed = false;
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
@@ -11779,6 +11940,7 @@ public machine set_insts_at(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    program.local_stores_indexed = false;
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {

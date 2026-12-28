@@ -2081,7 +2081,7 @@ public machine test_unique_store_in_owning_machine()
     _ = |lowered_program|::append_inst(@mutable program, previous, |lowered_program|::OP_STORE_LOCAL, carrier, first, zero, 0);
     let start: u32 = |lowered_program|::append_block(@mutable program);
     let source: u32 = |lowered_program|::append_inst(@mutable program, start, |lowered_program|::OP_LOAD_LOCAL, carrier, input, 0, 0);
-    _ = |lowered_program|::append_inst(@mutable program, start, |lowered_program|::OP_STORE_LOCAL, carrier, copy, source, 0);
+    let store: u32 = |lowered_program|::append_inst(@mutable program, start, |lowered_program|::OP_STORE_LOCAL, carrier, copy, source, 0);
     let end: u32 = |lowered_program|::append_block(@mutable program);
     let load: u32 = |lowered_program|::append_inst(@mutable program, end, |lowered_program|::OP_LOAD_LOCAL, carrier, copy, 0, 0);
     program.machine_count = 3;
@@ -2100,18 +2100,51 @@ public machine test_unique_store_in_owning_machine()
     );
     require_ok(|origins|::unique_store(@program, first) == zero);
     require_ok(|origins|::unique_store(@program, input) == 0);
+    require_ok(|origins|::unique_store(@program, copy) == source);
+    |lowered_program|::index_local_stores(@mutable program);
+    require_ok(program.local_stores_indexed);
+    require_ok(|origins|::unique_store(@program, first) == zero);
+    require_ok(|origins|::unique_store(@program, input) == 0);
+    require_ok(|origins|::unique_store(@program, copy) == source);
     require_ok(|bounds|::unique_immutable_init(@program, load) == source);
     require_ok(|bounds|::stable_local(@program, load) == input);
+    let slot: u64 = (store as u64) -| 1;
+    let original: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, slot);
+    mutable invalid: |lowered_program|::LoweredInst = original;
+    invalid.type_id = |types|::TYPE_BOOL;
+    require_ok(|lowered_program|::set_insts_at(@mutable program, slot, invalid));
+    require_ok(!program.local_stores_indexed && |origins|::unique_store(@program, copy) == 0);
+    |lowered_program|::index_local_stores(@mutable program);
+    require_ok(program.local_stores_indexed && |origins|::unique_store(@program, copy) == 0);
+    invalid.type_id = carrier;
+    invalid.arg_b = 0;
+    require_ok(|lowered_program|::set_insts_at(@mutable program, slot, invalid));
+    |lowered_program|::index_local_stores(@mutable program);
+    require_ok(program.local_stores_indexed && |origins|::unique_store(@program, copy) == 0);
+    require_ok(|lowered_program|::set_insts_at(@mutable program, slot, original));
+    |lowered_program|::index_local_stores(@mutable program);
+    require_ok(program.local_stores_indexed && |origins|::unique_store(@program, copy) == source);
+
     mutable first_lowered_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@program, (2) as u64);
     first_lowered_machine.block_count = 3;
     _ = |lowered_program|::set_machines_at(@mutable program, (2) as u64, first_lowered_machine);
+    require_ok(!program.local_stores_indexed);
+    |lowered_program|::index_local_stores(@mutable program);
+    require_ok(!program.local_stores_indexed);
     require_ok(|origins|::unique_store(@program, copy) == 0);
     mutable second_lowered_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@program, (2) as u64);
     second_lowered_machine.block_count = 2;
     _ = |lowered_program|::set_machines_at(@mutable program, (2) as u64, second_lowered_machine);
+    |lowered_program|::index_local_stores(@mutable program);
+    require_ok(program.local_stores_indexed && |origins|::unique_store(@program, copy) == source);
     _ = |lowered_program|::append_inst(@mutable program, end, |lowered_program|::OP_STORE_LOCAL, carrier, copy, source, 0);
+    require_ok(!program.local_stores_indexed);
+    require_ok(|origins|::unique_store(@program, copy) == 0);
+    |lowered_program|::index_local_stores(@mutable program);
+    require_ok(program.local_stores_indexed);
     require_ok(|bounds|::unique_immutable_init(@program, load) == load);
     require_ok(|bounds|::stable_local(@program, load) == copy);
+    require_ok(|origins|::unique_store(@program, copy) == 0);
     |lowered_program|::lowered_program_release(move program);
 }
 
@@ -2450,7 +2483,8 @@ public machine test_correlated_disjunction_mutable_flag_fails_closed()
 
 machine build_correlated_field_guard_program(
     program: @mutable |lowered_program|::LoweredProgram,
-    mutable_record: bool8
+    mutable_record: bool8,
+    write_flag: bool8
 )
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
@@ -2495,6 +2529,16 @@ machine build_correlated_field_guard_program(
     let less_than: u32 = |lowered_program|::append_inst(program, right_block, |lowered_program|::OP_LT, |types|::TYPE_BOOL, first_index_value, four_constant, 0);
 
     let join_block: u32 = |lowered_program|::append_block(program);
+    // A false flag can bypass the index check. Writing true at the join
+    // must prevent the later read from recovering the skipped bound.
+    match write_flag {
+        true -> {
+            let receiver: u32 = |lowered_program|::append_inst(program, join_block, |lowered_program|::OP_LOAD_LOCAL, record_type, record_local, 0, 0);
+            let enabled: u32 = |lowered_program|::append_inst(program, join_block, |lowered_program|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0, 0, 1);
+            _ = |lowered_program|::append_inst(program, join_block, |lowered_program|::OP_FIELD_WRITE, |types|::TYPE_BOOL, receiver, enabled, 0);
+        },
+        false -> {}
+    };
     let second_record_value: u32 = |lowered_program|::append_inst(program, join_block, |lowered_program|::OP_LOAD_LOCAL, record_type, record_local, 0, 0);
     let second_field_value: u32 = |lowered_program|::append_inst(
         program,
@@ -2544,7 +2588,18 @@ public machine test_correlated_immutable_field_flag_proves_index_bound()
     reaches |virtual_memory|::OsPageMemory
 {
     mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
-    build_correlated_field_guard_program(@mutable program, false);
+    build_correlated_field_guard_program(@mutable program, false, false);
+    expect_admitted(@program);
+    |lowered_program|::lowered_program_release(move program);
+}
+
+public machine test_correlated_unchanged_mutable_record_field_proves_index_bound()
+    satisfies CorrelatedBranchDominatorTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    build_correlated_field_guard_program(@mutable program, true, false);
     expect_admitted(@program);
     |lowered_program|::lowered_program_release(move program);
 }
@@ -2555,7 +2610,7 @@ public machine test_correlated_mutable_record_field_flag_fails_closed()
     reaches |virtual_memory|::OsPageMemory
 {
     mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
-    build_correlated_field_guard_program(@mutable program, true);
+    build_correlated_field_guard_program(@mutable program, true, true);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |lowered_program|::lowered_program_release(move program);
 }

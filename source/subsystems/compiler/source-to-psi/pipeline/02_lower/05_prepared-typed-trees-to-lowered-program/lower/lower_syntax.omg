@@ -745,7 +745,13 @@ machine finish(
 ) {
     match |lowered_program|::is_ok(program) && !|boundary_calls|::finish(resolved, typed, program) {
         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-        false -> |service_ceilings|::finish(roots, resolved, typed, program)
+        false -> {
+            |service_ceilings|::finish(roots, resolved, typed, program);
+            match |lowered_program|::is_ok(program) {
+                true -> |lowered_program|::index_local_stores(program),
+                false -> {}
+            };
+        }
     };
 }
 
