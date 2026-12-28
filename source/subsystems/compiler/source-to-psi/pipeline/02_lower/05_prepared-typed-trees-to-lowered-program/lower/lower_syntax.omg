@@ -5944,7 +5944,7 @@ machine expand_row(
                 false -> tables.expressions.arm_count as u64
             };
             let refusal: u8 = match {
-                end > limit + 1 || end > |exprs|::MATCH_ARM_CAPACITY + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation ->
+                end > limit + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation ->
                     |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
                 subjects.count != 0 && (subjects.start.generation != work.handle.generation || subjects.count as u64 > tables.expressions.subjects.length) ->
                     |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
@@ -6025,7 +6025,7 @@ machine expand_row_large(
                         false -> tables.expressions.arm_count as u64
                     };
                     let refusal: u8 = match {
-                        end > limit + 1 || end > |exprs|::MATCH_ARM_CAPACITY + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation ->
+                        end > limit + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation ->
                             |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
                         subjects.count != 0 && (subjects.start.generation != work.handle.generation || subjects.count as u64 > tables.expressions.subjects.length) ->
                             |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,

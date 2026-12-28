@@ -263,6 +263,7 @@ public machine publish<'a>(
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let id: u64 = symbol as u64;
@@ -299,6 +300,7 @@ machine publish_imported<'a>(
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let types: |typing|::TypedPage = |typing|::page_at(pages.typed_pages, page);

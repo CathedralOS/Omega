@@ -4194,9 +4194,9 @@ machine publish_adapter_entry(
     outcome
 }
 
-// A registered test may have a satisfies clause. Require its exact lowered
-// body, not a same-named root or a different requirement of the trait.
-public machine publish_checked_test(
+const SMALL_TEST_DISCOVERY_ENTRIES: u64 = 64u64;
+
+machine publish_checked_test_into(
     source: @[u8],
     binding: @|resolve_batch|::ResolvedPage,
     requirement: u32,
@@ -4204,17 +4204,17 @@ public machine publish_checked_test(
     target: u8,
     workspace: @Stage06Workspace,
     publish_workspace: @mutable ApplicationPublicationWorkspace,
+    entries: @mutable [|tests|::Entry],
     output: @mutable [u8]
 ) -> ApplicationPublication
     crashes? Trap
 {
-    mutable entries: [|tests|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     let slot: u64 = (symbol as u64) -| 1;
     let refused: ApplicationPublication = ApplicationPublication { ok: false, .. };
     let outcome: ApplicationPublication = match {
         requirement == 0 || symbol <= |resolved_syntax_side_table|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS ->
             refused,
-        !|tests|::discover(source, @workspace.parsed.roots, binding, @workspace.resolved, @workspace.typed, @workspace.prepared, @workspace.lowered, @workspace.verdict, @mutable entries[..]) ->
+        !|tests|::discover(source, @workspace.parsed.roots, binding, @workspace.resolved, @workspace.typed, @workspace.prepared, @workspace.lowered, @workspace.verdict, entries) ->
             refused,
         _ -> {
             let root: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(@workspace.resolved, slot) as u64;
@@ -4238,9 +4238,52 @@ public machine publish_checked_test(
     outcome
 }
 
-// An additional file is not in the application name namespace. Reopen
-// its exact checked declaration and publish by the lowered identity.
-public machine publish_checked_imported_test(
+// A registered test may have a satisfies clause. Require its exact lowered
+// body, not a same-named root or a different requirement of the trait.
+public machine publish_checked_test(
+    source: @[u8],
+    binding: @|resolve_batch|::ResolvedPage,
+    requirement: u32,
+    symbol: u32,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
+    crashes? Trap
+{
+    let count: u64 = workspace.parsed.roots.count;
+    let outcome: ApplicationPublication = match count <= SMALL_TEST_DISCOVERY_ENTRIES {
+        true -> {
+            mutable entries: [|tests|::Entry; SMALL_TEST_DISCOVERY_ENTRIES];
+            publish_checked_test_into(source, binding, requirement, symbol, target, workspace, publish_workspace, @mutable entries[..], output)
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<|tests|::Entry>(count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> ApplicationPublication { ok: false, .. },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable entries: |dynamic_buffer|::DynamicBuffer<|tests|::Entry> = move buffer;
+                    let published: ApplicationPublication = publish_checked_test_into(
+                        source,
+                        binding,
+                        requirement,
+                        symbol,
+                        target,
+                        workspace,
+                        publish_workspace,
+                        |dynamic_buffer|::as_mut_slice::<|tests|::Entry>(@mutable entries),
+                        output
+                    );
+                    |dynamic_buffer|::release::<|tests|::Entry>(move entries);
+                    published
+                }
+            }
+    };
+    outcome
+}
+
+machine publish_checked_imported_test_into(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     binding: @|resolve_batch|::ResolvedPage,
@@ -4251,17 +4294,17 @@ public machine publish_checked_imported_test(
     target: u8,
     workspace: @Stage06Workspace,
     publication: @mutable ApplicationPublicationWorkspace,
+    entries: @mutable [|tests|::Entry],
     output: @mutable [u8]
 ) -> ApplicationPublication
     crashes? Trap
 {
-    mutable entries: [|tests|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     let refused: ApplicationPublication = ApplicationPublication { .. };
     let outcome: ApplicationPublication = match {
         target == 0 || requirement == 0 || symbol <= |resolved_syntax_side_table|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || symbol as u64 > |resolved_syntax_side_table|::MAX_SYMBOLS ->
             refused,
         _ ->
-            match |tests|::discover_imported(source, roots, binding, page, facts, workspace, @mutable entries[..]) {
+            match |tests|::discover_imported(source, roots, binding, page, facts, workspace, entries) {
                 |tests|::Discovery::Refused -> refused,
                 |tests|::Discovery::Discovered { count } -> {
                     let root: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(@workspace.resolved, (symbol - 1) as u64) as u64;
@@ -4290,6 +4333,70 @@ public machine publish_checked_imported_test(
                             }
                         }
                     }
+                }
+            }
+    };
+    outcome
+}
+
+// An additional file is not in the application name namespace. Reopen
+// its exact checked declaration and publish by the lowered identity.
+public machine publish_checked_imported_test(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve_batch|::ResolvedPage,
+    page: @|type_batch|::TypedPage,
+    facts: @|prepare_batch|::PreparedPage,
+    requirement: u32,
+    symbol: u32,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publication: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
+    crashes? Trap
+{
+    let count: u64 = roots.count;
+    let outcome: ApplicationPublication = match count <= SMALL_TEST_DISCOVERY_ENTRIES {
+        true -> {
+            mutable entries: [|tests|::Entry; SMALL_TEST_DISCOVERY_ENTRIES];
+            publish_checked_imported_test_into(
+                source,
+                roots,
+                binding,
+                page,
+                facts,
+                requirement,
+                symbol,
+                target,
+                workspace,
+                publication,
+                @mutable entries[..],
+                output
+            )
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<|tests|::Entry>(count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> ApplicationPublication { .. },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable entries: |dynamic_buffer|::DynamicBuffer<|tests|::Entry> = move buffer;
+                    let published: ApplicationPublication = publish_checked_imported_test_into(
+                        source,
+                        roots,
+                        binding,
+                        page,
+                        facts,
+                        requirement,
+                        symbol,
+                        target,
+                        workspace,
+                        publication,
+                        |dynamic_buffer|::as_mut_slice::<|tests|::Entry>(@mutable entries),
+                        output
+                    );
+                    |dynamic_buffer|::release::<|tests|::Entry>(move entries);
+                    published
                 }
             }
     };

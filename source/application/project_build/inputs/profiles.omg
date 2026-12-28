@@ -100,12 +100,21 @@ machine inspect_large(
     path: @[u8],
     source: @[u8],
     page: @|declarations|::Page,
-    names: @mutable [|discovery|::Name]
+    names: @mutable [|discovery|::Name],
+    count: u64
 ) -> Catalog
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
-    mutable machines: [|declarations|::Name; |declarations|::NAME_CAPACITY];
-    inspect_in(command, path, source, page, @mutable machines[..], names)
+    let outcome: Catalog = match |dynamic_buffer|::allocate_zeroed::<|declarations|::Name>(count) {
+        |dynamic_buffer|::CreateOutcome::<|declarations|::Name>::Failed -> Catalog::Refused,
+        |dynamic_buffer|::CreateOutcome::<|declarations|::Name>::Ok { buffer as owned_machines } -> {
+            mutable machines: |dynamic_buffer|::DynamicBuffer<|declarations|::Name> = move owned_machines;
+            let result: Catalog = inspect_in(command, path, source, page, |dynamic_buffer|::as_mut_slice::<|declarations|::Name>(@mutable machines), names);
+            |dynamic_buffer|::release::<|declarations|::Name>(move machines);
+            result
+        }
+    };
+    outcome
 }
 
 public machine inspect(
@@ -115,13 +124,13 @@ public machine inspect(
     page: @|declarations|::Page,
     names: @mutable [|discovery|::Name]
 ) -> Catalog
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let count: u64 = page.roots.count;
     transition {
         count <= PROFILES_SMALL -> inspect_small(command, path, source, page, names),
         count <= PROFILES_MEDIUM -> inspect_medium(command, path, source, page, names),
-        _ -> inspect_large(command, path, source, page, names)
+        _ -> inspect_large(command, path, source, page, names, count)
     }
 }
 
@@ -157,7 +166,7 @@ machine select_initial_in(
     names: @mutable [|discovery|::Name],
     entries: @mutable |planner|::EntryDeclarations
 ) -> bool8
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match inspect(command, path, source, page, names) {
         Catalog::Refused -> false,
@@ -190,7 +199,7 @@ machine select_initial_small(
     requested: @[u8],
     entries: @mutable |planner|::EntryDeclarations
 ) -> bool8
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     mutable names: [|discovery|::Name; PROFILES_SMALL];
     select_initial_in(command, path, source, page, requested, @mutable names[..], entries)
@@ -204,7 +213,7 @@ machine select_initial_medium(
     requested: @[u8],
     entries: @mutable |planner|::EntryDeclarations
 ) -> bool8
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     mutable names: [|discovery|::Name; PROFILES_MEDIUM];
     select_initial_in(command, path, source, page, requested, @mutable names[..], entries)

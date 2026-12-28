@@ -330,7 +330,7 @@ machine slot(
 ) -> u64 {
     transition start.arena_index > 0 {
         true -> ((start.arena_index - 1) as u64) + (offset as u64),
-        false -> |exprs|::MATCH_ARM_CAPACITY
+        false -> 18446744073709551615u64
     }
 }
 

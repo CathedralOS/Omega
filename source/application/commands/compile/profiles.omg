@@ -108,7 +108,7 @@ machine list_in(
     page: @|declarations|::Page,
     names: @mutable [|discovery|::Name]
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput
+    reaches |process|::StandardError + |process|::StandardOutput + |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match |profiles|::inspect(|profiles|::Command::List, path, source, page, names) {
         |profiles|::Catalog::Refused -> false,
@@ -125,7 +125,7 @@ machine list_small(
     source: @[u8],
     page: @|declarations|::Page
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput
+    reaches |process|::StandardError + |process|::StandardOutput + |virtual_memory|::OsPageMemory
 {
     mutable names: [|discovery|::Name; LIST_NAMES_SMALL];
     list_in(path, source, page, @mutable names[..])
@@ -136,7 +136,7 @@ machine list_medium(
     source: @[u8],
     page: @|declarations|::Page
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput
+    reaches |process|::StandardError + |process|::StandardOutput + |virtual_memory|::OsPageMemory
 {
     mutable names: [|discovery|::Name; LIST_NAMES_MEDIUM];
     list_in(path, source, page, @mutable names[..])

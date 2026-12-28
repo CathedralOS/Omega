@@ -27,6 +27,7 @@ use lower/lower_syntax.omg;
 use lower/lower_test_support.omg as support;
 use private_progress.omg;
 use read/coverage/finite_coverage.omg as coverage;
+use read/coverage/match_rows.omg;
 use read/proofs/embed_equations.omg;
 use read/storage/record_storage.omg;
 
@@ -959,6 +960,50 @@ public machine test_measure_with_more_than_65536_frames()
             |dynamic_buffer|::release::<|rankings|::RankingFrame>(move storage);
         }
     };
+}
+
+public machine test_match_rows_past_legacy_arm_capacity_and_zero_handle_sentinel()
+    satisfies Stage05GrowthTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_cleared_tables_with_members();
+    let target_slot: u64 = |expression_values|::MATCH_ARM_CAPACITY;
+    let grown_count: u64 = target_slot + 3u64;
+    tables.expressions.arm_count = target_slot as u32;
+    |support|::require_ok(|expression_values|::ensure_arm_room(@mutable tables.expressions));
+    |support|::require_ok(target_slot < tables.expressions.arms.length);
+    |expression_values|::expr_arms_set(
+        @mutable tables.expressions,
+        target_slot,
+        |expression_values|::TableMatchArm { guard: |support|::make_indexed_handle(77u64), .. }
+    );
+    tables.expressions.arm_count = grown_count as u32;
+
+    // Positive twin: arm index at `MATCH_ARM_CAPACITY` (one-based handle `MATCH_ARM_CAPACITY + 1`) resolves cleanly.
+    let past_cap_dispatch: |match_rows|::Dispatch = |match_rows|::Dispatch {
+        arms: |relocation|::PageHandleSpan {
+            start: |support|::make_indexed_handle(target_slot + 1u64),
+            count: 1u32
+        },
+        terminal: false,
+        ..
+    };
+    let resolved_guard: |relocation|::PageHandle = |match_rows|::patternless_guard(@tables, past_cap_dispatch, 0u32);
+    |support|::require_ok(resolved_guard.arena_index == 77u32);
+
+    // Negative twin: zero `arena_index` must fail closed instead of aliasing slot `MATCH_ARM_CAPACITY`.
+    let zero_handle_dispatch: |match_rows|::Dispatch = |match_rows|::Dispatch {
+        arms: |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { arena_index: 0u32, generation: 1u32 },
+            count: 1u32
+        },
+        terminal: false,
+        ..
+    };
+    let rejected_guard: |relocation|::PageHandle = |match_rows|::patternless_guard(@tables, zero_handle_dispatch, 0u32);
+    |support|::require_ok(rejected_guard.arena_index == 0u32);
+    |syntax_trees|::syntax_tree_tables_release(move tables);
 }
 
 public machine test_stage05_embed_strict_comparisons_twins_suite()
