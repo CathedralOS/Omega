@@ -162,15 +162,14 @@ machine matching_fields(
 machine write_applications(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     writer.offset = offset;
-    let count: u8 = |wire|::write_len(@mutable writer, semantic_out, input.layouts.count);
+    let count: u8 = |wire|::write_len(@mutable writer, @mutable scratch.encode_arena[..], input.layouts.count);
     let ok: bool8 = count == |codec|::CODEC_OK && write_rows(
         @mutable writer,
-        semantic_out,
+        @mutable scratch.encode_arena[..],
         @scratch.layouts,
         @input.layouts,
         @input.name_pool[..],

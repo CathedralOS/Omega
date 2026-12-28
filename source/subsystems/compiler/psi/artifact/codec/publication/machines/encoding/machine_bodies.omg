@@ -191,7 +191,6 @@ machine write_ranked_scc(
 machine write_machine_body(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    semantic_out: @mutable [u8],
     offset: u64,
     machine_index: u64
 ) -> |codec_bytes|::WriteResult
@@ -203,10 +202,10 @@ machine write_machine_body(
     let outcome: |codec_bytes|::WriteResult = match calls > |canon|::CANONICAL_MAX_OPS || ext_exits > |canon|::CANONICAL_MAX_OPS {
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
-            let spec_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(semantic_out, offset, spec.id);
+            let spec_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(@mutable scratch.encode_arena[..], offset, spec.id);
             // Field 2: assembly_target_requirement = 0 (Any)
             let w1_tgt: |codec_bytes|::WriteResult = match spec_id_write_result.ok {
-                true -> |codec_bytes|::write_byte(semantic_out, spec_id_write_result.next_pos, 0u8),
+                true -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], spec_id_write_result.next_pos, 0u8),
                 _ -> spec_id_write_result
             };
             // Field 3: optional attachment (0 or 1 + u64 structural type ID)
@@ -214,11 +213,11 @@ machine write_machine_body(
                 false -> w1_tgt,
                 true ->
                     match spec.has_attachment {
-                        false -> |codec_bytes|::write_byte(semantic_out, w1_tgt.next_pos, 0u8),
+                        false -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], w1_tgt.next_pos, 0u8),
                         true -> {
-                            let wa: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(semantic_out, w1_tgt.next_pos, 1u8);
+                            let wa: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], w1_tgt.next_pos, 1u8);
                             match wa.ok {
-                                true -> |codec_bytes|::write_u64(semantic_out, wa.next_pos, spec.attachment_type),
+                                true -> |codec_bytes|::write_u64(@mutable scratch.encode_arena[..], wa.next_pos, spec.attachment_type),
                                 _ -> wa
                             }
                         }
@@ -226,40 +225,47 @@ machine write_machine_body(
             };
             // Field 4: ranked_scc
             let w1b: |codec_bytes|::WriteResult = match w1a.ok {
-                true -> write_ranked_scc(input, semantic_out, w1a.next_pos, spec),
+                true -> write_ranked_scc(input, @mutable scratch.encode_arena[..], w1a.next_pos, spec),
                 _ -> w1a
             };
             // Field 5: structural_places
             let w1p: |codec_bytes|::WriteResult = match w1b.ok {
-                true -> |structural_arguments|::write_structural_places(input, semantic_out, w1b.next_pos, spec),
+                true -> |structural_arguments|::write_structural_places(input, @mutable scratch.encode_arena[..], w1b.next_pos, spec),
                 _ -> w1b
             };
             // Field 6: block_entry_claims (0)
             let w1c: |codec_bytes|::WriteResult = match w1p.ok {
-                true -> |codec_bytes|::write_u32(semantic_out, w1p.next_pos, 0u32),
+                true -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], w1p.next_pos, 0u32),
                 _ -> w1p
             };
             // Field 7: call_formations
             let write_result: |codec_bytes|::WriteResult = match w1c.ok {
-                true -> |codec_bytes|::write_u32(semantic_out, w1c.next_pos, (calls + ext_exits) as u32),
+                true -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], w1c.next_pos, (calls + ext_exits) as u32),
                 _ -> w1c
             };
             let w3_ops: |codec_bytes|::WriteResult = match write_result.ok {
-                true -> |block_encoding|::write_call_formations_pass(input, semantic_out, write_result.next_pos, spec, false, 0u64),
+                true -> |block_encoding|::write_call_formations_pass(input, @mutable scratch.encode_arena[..], write_result.next_pos, spec, false, 0u64),
                 _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             };
             let call_formations_pass_write_result: |codec_bytes|::WriteResult = match w3_ops.ok {
-                true -> |block_encoding|::write_call_formations_pass(input, semantic_out, w3_ops.next_pos, spec, true, 0u64),
+                true -> |block_encoding|::write_call_formations_pass(input, @mutable scratch.encode_arena[..], w3_ops.next_pos, spec, true, 0u64),
                 _ -> w3_ops
             };
             // Fields 8..10: loan_completions, content_reshuffles, content_partitions (0, 0, 0)
             let zero_u32s_write_result: |codec_bytes|::WriteResult = match call_formations_pass_write_result.ok {
-                true -> |publication_lists|::write_zero_u32s(semantic_out, call_formations_pass_write_result.next_pos, 3u64),
+                true -> |publication_lists|::write_zero_u32s(@mutable scratch.encode_arena[..], call_formations_pass_write_result.next_pos, 3u64),
                 _ -> call_formations_pass_write_result
             };
             // Fields 11..12: entry + blocks
             let spec_write_result: |codec_bytes|::WriteResult = match zero_u32s_write_result.ok {
-                true -> |block_encoding|::write_machine_blocks(input, @mutable scratch.calls, semantic_out, zero_u32s_write_result.next_pos, spec),
+                true ->
+                    |block_encoding|::write_machine_blocks(
+                        input,
+                        @mutable scratch.calls,
+                        @mutable scratch.encode_arena[..],
+                        zero_u32s_write_result.next_pos,
+                        spec
+                    ),
                 _ -> zero_u32s_write_result
             };
             spec_write_result

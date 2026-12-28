@@ -1803,6 +1803,8 @@ public data CanonicalPublishScratch {
     pub_bytes: [u8; CANONICAL_MAX_PUB_BYTES];
     metadata: |pub_entry|::PublishedEntryMetadata;
     prov_bfs: |provenance|::ProvBfsScratch;
+    encode_arena: [u8; CANONICAL_MAX_ARTIFACT_BYTES];
+    identity_table_bytes: [u8; CANONICAL_MAX_ID_TEXT + CANONICAL_MAX_IDENTITIES * 4 + 8];
 }
 
 public data CanonicalPublishResult [copy] {
@@ -5062,19 +5064,12 @@ machine capture_wave(
                 false -> !scratch.columns.state.failed
             };
             scratch.calls.known = end;
-            mutable arena: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
             initialized && input.blocks.count <= input.blocks.rows.length && |semantic_sections|::collect_sites(input, scratch, first, end) && |machine_checks|::validate_machine_effects_and_ranks(
                 input,
                 scratch,
                 first,
                 end
-            ) && |machine_signatures|::capture_origins(input, scratch, first, end) && |semantic_sections|::capture_bodies(
-                input,
-                scratch,
-                first,
-                end,
-                @mutable arena[..]
-            )
+            ) && |machine_signatures|::capture_origins(input, scratch, first, end) && |semantic_sections|::capture_bodies(input, scratch, first, end)
         }
     };
     outcome

@@ -848,6 +848,7 @@ public data Stage06Workspace [linear] {
     product: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace>;
     analysis: |dynamic_buffer|::DynamicBuffer<|complexity|::ExtractionWorkspace>;
     product_ready: bool8;
+    product_diagnostic: PublicationDiagnostic;
 }
 
 public data Stage06WorkspaceCreateOutcome {
@@ -921,7 +922,7 @@ machine finish_stage06_workspace_create(
                     Stage06WorkspaceCreateOutcome::Failed
                 },
                 |cverdict|::VerdictCreateOutcome::Ok { verdict } ->
-                    match |vm_pages|::allocate_zeroed::<CanonicalPsiartWorkspace>(1) {
+                    match |vm_pages|::allocate_empty_zeroed::<CanonicalPsiartWorkspace>() {
                         |vm_pages|::ZeroedAllocation::Failed -> {
                             |cverdict|::verdict_release(move verdict);
                             |lowered_program|::lowered_program_release(move lowered);
@@ -954,7 +955,8 @@ machine finish_stage06_workspace_create(
                                             verdict: move verdict,
                                             product: move storage,
                                             analysis: move buffer,
-                                            product_ready: false
+                                            product_ready: false,
+                                            product_diagnostic: PublicationDiagnostic { .. }
                                         }
                                     }
                             }
@@ -1530,6 +1532,59 @@ public machine bind_product_owner(
     outcome
 }
 
+machine replace_product_workspace(
+    slot: @mutable |vm_pages|::PageBuffer<CanonicalPsiartWorkspace>,
+    replacement: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace>
+) -> |vm_pages|::PageBuffer<CanonicalPsiartWorkspace>
+    reaches none
+{
+    let previous: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace> = move $slot;
+    $slot = move replacement;
+    previous
+}
+
+machine ensure_product_workspace(
+    workspace: @mutable Stage06Workspace
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: bool8 = match workspace.product.count == 1u64 {
+        true -> true,
+        false ->
+            match |vm_pages|::allocate_zeroed::<CanonicalPsiartWorkspace>(1u64) {
+                |vm_pages|::ZeroedAllocation::Failed -> false,
+                |vm_pages|::ZeroedAllocation::Ready { storage } -> {
+                    let previous: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace> = replace_product_workspace(@mutable workspace.product, move storage);
+                    |vm_pages|::release_plain::<CanonicalPsiartWorkspace>(move previous);
+                    true
+                }
+            }
+    };
+    outcome
+}
+
+// Release the page-backed staged canonical publication columns once a Build
+// or failed Product check no longer needs them, returning faulted pages to
+// the OS immediately.
+public machine stage06_release_product(
+    workspace: @mutable Stage06Workspace
+)
+    reaches |vmem|::OsPageMemory
+{
+    workspace.product_ready = false;
+    match workspace.product.count == 0u64 {
+        true -> {},
+        false ->
+            match |vm_pages|::allocate_empty_zeroed::<CanonicalPsiartWorkspace>() {
+                |vm_pages|::ZeroedAllocation::Failed -> {},
+                |vm_pages|::ZeroedAllocation::Ready { storage } -> {
+                    let previous: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace> = replace_product_workspace(@mutable workspace.product, move storage);
+                    |vm_pages|::release_plain::<CanonicalPsiartWorkspace>(move previous);
+                }
+            }
+    };
+}
+
 public machine stage_product_waves(
     source: @[u8],
     entry: @|resolve_batch|::ResolvedPage,
@@ -1548,77 +1603,96 @@ public machine stage_product_waves(
     reaches |vmem|::OsPageMemory
 {
     workspace.product_ready = false;
+    workspace.product_diagnostic = PublicationDiagnostic { .. };
     |cverdict|::init_checked_verdict(@mutable workspace.verdict);
     let total: u32 = workspace.lowered.machine_count;
     let ownership: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, 1);
-    let columns: @mutable [CanonicalPsiartWorkspace] = |vm_pages|::as_mut_slice::<CanonicalPsiartWorkspace>(@mutable workspace.product);
-    let ready: bool8 = match {
-        columns.length != 1 -> false,
-        total == 0 -> {
+    let ready: bool8 = match total == 0 {
+        true -> {
             // A declaration-only package has no callable entry.
+            stage06_release_product(workspace);
             |stage06_check|::check_wave(@workspace.lowered, @mutable scratch.machine, terms, 0, 0, @mutable workspace.verdict);
             |stage06_check|::finish_waves(@workspace.lowered, @mutable scratch.machine, @mutable workspace.verdict);
             |stage06_check|::is_admitted(@workspace.verdict)
         },
-        _ ->
-            match |stage07_canonical|::begin_waves(
-                    @workspace.lowered,
-                    @ownership,
-                    0,
-                    |typed_syntax_side_table|::TYPE_NONE,
-                    |stage07_canonical|::CallablePurpose::Product,
-                    @mutable columns[0]
-                ) {
-                |stage07_canonical|::WaveStart::Refused { .. } -> false,
-                |stage07_canonical|::WaveStart::Ready { stream } -> {
-                    mutable active: |stage07_canonical|::WaveStream = move stream;
-                    let complete: bool8 = match |build_requests|::companion_name_pools_create() {
-                        |build_requests|::CompanionNamePoolsOutcome::Failed -> false,
-                        |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
-                            mutable names: CompanionNamePools = move pools;
-                            let submitted: |program_waves|::Submission = |program_waves|::submit_waves(
-                                source,
-                                @workspace.parsed,
-                                entry,
-                                bytes,
-                                additional,
-                                bindings,
-                                typed_pages,
-                                prepared_pages,
-                                @mutable workspace.resolved,
-                                @mutable workspace.typed,
-                                @mutable workspace.prepared,
-                                @mutable workspace.lowered,
-                                prior,
-                                prior_facts,
-                                parsed_scratch,
-                                @mutable scratch.machine,
-                                @mutable workspace.verdict,
-                                @ownership,
-                                @mutable columns[0],
-                                @mutable names,
-                                @mutable active,
-                                |dynamic_buffer|::as_mut_slice::<|complexity|::ExtractionWorkspace>(@mutable workspace.analysis),
-                                terms,
-                                0,
-                                total
-                            );
-                            |build_requests|::companion_name_pools_release(move names);
-                            submitted in |program_waves|::Submission::Complete
-                        }
-                    };
-                    match complete {
-                        false -> {
-                            |stage07_canonical|::release_waves(move active);
-                            false
-                        },
-                        true -> |stage07_canonical|::finish_waves(@workspace.lowered, @workspace.verdict, @ownership, @mutable columns[0], move active).ok
+        false ->
+            match !ensure_product_workspace(workspace) {
+                true -> false,
+                false -> {
+                    let columns: @mutable [CanonicalPsiartWorkspace] = |vm_pages|::as_mut_slice::<CanonicalPsiartWorkspace>(@mutable workspace.product);
+                    match columns.length != 1 {
+                        true -> false,
+                        false ->
+                            match |stage07_canonical|::begin_waves(
+                                    @workspace.lowered,
+                                    @ownership,
+                                    0,
+                                    |typed_syntax_side_table|::TYPE_NONE,
+                                    |stage07_canonical|::CallablePurpose::Product,
+                                    @mutable columns[0]
+                                ) {
+                                |stage07_canonical|::WaveStart::Refused { .. } -> false,
+                                |stage07_canonical|::WaveStart::Ready { stream } -> {
+                                    mutable active: |stage07_canonical|::WaveStream = move stream;
+                                    let complete: bool8 = match |build_requests|::companion_name_pools_create() {
+                                        |build_requests|::CompanionNamePoolsOutcome::Failed -> false,
+                                        |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
+                                            mutable names: CompanionNamePools = move pools;
+                                            let submitted: |program_waves|::Submission = |program_waves|::submit_waves(
+                                                source,
+                                                @workspace.parsed,
+                                                entry,
+                                                bytes,
+                                                additional,
+                                                bindings,
+                                                typed_pages,
+                                                prepared_pages,
+                                                @mutable workspace.resolved,
+                                                @mutable workspace.typed,
+                                                @mutable workspace.prepared,
+                                                @mutable workspace.lowered,
+                                                prior,
+                                                prior_facts,
+                                                parsed_scratch,
+                                                @mutable scratch.machine,
+                                                @mutable workspace.verdict,
+                                                @ownership,
+                                                @mutable columns[0],
+                                                @mutable names,
+                                                @mutable active,
+                                                |dynamic_buffer|::as_mut_slice::<|complexity|::ExtractionWorkspace>(@mutable workspace.analysis),
+                                                terms,
+                                                0,
+                                                total
+                                            );
+                                            |build_requests|::companion_name_pools_release(move names);
+                                            submitted in |program_waves|::Submission::Complete
+                                        }
+                                    };
+                                    match complete {
+                                        false -> {
+                                            |stage07_canonical|::release_waves(move active);
+                                            false
+                                        },
+                                        true ->
+                                            |stage07_canonical|::finish_waves(
+                                                @workspace.lowered,
+                                                @workspace.verdict,
+                                                @ownership,
+                                                @mutable columns[0],
+                                                move active
+                                            ).ok
+                                    }
+                                }
+                            }
                     }
                 }
             }
     };
     match ready {
         false -> {
+            workspace.product_diagnostic = product_publication_diagnostic(@($workspace));
+            stage06_release_product(workspace);
             workspace.verdict.admitted = false;
         },
         true -> {
@@ -3616,7 +3690,7 @@ public machine product_publication_diagnostic(
                 inst: columns[0].diagnostic_inst,
                 op: columns[0].diagnostic_op
             },
-        false -> PublicationDiagnostic { .. }
+        false -> workspace.product_diagnostic
     }
 }
 

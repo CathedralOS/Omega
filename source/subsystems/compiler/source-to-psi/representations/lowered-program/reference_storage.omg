@@ -62,6 +62,84 @@ public machine mutable_reference_free(
     outcome
 }
 
+const SMALL_CARRIER_CAPACITY: u64 = 64u64;
+
+data SmallWalkOutcome [copy] {
+    case Safe;
+    case MayCarryReference;
+    case Overflow;
+}
+
+machine find_small_slot(
+    carriers: @[u32],
+    count: u64,
+    carrier: u32,
+    index: u64
+) -> u64
+    requires index <= count && count <= carriers.length
+    terminates by count - index
+{
+    transition {
+        index == count -> count,
+        carriers[index] == carrier -> index,
+        _ -> find_small_slot(carriers, count, carrier, index + 1u64)
+    }
+}
+
+machine visit_small(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    carriers: @mutable [u32],
+    visits: @mutable [Visit],
+    count: u64,
+    current_slot: u64,
+    allow_shared_refs: bool8,
+    remaining: u64
+) -> SmallWalkOutcome
+    requires count <= carriers.length && carriers.length == visits.length && carriers.length <= SMALL_CARRIER_CAPACITY
+    terminates by remaining
+{
+    let outcome: SmallWalkOutcome = match {
+        current_slot >= count || remaining == 0u64 -> SmallWalkOutcome::MayCarryReference,
+        _ -> {
+            let current: u32 = carriers[current_slot];
+            let step: Step = next(program, facts, current, allow_shared_refs, @mutable visits[current_slot]);
+            match step {
+                Step::MayCarryReference -> SmallWalkOutcome::MayCarryReference,
+                Step::Advance -> visit_small(program, facts, carriers, visits, count, current_slot, allow_shared_refs, remaining - 1u64),
+                Step::Finished -> {
+                    let parent_slot: u64 = visits[current_slot].parent as u64;
+                    visits[current_slot].complete = true;
+                    match parent_slot == current_slot {
+                        true -> SmallWalkOutcome::Safe,
+                        false -> visit_small(program, facts, carriers, visits, count, parent_slot, allow_shared_refs, remaining - 1u64)
+                    }
+                },
+                Step::Child { carrier } -> {
+                    match {
+                        carrier == 0u32 || carrier > facts.pool.count -> SmallWalkOutcome::MayCarryReference,
+                        _ -> {
+                            let found: u64 = find_small_slot(@carriers[..], count, carrier, 0u64);
+                            match {
+                                found < count && visits[found].complete ->
+                                    visit_small(program, facts, carriers, visits, count, current_slot, allow_shared_refs, remaining - 1u64),
+                                found < count -> SmallWalkOutcome::MayCarryReference,
+                                count >= carriers.length -> SmallWalkOutcome::Overflow,
+                                _ -> {
+                                    carriers[count] = carrier;
+                                    visits[count] = Visit { parent: current_slot as u32, .. };
+                                    visit_small(program, facts, carriers, visits, count + 1u64, count, allow_shared_refs, remaining - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine walk(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -73,6 +151,37 @@ machine walk(
     // Each carrier finishes once. Allow even overlapping case field spans,
     // one pass over the type arguments and a step to finish a unary carrier.
     let steps: u64 = (|lowered_program|::MAX_RECORD_CASES + 1) * (|lowered_program|::MAX_RECORD_FIELDS + 1) + |types|::MAX_TYPE_ARGS + 2;
+    mutable small_carriers: [u32; SMALL_CARRIER_CAPACITY];
+    mutable small_visits: [Visit; SMALL_CARRIER_CAPACITY];
+    small_carriers[0u64] = root;
+    small_visits[0u64].parent = 0u32;
+    let small_outcome: SmallWalkOutcome = visit_small(
+        program,
+        facts,
+        @mutable small_carriers[..],
+        @mutable small_visits[..],
+        1u64,
+        0u64,
+        allow_shared_refs,
+        SMALL_CARRIER_CAPACITY *| steps
+    );
+    let outcome: bool8 = match small_outcome {
+        SmallWalkOutcome::Safe -> true,
+        SmallWalkOutcome::MayCarryReference -> false,
+        SmallWalkOutcome::Overflow -> walk_dynamic(program, facts, root, allow_shared_refs, steps)
+    };
+    outcome
+}
+
+machine walk_dynamic(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    root: u32,
+    allow_shared_refs: bool8,
+    steps: u64
+) -> bool8
+    requires root > 0 && (root as u64) <= |types|::MAX_TYPES
+{
     let needed: u64 = facts.pool.count as u64;
     let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<Visit>(needed) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
