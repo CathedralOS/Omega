@@ -3893,6 +3893,7 @@ public machine test_bool_guard_field_slice_call_neg()
 // omitting `idx < cnt` refuses with ARITHMETIC_OVERFLOW.
 machine run_param_field_diff_sum_case(
     with_lt: bool8,
+    projected_length: bool8,
     expect_admit: bool8
 )
     crashes? Trap
@@ -3900,7 +3901,7 @@ machine run_param_field_diff_sum_case(
 {
     mutable test_program: |lowered_program|::LoweredProgram = s06_test_make_program();
     mutable test_verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
-    s06_wrap_52_run_param_field_diff_sum_case(@mutable test_program, @mutable test_verdict, with_lt, expect_admit);
+    s06_wrap_52_run_param_field_diff_sum_case(@mutable test_program, @mutable test_verdict, with_lt, projected_length, expect_admit);
     |cverdict|::verdict_release(move test_verdict);
     |lowered_program|::lowered_program_release(move test_program);
 }
@@ -3909,6 +3910,7 @@ machine s06_wrap_52_run_param_field_diff_sum_case(
     program: @mutable |lowered_program|::LoweredProgram,
     verdict: @mutable |cverdict|::CheckedProgramVerdict,
     with_lt: bool8,
+    projected_length: bool8,
     expect_admit: bool8
 )
     crashes? Trap
@@ -3917,9 +3919,13 @@ machine s06_wrap_52_run_param_field_diff_sum_case(
     |fixture_types|::seed(@mutable program.types);
     let record_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
     let reference_record_type: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, record_type);
+    let limit_type: u32 = match projected_length {
+        true -> |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U32, 0u32, 0u32),
+        false -> |lowered_types|::TYPE_U64
+    };
     |lowered_program|::init_lowered_program(program);
     |lowered_program|::set_record_at(program, 0u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 1u32 });
-    _ = |lowered_program|::set_fields_at(program, 0u64, |lowered_program|::SourceField { symbol: 11u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lowered_program|::set_fields_at(program, 0u64, |lowered_program|::SourceField { symbol: 11u32, type_id: limit_type,.. });
     program.field_count = 1u64;
     let reference_record_parameter_local: u32 = |lowered_program|::append_local(program, 1u32, reference_record_type, true, false);
     let first_local: u32 = |lowered_program|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
@@ -3998,7 +4004,7 @@ machine s06_wrap_52_run_param_field_diff_sum_case(
                 upper: |lowered_program|::GuardSubject {
                     local: reference_record_parameter_local,
                     field: 1u32,
-                    is_length: false
+                    is_length: projected_length
                 }
             }
         }
@@ -4023,7 +4029,8 @@ public machine test_param_field_diff_sum_pos()
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    run_param_field_diff_sum_case(true, true);
+    run_param_field_diff_sum_case(true, false, true);
+    run_param_field_diff_sum_case(true, true, true);
 }
 
 public machine test_param_field_diff_sum_neg()
@@ -4031,7 +4038,8 @@ public machine test_param_field_diff_sum_neg()
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    run_param_field_diff_sum_case(false, false);
+    run_param_field_diff_sum_case(false, false, false);
+    run_param_field_diff_sum_case(false, true, false);
 }
 
 // LANG-01 (assembly.md:353-357): CR0/CR4/XCR0/CPACR_EL1 inline assembly writes
@@ -16798,4 +16806,274 @@ public machine test_diagnostics_ignore_retired_and_unlowered_bodies()
     require_ok(!|checker|::diagnose_bodies(@program, terms, @mutable rows[..]));
     require_ok(rows[0].kind == |cverdict|::CHECK_REFUSAL_NONE && rows[1].kind == |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR && rows[1].machine_index == 2);
     |lowered_program|::lowered_program_release(move program);
+}
+
+// A true result proves exactly one unit of room for the scalar sent to
+// the guard. A non-strict result, a stale load or a false edge does not.
+public machine test_guarded_successor_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(guarded_successor(true, true, false, 1u64) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(guarded_successor(false, true, false, 1u64) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(guarded_successor(true, false, false, 1u64) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(guarded_successor(true, true, true, 1u64) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(guarded_successor(true, true, false, 2u64) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
+
+machine guarded_successor(
+    strict: bool8,
+    on_success: bool8,
+    overwrite: bool8,
+    step: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+    build_successor(@mutable program, strict, on_success, overwrite, step);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    let refusal: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    refusal
+
+    machine build_successor(
+        program: @mutable |lowered_program|::LoweredProgram,
+        strict: bool8,
+        on_success: bool8,
+        overwrite: bool8,
+        step: u64
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |fixture_types|::seed(@mutable program.types);
+        |lowered_program|::init_lowered_program(program);
+        let integer: u32 = |lowered_types|::TYPE_U64;
+        let boolean: u32 = |lowered_types|::TYPE_BOOL;
+        let input: u32 = |lowered_program|::append_local(program, 1u32, integer, true, false);
+        let limit: u32 = |lowered_program|::append_local(program, 2u32, integer, true, false);
+        let slot: u32 = |lowered_program|::append_local(program, 3u32, integer, false, overwrite);
+        let accepted: u32 = |lowered_program|::append_local(program, 4u32, boolean, false, false);
+        let lower: u32 = |lowered_program|::append_local(program, 5u32, integer, true, false);
+        let upper: u32 = |lowered_program|::append_local(program, 6u32, integer, true, false);
+        let entry: u32 = |lowered_program|::append_block(program);
+        let advance: u32 = |lowered_program|::append_block(program);
+        let stop: u32 = |lowered_program|::append_block(program);
+        let initial: u32 = |lowered_program|::append_inst(program, entry, |lowered_program|::OP_PARAM, integer, input, 0u32, 0u64);
+        let bound: u32 = |lowered_program|::append_inst(program, entry, |lowered_program|::OP_PARAM, integer, limit, 0u32, 0u64);
+        _ = |lowered_program|::append_inst(program, entry, |lowered_program|::OP_STORE_LOCAL, integer, slot, initial, 0u64);
+        let argument: u32 = |lowered_program|::append_inst(program, entry, |lowered_program|::OP_LOAD_LOCAL, integer, slot, 0u32, 0u64);
+        require_ok(|lowered_program|::append_arg(program, argument));
+        require_ok(|lowered_program|::append_arg(program, bound));
+        let call: u32 = |lowered_program|::append_inst(program, entry, |lowered_program|::OP_CALL, boolean, 2u32, 0u32, 2u64);
+        _ = |lowered_program|::append_inst(program, entry, |lowered_program|::OP_STORE_LOCAL, boolean, accepted, call, 0u64);
+        let condition: u32 = |lowered_program|::append_inst(program, entry, |lowered_program|::OP_LOAD_LOCAL, boolean, accepted, 0u32, 0u64);
+        match on_success {
+            true -> |lowered_program|::set_block_terminator(program, entry, |lowered_program|::TERM_BRANCH, condition, 0u32, advance, stop),
+            false -> |lowered_program|::set_block_terminator(program, entry, |lowered_program|::TERM_BRANCH, condition, 0u32, stop, advance)
+        };
+        |lowered_program|::begin_block_insts(program, advance);
+        match overwrite {
+            true -> {
+                _ = |lowered_program|::append_inst(program, advance, |lowered_program|::OP_STORE_LOCAL, integer, slot, bound, 0u64);
+            },
+            false -> {}
+        };
+        let current: u32 = |lowered_program|::append_inst(program, advance, |lowered_program|::OP_LOAD_LOCAL, integer, slot, 0u32, 0u64);
+        let increment: u32 = |lowered_program|::append_inst(program, advance, |lowered_program|::OP_CONST_UINT, integer, 0u32, 0u32, step);
+        let sum: u32 = |lowered_program|::append_inst(program, advance, |lowered_program|::OP_ADD, integer, current, increment, 0u64);
+        |lowered_program|::set_block_terminator(program, advance, |lowered_program|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
+        |lowered_program|::begin_block_insts(program, stop);
+        |lowered_program|::set_block_terminator(program, stop, |lowered_program|::TERM_RETURN, initial, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            program,
+            |fixture|::row(1u32, integer, |fixture|::frame(0u32, 2u32, 4u32), |fixture|::block_range(0u32, entry, 3u32))
+        );
+
+        let check: u32 = |lowered_program|::append_block(program);
+        |lowered_program|::begin_block_insts(program, check);
+        let left: u32 = |lowered_program|::append_inst(program, check, |lowered_program|::OP_PARAM, integer, lower, 0u32, 0u64);
+        let right: u32 = |lowered_program|::append_inst(program, check, |lowered_program|::OP_PARAM, integer, upper, 0u32, 0u64);
+        let comparison: u8 = match strict {
+            true -> |lowered_program|::OP_LT,
+            false -> |lowered_program|::OP_LE
+        };
+        let ordered: u32 = |lowered_program|::append_inst(program, check, comparison, boolean, left, right, 0u64);
+        |lowered_program|::set_block_terminator(program, check, |lowered_program|::TERM_RETURN, ordered, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            program,
+            |fixture|::row(2u32, boolean, |fixture|::parameters(4u32, 2u32), |fixture|::block_range(3u32, check, 1u32))
+        );
+        require_ok(|lowered_program|::append_result_bool_guard_ext(
+            program,
+            1u64,
+            integer,
+            |lowered_program|::ScalarGuard::Ordered {
+                lower: |lowered_program|::GuardSubject { local: lower, .. },
+                upper: |lowered_program|::GuardSubject { local: upper, .. },
+                upper_prefix: 0u32
+            },
+            strict,
+            false,
+            0u64
+        ));
+    }
+}
+
+// The extrema for subtraction use the opposite end of the second
+// interval. Each negative twin crosses a single carrier limit by one.
+public machine test_signed_wide_extrema_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let maximum: i128 = 170141183460469231731687303715884105727i128;
+    let minimum: i128 = -1i128 -% maximum;
+    let add: u8 = |lowered_program|::OP_ADD;
+    let subtract: u8 = |lowered_program|::OP_SUB;
+    let proved: u8 = |cverdict|::CHECK_REFUSAL_NONE;
+    let overflow: u8 = |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    require_ok(wide_case(add, minimum +% 2i128, maximum -% 1i128, -2i128, 1i128) == proved);
+    require_ok(wide_case(add, minimum +% 1i128, maximum -% 1i128, -2i128, 1i128) == overflow);
+    require_ok(wide_case(add, minimum +% 2i128, maximum, -2i128, 1i128) == overflow);
+    require_ok(wide_case(subtract, minimum +% 1i128, maximum -% 2i128, -2i128, 1i128) == proved);
+    require_ok(wide_case(subtract, minimum, maximum -% 2i128, -2i128, 1i128) == overflow);
+    require_ok(wide_case(subtract, minimum +% 1i128, maximum -% 1i128, -2i128, 1i128) == overflow);
+    require_ok(wide_case(subtract, 0i128, 0i128, 0i128, 18446744073709551615i128) == proved);
+    require_ok(wide_case(subtract, -1i128, -1i128, minimum, minimum) == proved);
+    require_ok(wide_case(subtract, 0i128, 0i128, minimum, minimum) == overflow);
+
+    machine wide_case(
+        operation: u8,
+        left_minimum: i128,
+        left_maximum: i128,
+        right_minimum: i128,
+        right_maximum: i128
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+        |fixture_types|::seed(@mutable program.types);
+        let integer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 1u32, 128u32, 0u32);
+        |lowered_program|::init_lowered_program(@mutable program);
+        let left_local: u32 = |lowered_program|::append_local(@mutable program, 1u32, integer, true, false);
+        let right_local: u32 = |lowered_program|::append_local(@mutable program, 2u32, integer, true, false);
+        |lowered_program|::set_local_entry_range(
+            @mutable program,
+            0u64,
+            |lowered_program|::EntryRange::Bounded { minimum: left_minimum, maximum: left_maximum }
+        );
+        |lowered_program|::set_local_entry_range(
+            @mutable program,
+            1u64,
+            |lowered_program|::EntryRange::Bounded { minimum: right_minimum, maximum: right_maximum }
+        );
+        let block: u32 = |lowered_program|::append_block(@mutable program);
+        let left: u32 = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_PARAM, integer, left_local, 0u32, 0u64);
+        let right: u32 = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_PARAM, integer, right_local, 0u32, 0u64);
+        let value: u32 = |lowered_program|::append_inst(@mutable program, block, operation, integer, left, right, 0u64);
+        |lowered_program|::set_block_terminator(@mutable program, block, |lowered_program|::TERM_RETURN, value, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |fixture|::row(1u32, integer, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, block, 1u32))
+        );
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        |checker|::check_lowered_program(@program, @mutable verdict);
+        let kind: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move program);
+        kind
+    }
+}
+
+// A widened comparison limits the original scalar even when its sum
+// reaches the carrier maximum. Reversing the order loses that bound.
+public machine test_entry_widened_field_sum_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let proved: u8 = |cverdict|::CHECK_REFUSAL_NONE;
+    let overflow: u8 = |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    let wide: u32 = |lowered_types|::TYPE_U64;
+    let narrow: u32 = |lowered_types|::TYPE_U32;
+    require_ok(widened_case(wide, narrow, 1u32, 1u64, false) == proved);
+    require_ok(widened_case(wide, narrow, 2u32, 1u64, false) == overflow);
+    require_ok(widened_case(wide, narrow, 1u32, 1u64, true) == overflow);
+    require_ok(widened_case(wide, narrow, 65539u32, 18446744069414584320u64, false) == proved);
+    require_ok(widened_case(wide, narrow, 65539u32, 18446744069414584321u64, false) == overflow);
+    require_ok(widened_case(|lowered_types|::TYPE_U16, |lowered_types|::TYPE_U8, 1u32, 65280u64, false) == proved);
+    require_ok(widened_case(|lowered_types|::TYPE_U16, |lowered_types|::TYPE_U8, 1u32, 65281u64, false) == overflow);
+
+    machine widened_case(
+        carrier: u32,
+        field_type: u32,
+        selector: u32,
+        increment: u64,
+        reversed: bool8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+        |fixture_types|::seed(@mutable program.types);
+        let record_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 23u32, 0u32, 0u32);
+        let child_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 24u32, 0u32, 0u32);
+        let reference: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, record_type);
+        _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, field_type);
+        _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, carrier);
+        _ = |lowered_types|::set_sym_type(@mutable program.types, 2u64, child_type);
+        _ = |lowered_types|::set_sym_type(@mutable program.types, 3u64, field_type);
+        |lowered_program|::init_lowered_program(@mutable program);
+        _ = |lowered_program|::set_fields_at(@mutable program, 0u64, |lowered_program|::SourceField { symbol: 1u32, type_id: field_type,.. });
+        _ = |lowered_program|::set_fields_at(@mutable program, 1u64, |lowered_program|::SourceField { symbol: 2u32, type_id: carrier,.. });
+        _ = |lowered_program|::set_fields_at(@mutable program, 2u64, |lowered_program|::SourceField { symbol: 3u32, type_id: child_type,.. });
+        _ = |lowered_program|::set_fields_at(@mutable program, 3u64, |lowered_program|::SourceField { symbol: 4u32, type_id: field_type,.. });
+        program.field_count = 4u64;
+        |lowered_program|::set_record_at(@mutable program, 22u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 3u32 });
+        |lowered_program|::set_record_at(@mutable program, 23u64, |lowered_program|::SourceRecord::Fields { first: 3u32, count: 1u32 });
+        let record: u32 = |lowered_program|::append_local(@mutable program, 5u32, reference, true, false);
+        let cursor: u32 = |lowered_program|::append_local(@mutable program, 6u32, carrier, true, false);
+        let block: u32 = |lowered_program|::append_block(@mutable program);
+        let index: u32 = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_PARAM, carrier, cursor, 0u32, 0u64);
+        let step: u32 = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_CONST_UINT, carrier, 0u32, 0u32, increment);
+        let sum: u32 = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_ADD, carrier, index, step, 0u64);
+        |lowered_program|::set_block_terminator(@mutable program, block, |lowered_program|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |fixture|::row(1u32, carrier, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, block, 1u32))
+        );
+        let scalar: |lowered_program|::GuardSubject = |lowered_program|::GuardSubject { local: cursor, .. };
+        let field: |lowered_program|::GuardSubject = |lowered_program|::GuardSubject { local: record, field: selector, .. };
+        _ = |lowered_program|::append_guard(
+            @mutable program,
+            |lowered_program|::EntryGuard {
+                machine_id: 1u32,
+                carrier: carrier,
+                predicate: |lowered_program|::ScalarGuard::Ordered {
+                    lower: match reversed {
+                        true -> field,
+                        false -> scalar
+                    },
+                    upper: match reversed {
+                        true -> scalar,
+                        false -> field
+                    },
+                    upper_prefix: 0u32
+                }
+            },
+            0u32
+        );
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        |checker|::check_lowered_program(@program, @mutable verdict);
+        let kind: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move program);
+        kind
+    }
 }

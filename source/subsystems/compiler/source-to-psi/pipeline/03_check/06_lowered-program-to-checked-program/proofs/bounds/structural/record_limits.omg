@@ -570,96 +570,133 @@ public machine constant_input_bound(
 ) -> bool8 {
     let record: u32 = stable_record(program, facts, value);
     let field_offset: u32 = goal.prefix_offsets[0];
-    let limit: u64 = match program.param_field_bound_count <= program.param_field_bounds.length {
-        true -> program.param_field_bound_count,
-        false -> program.param_field_bounds.length
-    };
     let outcome: bool8 = match record == 0u32 || goal.owner >= program.machines.length || goal.prefix_depth != 1u64 || goal.has_index || goal.suffix_depth != 0u64
-            || goal.value_param != 0u32 || goal.value_param_is_length || goal.strict || goal.lower || !goal.upper || !u64_field(
-            program,
-            facts,
-            record,
-            field_offset +| 1u32
-        ) {
+            || goal.value_param != 0u32 || goal.value_param_is_length || goal.strict || goal.lower || !goal.upper || field_offset == 4294967295u32
+            || !u64_field(program, facts, record, field_offset + 1u32) {
         true -> false,
-        false ->
-            match |lowered_program|::param_field_bound_index_ready(program) {
-                true ->
-                    scan_indexed(
-                        program,
-                        goal.owner,
-                        record,
-                        field_offset,
-                        goal.endpoint,
-                        |lowered_program|::first_param_field_bound_for_owner(program, goal.owner),
-                        program.param_field_bounds.length
-                    ),
-                false -> scan_linear(program, goal.owner, record, field_offset, goal.endpoint, limit)
+        false -> {
+            let bound: |checks|::Interval = parameter_field_range(program, goal.owner, record, field_offset + 1u32, 0u32);
+            bound.known && bound.maximum <= (goal.endpoint as i128)
+        }
+    };
+    outcome
+}
+
+// The guard and the upper bound must refer to the same entry
+// snapshot. Export only its numeric range, never a current field identity.
+public machine entry_field_range(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_id: u32,
+    subject: |lowered_program|::GuardSubject
+) -> |checks|::Interval {
+    let owner: u64 = (machine_id as u64) -| 1u64;
+    let local: u64 = subject.local as u64;
+    let fallback: |checks|::Interval = |checks|::unsigned_interval(0u64, 18446744073709551615u64);
+    let outcome: |checks|::Interval = match {
+        subject.is_length || subject.field == 0u32 || machine_id == 0u32 || machine_id > program.machine_count || owner >= program.machines.length -> fallback,
+        local == 0u64 || local > program.locals.length || subject.local > program.local_count -> fallback,
+        _ -> {
+            let caller: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
+            let input: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local - 1u64);
+            let start: u64 = caller.param_start as u64;
+            let outer: u32 = subject.field & 65535u32;
+            let inner: u32 = subject.field >> 16u32;
+            let input_type: u32 = input.type_id as u32;
+            let root: u32 = |types|::reference_carrier(@facts.pool, input_type);
+            let field_type: u32 = match {
+                !input.is_param || input.is_mutable || local <= start || local - start >(caller.param_count as u64) -> 0u32,
+                |types|::type_kind(@facts.pool, input_type) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, input_type) != |types|::REF_ACCESS_SHARED ->
+                    0u32,
+                inner == 0u32 -> record_member_type(program, facts, root, outer),
+                outer != 0u32 -> nested_count_type(program, facts, root, subject.field, outer, inner),
+                _ -> 0u32
+            };
+            // Widening leaves the field's original maximum intact.
+            let bound: |checks|::Interval = match {
+                field_type == |types|::TYPE_U64 -> parameter_field_range(program, owner, subject.local, outer, inner),
+                unsigned_cursor(field_type) -> |bounds|::carrier(|types|::type_data_b(@facts.pool, field_type), false),
+                _ -> |checks|::Interval { .. }
+            };
+            match bound.known {
+                true -> bound,
+                false -> fallback
             }
+        }
     };
     outcome
 
-    machine bound_covers(
-        cand: |lowered_program|::ParameterFieldBound,
-        owner: u64,
-        record: u32,
-        field_offset: u32,
-        endpoint: u64
-    ) -> bool8 {
-        !cand.has_index && !cand.is_length && cand.owner == owner && cand.param_local == record && cand.depth == 1u64 && cand.offsets[0] == field_offset
-            && cand.upper && ((!cand.strict && cand.endpoint <= endpoint) || (cand.strict && cand.endpoint > 0u64 && cand.endpoint - 1u64 <= endpoint))
-    }
-
-    machine scan_indexed(
+    // A packed pair must identify exactly two declarations. Reject an
+    // ambiguous selector if the whole word could name a direct field.
+    machine nested_count_type(
         program: @|lowered_program|::LoweredProgram,
-        owner: u64,
-        record: u32,
-        field_offset: u32,
-        endpoint: u64,
-        slot_one_based: u64,
-        budget: u64
-    ) -> bool8
-        terminates by budget
-    {
-        let outcome: bool8 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
-            true -> false,
-            false -> {
-                match bound_covers(|lowered_program|::param_field_bounds_at(program, slot_one_based - 1u64), owner, record, field_offset, endpoint) {
-                    true -> true,
-                    false ->
-                        scan_indexed(
-                            program,
-                            owner,
-                            record,
-                            field_offset,
-                            endpoint,
-                            |lowered_program|::next_param_field_bound_for_owner(program, slot_one_based),
-                            budget - 1u64
-                        )
-                }
-            }
+        facts: @|types|::LoweredTypes,
+        root: u32,
+        selector: u32,
+        outer: u32,
+        inner: u32
+    ) -> u32 {
+        let outcome: u32 = match |lowered_program|::record_for(program, |types|::type_data_a(@facts.pool, root)) {
+            |lowered_program|::SourceRecord::Fields { count,.. } if selector > count ->
+                record_member_type(program, facts, record_member_type(program, facts, root, outer), inner),
+            _ -> 0u32
         };
         outcome
     }
+}
 
-    machine scan_linear(
+machine parameter_field_range(
+    program: @|lowered_program|::LoweredProgram,
+    owner: u64,
+    record: u32,
+    outer: u32,
+    inner: u32
+) -> |checks|::Interval {
+    let indexed: bool8 = |lowered_program|::param_field_bound_index_ready(program);
+    let first: u64 = match indexed {
+        true -> |lowered_program|::first_param_field_bound_for_owner(program, owner),
+        false -> program.param_field_bound_count
+    };
+    scan(program, owner, record, outer, inner, indexed, first, program.param_field_bound_count, |checks|::Interval { .. })
+
+    machine scan(
         program: @|lowered_program|::LoweredProgram,
         owner: u64,
         record: u32,
-        field_offset: u32,
-        endpoint: u64,
-        remaining: u64
-    ) -> bool8
-        requires remaining <= program.param_field_bounds.length
+        outer: u32,
+        inner: u32,
+        indexed: bool8,
+        slot: u64,
+        remaining: u64,
+        prior: |checks|::Interval
+    ) -> |checks|::Interval
         terminates by remaining
     {
-        let outcome: bool8 = match remaining == 0u64 {
-            true -> false,
-            false -> {
-                match bound_covers(|lowered_program|::param_field_bounds_at(program, remaining - 1u64), owner, record, field_offset, endpoint) {
-                    true -> true,
-                    false -> scan_linear(program, owner, record, field_offset, endpoint, remaining - 1u64)
-                }
+        let outcome: |checks|::Interval = match {
+            slot == 0u64 -> prior,
+            remaining == 0u64 || slot > program.param_field_bound_count || slot > program.param_field_bounds.length -> |checks|::Interval { .. },
+            _ -> {
+                let bound: |lowered_program|::ParameterFieldBound = |lowered_program|::param_field_bounds_at(program, slot - 1u64);
+                // The entry table stores field offsets from leaf to root.
+                let same_path: bool8 = match inner == 0u32 {
+                    true -> bound.depth == 1u64 && outer != 0u32 && bound.offsets[0] == outer - 1u32,
+                    false -> bound.depth == 2u64 && outer != 0u32 && bound.offsets[0] == inner - 1u32 && bound.offsets[1] == outer - 1u32
+                };
+                let matches: bool8 = same_path && bound.owner == owner && bound.param_local == record && !bound.is_length && !bound.has_index
+                    && bound.upper && (!bound.strict || bound.endpoint > 0u64);
+                let maximum: u64 = match bound.strict && bound.endpoint > 0u64 {
+                    true -> bound.endpoint - 1u64,
+                    false -> bound.endpoint
+                };
+                let next_bound: |checks|::Interval = match matches && (!prior.known || (maximum as i128) < prior.maximum) {
+                    true -> |checks|::unsigned_interval(0u64, maximum),
+                    false -> prior
+                };
+                let next: u64 = match indexed {
+                    true -> |lowered_program|::next_param_field_bound_for_owner(program, slot),
+                    false -> slot - 1u64
+                };
+                scan(program, owner, record, outer, inner, indexed, next, remaining - 1u64, next_bound)
             }
         };
         outcome

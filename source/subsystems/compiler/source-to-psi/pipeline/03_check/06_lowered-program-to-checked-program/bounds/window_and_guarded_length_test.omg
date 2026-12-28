@@ -319,9 +319,19 @@ machine setup_guarded_len_types(
     }
 }
 
+const SYMBOLIC_NEXT: u8 = 5u8;
+const SYMBOLIC_SAME: u8 = 6u8;
+const SYMBOLIC_STRICT: u8 = 7u8;
+const SYMBOLIC_DIFFERENT_VALUE: u8 = 8u8;
+const SYMBOLIC_INVALIDATED: u8 = 9u8;
+const SYMBOLIC_DIFFERENT_FIELD: u8 = 10u8;
+const SYMBOLIC_FAILURE_EDGE: u8 = 11u8;
+const SYMBOLIC_VIEW_WRITES_LENGTH: u8 = 12u8;
+
 machine build_guarded_len_callees(
     program: @mutable |lpir|::LoweredProgram,
-    tys: GuardedLenTypes
+    tys: GuardedLenTypes,
+    mode: u8
 )
     reaches |vm|::OsPageMemory
 {
@@ -344,6 +354,13 @@ machine build_guarded_len_callees(
     let m1_b0: u32 = |lpir|::append_block(program);
     |lpir|::begin_block_insts(program, m1_b0);
     let m1_b: u32 = |lpir|::append_inst(program, m1_b0, |lpir|::OP_PARAM, tys.mut_buf_ty, p_buf, 0u32, 0u64);
+    match mode == SYMBOLIC_VIEW_WRITES_LENGTH {
+        true -> {
+            let empty: u32 = |lpir|::append_inst(program, m1_b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, m1_b0, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, m1_b, empty, 0u64);
+        },
+        false -> {}
+    };
     let m1_len: u32 = |lpir|::append_inst(program, m1_b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, m1_b, 0u32, 0u64);
     let m1_arr: u32 = |lpir|::append_inst(program, m1_b0, |lpir|::OP_FIELD_READ, tys.arr8_ty, m1_b, 1u32, 0u64);
     let m1_z: u32 = |lpir|::append_inst(program, m1_b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
@@ -361,6 +378,7 @@ machine build_guarded_len_callees(
         param_local: p_slot,
         prefix_depth: 1u64,
         value_param: p_min,
+        strict: mode == SYMBOLIC_STRICT,
         lower: true,
         guard_field: |lpir|::GUARD_RESULT_BOOL,
         ..
@@ -393,6 +411,10 @@ machine build_guarded_len_caller(
     reaches |vm|::OsPageMemory
 {
     let l_flow: u32 = |lpir|::append_local(program, 4u32, tys.mut_flow_ty, true, false);
+    let slot: u32 = |lpir|::append_local(program, 6u32, |lowered_types|::TYPE_U64, true, false);
+    let other: u32 = |lpir|::append_local(program, 7u32, |lowered_types|::TYPE_U64, true, false);
+    _ = |lpir|::set_local_entry_range(program, (slot -| 1u32) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 7i128 });
+    _ = |lpir|::set_local_entry_range(program, (other -| 1u32) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 7i128 });
     let l_entries: u32 = |lpir|::append_local(program, 5u32, tys.mut_slice_ty, false, false);
     let b0: u32 = |lpir|::append_block(program);
     let b1: u32 = |lpir|::append_block(program);
@@ -400,18 +422,27 @@ machine build_guarded_len_caller(
 
     |lpir|::begin_block_insts(program, b0);
     let p_flow: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, tys.mut_flow_ty, l_flow, 0u32, 0u64);
-    let ensure_field: u32 = match mode == 4u8 {
+    let requested: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, slot, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, other, 0u32, 0u64);
+    let ensure_field: u32 = match mode == 4u8 || mode == SYMBOLIC_DIFFERENT_FIELD {
         true -> 1u32,
         false -> 0u32
     };
     let f_e0: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, tys.buf_ty, p_flow, ensure_field, 0u64);
     let b_e0: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_BORROW, tys.mut_buf_ty, f_e0, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
-    let c_min: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 3u64);
+    let c_min: u32 = match {
+        mode < SYMBOLIC_NEXT -> |lpir|::append_inst(program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 3u64),
+        mode == SYMBOLIC_SAME || mode == SYMBOLIC_STRICT -> requested,
+        _ -> {
+            let one: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+            |lpir|::append_inst(program, b0, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, requested, one, 0u64)
+        }
+    };
     _ = |lpir|::set_args_at(program, 0u64, b_e0);
     _ = |lpir|::set_args_at(program, 1u64, c_min);
     let v_ok: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_CALL, |lowered_types|::TYPE_BOOL, 20u32, 0u32, 2u64);
     let v_not: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_LOG_NOT, |lowered_types|::TYPE_BOOL, v_ok, 0u32, 0u64);
-    match mode == 2u8 {
+    match mode == 2u8 || mode == SYMBOLIC_FAILURE_EDGE {
         true -> |lpir|::set_block_terminator(program, b0, |lpir|::TERM_BRANCH, v_not, 0u32, b1, b2),
         false -> |lpir|::set_block_terminator(program, b0, |lpir|::TERM_BRANCH, v_not, 0u32, b2, b1)
     };
@@ -420,7 +451,7 @@ machine build_guarded_len_caller(
     let l_f1: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, tys.mut_flow_ty, l_flow, 0u32, 0u64);
     let f_e1: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_FIELD_READ, tys.buf_ty, l_f1, 0u32, 0u64);
     let b_e1: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_BORROW, tys.mut_buf_ty, f_e1, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
-    match mode == 3u8 {
+    match mode == 3u8 || mode == SYMBOLIC_INVALIDATED {
         true -> {
             let z_mut: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
             _ = |lpir|::append_inst(program, b1, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, b_e1, z_mut, 0u64);
@@ -430,7 +461,7 @@ machine build_guarded_len_caller(
     _ = |lpir|::set_args_at(program, 2u64, b_e1);
     program.arg_count = 3u32;
     let entries: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_CALL, tys.mut_slice_ty, 21u32, 2u32, 1u64);
-    _ = |lpir|::append_inst(program, b1, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_UNIT, l_entries, entries, 0u64);
+    _ = |lpir|::append_inst(program, b1, |lpir|::OP_STORE_LOCAL, tys.mut_slice_ty, l_entries, entries, 0u64);
     let c_val: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 42u64);
     match mode == 0u8 {
         true -> {
@@ -448,7 +479,11 @@ machine build_guarded_len_caller(
         true -> 3u64,
         false -> 2u64
     };
-    let c_idx: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, idx_const);
+    let c_idx: u32 = match {
+        mode < SYMBOLIC_NEXT -> |lpir|::append_inst(program, b1, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, idx_const),
+        mode == SYMBOLIC_DIFFERENT_VALUE -> |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, other, 0u32, 0u64),
+        _ -> |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, slot, 0u32, 0u64)
+    };
     _ = |lpir|::append_inst(program, b1, |lpir|::OP_INDEX_WRITE, |lowered_types|::TYPE_UNIT, e_w2, c_idx, c_val as u64);
     let r1: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
     |lpir|::set_block_terminator(program, b1, |lpir|::TERM_RETURN, r1, 0u32, 0u32, 0u32);
@@ -460,7 +495,7 @@ machine build_guarded_len_caller(
     _ = |lpir|::set_machines_at(
         program,
         2,
-        |fixture|::row(22u32, |lowered_types|::TYPE_U64, |fixture|::frame(3u32, 1u32, 2u32), |fixture|::block_range(2u32, b0, 3u32))
+        |fixture|::row(22u32, |lowered_types|::TYPE_U64, |fixture|::frame(3u32, 3u32, 4u32), |fixture|::block_range(2u32, b0, 3u32))
     );
     program.machine_count = 3u32;
 }
@@ -473,7 +508,7 @@ machine run_guarded_len_case(
 {
     mutable program: |lpir|::LoweredProgram = make_program();
     let tys: GuardedLenTypes = setup_guarded_len_types(@mutable program);
-    build_guarded_len_callees(@mutable program, tys);
+    build_guarded_len_callees(@mutable program, tys, mode);
     build_guarded_len_caller(@mutable program, tys, mode);
     check_and_release(move program)
 }
@@ -488,4 +523,178 @@ public machine test_guarded_bool_call_ensures_slice_length_twins()
     require_ok(run_guarded_len_case(2u8) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(run_guarded_len_case(3u8) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(run_guarded_len_case(4u8) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_symbolic_guarded_length_twins()
+    satisfies WindowAndGuardedLengthTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    require_ok(run_guarded_len_case(SYMBOLIC_NEXT) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_guarded_len_case(SYMBOLIC_SAME) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(run_guarded_len_case(SYMBOLIC_STRICT) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_guarded_len_case(SYMBOLIC_DIFFERENT_VALUE) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(run_guarded_len_case(SYMBOLIC_INVALIDATED) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(run_guarded_len_case(SYMBOLIC_DIFFERENT_FIELD) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(run_guarded_len_case(SYMBOLIC_FAILURE_EDGE) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+// A view that resets its own length can also fail its result contract.
+// Inspect the caller independently so an earlier refusal cannot mask an
+// invalid use of the guarded length at the index write.
+public machine test_view_must_preserve_guarded_field()
+    satisfies WindowAndGuardedLengthTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    check_caller(SYMBOLIC_NEXT, |cverdict|::CHECK_REFUSAL_NONE);
+    check_caller(SYMBOLIC_VIEW_WRITES_LENGTH, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    machine check_caller(
+        mode: u8,
+        expected: u8
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lpir|::LoweredProgram = make_program();
+        let types: GuardedLenTypes = setup_guarded_len_types(@mutable program);
+        build_guarded_len_callees(@mutable program, types, mode);
+        build_guarded_len_caller(@mutable program, types, mode);
+        mutable rows: [|cverdict|::CheckRefusal; 3];
+        require_ok(|checker|::diagnose_bodies(@program, |checker|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, @mutable rows[..]));
+        require_ok(rows[2].kind == expected);
+        require_ok(expected == |cverdict|::CHECK_REFUSAL_NONE || rows[2].machine_index == 3u32);
+        |lpir|::lowered_program_release(move program);
+    }
+}
+
+// The first call reads a scalar upper bound, the second returns the slice.
+// Only an unchanged field of the same buffer relates their results.
+public machine test_measured_length_twins()
+    satisfies WindowAndGuardedLengthTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    let accepted: u8 = |cverdict|::CHECK_REFUSAL_NONE;
+    let refused: u8 = |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    require_ok(measured_case(true, false, false, false) == accepted);
+    require_ok(measured_case(false, false, false, false) == refused);
+    require_ok(measured_case(false, true, false, false) == accepted);
+    require_ok(measured_case(true, false, true, false) == refused);
+    require_ok(measured_case(true, false, false, true) == refused);
+}
+
+machine measured_case(
+    strict: bool8,
+    predecessor: bool8,
+    sibling: bool8,
+    invalidate: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    let types: GuardedLenTypes = setup_guarded_len_types(@mutable program);
+    build_guarded_len_callees(@mutable program, types, SYMBOLIC_NEXT);
+    let shared: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        types.buf_ty,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    build_measure(@mutable program, shared);
+    build_measured_access(@mutable program, types, shared, strict, predecessor, sibling, invalidate);
+    check_and_release(move program)
+
+    machine build_measure(
+        program: @mutable |lpir|::LoweredProgram,
+        shared: u32
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        let buffer: u32 = |lpir|::append_local(program, 4u32, shared, true, false);
+        let body: u32 = |lpir|::append_block(program);
+        |lpir|::begin_block_insts(program, body);
+        let receiver: u32 = |lpir|::append_inst(program, body, |lpir|::OP_PARAM, shared, buffer, 0u32, 0u64);
+        let measured: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, receiver, 0u32, 0u64);
+        |lpir|::set_block_terminator(program, body, |lpir|::TERM_RETURN, measured, 0u32, 0u32, 0u32);
+        _ = |lpir|::set_machines_at(
+            program,
+            2,
+            |fixture|::row(22u32, |lowered_types|::TYPE_U64, |fixture|::parameters(3u32, 1u32), |fixture|::block_range(2u32, body, 1u32))
+        );
+        program.machine_count = 3u32;
+        require_ok(|lpir|::append_result_upper_bound_field(program, 2u64, buffer, 1u32, false, true));
+    }
+
+    machine build_measured_access(
+        program: @mutable |lpir|::LoweredProgram,
+        types: GuardedLenTypes,
+        shared: u32,
+        strict: bool8,
+        predecessor: bool8,
+        sibling: bool8,
+        invalidate: bool8
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        let integer: u32 = |lowered_types|::TYPE_U64;
+        let flow: u32 = |lpir|::append_local(program, 5u32, types.mut_flow_ty, true, false);
+        let slot: u32 = |lpir|::append_local(program, 6u32, integer, true, false);
+        _ = |lpir|::set_local_entry_range(program, (slot -| 1u32) as u64, |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 8i128 });
+        let entry: u32 = |lpir|::append_block(program);
+        let access: u32 = |lpir|::append_block(program);
+        let skip: u32 = |lpir|::append_block(program);
+        |lpir|::begin_block_insts(program, entry);
+        let parent: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, types.mut_flow_ty, flow, 0u32, 0u64);
+        let position: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, integer, slot, 0u32, 0u64);
+        let field: u32 = match sibling {
+            true -> 1u32,
+            false -> 0u32
+        };
+        let source: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_FIELD_READ, types.buf_ty, parent, field, 0u64);
+        let borrowed: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_BORROW, shared, source, |lowered_types|::REF_ACCESS_SHARED, 0u64);
+        require_ok(|lpir|::append_arg(program, borrowed));
+        let limit: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_CALL, integer, 22u32, 0u32, 1u64);
+        let operation: u8 = match strict {
+            true -> |lpir|::OP_LT,
+            false -> |lpir|::OP_LE
+        };
+        let guard: u32 = |lpir|::append_inst(program, entry, operation, |lowered_types|::TYPE_BOOL, position, limit, 0u64);
+        |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, guard, 0u32, access, skip);
+
+        |lpir|::begin_block_insts(program, access);
+        let reloaded: u32 = |lpir|::append_inst(program, access, |lpir|::OP_LOAD_LOCAL, types.mut_flow_ty, flow, 0u32, 0u64);
+        let buffer: u32 = |lpir|::append_inst(program, access, |lpir|::OP_FIELD_READ, types.buf_ty, reloaded, 0u32, 0u64);
+        let destination: u32 = |lpir|::append_inst(program, access, |lpir|::OP_BORROW, types.mut_buf_ty, buffer, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
+        match invalidate {
+            true -> {
+                let empty: u32 = |lpir|::append_inst(program, access, |lpir|::OP_CONST_UINT, integer, 0u32, 0u32, 0u64);
+                _ = |lpir|::append_inst(program, access, |lpir|::OP_FIELD_WRITE, integer, destination, empty, 0u64);
+            },
+            false -> {}
+        };
+        require_ok(|lpir|::append_arg(program, destination));
+        let view: u32 = |lpir|::append_inst(program, access, |lpir|::OP_CALL, types.mut_slice_ty, 21u32, 1u32, 1u64);
+        let cursor: u32 = |lpir|::append_inst(program, access, |lpir|::OP_LOAD_LOCAL, integer, slot, 0u32, 0u64);
+        let index: u32 = match predecessor {
+            true -> {
+                let one: u32 = |lpir|::append_inst(program, access, |lpir|::OP_CONST_UINT, integer, 0u32, 0u32, 1u64);
+                |lpir|::append_inst(program, access, |lpir|::OP_SUB, integer, cursor, one, 0u64)
+            },
+            false -> cursor
+        };
+        let value: u32 = |lpir|::append_inst(program, access, |lpir|::OP_INDEX_READ, integer, view, index, 0u64);
+        |lpir|::set_block_terminator(program, access, |lpir|::TERM_RETURN, value, 0u32, 0u32, 0u32);
+
+        |lpir|::begin_block_insts(program, skip);
+        let zero: u32 = |lpir|::append_inst(program, skip, |lpir|::OP_CONST_UINT, integer, 0u32, 0u32, 0u64);
+        |lpir|::set_block_terminator(program, skip, |lpir|::TERM_RETURN, zero, 0u32, 0u32, 0u32);
+        _ = |lpir|::set_machines_at(program, 3, |fixture|::row(23u32, integer, |fixture|::parameters(4u32, 2u32), |fixture|::block_range(3u32, entry, 3u32)));
+        program.machine_count = 4u32;
+    }
 }

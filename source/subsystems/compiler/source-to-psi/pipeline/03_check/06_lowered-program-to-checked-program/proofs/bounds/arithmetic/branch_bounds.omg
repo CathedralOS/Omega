@@ -1899,6 +1899,28 @@ public machine is_boolean_truth_branch(
         && branch.right.range.maximum == 1i128
 }
 
+// Keep the ordinary comparison with true for clients that use the
+// Boolean local. A result guard also needs the exact producing call.
+// The branch's positive edge accounts for negations and literal tests.
+public machine branch_call(
+    program: @|lowered_program|::LoweredProgram,
+    branch: Branch
+) -> u32 {
+    let candidate: u32 = match {
+        branch.op == |lowered_program|::OP_CALL -> branch.left_value,
+        is_boolean_truth_branch(branch) -> unique_immutable_init(program, branch.left_value),
+        _ -> 0u32
+    };
+    let outcome: u32 = match candidate != 0u32 && candidate <= program.inst_count && (candidate as u64) <= program.insts.length && |lowered_program|::insts_at(
+            program,
+            (candidate as u64) - 1u64
+        ).op == |lowered_program|::OP_CALL {
+        true -> candidate,
+        false -> 0u32
+    };
+    outcome
+}
+
 // Narrow an immutable local through a branch, also unwrapping immutable
 // Boolean bindings (`let ok = a && b; match ok`) and positive conjunctions
 // (`OP_LOG_AND`) / negated disjunctions (`OP_LOG_OR`). Mutable bindings fail

@@ -102,25 +102,30 @@ machine difference(
     }
 }
 
-machine exact_wide_nonnegative(
+// Signed addition and subtraction are monotone in each argument. Check
+// both endpoint pairs before computing the image. Comparing with the
+// shifted carrier limits also works when an operand is i128::MIN.
+machine exact_wide(
     operation: u8,
     first: |checks|::Interval,
     second: |checks|::Interval,
-    order: |branch_bounds|::Order
+    order: |branch_bounds|::Order,
+    signed: bool8
 ) -> |checks|::Interval {
     let maximum_i128: i128 = 170141183460469231731687303715884105727i128;
-    let outcome: |checks|::Interval = match first.known && second.known && first.minimum >= 0i128 && second.minimum >= 0i128 && first.minimum <= first.maximum
-            && second.minimum <= second.maximum {
+    let minimum_i128: i128 = -1i128 -% maximum_i128;
+    let nonnegative: bool8 = first.minimum >= 0i128 && second.minimum >= 0i128;
+    let outcome: |checks|::Interval = match first.known && second.known && (signed || nonnegative) && first.minimum <= first.maximum && second.minimum <= second.maximum {
         false -> |checks|::Interval { .. },
         true ->
             match {
-                operation == |lowered_program|::OP_ADD && first.maximum <= maximum_i128 -% second.maximum ->
+                operation == |lowered_program|::OP_ADD && (second.minimum >= 0i128 || first.minimum >= minimum_i128 -% second.minimum) && (second.maximum <= 0i128 || first.maximum <= maximum_i128 -% second.maximum) ->
                     |checks|::Interval {
                         known: true,
                         minimum: first.minimum +% second.minimum,
                         maximum: first.maximum +% second.maximum
                     },
-                operation == |lowered_program|::OP_SUB && (first.minimum >= second.maximum || !order.less) -> {
+                operation == |lowered_program|::OP_SUB && nonnegative && (first.minimum >= second.maximum || !order.less) -> {
                     let lower_bound: i128 = match {
                         first.minimum >= second.maximum -> first.minimum -% second.maximum,
                         order.equal -> 0i128,
@@ -135,7 +140,13 @@ machine exact_wide_nonnegative(
                         false -> |checks|::Interval { .. }
                     }
                 },
-                operation == |lowered_program|::OP_MUL && (first.maximum == 0i128 || second.maximum <= maximum_i128 / first.maximum) ->
+                operation == |lowered_program|::OP_SUB && signed && (second.maximum <= 0i128 || first.minimum >= minimum_i128 +% second.maximum) && (second.minimum >= 0i128 || first.maximum <= maximum_i128 +% second.minimum) ->
+                    |checks|::Interval {
+                        known: true,
+                        minimum: first.minimum -% second.maximum,
+                        maximum: first.maximum -% second.minimum
+                    },
+                operation == |lowered_program|::OP_MUL && nonnegative && (first.maximum == 0i128 || second.maximum <= maximum_i128 / first.maximum) ->
                     |checks|::Interval {
                         known: true,
                         minimum: first.minimum *% second.minimum,
@@ -156,7 +167,7 @@ public machine exact(
     signed: bool8
 ) -> |checks|::Interval {
     let outcome: |checks|::Interval = match width == 128u32 {
-        true -> exact_wide_nonnegative(operation, first, second, order),
+        true -> exact_wide(operation, first, second, order, signed),
         false -> {
             let carrier: |proof|::IntegerCarrierSpec = match signed {
                 true -> |proof|::carrier_signed(width as u64),
