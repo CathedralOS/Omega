@@ -63,6 +63,24 @@ public const EMIT_OK: u32 = |stage04_emit|::EMIT_OK;
 public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL;
 public const EMIT_REFUSAL_NATIVE_PCC: u32 = 411u32;
 
+const MAX_ADMITTED_SLICE_LEN: u64 = 4294967295u64;
+
+machine max_admitted_cap(
+    minimum: u64,
+    needed: u64
+) -> u64
+    ensures result <= MAX_ADMITTED_SLICE_LEN
+{
+    let raw: u64 = match needed > minimum {
+        true -> needed,
+        false -> minimum
+    };
+    transition raw > MAX_ADMITTED_SLICE_LEN {
+        true -> MAX_ADMITTED_SLICE_LEN,
+        false -> raw
+    }
+}
+
 public data BoundDynBufs [linear] {
     slab: |page_slab|::PageHetero8<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u8>;
 }
@@ -307,7 +325,14 @@ public machine bt_alloc(
 }
 
 data AbstractProgramBuffers [linear] {
-    slab: |page_slab|::PageHetero8<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>;
+    functions: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>;
+    blocks: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>;
+    terminators: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>;
+    operations: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>;
+    arguments: |dynamic_buffer|::DynamicBuffer<u32>;
+    bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
+    facts: |dynamic_buffer|::DynamicBuffer<|proof|::AcceptedObligationFactRecord>;
+    types: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 data AbstractProgramBuffersOutcome {
@@ -320,22 +345,149 @@ machine ab_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let AbstractProgramBuffers { slab } = move buffers;
-    |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move slab);
+    let AbstractProgramBuffers {
+        functions,
+        blocks,
+        terminators,
+        operations,
+        arguments,
+        bindings,
+        facts,
+        types
+    } = move buffers;
+    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+    |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+    |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+    |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
+    |dynamic_buffer|::release::<u32>(move arguments);
+    |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+    |dynamic_buffer|::release::<|proof|::AcceptedObligationFactRecord>(move facts);
+    |dynamic_buffer|::release::<u8>(move types);
 }
 
 machine ab_alloc(
+    function_capacity: u64,
+    block_capacity: u64,
+    operation_capacity: u64,
+    argument_capacity: u64,
+    binding_capacity: u64,
+    fact_capacity: u64,
+    type_capacity: u64
 ) -> AbstractProgramBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AbstractProgramBuffersOutcome = match |page_slab|::alloc_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |
-    proof|::AcceptedObligationFactRecord, u8>(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS, |abstract_ir|::MAX_ABSTRACT_BLOCKS, |abstract_ir|::MAX_ABSTRACT_BLOCKS, |abstract_ir|::MAX_ABSTRACT_OPERATIONS, |abstract_ir|::MAX_ABSTRACT_OPERATIONS, |abstract_ir|::MAX_ABSTRACT_OPERATIONS, |abstract_ir|::MAX_INTEGER_EVIDENCE, 65536u64) {
-        |page_slab|::PageHetero8Outcome::Failed -> AbstractProgramBuffersOutcome::Failed, |page_slab|::PageHetero8Outcome::Ok { slab } -> AbstractProgramBuffersOutcome::Ok {
-            bufs: AbstractProgramBuffers { slab: move slab }
-        }
-    }
-    ;
+    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractFunctionEntry>(function_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> AbstractProgramBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as functions } ->
+            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractBlockEntry>(block_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                    AbstractProgramBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as blocks } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(block_capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                            |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                            AbstractProgramBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as terminators } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractOperationEntry>(operation_capacity) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+                                    AbstractProgramBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as operations } ->
+                                    ab_alloc_tail(
+                                        move functions,
+                                        move blocks,
+                                        move terminators,
+                                        move operations,
+                                        argument_capacity,
+                                        binding_capacity,
+                                        fact_capacity,
+                                        type_capacity
+                                    )
+                            }
+                    }
+            }
+    };
     outcome
+
+    machine ab_alloc_tail(
+        functions: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
+        blocks: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>,
+        terminators: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>,
+        operations: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>,
+        argument_capacity: u64,
+        binding_capacity: u64,
+        fact_capacity: u64,
+        type_capacity: u64
+    ) -> AbstractProgramBuffersOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(argument_capacity) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+                |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
+                AbstractProgramBuffersOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } ->
+                match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(binding_capacity) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                        |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                        |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+                        |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
+                        |dynamic_buffer|::release::<u32>(move arguments);
+                        AbstractProgramBuffersOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } ->
+                        match |dynamic_buffer|::allocate_zeroed::<|proof|::AcceptedObligationFactRecord>(fact_capacity) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                                |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                                |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+                                |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
+                                |dynamic_buffer|::release::<u32>(move arguments);
+                                |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                                AbstractProgramBuffersOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as facts } ->
+                                match |dynamic_buffer|::allocate_zeroed::<u8>(type_capacity) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                                        |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                                        |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+                                        |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
+                                        |dynamic_buffer|::release::<u32>(move arguments);
+                                        |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                                        |dynamic_buffer|::release::<|proof|::AcceptedObligationFactRecord>(move facts);
+                                        AbstractProgramBuffersOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as types } ->
+                                        AbstractProgramBuffersOutcome::Ok {
+                                            bufs: AbstractProgramBuffers {
+                                                functions: move functions,
+                                                blocks: move blocks,
+                                                terminators: move terminators,
+                                                operations: move operations,
+                                                arguments: move arguments,
+                                                bindings: move bindings,
+                                                facts: move facts,
+                                                types: move types
+                                            }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
 }
 
 machine run_riscv64_pipeline(
@@ -587,7 +739,7 @@ machine run_canonical_native_pipeline_with_checked_psi(
         };
         let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
         let outcome: CanonicalNativeResult = match {
-            admitted_functions.length != |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || admitted_blocks.length != |abstract_ir|::MAX_ABSTRACT_BLOCKS || admitted_operations.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_bindings.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_arguments.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_evidence_index.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_evidence_rows.length != |abstract_ir|::MAX_INTEGER_EVIDENCE ->
+            admitted_functions.length > MAX_ADMITTED_SLICE_LEN || admitted_blocks.length > MAX_ADMITTED_SLICE_LEN || admitted_operations.length > MAX_ADMITTED_SLICE_LEN || admitted_bindings.length > MAX_ADMITTED_SLICE_LEN || admitted_arguments.length > MAX_ADMITTED_SLICE_LEN || admitted_evidence_index.length > MAX_ADMITTED_SLICE_LEN || admitted_evidence_rows.length > MAX_ADMITTED_SLICE_LEN || input.function_count > admitted_functions.length || input.block_count > admitted_blocks.length || input.operation_count > admitted_operations.length || input.bindings.count > admitted_bindings.length || input.arguments.count > admitted_arguments.length || input.operation_count > admitted_evidence_index.length || input.evidence_count > admitted_evidence_rows.length ->
                 CanonicalNativeResult {
                     failed_stage: STAGE_ADMIT,
                     status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
@@ -709,7 +861,7 @@ machine run_non_riscv64_pipeline_alpha_or_err(
     let published: |publication|::PublishedEntry = |pcc_gate|::published_entry_from_input(input);
     let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
     let outcome: CanonicalNativeResult = match {
-        admitted_functions.length != |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || admitted_blocks.length != |abstract_ir|::MAX_ABSTRACT_BLOCKS || admitted_operations.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_bindings.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_arguments.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_evidence_index.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_evidence_rows.length != |abstract_ir|::MAX_INTEGER_EVIDENCE ->
+        admitted_functions.length > MAX_ADMITTED_SLICE_LEN || admitted_blocks.length > MAX_ADMITTED_SLICE_LEN || admitted_operations.length > MAX_ADMITTED_SLICE_LEN || admitted_bindings.length > MAX_ADMITTED_SLICE_LEN || admitted_arguments.length > MAX_ADMITTED_SLICE_LEN || admitted_evidence_index.length > MAX_ADMITTED_SLICE_LEN || admitted_evidence_rows.length > MAX_ADMITTED_SLICE_LEN || input.function_count > admitted_functions.length || input.block_count > admitted_blocks.length || input.operation_count > admitted_operations.length || input.bindings.count > admitted_bindings.length || input.arguments.count > admitted_arguments.length || input.operation_count > admitted_evidence_index.length || input.evidence_count > admitted_evidence_rows.length ->
             CanonicalNativeResult {
                 failed_stage: STAGE_ADMIT,
                 status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
@@ -812,7 +964,14 @@ machine run_wasm_pipeline(
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
-    let selected_outcome: CanonicalNativeResult = match ab_alloc() {
+    let fn_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS, input.function_count);
+    let blk_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_ABSTRACT_BLOCKS, input.block_count);
+    let op_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_ABSTRACT_OPERATIONS, input.operation_count);
+    let arg_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_ABSTRACT_OPERATIONS, input.arguments.count);
+    let bind_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_ABSTRACT_OPERATIONS, input.bindings.count);
+    let fact_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_INTEGER_EVIDENCE, op_cap);
+    let type_cap: u64 = max_admitted_cap(65536u64, admitted_types.length);
+    let selected_outcome: CanonicalNativeResult = match ab_alloc(fn_cap, blk_cap, op_cap, arg_cap, bind_cap, fact_cap, type_cap) {
         AbstractProgramBuffersOutcome::Failed ->
             CanonicalNativeResult {
                 failed_stage: STAGE_ADMIT,
@@ -822,14 +981,14 @@ machine run_wasm_pipeline(
             },
         AbstractProgramBuffersOutcome::Ok { bufs as raw } -> {
             mutable buffers: AbstractProgramBuffers = move raw;
-            let abstract_functions: @mutable [|abstract_ir|::AbstractFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable buffers.slab.tree.lo.lo.a);
-            let abstract_blocks: @mutable [|abstract_ir|::AbstractBlockEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable buffers.slab.tree.lo.lo.b);
-            let abstract_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable buffers.slab.tree.lo.hi.a);
-            let abstract_operations: @mutable [|abstract_ir|::AbstractOperationEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable buffers.slab.tree.lo.hi.b);
-            let ab_arguments: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable buffers.slab.tree.hi.lo.a);
-            let ab_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable buffers.slab.tree.hi.lo.b);
-            let ab_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |page_slab|::as_chunk_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable buffers.slab.tree.hi.hi.a);
-            let ab_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable buffers.slab.tree.hi.hi.b);
+            let abstract_functions: @mutable [|abstract_ir|::AbstractFunctionEntry] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable buffers.functions);
+            let abstract_blocks: @mutable [|abstract_ir|::AbstractBlockEntry] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable buffers.blocks);
+            let abstract_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable buffers.terminators);
+            let abstract_operations: @mutable [|abstract_ir|::AbstractOperationEntry] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable buffers.operations);
+            let ab_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.arguments);
+            let ab_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable buffers.bindings);
+            let ab_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |dynamic_buffer|::as_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable buffers.facts);
+            let ab_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.types);
             let outcome: CanonicalNativeResult = run_wasm_pipeline_with_ab(
                 input,
                 admitted_types,
@@ -2926,13 +3085,13 @@ machine run_hosted_stream_encode_phase(
     workspace: @mutable CanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> StreamPhaseOutcome
-    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
     reaches |virtual_memory|::OsPageMemory
 {
     let fn_count: u64 = input.function_count;
@@ -3061,13 +3220,13 @@ machine run_hosted_stream_encode_phase(
     ) -> StreamPhaseOutcome
         requires input.function_count <= sorted_ids.length
             && input.function_count <= sorted_indices.length
-            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
         reaches |virtual_memory|::OsPageMemory
     {
         let abi: u8 = abi_for_profile(selected_profile);
@@ -3135,13 +3294,13 @@ machine run_hosted_stream_encode_phase(
     ) -> StreamPhaseOutcome
         requires input.function_count <= sorted_ids.length
             && input.function_count <= sorted_indices.length
-            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
         reaches |virtual_memory|::OsPageMemory
     {
         let s_si_fn: @mutable [|selected_ir|::SelectedFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable slabs.si_bufs.slab.tree.lo.lo.a);
@@ -3457,13 +3616,13 @@ machine run_hosted_streamed_pipeline(
     pcc_text_out: @mutable [u8],
     pcc_witness_out: @mutable [u8]
 ) -> CanonicalNativeResult
-    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: CanonicalNativeResult = match alloc_emit_link_bufs(input.function_count) {
@@ -3554,13 +3713,13 @@ machine run_alpha_canonical_pipeline(
     workspace: @mutable CanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> CanonicalNativeResult
-    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: CanonicalNativeResult = match alloc_alpha_slabs() {
@@ -3611,13 +3770,13 @@ machine run_alpha_canonical_pipeline(
         workspace: @mutable CanonicalNativeWorkspace,
         image_output: @mutable [u8]
     ) -> CanonicalNativeResult
-        requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        requires ad_fns.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
         reaches |virtual_memory|::OsPageMemory
     {
         let bt_fn: @mutable [|abstract_ir|::AbstractFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable slabs.bt_bufs.slab.tree.lo.lo.a);

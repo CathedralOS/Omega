@@ -39,8 +39,110 @@ public data PsiartCanonicalNativeWorkspace {
     pipeline_workspace: |driver|::CanonicalNativeWorkspace;
 }
 
+const MAX_ADMITTED_SLICE_LEN: u64 = 4294967295u64;
+const MAX_EVIDENCE_ROWS_U16: u64 = 65535u64;
+
+data AdmittedInputCapacities [copy] {
+    types: u64;
+    bindings: u64;
+    arguments: u64;
+    evidence_index: u64;
+    evidence_rows: u64;
+    functions: u64;
+    blocks: u64;
+    operations: u64;
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine clamp_admitted_len(
+    requested: u64
+) -> u64
+    ensures result <= MAX_ADMITTED_SLICE_LEN
+{
+    transition requested > MAX_ADMITTED_SLICE_LEN {
+        true -> MAX_ADMITTED_SLICE_LEN,
+        false -> requested
+    }
+}
+
+machine sat_mul_u64(
+    value: u64,
+    factor: u64
+) -> u64
+    requires factor <= 64u64
+    ensures result <= MAX_ADMITTED_SLICE_LEN
+{
+    let outcome: u64 = match value > MAX_ADMITTED_SLICE_LEN {
+        true -> MAX_ADMITTED_SLICE_LEN,
+        false -> clamp_admitted_len(value * factor)
+    };
+    outcome
+}
+
+machine sum_scalar_block_ops(
+    block_rows: @[|scalar_body|::ScalarBlock],
+    limit: u64,
+    index: u64,
+    total: u64
+) -> u64
+    requires index <= limit && limit <= block_rows.length
+    terminates by limit - index
+{
+    transition index < limit {
+        false -> total,
+        true -> sum_scalar_block_ops(block_rows, limit, index + 1u64, total +| block_rows[index].op_count)
+    }
+}
+
+machine compute_admitted_capacities(
+    function_count: u64,
+    block_count: u64,
+    block_rows: @[|scalar_body|::ScalarBlock],
+    argument_buffer_len: u64,
+    parameter_buffer_len: u64
+) -> AdmittedInputCapacities {
+    let scan_limit: u64 = match block_count <= block_rows.length {
+        true -> block_count,
+        false -> block_rows.length
+    };
+    let live_ops: u64 = sum_scalar_block_ops(block_rows, scan_limit, 0u64, 0u64);
+    let functions_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS, function_count));
+    let blocks_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::MAX_ABSTRACT_BLOCKS, sat_mul_u64(block_count, 2u64)));
+    let ops_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::MAX_ABSTRACT_OPERATIONS, sat_mul_u64(live_ops, 3u64) +| 8192u64));
+    let args_cap: u64 = clamp_admitted_len(max_u64(sat_mul_u64(ops_cap, 2u64), argument_buffer_len));
+    let param_headroom: u64 = max_u64(parameter_buffer_len, sat_mul_u64(function_count, 16u64));
+    let bindings_cap: u64 = clamp_admitted_len(max_u64(ops_cap, ops_cap +| param_headroom));
+    let types_cap: u64 = clamp_admitted_len(max_u64(65536u64, sat_mul_u64(ops_cap, 2u64)));
+    AdmittedInputCapacities {
+        types: types_cap,
+        bindings: bindings_cap,
+        arguments: args_cap,
+        evidence_index: ops_cap,
+        evidence_rows: MAX_EVIDENCE_ROWS_U16,
+        functions: functions_cap,
+        blocks: blocks_cap,
+        operations: ops_cap
+    }
+}
+
 data AdmittedInputBuffers [linear] {
-    slab: |page_slab|::PageHetero8<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>;
+    types: |dynamic_buffer|::DynamicBuffer<u8>;
+    bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
+    arguments: |dynamic_buffer|::DynamicBuffer<u32>;
+    evidence_index: |dynamic_buffer|::DynamicBuffer<u16>;
+    evidence_rows: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::IntegerEvidence>;
+    functions: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>;
+    blocks: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput>;
+    operations: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedOpInput>;
 }
 
 data AdmittedInputBuffersOutcome {
@@ -53,28 +155,131 @@ machine ad_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let AdmittedInputBuffers { slab } = move buffers;
-    |page_slab|::release_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(move slab);
+    let AdmittedInputBuffers {
+        types,
+        bindings,
+        arguments,
+        evidence_index,
+        evidence_rows,
+        functions,
+        blocks,
+        operations
+    } = move buffers;
+    |dynamic_buffer|::release::<u8>(move types);
+    |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+    |dynamic_buffer|::release::<u32>(move arguments);
+    |dynamic_buffer|::release::<u16>(move evidence_index);
+    |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move evidence_rows);
+    |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions);
+    |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blocks);
+    |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move operations);
 }
 
 machine ad_alloc(
+    caps: AdmittedInputCapacities
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |page_slab|::alloc_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(
-            65536u64,
-            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
-            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
-            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
-            |abstract_ir|::MAX_INTEGER_EVIDENCE,
-            |abstract_ir|::MAX_ABSTRACT_FUNCTIONS,
-            |abstract_ir|::MAX_ABSTRACT_BLOCKS,
-            |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        ) {
-        |page_slab|::PageHetero8Outcome::Failed -> AdmittedInputBuffersOutcome::Failed,
-        |page_slab|::PageHetero8Outcome::Ok { slab } -> AdmittedInputBuffersOutcome::Ok { bufs: AdmittedInputBuffers { slab: move slab } }
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(caps.types) {
+        |dynamic_buffer|::CreateOutcome::Failed -> AdmittedInputBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as types } ->
+            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(caps.bindings) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move types);
+                    AdmittedInputBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(caps.arguments) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move types);
+                            |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                            AdmittedInputBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u16>(caps.evidence_index) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move types);
+                                    |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                                    |dynamic_buffer|::release::<u32>(move arguments);
+                                    AdmittedInputBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as evidence_index } ->
+                                    ad_alloc_tail(caps, move types, move bindings, move arguments, move evidence_index)
+                            }
+                    }
+            }
     };
     outcome
+
+    machine ad_alloc_tail(
+        caps: AdmittedInputCapacities,
+        types: |dynamic_buffer|::DynamicBuffer<u8>,
+        bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>,
+        arguments: |dynamic_buffer|::DynamicBuffer<u32>,
+        evidence_index: |dynamic_buffer|::DynamicBuffer<u16>
+    ) -> AdmittedInputBuffersOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(caps.evidence_rows) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u8>(move types);
+                |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                |dynamic_buffer|::release::<u32>(move arguments);
+                |dynamic_buffer|::release::<u16>(move evidence_index);
+                AdmittedInputBuffersOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as evidence_rows } ->
+                match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AdmittedFunctionInput>(caps.functions) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u8>(move types);
+                        |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                        |dynamic_buffer|::release::<u32>(move arguments);
+                        |dynamic_buffer|::release::<u16>(move evidence_index);
+                        |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move evidence_rows);
+                        AdmittedInputBuffersOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as functions } ->
+                        match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AdmittedBlockInput>(caps.blocks) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u8>(move types);
+                                |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                                |dynamic_buffer|::release::<u32>(move arguments);
+                                |dynamic_buffer|::release::<u16>(move evidence_index);
+                                |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move evidence_rows);
+                                |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions);
+                                AdmittedInputBuffersOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as blocks } ->
+                                match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AdmittedOpInput>(caps.operations) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u8>(move types);
+                                        |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                                        |dynamic_buffer|::release::<u32>(move arguments);
+                                        |dynamic_buffer|::release::<u16>(move evidence_index);
+                                        |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move evidence_rows);
+                                        |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions);
+                                        |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blocks);
+                                        AdmittedInputBuffersOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as operations } ->
+                                        AdmittedInputBuffersOutcome::Ok {
+                                            bufs: AdmittedInputBuffers {
+                                                types: move types,
+                                                bindings: move bindings,
+                                                arguments: move arguments,
+                                                evidence_index: move evidence_index,
+                                                evidence_rows: move evidence_rows,
+                                                functions: move functions,
+                                                blocks: move blocks,
+                                                operations: move operations
+                                            }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
 }
 
 machine failed_bridge(
@@ -517,13 +722,13 @@ machine lower_loaded_rows_into_ad(
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> |admitted_bridge|::BlockTranslationStatus
-    requires admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
     reaches |virtual_memory|::OsPageMemory
 {
     let block_rows: @mutable [|scalar_body|::ScalarBlock] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable rows.blocks.block_rows);
@@ -641,25 +846,32 @@ public machine compile_saved_psi_capture_pcc(
                 RowsOutcome::Failed { code, site } -> failed_bridge(code, site, request.selected_profile),
                 RowsOutcome::Ok { rows as storage } -> {
                     mutable rows: SavedRows = move storage;
-                    match ad_alloc() {
+                    let ad_caps: AdmittedInputCapacities = compute_admitted_capacities(
+                        scratch.summary.count,
+                        scratch.summary.blocks.count,
+                        |dynamic_buffer|::as_slice::<|scalar_body|::ScalarBlock>(@rows.blocks.block_rows),
+                        rows.arguments.length,
+                        rows.parameters.length
+                    );
+                    match ad_alloc(ad_caps) {
                         AdmittedInputBuffersOutcome::Failed -> {
                             release_rows(move rows);
                             failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile)
                         },
                         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
                             mutable admitted_buffers: AdmittedInputBuffers = move ad_raw;
-                            let admitted_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable admitted_buffers.slab.tree.lo.lo.a);
-                            let admitted_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_buffers.slab.tree.lo.lo.b);
-                            let admitted_arguments: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable admitted_buffers.slab.tree.lo.hi.a);
-                            let admitted_evidence_index: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable admitted_buffers.slab.tree.lo.hi.b);
-                            let admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.slab.tree.hi.lo.a);
-                            let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.slab.tree.hi.lo.b);
-                            let admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.slab.tree.hi.hi.a);
-                            let admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.slab.tree.hi.hi.b);
-                            let ad_ok: bool8 = admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-                                && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-                                && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-                                && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE;
+                            let admitted_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable admitted_buffers.types);
+                            let admitted_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_buffers.bindings);
+                            let admitted_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable admitted_buffers.arguments);
+                            let admitted_evidence_index: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable admitted_buffers.evidence_index);
+                            let admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.evidence_rows);
+                            let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
+                            let admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.blocks);
+                            let admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.operations);
+                            let ad_ok: bool8 = admitted_operations.length <= MAX_ADMITTED_SLICE_LEN && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+                                && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+                                && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+                                && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN;
                             let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ok {
                                 false -> |admitted_bridge|::BlockTranslationStatus {
                                         ok: false,
@@ -776,10 +988,10 @@ public machine compile_saved_psi_with_ad(
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> |driver|::CanonicalNativeResult
-    requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires ad_ops.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
+        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: |driver|::CanonicalNativeResult = match image_output.length == 0u64 {
@@ -797,19 +1009,29 @@ public machine compile_saved_psi_with_ad(
                 RowsOutcome::Failed { code, site } -> failed_bridge(code, site, request.selected_profile),
                 RowsOutcome::Ok { rows as storage } -> {
                     mutable rows: SavedRows = move storage;
-                    match ad_alloc() {
+                    let ad_caps: AdmittedInputCapacities = AdmittedInputCapacities {
+                        types: clamp_admitted_len(max_u64(65536u64, sat_mul_u64(ad_ops.length, 2u64))),
+                        bindings: 1u64,
+                        arguments: 1u64,
+                        evidence_index: clamp_admitted_len(max_u64(1u64, ad_ops.length)),
+                        evidence_rows: MAX_EVIDENCE_ROWS_U16,
+                        functions: clamp_admitted_len(max_u64(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS, scratch.summary.count)),
+                        blocks: 1u64,
+                        operations: 1u64
+                    };
+                    match ad_alloc(ad_caps) {
                         AdmittedInputBuffersOutcome::Failed -> {
                             release_rows(move rows);
                             failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile)
                         },
                         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
                             mutable admitted_buffers: AdmittedInputBuffers = move ad_raw;
-                            let admitted_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable admitted_buffers.slab.tree.lo.lo.a);
-                            let admitted_evidence_index: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable admitted_buffers.slab.tree.lo.hi.b);
-                            let admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.slab.tree.hi.lo.a);
-                            let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.slab.tree.hi.lo.b);
-                            let ad_ok: bool8 = admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-                                && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE;
+                            let admitted_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable admitted_buffers.types);
+                            let admitted_evidence_index: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable admitted_buffers.evidence_index);
+                            let admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.evidence_rows);
+                            let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
+                            let ad_ok: bool8 = admitted_functions.length <= MAX_ADMITTED_SLICE_LEN && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+                                && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN;
                             let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ok {
                                 false -> |admitted_bridge|::BlockTranslationStatus {
                                         ok: false,
@@ -1107,22 +1329,28 @@ machine emit_inspected_program(
 ) -> |driver|::CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
-    let selected_outcome: |driver|::CanonicalNativeResult = match ad_alloc() {
+    let ad_caps: AdmittedInputCapacities = compute_admitted_capacities(
+        program.count,
+        program.blocks.count,
+        @block_rows[..],
+        arguments.length,
+        parameters.length
+    );
+    let selected_outcome: |driver|::CanonicalNativeResult = match ad_alloc(ad_caps) {
         AdmittedInputBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
             mutable admitted_buffers: AdmittedInputBuffers = move ad_raw;
-            let admitted_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable admitted_buffers.slab.tree.lo.lo.a);
-            let admitted_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_buffers.slab.tree.lo.lo.b);
-            let admitted_arguments: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable admitted_buffers.slab.tree.lo.hi.a);
-            let admitted_evidence_index: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable admitted_buffers.slab.tree.lo.hi.b);
-            let admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.slab.tree.hi.lo.a);
-            let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.slab.tree.hi.lo.b);
-            let admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.slab.tree.hi.hi.a);
-            let admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.slab.tree.hi.hi.b);
-            let outcome: |driver|::CanonicalNativeResult = match admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-                    && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-                    && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-                    && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+            let admitted_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable admitted_buffers.types);
+            let admitted_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_buffers.bindings);
+            let admitted_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable admitted_buffers.arguments);
+            let admitted_evidence_index: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable admitted_buffers.evidence_index);
+            let admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.evidence_rows);
+            let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
+            let admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.blocks);
+            let admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.operations);
+            let outcome: |driver|::CanonicalNativeResult = match admitted_operations.length <= MAX_ADMITTED_SLICE_LEN && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+                    && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+                    && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN {
                 false -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
                 true ->
                     emit_inspected_program_with_ad(
@@ -1199,13 +1427,13 @@ machine emit_inspected_program_with_ad(
     pipeline: @mutable |driver|::CanonicalNativeWorkspace,
     output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult
-    requires admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
+        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
     reaches |virtual_memory|::OsPageMemory
 {
     mutable declarations: |publication|::ExternalImportTable = imports.table;
@@ -1346,22 +1574,28 @@ public machine compile_program_wasm_with_imports(
         ) {
         false -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0, selected_profile),
         true -> {
-            match ad_alloc() {
+            let ad_caps: AdmittedInputCapacities = compute_admitted_capacities(
+                program.count,
+                program.blocks.count,
+                @block_rows[..],
+                arguments.length,
+                parameters.length
+            );
+            match ad_alloc(ad_caps) {
                 AdmittedInputBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
                 AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
                     mutable admitted_buffers: AdmittedInputBuffers = move ad_raw;
-                    let admitted_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable admitted_buffers.slab.tree.lo.lo.a);
-                    let admitted_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_buffers.slab.tree.lo.lo.b);
-                    let admitted_arguments: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable admitted_buffers.slab.tree.lo.hi.a);
-                    let admitted_evidence_index: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable admitted_buffers.slab.tree.lo.hi.b);
-                    let admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.slab.tree.hi.lo.a);
-                    let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.slab.tree.hi.lo.b);
-                    let admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.slab.tree.hi.hi.a);
-                    let admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.slab.tree.hi.hi.b);
-                    let admitted_ok: bool8 = admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-                        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-                        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-                        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE;
+                    let admitted_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable admitted_buffers.types);
+                    let admitted_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_buffers.bindings);
+                    let admitted_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable admitted_buffers.arguments);
+                    let admitted_evidence_index: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable admitted_buffers.evidence_index);
+                    let admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.evidence_rows);
+                    let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
+                    let admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.blocks);
+                    let admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.operations);
+                    let admitted_ok: bool8 = admitted_operations.length <= MAX_ADMITTED_SLICE_LEN && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
+                        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
+                        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN;
                     let lowered: |admitted_bridge|::BlockTranslationStatus = match admitted_ok {
                         false -> |admitted_bridge|::BlockTranslationStatus { ok: false, .. },
                         true ->
