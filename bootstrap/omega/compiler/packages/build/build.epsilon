@@ -974,8 +974,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     machine validate_scope() {
         transition self.build.scope {
             OmegaBuildScope::Standalone{unit, name} -> pinned(unit, self.parser.sources.valid(source))
-            OmegaBuildScope::CheckedProduct{unit, name} -> pinned(unit, self.parser.sources.valid_unit(source,
-                self.parser.sources.units[config - 1].end, self.parser.sources.units[config]))
+            OmegaBuildScope::CheckedProduct{unit, name} -> pinned(unit, self.parser.sources.valid_snapshot_build(source, config))
             OmegaBuildScope::RequestOwner{package} -> snapshot(package)
         }
     }
