@@ -1608,3 +1608,139 @@ fn multi_pred_join_forwards_single_write_structural_parameter_and_dse_elides_ent
         "PrefetchRead on branch path is not a call/barrier and must still forward into join"
     );
 }
+
+#[test]
+fn edge_transfer_forwards_edge_snapshot_load_and_elides_inlined_and_snapshot_stores() {
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedInstructionProvenance,
+        SelectedInstructionProvenanceData, SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId};
+
+    let psi_edge = EdgeId::new(7).unwrap();
+    let snapshot_slot = LocalStorageSlotId::EdgeSnapshot {
+        edge: psi_edge,
+        binding_index: 0,
+    };
+    let inlined_slot = LocalStorageSlotId::Inlined {
+        call_site: 4,
+        slot_index: 0,
+    };
+    let edge_prov = || {
+        SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+            edges: vec![psi_edge],
+            ..Default::default()
+        })
+    };
+
+    let mut store_inlined = LOCAL.with_operands(
+        3,
+        SelectedInstructionKind::Store64 {
+            slot: FrameStorageSlotId::Local(inlined_slot),
+            byte_offset: 0,
+        },
+        vec![op(0, 0, RegisterOperandAccess::Use)],
+    );
+    store_inlined.provenance = edge_prov();
+
+    let mut store_snapshot = LOCAL.with_operands(
+        4,
+        SelectedInstructionKind::Store {
+            byte_offset: 0,
+            byte_size: 8,
+        },
+        vec![
+            op(0, 1, RegisterOperandAccess::Use),
+            op(1, 0, RegisterOperandAccess::Use),
+        ],
+    );
+    store_snapshot.provenance = edge_prov();
+
+    let mut load_snapshot = LOCAL.load64(5, 0, 1, 2);
+    load_snapshot.provenance = edge_prov();
+
+    let b0_insts = vec![
+        LOCAL.unsigned(0, 42, 0),
+        LOCAL.local_address(1, snapshot_slot, 0, 1),
+        store_inlined,
+        store_snapshot,
+        load_snapshot,
+    ];
+    let b1_insts = vec![LOCAL.wrap_add(6, 2, 0, 3)];
+    let virtual_registers = vec![
+        vreg(0, 0, u64_ty()),
+        vreg(1, 1, u64_ty()),
+        vreg(2, 5, u64_ty()),
+        vreg(3, 6, u64_ty()),
+    ];
+    let mut func = make_view_function(b1_insts, virtual_registers, Vec::new(), 3);
+    let ret_term = func.blocks[0].terminator.clone();
+    let cont_insts = std::mem::take(&mut func.blocks[0].instructions);
+    func.blocks[0].origin = SelectedBlockOrigin::EdgeTransfer {
+        edge: psi_edge,
+        target: BlockId::new(2).unwrap(),
+    };
+    func.blocks[0].instructions = b0_insts;
+    func.blocks[0].terminator = SelectedTerminator::Jump {
+        instruction: LOCAL.with_operands(90, SelectedInstructionKind::Jump, Vec::new()),
+        successor: SelectedSuccessor {
+            role: SelectedSuccessorRole::EdgeTransferContinuation,
+            psi_edge: Some(psi_edge),
+            block: SelectedBlockId(1),
+            source_target: BlockId::new(2).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+    };
+    func.blocks.push(SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+        instructions: cont_insts,
+        terminator: ret_term,
+    });
+    let contracts = std::sync::Arc::make_mut(&mut func.contracts);
+    contracts
+        .local_storage_slots
+        .push(selected_instructions::SelectedLocalStorageSlot {
+            id: snapshot_slot,
+            byte_size: 8,
+            alignment: 8,
+            reason: selected_instructions::StackSlotReason::EdgeTransferScratch(psi_edge),
+        });
+    contracts
+        .local_storage_slots
+        .push(selected_instructions::SelectedLocalStorageSlot {
+            id: inlined_slot,
+            byte_size: 8,
+            alignment: 8,
+            reason: selected_instructions::StackSlotReason::NonRegisterAggregate(
+                PlaceId::new(2).unwrap(),
+            ),
+        });
+
+    cleanup(&mut func);
+
+    assert!(
+        !func.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.kind, SelectedInstructionKind::Load64 { .. })),
+        "EdgeTransfer block must forward Load64 from EdgeSnapshot and transfer edge provenance"
+    );
+    assert!(
+        !func.blocks[0].instructions.iter().any(|inst| matches!(
+            inst.kind,
+            SelectedInstructionKind::Store { .. } | SelectedInstructionKind::Store64 { .. }
+        )),
+        "DSE must elide dead EdgeSnapshot and Inlined stores inside EdgeTransfer block"
+    );
+    assert!(
+        selected_instructions::terminator_instruction(&func.blocks[0].terminator)
+            .provenance
+            .edges
+            .contains(&psi_edge),
+        "Edge provenance from forwarded/elided EdgeTransfer instructions must survive on Jump"
+    );
+}

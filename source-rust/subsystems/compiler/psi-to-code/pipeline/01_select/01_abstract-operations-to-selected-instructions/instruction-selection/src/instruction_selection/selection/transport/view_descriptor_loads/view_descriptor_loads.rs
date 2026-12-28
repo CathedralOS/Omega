@@ -1958,6 +1958,7 @@ fn has_provenance_to_merge(provenance: &SelectedInstructionProvenance) -> bool {
     !provenance.operations.is_empty()
         || !provenance.values.is_empty()
         || !provenance.work.is_empty()
+        || !provenance.edges.is_empty()
         || provenance.has_any_obligations()
 }
 
@@ -1984,6 +1985,15 @@ fn merge_provenance_into(
                 target.values.sort_unstable();
             }
             target.values.dedup();
+        }
+    }
+    if !extra.edges.is_empty() {
+        target.edges.extend(extra.edges.iter().copied());
+        if target.edges.len() > 1 {
+            if !target.edges.is_sorted() {
+                target.edges.sort_unstable();
+            }
+            target.edges.dedup();
         }
     }
     if !extra.obligations.is_empty() {

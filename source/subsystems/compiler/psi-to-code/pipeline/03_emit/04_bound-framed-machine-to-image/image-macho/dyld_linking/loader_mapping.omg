@@ -894,7 +894,7 @@ public machine validate_macho_container_mapping(
             false -> {
                 let text_file: u64 = layout.text_address - tx.address;
                 let exp_text_file: AlignResult = match cmds_size <= 18446744073709551583u64 {
-                    true -> align_checked(32u64 + cmds_size, 16u64),
+                    true -> align_checked(32u64 + cmds_size, 64u64),
                     false -> AlignResult { ok: false, value: 0u64 }
                 };
                 let exp_text_sz: AlignResult = match final_text.length <= 18446744073709551615u64 - text_file {

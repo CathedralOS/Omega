@@ -49,7 +49,7 @@ pub(crate) struct MachOImagePlan {
     pub(crate) data_segment_index: Option<u8>, // :MachoSegmentIndex
     pub(crate) command_count: usize,
     pub(crate) sizeofcmds: usize,
-    pub(crate) text_offset: usize, // 16-byte aligned right after `mach_header_64` + load commands.
+    pub(crate) text_offset: usize, // 64-byte aligned right after `mach_header_64` + load commands.
     pub(crate) data_offset: usize, // Page-aligned start of `__DATA` (also `__TEXT` file size).
     pub(crate) text_address: u64,
     pub(crate) data_address: u64,
@@ -163,7 +163,7 @@ pub(crate) fn plan_macho_container(
 
     let header_and_cmds =
         checked_add_usize(MACHO_HEADER_SIZE, sizeofcmds, "header + load commands")?;
-    let text_offset = checked_align_to(header_and_cmds, 16)
+    let text_offset = checked_align_to(header_and_cmds, 64)
         .ok_or_else(|| layout_error("text offset alignment overflows"))?;
     let text_end = checked_add_usize(text_offset, image.memory.text.len(), "text end offset")?;
     let data_offset = checked_align_to(text_end, page_size)

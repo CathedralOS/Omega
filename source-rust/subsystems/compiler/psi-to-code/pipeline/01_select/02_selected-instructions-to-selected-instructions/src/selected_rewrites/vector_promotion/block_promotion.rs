@@ -1043,12 +1043,14 @@ pub(super) fn promote_function(
     let pre_dce_changed = pre_dce.changed;
     mutated |= pre_dce_changed;
 
+    let pre_non_escaping_count = pre_slot_analysis.non_escaping_slots.iter().len();
     let slot_analysis = if pre_dce.deleted_mem_or_addr && !function.local_storage_slots.is_empty() {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
         scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
     } else {
         pre_slot_analysis
     };
+    let newly_non_escaping = slot_analysis.non_escaping_slots.iter().len() > pre_non_escaping_count;
     let mut dirty_for_machine = pre_dce_changed || pre_ror;
     let mut dirty_since_renumber = pre_dce_changed || pre_ror;
     let mut multi_def_dirty = pre_dce_changed && !pre_dce.deleted_mem_or_addr;
@@ -1114,9 +1116,9 @@ pub(super) fn promote_function(
     all_non_escaping.extend(split_forwarded_slots);
     let all_edge_reads = &slot_analysis.structural_edge_read_slots;
 
-    // `pre_dce` already converged to a fixed point on `slot_analysis.non_escaping_slots`;
-    // only re-run when `forward_split_store32_to_load64` created new work or deletions.
-    if split_forwarded_any || has_mem_delete {
+    // Re-run DCE + DSE whenever `forward_split_store32_to_load64` created new
+    // work/deletions or `pre_dce` unlocked newly non-escaping local slots.
+    if split_forwarded_any || has_mem_delete || newly_non_escaping {
         mutated = true;
         dirty_for_machine = true;
         dirty_since_renumber = true;

@@ -329,7 +329,7 @@ pub(crate) fn validate_macho_container_mapping(
         .text_address
         .checked_sub(text.address)
         .ok_or_else(invalid)?;
-    if text_file != aligned(end(32, commands_size as u64)?, 16)?
+    if text_file != aligned(end(32, commands_size as u64)?, 64)?
         || text.file_size != aligned(end(text_file, final_text.len() as u64)?, page_size)?
     {
         return Err(invalid());

@@ -792,7 +792,9 @@ fn append_body(
     Ok(())
 }
 
-// Pad `.text` or `.data` to a 16-byte boundary before appending a private body.
+// Pad `.text` to a 64-byte boundary (matching `byte_literals::MAX_LITERAL_ALIGNMENT`
+// so composed private bodies keep cache-line-aligned vector constant tables) and
+// `.data` to a 16-byte boundary before appending a private body.
 // Whenever padding is non-zero we register an explicit `SymbolKind::Object`
 // alignment symbol so downstream region inventories never see unclassified gaps.
 fn align_section(
@@ -801,12 +803,12 @@ fn align_section(
     section: SectionKind,
     prefix: &str,
 ) -> Result<usize, Error> {
-    let current_len = match section {
-        SectionKind::Text => linked.text_bytes.len(),
-        SectionKind::Data => linked.data_bytes.len(),
+    let (current_len, alignment) = match section {
+        SectionKind::Text => (linked.text_bytes.len(), 64),
+        SectionKind::Data => (linked.data_bytes.len(), 16),
         _ => return Err(Error::Unsupported("private object section kind")),
     };
-    let padding = (16 - current_len % 16) % 16;
+    let padding = (alignment - current_len % alignment) % alignment;
     if padding != 0 {
         let name = format!("{prefix}_{section:?}_alignment");
         let linked_object = Arc::make_mut(&mut linked.object);

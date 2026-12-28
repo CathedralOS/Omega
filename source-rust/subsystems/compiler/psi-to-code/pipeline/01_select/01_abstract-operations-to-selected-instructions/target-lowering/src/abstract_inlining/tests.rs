@@ -2549,3 +2549,264 @@ fn hotness_scales_inlining_budget_for_cold_warm_and_hot_sites() {
         0,
     ));
 }
+
+#[test]
+fn multi_block_structural_return_nrvo_elides_continuation_copy_and_refuses_divergent_returns() {
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let byte_type = test_support::ty(1);
+    let array_type = test_support::ty(2);
+    let types = vec![
+        primitive_decl(
+            &mut names,
+            byte_type,
+            ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    8,
+                )
+                .unwrap(),
+            ),
+        ),
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: array_type,
+            identity: names.intern("bytes16"),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::FixedArray {
+                element: byte_type,
+                length: terminal_psi::ArrayExtent::Literal(16),
+            },
+        },
+    ];
+    let u8_scalar = ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+            .unwrap(),
+    );
+
+    let make_callee = |divergent_return: bool| {
+        let param_place = test_support::place(1);
+        let local_place = test_support::place(2);
+        let second_local = test_support::place(3);
+        let b1 = test_support::entry(
+            1,
+            vec![
+                AbstractOperation::StructuralLeafCopy {
+                    psi_operation: test_support::op(1),
+                    result: test_support::structural_result(local_place, array_type),
+                    source: param_place,
+                    path: StructuralCopyPath::Ordinary(Vec::new()),
+                    package_storage_type: None,
+                },
+                AbstractOperation::Conditional {
+                    condition: test_support::val(1),
+                    when_true: AbstractSuccessor {
+                        psi_edge: test_support::edge(1),
+                        target: BlockId::new(2).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        cleanup_actions: Vec::new(),
+                    },
+                    when_false: AbstractSuccessor {
+                        psi_edge: test_support::edge(2),
+                        target: BlockId::new(3).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        cleanup_actions: Vec::new(),
+                    },
+                },
+            ],
+        );
+        let b2_ops = if divergent_return {
+            vec![
+                AbstractOperation::StructuralLeafCopy {
+                    psi_operation: test_support::op(2),
+                    result: test_support::structural_result(second_local, array_type),
+                    source: param_place,
+                    path: StructuralCopyPath::Ordinary(Vec::new()),
+                    package_storage_type: None,
+                },
+                AbstractOperation::ReturnStructural {
+                    psi_edge: test_support::edge(3),
+                    source: second_local,
+                    returned_claims: Vec::new(),
+                    trivial_affine_locals: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+            ]
+        } else {
+            vec![AbstractOperation::Jump {
+                psi_edge: test_support::edge(3),
+                target: BlockId::new(3).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                cleanup_actions: Vec::new(),
+            }]
+        };
+        let b2 = AbstractBlock {
+            block: BlockId::new(2).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: b2_ops,
+        };
+        let b3 = AbstractBlock {
+            block: BlockId::new(3).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: vec![AbstractOperation::ReturnStructural {
+                psi_edge: test_support::edge(4),
+                source: local_place,
+                returned_claims: Vec::new(),
+                trivial_affine_locals: Vec::new(),
+                cleanup_actions: Vec::new(),
+            }],
+        };
+        let mut param = test_support::parameter_at(1, array_type);
+        param.access = StructuralAccess::SharedBorrow;
+        let mut callee = test_support::function_with_body(vec![param], vec![b1, b2, b3]);
+        callee.parameters = std::sync::Arc::from([AbstractParameter {
+            value: test_support::val(1),
+            scalar_type: u8_scalar,
+        }]);
+        callee.result =
+            AbstractFunctionResult::Structural(terminal_psi::StructuralResultDeclaration {
+                place: test_support::place(4),
+                structural_type: array_type,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                reference_sources: Vec::new(),
+            });
+        callee
+    };
+
+    let make_caller = |callee_machine: MachineId| {
+        let mut caller_param = test_support::parameter_at(10, array_type);
+        caller_param.access = StructuralAccess::SharedBorrow;
+        let dest_place = test_support::place(20);
+        let mut caller = test_support::function_with_body(
+            vec![caller_param],
+            vec![test_support::entry(
+                1,
+                vec![
+                    AbstractOperation::CallStructural {
+                        psi_operation: test_support::op(50),
+                        callee: AbstractCallTarget::Machine(callee_machine),
+                        arguments: vec![test_support::val(10)],
+                        structural_arguments: vec![StructuralArgument {
+                            place: test_support::place(10),
+                            path: Vec::new(),
+                            access: StructuralAccess::SharedBorrow,
+                        }],
+                        claim_transfers: Vec::new(),
+                        opening: None,
+                        suspension_crossing: None,
+                        requirement_obligations: Vec::new(),
+                        crash_continuations: Vec::new(),
+                        result: AbstractStructuralCallResult::Structural {
+                            result: test_support::structural_result(dest_place, array_type),
+                            selected_evidence: Vec::new(),
+                        },
+                    },
+                    AbstractOperation::ReturnStructural {
+                        psi_edge: test_support::edge(50),
+                        source: dest_place,
+                        returned_claims: Vec::new(),
+                        trivial_affine_locals: Vec::new(),
+                        cleanup_actions: Vec::new(),
+                    },
+                ],
+            )],
+        );
+        caller.machine = MachineId::new(2).unwrap();
+        caller.parameters = std::sync::Arc::from([AbstractParameter {
+            value: test_support::val(10),
+            scalar_type: u8_scalar,
+        }]);
+        caller
+    };
+
+    // Positive twin: multi-block callee creating one entry-local owned place and
+    // returning it on every path writes straight into the caller's result place
+    // with zero continuation structural parameters and zero return-edge copies.
+    let single_ret_callee = make_callee(false);
+    let mut nrvo_caller = make_caller(single_ret_callee.machine);
+    let mut roots = DenseIdMap::new();
+    roots.insert(
+        test_support::place(10),
+        StructuralWindowRoot::Parameter(nrvo_caller.structural_parameters[0].clone()),
+    );
+    let mut allocator = IdAllocator::from_function(&nrvo_caller);
+    assert!(
+        inline_entry_call(
+            &mut nrvo_caller,
+            &single_ret_callee,
+            &mut roots,
+            &types,
+            &mut allocator
+        )
+        .is_some()
+    );
+    let continuation = nrvo_caller.blocks.last().expect("continuation block");
+    assert!(
+        continuation.structural_parameters.is_empty(),
+        "multi-block NRVO must not emit a continuation structural block parameter"
+    );
+    assert!(
+        nrvo_caller.blocks.iter().all(|block| {
+            block.operations.iter().all(|op| {
+                if let AbstractOperation::Jump {
+                    structural_bindings,
+                    ..
+                } = op
+                {
+                    structural_bindings.is_empty()
+                } else {
+                    true
+                }
+            })
+        }),
+        "multi-block NRVO must not emit return-edge structural_bindings"
+    );
+    assert!(
+        matches!(
+            roots.get(&test_support::place(20)),
+            Some(StructuralWindowRoot::OwnedResult { .. })
+        ),
+        "caller result root must point directly to the inlined entry producer"
+    );
+
+    // Negative twin: multi-block callee returning two different local places on
+    // two paths must keep the continuation structural parameter and edge copies.
+    let divergent_callee = make_callee(true);
+    let mut copy_caller = make_caller(divergent_callee.machine);
+    let mut div_roots = DenseIdMap::new();
+    div_roots.insert(
+        test_support::place(10),
+        StructuralWindowRoot::Parameter(copy_caller.structural_parameters[0].clone()),
+    );
+    let mut div_allocator = IdAllocator::from_function(&copy_caller);
+    assert!(
+        inline_entry_call(
+            &mut copy_caller,
+            &divergent_callee,
+            &mut div_roots,
+            &types,
+            &mut div_allocator
+        )
+        .is_some()
+    );
+    let div_cont = copy_caller.blocks.last().expect("continuation block");
+    assert_eq!(
+        div_cont.structural_parameters.len(),
+        1,
+        "divergent multi-block returns must keep continuation structural parameter"
+    );
+}
