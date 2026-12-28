@@ -1357,3 +1357,254 @@ fn local_slot_forwarding_skips_edge_transported_stored_value_across_edge() {
         "edge-transported argument v0 must not be forwarded into block 1 where tied parameter v1 is live"
     );
 }
+
+#[test]
+fn prefetch_read_preserves_local_slot_forwarding_and_dead_store_elimination() {
+    let slot = LocalStorageSlotId::Structural {
+        operation: OperationId::new(1).unwrap(),
+        place: PlaceId::new(1).unwrap(),
+    };
+    let instructions = vec![
+        LOCAL.unsigned(0, 77, 0),
+        LOCAL.unsigned(1, 0x1000, 1),
+        LOCAL.local_address(2, slot, 0, 2),
+        LOCAL.with_operands(
+            3,
+            SelectedInstructionKind::Store64 {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            vec![op(0, 0, RegisterOperandAccess::Use)],
+        ),
+        LOCAL.with_operands(
+            4,
+            SelectedInstructionKind::RegisterAccess {
+                operation: terminal_psi::RegisterOperation::PrefetchRead { streaming: false },
+            },
+            vec![op(0, 1, RegisterOperandAccess::Use)],
+        ),
+        LOCAL.load64(5, 0, 2, 3),
+        LOCAL.wrap_add(6, 3, 0, 4),
+    ];
+    let virtual_registers = vec![
+        vreg(0, 0, u64_ty()),
+        vreg(1, 1, u64_ty()),
+        vreg(2, 2, u64_ty()),
+        vreg(3, 5, u64_ty()),
+        vreg(4, 6, u64_ty()),
+    ];
+    let mut func = make_view_function(instructions, virtual_registers, Vec::new(), 4);
+    std::sync::Arc::make_mut(&mut func.contracts)
+        .local_storage_slots
+        .push(selected_instructions::SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 8,
+            alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
+        });
+    cleanup(&mut func);
+
+    assert!(
+        !func.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.kind, SelectedInstructionKind::Load64 { .. })),
+        "PrefetchRead must not block local-slot store-to-load forwarding"
+    );
+    assert!(
+        !func.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.kind, SelectedInstructionKind::Store64 { .. })),
+        "PrefetchRead must not block dead store elimination on unrelated local slots"
+    );
+    assert!(
+        func.blocks[0].instructions.iter().any(|inst| matches!(
+            inst.kind,
+            SelectedInstructionKind::RegisterAccess {
+                operation: terminal_psi::RegisterOperation::PrefetchRead { streaming: false },
+            }
+        )),
+        "PrefetchRead itself must remain live and never be deleted"
+    );
+}
+
+#[test]
+fn multi_pred_join_forwards_single_write_structural_parameter_and_dse_elides_entry_store() {
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedSuccessor,
+        SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId};
+
+    let build_diamond = |write_in_branch: bool, escape_in_branch: bool| {
+        let slot = LocalStorageSlotId::StructuralParameter {
+            place: PlaceId::new(1).unwrap(),
+        };
+        let b0_insts = vec![
+            LOCAL.unsigned(0, 1234, 0),
+            LOCAL.unsigned(1, 1, 1),
+            LOCAL.local_address(2, slot, 0, 2),
+            LOCAL.with_operands(
+                3,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 0, RegisterOperandAccess::Use)],
+            ),
+        ];
+        let mut b1_insts = vec![LOCAL.unsigned(10, 9999, 5)];
+        if write_in_branch {
+            b1_insts.push(LOCAL.with_operands(
+                11,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 5, RegisterOperandAccess::Use)],
+            ));
+        }
+        if escape_in_branch {
+            b1_insts.push(LOCAL.with_operands(
+                12,
+                SelectedInstructionKind::CallUnit {
+                    target: selected_instructions::SelectedCallTarget::Machine(
+                        semantic_vocabulary::MachineId::new(2).unwrap(),
+                    ),
+                },
+                vec![op(0, 2, RegisterOperandAccess::Use)],
+            ));
+        }
+        let b2_insts = vec![LOCAL.load64(20, 0, 2, 3), LOCAL.wrap_add(21, 3, 0, 4)];
+        let virtual_registers = vec![
+            vreg(0, 0, u64_ty()),
+            vreg(1, 1, u64_ty()),
+            vreg(2, 2, u64_ty()),
+            vreg(3, 20, u64_ty()),
+            vreg(4, 21, u64_ty()),
+            vreg(5, 10, u64_ty()),
+        ];
+        let mut func = make_view_function(b2_insts, virtual_registers, Vec::new(), 4);
+        let ret_term = func.blocks[0].terminator.clone();
+        let join_insts = std::mem::take(&mut func.blocks[0].instructions);
+        let make_succ = |block_id_num: u32, block_raw: u64, edge_raw: u64| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(edge_raw).unwrap()),
+            block: SelectedBlockId(block_id_num),
+            source_target: BlockId::new(block_raw).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        func.blocks[0].instructions = b0_insts;
+        func.blocks[0].terminator = SelectedTerminator::ConditionalBranch {
+            instruction: LOCAL.with_operands(
+                90,
+                SelectedInstructionKind::BranchIfNonZeroI64,
+                vec![op(0, 1, RegisterOperandAccess::Use)],
+            ),
+            when_nonzero: make_succ(1, 2, 10),
+            when_zero: make_succ(2, 3, 11),
+        };
+        func.blocks.push(SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: b1_insts,
+            terminator: SelectedTerminator::Jump {
+                instruction: LOCAL.with_operands(91, SelectedInstructionKind::Jump, Vec::new()),
+                successor: make_succ(2, 3, 12),
+            },
+        });
+        func.blocks.push(SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: join_insts,
+            terminator: ret_term,
+        });
+        std::sync::Arc::make_mut(&mut func.contracts)
+            .local_storage_slots
+            .push(selected_instructions::SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 8,
+                alignment: 8,
+                reason: selected_instructions::StackSlotReason::StructuralParameterHome(
+                    PlaceId::new(1).unwrap(),
+                ),
+            });
+        func
+    };
+
+    // Positive twin: non-escaping single-write StructuralParameter forwards across
+    // the multi-predecessor diamond join, and DSE removes the now-unread entry store.
+    let mut clean_func = build_diamond(false, false);
+    cleanup(&mut clean_func);
+    assert!(
+        !clean_func.blocks[2]
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.kind, SelectedInstructionKind::Load64 { .. })),
+        "Load64 in multi-predecessor join must forward from dominating single-write block"
+    );
+    assert!(
+        !clean_func.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.kind, SelectedInstructionKind::Store64 { .. })),
+        "Dead entry Store64 to non-escaping StructuralParameter must be removed by DSE"
+    );
+
+    // Negative twin 1: branch writes slot -> must NOT forward across join!
+    let mut written_func = build_diamond(true, false);
+    let mut cfg = None;
+    assert!(
+        !super::forward_local_slot_loads(&mut written_func, &mut cfg),
+        "branch write to slot must prevent forwarding into multi-predecessor join"
+    );
+
+    // Negative twin 2: branch escapes slot address to a call -> must NOT forward across join!
+    let mut escaped_func = build_diamond(false, true);
+    let mut cfg = None;
+    assert!(
+        !super::forward_local_slot_loads(&mut escaped_func, &mut cfg),
+        "escaping local-slot address in branch must prevent forwarding into multi-predecessor join"
+    );
+
+    // Negative twin 3: unrelated call in branch must block cross-call forwarding
+    // into join (avoiding extending live ranges across caller-saved clobbers),
+    // whereas a PrefetchRead in branch is not a call/barrier and still forwards.
+    let mut call_in_branch = build_diamond(false, false);
+    call_in_branch.blocks[1]
+        .instructions
+        .push(LOCAL.with_operands(
+            13,
+            SelectedInstructionKind::CallUnit {
+                target: selected_instructions::SelectedCallTarget::Machine(
+                    semantic_vocabulary::MachineId::new(3).unwrap(),
+                ),
+            },
+            Vec::new(),
+        ));
+    let mut cfg = None;
+    assert!(
+        !super::forward_local_slot_loads(&mut call_in_branch, &mut cfg),
+        "intervening call on branch path must block cross-call multi-pred forwarding"
+    );
+
+    let mut prefetch_in_branch = build_diamond(false, false);
+    prefetch_in_branch.blocks[1]
+        .instructions
+        .push(LOCAL.with_operands(
+            14,
+            SelectedInstructionKind::RegisterAccess {
+                operation: terminal_psi::RegisterOperation::PrefetchRead { streaming: false },
+            },
+            vec![op(0, 5, RegisterOperandAccess::Use)],
+        ));
+    let mut cfg = None;
+    assert!(
+        super::forward_local_slot_loads(&mut prefetch_in_branch, &mut cfg),
+        "PrefetchRead on branch path is not a call/barrier and must still forward into join"
+    );
+}

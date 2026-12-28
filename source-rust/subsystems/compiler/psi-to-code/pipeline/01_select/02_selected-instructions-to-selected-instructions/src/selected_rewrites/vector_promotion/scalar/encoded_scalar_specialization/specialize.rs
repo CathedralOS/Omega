@@ -333,7 +333,7 @@ impl EncodedScalarPlan {
                             4,
                         )
                         .as_const()
-                        && matches!(codec & 0xff, 1 | 2 | 4 | 8)
+                        && decode_native_scalar_codec(codec).is_some()
                     {
                         let mat_id = SelectedInstructionId(next_inst_id);
                         next_inst_id = next_inst_id.saturating_add(1);
@@ -377,6 +377,49 @@ impl EncodedScalarPlan {
         function.virtual_registers.extend(added_vregs);
         lower_constant_codec_encoded_scalars(function, environment, keys, gpr64_class);
         true
+    }
+}
+
+/// Decodes a canonical `ScalarStorageCodec` word whose runtime byte-loop
+/// lowering (`scalar_encoding::load_plan` / `store_plan`) is exact-equivalent
+/// to a single native 1-, 2-, 4-, or 8-byte little-endian load or store.
+///
+/// Returns `(byte_size, sign_extend_on_load)` and fails closed (`None`) on
+/// malformed codec words or non-power-of-two widths (3, 5, 6, 7 bytes).
+pub(super) const fn decode_native_scalar_codec(codec_word: u64) -> Option<(u8, bool)> {
+    match codec_word {
+        // Unsigned fixed integers (1, 2, 4, 8 bytes).
+        1 | 2 | 4 | 8 => Some((codec_word as u8, false)),
+        // Signed fixed integers (1, 2, 4, 8 bytes); only sub-64-bit loads sign-extend.
+        257 | 258 | 260 | 264 => {
+            let byte_size = (codec_word - 256) as u8;
+            Some((byte_size, byte_size < 8))
+        }
+        // IEEE binary32 (`516`) and 32-bit addresses (`2052`).
+        516 | 2052 => Some((4, false)),
+        // IEEE binary64 (`520`) and 64-bit addresses (`2056`).
+        520 | 2056 => Some((8, false)),
+        // Canonical 8-bit boolean (`ScalarStorageCodec::Boolean`).
+        1025 => Some((1, false)),
+        // Non-byte boolean bit widths (`(bits << 12) | 1024 | bytes`, `bits in 1..=64`, `bits != 8`).
+        word if (word & 0xf00) == 1024 => {
+            let bit_width = word >> 12;
+            let byte_size = (word & 0xff) as u8;
+            let expected_bytes = bit_width.div_ceil(8) as u8;
+            if bit_width >= 1
+                && bit_width <= 64
+                && bit_width != 8
+                && byte_size == expected_bytes
+                && matches!(byte_size, 1 | 2 | 4 | 8)
+            {
+                Some((byte_size, false))
+            } else {
+                None
+            }
+        }
+        // Canonical callable handle (`(contract_id << 12) | 3080`, nonzero `contract_id`).
+        word if (word & 0xfff) == 3080 && (word >> 12) != 0 => Some((8, false)),
+        _ => None,
     }
 }
 
@@ -692,7 +735,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
                             4,
                         )
                         .as_const()
-                        && matches!(codec & 0xff, 1 | 2 | 4 | 8)
+                        && decode_native_scalar_codec(codec).is_some()
                     {
                         let mat_id = SelectedInstructionId(next_inst_id);
                         next_inst_id = next_inst_id.saturating_add(1);
@@ -994,11 +1037,9 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                             operand.fixed_view.is_some() || operand.tied_to.is_some()
                         })
                         && let Some(&codec) = const_gpr.get(&inst.operands[1].virtual_register)
-                        && (codec & !0x1ff) == 0
-                        && matches!(codec & 0xff, 1 | 2 | 4 | 8)
+                        && let Some((byte_size, _)) = decode_native_scalar_codec(codec)
                         && let Some((store_key, store_row)) = store_pair =>
                 {
-                    let byte_size = (codec & 0xff) as u8;
                     let pointer_register = inst.operands[0].virtual_register;
                     let value_register = inst.operands[2].virtual_register;
                     if let Some(&(slot, slot_offset)) = local_pointer.get(&pointer_register) {
@@ -1034,9 +1075,8 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                             operand.fixed_view.is_some() || operand.tied_to.is_some()
                         })
                         && let Some(&codec) = const_gpr.get(&inst.operands[1].virtual_register)
-                        && (codec & !0x1ff) == 0
-                        && matches!(codec & 0xff, 1 | 2 | 4 | 8)
-                        && let Some((load_kind, load_key)) = match (codec & 0xff) as u8 {
+                        && let Some((byte_size, is_signed)) = decode_native_scalar_codec(codec)
+                        && let Some((load_kind, load_key)) = match byte_size {
                             1 => keys.load8.map(|key| {
                                 (SelectedInstructionKind::Load8 { byte_offset: 0 }, key)
                             }),
@@ -1057,8 +1097,6 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                             operand.fixed_view.is_none() && operand.tied_to.is_none()
                         }) =>
                 {
-                    let byte_size = (codec & 0xff) as u8;
-                    let is_signed = (codec & 0x100) != 0 && byte_size < 8;
                     let pointer_register = inst.operands[0].virtual_register;
                     let destination = inst.operands[5].virtual_register;
                     let forwarded = if !multi_def.contains(&destination)

@@ -283,7 +283,13 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
             {
                 has_candidate_store = true;
             }
-            if let Some(slot @ LocalStorageSlotId::Structural { .. }) = inst.kind.local_slot() {
+            if let Some(
+                slot @ (LocalStorageSlotId::Structural { .. }
+                | LocalStorageSlotId::StructuralParameter { .. }
+                | LocalStorageSlotId::StructuralBlockParameter { .. }
+                | LocalStorageSlotId::EdgeSnapshot { .. }),
+            ) = inst.kind.local_slot()
+            {
                 candidate_slots.push(slot);
             }
         }

@@ -858,4 +858,28 @@ public machine test_edge_transported_registers_excluded_from_forwarding()
     require_true(!|local_slot_forwarding|::is_forwardable_local_value_source(true, false, false, true, @edge_marks[..], 0u32));
     // Out-of-bounds register id fails closed.
     require_true(!|local_slot_forwarding|::is_forwardable_local_value_source(true, false, false, false, @edge_marks[..], 9u32));
+
+    // Multi-predecessor dominator propagation gate: non-escaping zero-write or
+    // single-write-block slot propagates when the write block dominates parent;
+    // multi-write, non-dominating write, or escaped slots fail closed.
+    let fresh_slot: |local_slot_forwarding|::SlotWriteSummary = |local_slot_forwarding|::SlotWriteSummary {
+        escaped: false,
+        write_kind: |local_slot_forwarding|::SLOT_WRITE_NONE,
+        write_block: 0u32
+    };
+    require_true(|local_slot_forwarding|::can_propagate_across_multi_pred_join(fresh_slot, false, true));
+    require_true(!|local_slot_forwarding|::can_propagate_across_multi_pred_join(fresh_slot, false, false));
+    let single_written: |local_slot_forwarding|::SlotWriteSummary = |local_slot_forwarding|::record_slot_write_block(fresh_slot, 0u32);
+    let same_block_written: |local_slot_forwarding|::SlotWriteSummary = |local_slot_forwarding|::record_slot_write_block(single_written, 0u32);
+    require_true(|local_slot_forwarding|::can_propagate_across_multi_pred_join(same_block_written, true, true));
+    require_true(!|local_slot_forwarding|::can_propagate_across_multi_pred_join(same_block_written, true, false));
+    require_true(!|local_slot_forwarding|::can_propagate_across_multi_pred_join(same_block_written, false, true));
+    let multi_written: |local_slot_forwarding|::SlotWriteSummary = |local_slot_forwarding|::record_slot_write_block(same_block_written, 2u32);
+    require_true(!|local_slot_forwarding|::can_propagate_across_multi_pred_join(multi_written, true, true));
+    let escaped_slot: |local_slot_forwarding|::SlotWriteSummary = |local_slot_forwarding|::SlotWriteSummary {
+        escaped: true,
+        write_kind: |local_slot_forwarding|::SLOT_WRITE_SINGLE,
+        write_block: 0u32
+    };
+    require_true(!|local_slot_forwarding|::can_propagate_across_multi_pred_join(escaped_slot, true, true));
 }

@@ -523,6 +523,12 @@ impl SelectedInstructionKind {
         use crate::{FrameStorageSlotId, LocalStorageSlotId, SelectedImageAddressReference};
         match_plain_effect! {
             *self;
+            // Software prefetch hints do not modify memory, never trap, and never
+            // touch flags; `READ_MEM` avoids poisoning descriptor/local-slot analyses
+            // while keeping them ineligible for DCE, LICM, and if-conversion.
+            Self::RegisterAccess {
+                operation: terminal_psi::RegisterOperation::PrefetchRead { .. },
+            } => READ_MEM,
             // Special plain variants with field-dependent effect or scheduling class.
             Self::StreamingCopy => WRITE_FLAGS_BARRIER,
             Self::PackedBroadcastGpr { .. } | Self::PackedBroadcastGpr256 { .. } => PURE_BROADCAST_LICM,
@@ -1043,5 +1049,26 @@ mod tests {
         assert!(!MachineAlternativeFamily::Load64.is_external_effect_barrier());
         assert!(!MachineAlternativeFamily::Store.is_external_effect_barrier());
         assert!(!MachineAlternativeFamily::CopyI64.is_external_effect_barrier());
+    }
+
+    #[test]
+    fn prefetch_read_is_non_trapping_non_barrier_memory_read() {
+        use crate::RegisterOperation;
+
+        for streaming in [false, true] {
+            let prefetch = SelectedInstructionKind::RegisterAccess {
+                operation: RegisterOperation::PrefetchRead { streaming },
+            };
+            assert_eq!(prefetch.memory_effect(), MemoryEffect::Read);
+            assert!(!prefetch.may_write_memory());
+            assert!(!prefetch.may_trap());
+            assert!(!prefetch.clobbers_flags());
+            assert!(!prefetch.is_call_or_barrier());
+            assert!(!prefetch.is_control_flow_terminator());
+            assert!(prefetch.preserves_external_loads());
+            assert!(prefetch.is_pure_dce_eligible().is_none());
+            assert!(!prefetch.is_licm_safe());
+            assert!(!prefetch.is_if_convert_pure());
+        }
     }
 }

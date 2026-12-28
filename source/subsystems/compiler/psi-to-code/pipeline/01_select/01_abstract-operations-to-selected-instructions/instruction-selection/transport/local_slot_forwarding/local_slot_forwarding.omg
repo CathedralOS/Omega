@@ -18,6 +18,59 @@ Zero `terminates?`: every loop and fixpoint carries a proved `terminates by` bou
 
 public const MAX_U32: u32 = 4294967295u32;
 
+public const SLOT_WRITE_NONE: u8 = 0u8;
+public const SLOT_WRITE_SINGLE: u8 = 1u8;
+public const SLOT_WRITE_MULTIPLE: u8 = 2u8;
+
+public data SlotWriteSummary [copy] {
+    escaped: bool8;
+    write_kind: u8;
+    write_block: u32;
+}
+
+public machine record_slot_write_block(
+    summary: SlotWriteSummary,
+    block_index: u32
+) -> SlotWriteSummary {
+    let outcome: SlotWriteSummary = match summary.write_kind == SLOT_WRITE_NONE {
+        true -> SlotWriteSummary {
+                escaped: summary.escaped,
+                write_kind: SLOT_WRITE_SINGLE,
+                write_block: block_index
+            },
+        false ->
+            match summary.write_kind == SLOT_WRITE_SINGLE && summary.write_block == block_index {
+                true -> summary,
+                false -> SlotWriteSummary {
+                        escaped: summary.escaped,
+                        write_kind: SLOT_WRITE_MULTIPLE,
+                        write_block: 0u32
+                    }
+            }
+    };
+    outcome
+}
+
+// Mirrors the multi-predecessor dominator propagation gate in
+// `local_slot_forwarding.rs::walk_dom_tree`: a tracked value on a strictly
+// non-escaping slot survives into a call-free multi-predecessor dominated child
+// when the slot is never written or its unique write block dominates the parent.
+public machine can_propagate_across_multi_pred_join(
+    summary: SlotWriteSummary,
+    write_block_dominates_parent: bool8,
+    call_free_from_idom: bool8
+) -> bool8 {
+    let outcome: bool8 = match summary.escaped || !call_free_from_idom {
+        true -> false,
+        false ->
+            match summary.write_kind == SLOT_WRITE_NONE {
+                true -> true,
+                false -> summary.write_kind == SLOT_WRITE_SINGLE && write_block_dominates_parent
+            }
+    };
+    outcome
+}
+
 public data TrackedLocalValue [copy] {
     slot_id: u32;
     byte_offset: u32;

@@ -28,6 +28,493 @@ struct TrackedLocalValue {
     from_exact_load: bool, // True when produced by an exact-width Load{8,16,32,64}, so upper carrier bits already match a same-width reload even for signed narrow integers.
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SlotWriteBlock {
+    Unwritten,
+    SingleBlock(u32),
+    MultipleBlocks,
+}
+
+impl SlotWriteBlock {
+    #[inline]
+    fn record(&mut self, block_index: u32) {
+        *self = match *self {
+            Self::Unwritten => Self::SingleBlock(block_index),
+            Self::SingleBlock(existing) if existing == block_index => Self::SingleBlock(existing),
+            Self::SingleBlock(_) | Self::MultipleBlocks => Self::MultipleBlocks,
+        };
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SlotDominatorSafety {
+    slot: LocalStorageSlotId,
+    escaped: bool,
+    write_block: SlotWriteBlock,
+}
+
+fn compute_multi_pred_slot_safety(
+    function: &SelectedFunction,
+    inst_accesses: &InstructionAccessIndex,
+    usage: &RegisterUsage,
+    local_addr: &[Option<(LocalStorageSlotId, u32)>],
+) -> Vec<SlotDominatorSafety> {
+    let mut slots: Vec<LocalStorageSlotId> = Vec::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if let Some(slot) = inst.kind.local_slot() {
+                slots.push(slot);
+            }
+        }
+    }
+    if slots.is_empty() {
+        return Vec::new();
+    }
+    if slots.len() > 1 {
+        if !slots.is_sorted() {
+            slots.sort_unstable();
+        }
+        slots.dedup();
+    }
+    let mut summaries: Vec<SlotDominatorSafety> = slots
+        .iter()
+        .map(|&slot| SlotDominatorSafety {
+            slot,
+            escaped: false,
+            write_block: SlotWriteBlock::Unwritten,
+        })
+        .collect();
+    let slot_index_of =
+        |slot: LocalStorageSlotId| -> Option<usize> { slots.binary_search(&slot).ok() };
+    let lookup_addr = |register: VirtualRegisterId| -> Option<(usize, u32)> {
+        let (slot, byte_offset) = local_addr.get(register.0 as usize).copied().flatten()?;
+        Some((slot_index_of(slot)?, byte_offset))
+    };
+
+    for record in &function.normalized_foreign_calls {
+        if let Some((operation, result)) = record
+            .call
+            .result
+            .structural_home()
+            .and_then(|home| home.operation_result())
+        {
+            let slot = LocalStorageSlotId::Structural {
+                operation,
+                place: result.place,
+            };
+            if let Some(slot_index) = slot_index_of(slot) {
+                summaries[slot_index].escaped = true;
+            }
+        }
+    }
+    for vreg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
+            if let Some((slot_index, _)) = lookup_addr(register) {
+                summaries[slot_index].escaped = true;
+            }
+            if let Some((slot_index, _)) = lookup_addr(vreg.id) {
+                summaries[slot_index].escaped = true;
+            }
+        }
+    }
+
+    let find_block_index = |target_block: selected_instructions::SelectedBlockId| -> Option<u32> {
+        function
+            .blocks
+            .iter()
+            .position(|candidate| candidate.id == target_block)
+            .and_then(|position| u32::try_from(position).ok())
+    };
+
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        let Ok(block_index_u32) = u32::try_from(block_index) else {
+            for summary in &mut summaries {
+                summary.escaped = true;
+            }
+            return summaries;
+        };
+        for inst in &block.instructions {
+            let mut recognized = false;
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
+            match inst.kind {
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } => {
+                    if let Some(slot_index) = slot_index_of(slot) {
+                        let clean = inst.operands.len() == 1
+                            && inst.operands[0].access == RegisterOperandAccess::Def
+                            && inst.operands[0].fixed_view.is_none()
+                            && inst.operands[0].tied_to.is_none()
+                            && !inst.operands[0].early_clobber
+                            && inst.implicit_defs.is_empty()
+                            && usage.is_ssa_value(inst.operands[0].virtual_register)
+                            && !is_entry_fixed(function, inst.operands[0].virtual_register)
+                            && local_addr
+                                .get(inst.operands[0].virtual_register.0 as usize)
+                                .copied()
+                                .flatten()
+                                == Some((slot, byte_offset));
+                        if clean {
+                            recognized = true;
+                        } else {
+                            summaries[slot_index].escaped = true;
+                        }
+                    }
+                }
+                SelectedInstructionKind::Store8Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::Store16Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::Store32Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::StoreFloat64Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::PackedStore128Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::PackedStore128FramePair {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::PackedStore256Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::PackedStore512Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                } => {
+                    if let Some(slot_index) = slot_index_of(slot) {
+                        summaries[slot_index].write_block.record(block_index_u32);
+                        recognized = true;
+                    }
+                    for operand in &inst.operands {
+                        if operand.access != RegisterOperandAccess::Def
+                            && let Some((value_slot_index, _)) =
+                                lookup_addr(operand.virtual_register)
+                        {
+                            summaries[value_slot_index].escaped = true;
+                        }
+                    }
+                }
+                SelectedInstructionKind::Load8Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::Load16Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::Load32Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::Load64Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::LoadFloat64Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::PackedLoad128Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::PackedLoad128FramePair {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::PackedLoad256Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::PackedLoad512Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                } => {
+                    if slot_index_of(slot).is_some() {
+                        recognized = true;
+                    }
+                }
+                SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::AddressOffset { .. } => {
+                    let delta =
+                        if let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind {
+                            byte_offset
+                        } else {
+                            0
+                        };
+                    let clean_form = inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && inst.operands[1].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber
+                        && inst.clobbers.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst.implicit_uses.is_empty();
+                    if clean_form
+                        && let Some((source_slot_index, source_offset)) =
+                            lookup_addr(inst.operands[0].virtual_register)
+                    {
+                        let destination = inst.operands[1].virtual_register;
+                        let destination_ok = usage.is_ssa_value(destination)
+                            && !is_entry_fixed(function, destination)
+                            && source_offset.checked_add(delta).is_some_and(|expected| {
+                                local_addr.get(destination.0 as usize).copied().flatten()
+                                    == Some((slots[source_slot_index], expected))
+                            });
+                        if destination_ok {
+                            recognized = true;
+                        } else {
+                            summaries[source_slot_index].escaped = true;
+                        }
+                    } else {
+                        for operand in &inst.operands {
+                            if let Some((slot_index, _)) = lookup_addr(operand.virtual_register) {
+                                summaries[slot_index].escaped = true;
+                            }
+                        }
+                    }
+                }
+                SelectedInstructionKind::Store {
+                    byte_size: 1 | 2 | 4 | 8,
+                    ..
+                }
+                | SelectedInstructionKind::PackedStore32 { .. }
+                | SelectedInstructionKind::PackedStore64 { .. }
+                | SelectedInstructionKind::PackedStore128 { .. }
+                | SelectedInstructionKind::PackedStore256 { .. }
+                | SelectedInstructionKind::PackedStore512 { .. }
+                    if inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Use
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber
+                        && inst.clobbers.is_empty()
+                        && inst.implicit_defs.is_empty() =>
+                {
+                    if let Some((value_slot_index, _)) =
+                        lookup_addr(inst.operands[1].virtual_register)
+                    {
+                        summaries[value_slot_index].escaped = true;
+                    }
+                    if let Some((destination_slot_index, _)) =
+                        lookup_addr(inst.operands[0].virtual_register)
+                    {
+                        summaries[destination_slot_index]
+                            .write_block
+                            .record(block_index_u32);
+                        recognized = true;
+                    }
+                }
+                SelectedInstructionKind::Load8 { .. }
+                | SelectedInstructionKind::Load16 { .. }
+                | SelectedInstructionKind::Load32 { .. }
+                | SelectedInstructionKind::Load64 { .. }
+                | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                | SelectedInstructionKind::PackedLoad128 { .. }
+                | SelectedInstructionKind::PackedLoad256 { .. }
+                | SelectedInstructionKind::PackedLoad512 { .. }
+                    if inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber
+                        && inst.clobbers.is_empty()
+                        && inst.implicit_defs.is_empty() =>
+                {
+                    if lookup_addr(inst.operands[0].virtual_register).is_some() {
+                        recognized = true;
+                    }
+                }
+                SelectedInstructionKind::ZeroBytes
+                    if inst.operands.len() == 3
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Use
+                        && inst.operands[2].access == RegisterOperandAccess::Def
+                        && !inst.operands.iter().any(|operand| operand.early_clobber)
+                        && inst.implicit_defs.is_empty()
+                        && inst.implicit_uses.is_empty() =>
+                {
+                    if let Some((count_slot_index, _)) =
+                        lookup_addr(inst.operands[1].virtual_register)
+                    {
+                        summaries[count_slot_index].escaped = true;
+                    }
+                    if let Some((destination_slot_index, _)) =
+                        lookup_addr(inst.operands[0].virtual_register)
+                    {
+                        summaries[destination_slot_index]
+                            .write_block
+                            .record(block_index_u32);
+                        recognized = true;
+                    }
+                }
+                _ => {
+                    if let Some(slot) = inst.kind.local_slot()
+                        && let Some(slot_index) = slot_index_of(slot)
+                    {
+                        summaries[slot_index].escaped = true;
+                    }
+                    for operand in &inst.operands {
+                        if let Some((slot_index, _)) = lookup_addr(operand.virtual_register) {
+                            summaries[slot_index].escaped = true;
+                        }
+                    }
+                }
+            }
+            for &access_index in inst_accesses.of(inst.id) {
+                match function.memory_accesses[access_index as usize].role {
+                    SelectedMemoryAccessRole::WriteLocal { slot } => {
+                        if let Some(slot_index) = slot_index_of(slot) {
+                            summaries[slot_index].write_block.record(block_index_u32);
+                            if !recognized {
+                                summaries[slot_index].escaped = true;
+                            }
+                        }
+                    }
+                    SelectedMemoryAccessRole::ReadLocal { slot } => {
+                        if !recognized && let Some(slot_index) = slot_index_of(slot) {
+                            summaries[slot_index].escaped = true;
+                        }
+                    }
+                    SelectedMemoryAccessRole::ReadReturnedView { .. }
+                    | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                    | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                    | SelectedMemoryAccessRole::WriteByteSequence { .. }
+                    | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                    | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                    | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                    | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                    | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                    | SelectedMemoryAccessRole::ReadElementView { .. }
+                    | SelectedMemoryAccessRole::WriteElementView { .. }
+                    | SelectedMemoryAccessRole::ReadPlace
+                    | SelectedMemoryAccessRole::WritePlace
+                    | SelectedMemoryAccessRole::ReadBacking
+                    | SelectedMemoryAccessRole::WriteBacking
+                    | SelectedMemoryAccessRole::ReadBackingSpan
+                    | SelectedMemoryAccessRole::WriteBackingSpan
+                    | SelectedMemoryAccessRole::AddressLocal { .. }
+                    | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                    | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
+                }
+            }
+        }
+
+        for operand in &terminator_instruction(&block.terminator).operands {
+            if let Some((slot_index, _)) = lookup_addr(operand.virtual_register) {
+                summaries[slot_index].escaped = true;
+            }
+        }
+        for successor in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
+            let successor_block_index = find_block_index(successor.block);
+            for binding in &successor.bindings {
+                if let SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                {
+                    for register in [argument, parameter] {
+                        if let Some((slot_index, _)) = lookup_addr(register) {
+                            summaries[slot_index].escaped = true;
+                        }
+                    }
+                }
+            }
+            for binding in &successor.structural_bindings {
+                match binding.transport {
+                    SelectedStructuralTransport::Unused => {}
+                    SelectedStructuralTransport::WholeValue { destination, .. } => {
+                        // `WholeValue` reads bytes from `argument` without leaking its
+                        // stack address and writes `destination` on entry to `successor.block`.
+                        if let Some(destination_slot_index) = slot_index_of(destination) {
+                            if let Some(target_block_index) = successor_block_index {
+                                summaries[destination_slot_index]
+                                    .write_block
+                                    .record(target_block_index);
+                            } else {
+                                summaries[destination_slot_index].escaped = true;
+                            }
+                        }
+                    }
+                    SelectedStructuralTransport::Address {
+                        base, destination, ..
+                    }
+                    | SelectedStructuralTransport::ScalarReference {
+                        base, destination, ..
+                    } => {
+                        match base {
+                            SelectedAddressBase::Register(register) => {
+                                if let Some((slot_index, _)) = lookup_addr(register) {
+                                    summaries[slot_index].escaped = true;
+                                }
+                            }
+                            SelectedAddressBase::Local(slot) => {
+                                if let Some(slot_index) = slot_index_of(slot) {
+                                    summaries[slot_index].escaped = true;
+                                }
+                            }
+                        }
+                        if let Some(destination_slot_index) = slot_index_of(destination) {
+                            if let Some(target_block_index) = successor_block_index {
+                                summaries[destination_slot_index]
+                                    .write_block
+                                    .record(target_block_index);
+                            } else {
+                                summaries[destination_slot_index].escaped = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(case) = &successor.structural_case {
+                for payload in &case.payloads {
+                    if let SelectedCasePayloadTransport::Registers {
+                        argument,
+                        parameter,
+                    } = payload.transport
+                    {
+                        for register in [argument, parameter] {
+                            if let Some((slot_index, _)) = lookup_addr(register) {
+                                summaries[slot_index].escaped = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    summaries
+}
+
 #[derive(Clone, Copy)]
 enum OriginAttachment {
     None,
@@ -856,6 +1343,36 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     let cfg = shared_cfg.get_or_insert_with(|| {
         CfgDominators::compute_with_scratch(function, reusable_cfg.take(), cfg_scratch)
     });
+    let has_multi_pred_block = (0..function.blocks.len())
+        .any(|idx| Some(idx) != cfg.entry_idx && cfg.edge_pred_count(idx) > 1);
+    let slot_safety = if has_multi_pred_block {
+        compute_multi_pred_slot_safety(function, inst_accesses, usage, local_addr)
+    } else {
+        Vec::new()
+    };
+    let mut block_has_call = Vec::new();
+    let mut any_block_has_call = false;
+    let mut call_reach_mark = Vec::new();
+    let mut call_reach_stack = Vec::new();
+    let mut call_reach_epoch = 0u32;
+    if has_multi_pred_block && !slot_safety.is_empty() {
+        block_has_call.reserve(function.blocks.len());
+        for block in &function.blocks {
+            let has_call = block
+                .instructions
+                .iter()
+                .any(|inst| inst.kind.is_call_or_barrier())
+                || terminator_instruction(&block.terminator)
+                    .kind
+                    .is_call_or_barrier();
+            any_block_has_call |= has_call;
+            block_has_call.push(has_call);
+        }
+        if any_block_has_call {
+            call_reach_mark.resize(function.blocks.len(), 0u32);
+            call_reach_stack.reserve(function.blocks.len().min(32));
+        }
+    }
 
     let substitutions = &mut scratch.substitutions;
     substitutions.clear();
@@ -878,11 +1395,60 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         param_ptr: &'a [bool],
         sorted_foreign_ops: &'a [semantic_vocabulary::OperationId],
         cfg: &'a CfgDominators,
+        slot_safety: &'a [SlotDominatorSafety],
+        any_block_has_call: bool,
+        block_has_call: &'a [bool],
+        call_reach_mark: &'a mut [u32],
+        call_reach_stack: &'a mut Vec<u32>,
+        call_reach_epoch: &'a mut u32,
         substitutions: &'a mut Vec<Option<VirtualRegisterId>>,
         deleted: &'a mut Vec<bool>,
         merged_term_prov: &'a mut Vec<Option<selected_instructions::SelectedInstructionProvenance>>,
         provenance_prefix: &'a mut ProvenanceBarrierPrefix,
         any_forwarded: &'a mut bool,
+    }
+
+    fn is_call_free_from_idom(parent: usize, child: usize, ctx: &mut ForwardCtx<'_>) -> bool {
+        if !ctx.any_block_has_call {
+            return true;
+        }
+        let child_preds = ctx.cfg.preds(child);
+        if child_preds.len() == 1 && child_preds[0] as usize == parent {
+            return true;
+        }
+        // Walk backwards from `child`'s predecessors to `parent`; if any
+        // intermediate block on any path from `parent` to `child` (including
+        // loop backedges into `child`) contains a call or barrier, avoid
+        // extending tracked local values across that call into `child`.
+        *ctx.call_reach_epoch = ctx.call_reach_epoch.wrapping_add(1);
+        if *ctx.call_reach_epoch == 0 {
+            ctx.call_reach_mark.fill(0);
+            *ctx.call_reach_epoch = 1;
+        }
+        let epoch = *ctx.call_reach_epoch;
+        ctx.call_reach_mark[parent] = epoch;
+        ctx.call_reach_stack.clear();
+        for &pred_u32 in child_preds {
+            let pred_idx = pred_u32 as usize;
+            if ctx.call_reach_mark[pred_idx] != epoch {
+                ctx.call_reach_mark[pred_idx] = epoch;
+                ctx.call_reach_stack.push(pred_u32);
+            }
+        }
+        while let Some(block_u32) = ctx.call_reach_stack.pop() {
+            let block_index = block_u32 as usize;
+            if ctx.block_has_call[block_index] {
+                return false;
+            }
+            for &predecessor_u32 in ctx.cfg.preds(block_index) {
+                let predecessor_index = predecessor_u32 as usize;
+                if ctx.call_reach_mark[predecessor_index] != epoch {
+                    ctx.call_reach_mark[predecessor_index] = epoch;
+                    ctx.call_reach_stack.push(predecessor_u32);
+                }
+            }
+        }
+        true
     }
 
     fn scan_block(block_idx: usize, stored: &mut Vec<TrackedLocalValue>, ctx: &mut ForwardCtx<'_>) {
@@ -1258,31 +1824,81 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
             let child_stored = if can_propagate
                 && !stored.is_empty()
                 && Some(child_idx) != entry_idx
-                && ctx.cfg.edge_pred_count(child_idx) == 1
-                && let Some(succ) = succs.iter().find(|s| s.block == child_block_id)
             {
-                let mut next = if child_pos + 1 == child_count {
-                    std::mem::take(&mut stored)
-                } else {
-                    stored.clone()
-                };
-                for binding in &succ.bindings {
-                    if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
-                        next.retain(|entry| entry.register != parameter);
-                    }
-                }
-                if let Some(case) = &succ.structural_case {
-                    for payload in &case.payloads {
-                        match payload.transport {
-                            SelectedCasePayloadTransport::Registers { parameter, .. }
-                            | SelectedCasePayloadTransport::Unmaterialized { parameter } => {
-                                next.retain(|entry| entry.register != parameter);
-                            }
-                            _ => {}
+                if ctx.cfg.edge_pred_count(child_idx) == 1
+                    && let Some(succ) = succs.iter().find(|s| s.block == child_block_id)
+                {
+                    let mut next = if child_pos + 1 == child_count {
+                        std::mem::take(&mut stored)
+                    } else {
+                        stored.clone()
+                    };
+                    for binding in &succ.bindings {
+                        if let SelectedValueTransport::Registers { parameter, .. } =
+                            binding.transport
+                        {
+                            next.retain(|entry| entry.register != parameter);
                         }
                     }
+                    for binding in &succ.structural_bindings {
+                        match binding.transport {
+                            SelectedStructuralTransport::Unused => {}
+                            SelectedStructuralTransport::WholeValue { destination, .. }
+                            | SelectedStructuralTransport::Address { destination, .. }
+                            | SelectedStructuralTransport::ScalarReference {
+                                destination, ..
+                            } => {
+                                next.retain(|entry| entry.slot != destination);
+                            }
+                        }
+                    }
+                    if let Some(case) = &succ.structural_case {
+                        for payload in &case.payloads {
+                            match payload.transport {
+                                SelectedCasePayloadTransport::Registers { parameter, .. }
+                                | SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                                    next.retain(|entry| entry.register != parameter);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    next
+                } else if ctx.cfg.edge_pred_count(child_idx) > 1
+                    && !ctx.slot_safety.is_empty()
+                    && is_call_free_from_idom(block_idx, child_idx, ctx)
+                {
+                    // For a call-free multi-predecessor dominated child (join block
+                    // or loop header), every `block_idx`-avoiding path from `block_idx`
+                    // to `child_idx` consists solely of vertices strictly dominated by
+                    // `block_idx`. A strictly non-escaping slot whose only write block
+                    // dominates `block_idx` (or that is never written) cannot be
+                    // modified on any such path, and tracked SSA registers cannot be
+                    // redefined on edges. Avoiding cross-call propagation prevents
+                    // extending local-slot live ranges across caller-saved clobbers.
+                    stored
+                        .iter()
+                        .copied()
+                        .filter(|entry| {
+                            ctx.slot_safety
+                                .binary_search_by_key(&entry.slot, |summary| summary.slot)
+                                .ok()
+                                .is_some_and(|summary_idx| {
+                                    let summary = ctx.slot_safety[summary_idx];
+                                    !summary.escaped
+                                        && match summary.write_block {
+                                            SlotWriteBlock::Unwritten => true,
+                                            SlotWriteBlock::SingleBlock(write_block) => {
+                                                ctx.cfg.dominates(write_block as usize, block_idx)
+                                            }
+                                            SlotWriteBlock::MultipleBlocks => false,
+                                        }
+                                })
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
                 }
-                next
             } else {
                 Vec::new()
             };
@@ -1303,6 +1919,12 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         param_ptr,
         sorted_foreign_ops,
         cfg,
+        slot_safety: slot_safety.as_slice(),
+        any_block_has_call,
+        block_has_call: block_has_call.as_slice(),
+        call_reach_mark: call_reach_mark.as_mut_slice(),
+        call_reach_stack: &mut call_reach_stack,
+        call_reach_epoch: &mut call_reach_epoch,
         substitutions,
         deleted,
         merged_term_prov,

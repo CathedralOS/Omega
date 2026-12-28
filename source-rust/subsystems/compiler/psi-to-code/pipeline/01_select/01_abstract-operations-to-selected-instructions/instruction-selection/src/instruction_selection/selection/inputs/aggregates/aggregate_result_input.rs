@@ -155,11 +155,27 @@ pub(crate) fn parameter_homes(
         if tracker.remaining_unmarked == 0 {
             return tracker.required;
         }
+        let is_direct_slice = |place: PlaceId| -> bool {
+            eligible
+                .binary_search_by_key(&place, |entry| entry.0)
+                .is_ok_and(|index| {
+                    let parameter = &signature.parameters[eligible[index].1];
+                    parameter.target.shape != parameter.target.placement.shape
+                })
+        };
         for row in &block.instructions {
             if tracker.remaining_unmarked == 0 {
                 return tracker.required;
             }
             let mut mark = |place| tracker.record(place, None);
+            let is_direct_whole_byte_operand =
+                |operand: &terminal_psi::control_flow::ByteSequenceOperand| {
+                    matches!(
+                        operand,
+                        terminal_psi::control_flow::ByteSequenceOperand::Whole { source, .. }
+                            if source.path.is_empty() && is_direct_slice(source.place)
+                    )
+                };
             match &row.kind {
                 LegalizedScalarInstructionKind::StructuralScalarFieldRead {
                     source: arg, ..
@@ -172,16 +188,21 @@ pub(crate) fn parameter_homes(
                 }
                 LegalizedScalarInstructionKind::ElementViewLength { source, .. }
                 | LegalizedScalarInstructionKind::ElementViewRead { source, .. }
+                | LegalizedScalarInstructionKind::ElementViewWrite {
+                    destination: source,
+                    ..
+                }
+                | LegalizedScalarInstructionKind::ElementViewSubslice { source, .. }
                 | LegalizedScalarInstructionKind::EstablishElementView { source, .. }
+                | LegalizedScalarInstructionKind::UpgradeMutability { source, .. }
                 | LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
                 | LegalizedScalarInstructionKind::ByteSequenceRead { source, .. }
-                    if source.path.is_empty()
-                        && eligible
-                            .binary_search_by_key(&source.place, |entry| entry.0)
-                            .is_ok_and(|index| {
-                                let parameter = &signature.parameters[eligible[index].1];
-                                parameter.target.shape != parameter.target.placement.shape
-                            }) =>
+                | LegalizedScalarInstructionKind::ByteSequenceWrite {
+                    destination: source,
+                    ..
+                }
+                | LegalizedScalarInstructionKind::ByteSequenceSubslice { source, .. }
+                    if source.path.is_empty() && is_direct_slice(source.place) =>
                 {
                     // Direct descriptors already provide both words in registers.
                 }
@@ -397,15 +418,25 @@ pub(crate) fn parameter_homes(
                     right,
                     ..
                 } => {
-                    mark(left.source());
-                    mark(right.source());
+                    if !is_direct_whole_byte_operand(left) {
+                        mark(left.source());
+                    }
+                    if !is_direct_whole_byte_operand(right) {
+                        mark(right.source());
+                    }
                 }
                 LegalizedScalarInstructionKind::ByteSequenceEqual { left, right } => {
-                    mark(left.source());
-                    mark(right.source());
+                    if !is_direct_whole_byte_operand(left) {
+                        mark(left.source());
+                    }
+                    if !is_direct_whole_byte_operand(right) {
+                        mark(right.source());
+                    }
                 }
                 LegalizedScalarInstructionKind::ByteSequencePredicate { operand, .. } => {
-                    mark(operand.source())
+                    if !is_direct_whole_byte_operand(operand) {
+                        mark(operand.source());
+                    }
                 }
                 LegalizedScalarInstructionKind::Call(call) => {
                     call_arguments_requiring_home(call, &mut |place, transport| {

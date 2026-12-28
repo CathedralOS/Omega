@@ -1522,12 +1522,12 @@ fn forward_local_slot_loads_forwards_store_via_frame_address_and_address_offset(
 }
 
 #[test]
-fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
+fn forward_local_slot_loads_forwards_clean_join_and_blocks_written_join() {
     let slot = LocalStorageSlotId::StructuralBlockParameter {
         block: BlockId::new(1).unwrap(),
         place: PlaceId::new(2).unwrap(),
     };
-    let build = |with_join: bool| {
+    let build = |with_join: bool, write_in_side: bool| {
         let entry_insts = vec![
             VIEW.unsigned(0, 99, 0),
             VIEW.with_operands(
@@ -1540,7 +1540,12 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
             ),
         ];
         let target_insts = vec![VIEW.local_address(3, slot, 0, 1), VIEW.load64(4, 0, 1, 2)];
-        let virtual_registers = vec![res_vreg(0, 0, 1), res_vreg(1, 3, 2), res_vreg(2, 4, 3)];
+        let virtual_registers = vec![
+            res_vreg(0, 0, 1),
+            res_vreg(1, 3, 2),
+            res_vreg(2, 4, 3),
+            res_vreg(3, 6, 4),
+        ];
         let mut function = make_view_function(entry_insts, virtual_registers, Vec::new(), 2);
         let ret_term = function.blocks[0].terminator.clone();
         let target_block = SelectedBlockId(1);
@@ -1561,10 +1566,25 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
                 instructions: target_insts,
                 terminator: ret_term,
             });
+            let side_insts = if write_in_side {
+                vec![
+                    VIEW.unsigned(6, 100, 3),
+                    VIEW.with_operands(
+                        7,
+                        SelectedInstructionKind::Store64 {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 0,
+                        },
+                        vec![use_op(0, 3)],
+                    ),
+                ]
+            } else {
+                Vec::new()
+            };
             function.blocks.push(SelectedBlock {
                 id: side_block,
                 origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                instructions: Vec::new(),
+                instructions: side_insts,
                 terminator: jump(5, semantic_successor(target_block, 2)),
             });
         } else {
@@ -1579,8 +1599,8 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
         function
     };
 
-    // Positive: single-predecessor Jump forwards Store64 into target block's Load64.
-    let mut positive = build(false);
+    // Positive 1: single-predecessor Jump forwards Store64 into target block's Load64.
+    let mut positive = build(false, false);
     cleanup(&mut positive);
     let pos_loads = positive.blocks[1]
         .instructions
@@ -1592,17 +1612,31 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
         "single-predecessor Jump must forward local Store64 into Load64"
     );
 
-    // Negative: multi-predecessor join block must not forward predecessor's Store64.
-    let mut negative = build(true);
-    cleanup(&mut negative);
-    let neg_loads = negative.blocks[1]
+    // Positive 2: multi-predecessor join block forwards when slot is non-escaping
+    // and only written in a block dominating the join.
+    let mut clean_join = build(true, false);
+    cleanup(&mut clean_join);
+    let clean_join_loads = clean_join.blocks[1]
         .instructions
         .iter()
         .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
         .count();
     assert_eq!(
-        neg_loads, 1,
-        "multi-predecessor join block must not forward local Store64"
+        clean_join_loads, 0,
+        "clean multi-predecessor join must forward non-escaping single-write local Store64"
+    );
+
+    // Negative: side branch writing the same slot must prevent forwarding into the join.
+    let mut written_join = build(true, true);
+    cleanup(&mut written_join);
+    let written_join_loads = written_join.blocks[1]
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+        .count();
+    assert_eq!(
+        written_join_loads, 1,
+        "multi-predecessor join block must not forward local Store64 when another branch writes the slot"
     );
 }
 
