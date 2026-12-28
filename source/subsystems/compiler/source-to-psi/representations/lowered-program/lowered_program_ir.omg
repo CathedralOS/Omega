@@ -731,6 +731,7 @@ public const BOUNDARY_REQ_SCALAR_BOUND: u8 = 2u8;
 public const BOUNDARY_REQ_FIELD_BOUND: u8 = 3u8;
 public const BOUNDARY_REQ_LENGTH_BOUND: u8 = 4u8;
 public const BOUNDARY_REQ_SCALAR_VS_PARAM_LEN: u8 = 5u8;
+public const BOUNDARY_REQ_SCALAR_CONST_SET: u8 = 6u8;
 
 public data BoundaryRequirementPrecondition [copy] {
     member: u32;
@@ -744,6 +745,8 @@ public data BoundaryRequirementPrecondition [copy] {
     strict: bool8;
     require_nonneg: bool8;
     endpoint: i128;
+    const_values: [i128; 8];
+    const_count: u8;
 }
 
 public data ParameterFieldBound [copy] {

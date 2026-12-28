@@ -2761,7 +2761,8 @@ public machine lower_boundary_requirement_clauses(
                         upper: upper,
                         strict: strict,
                         require_nonneg: path.require_nonneg,
-                        endpoint: endpoint
+                        endpoint: endpoint,
+                        ..
                     }
                 )
             }
@@ -2874,7 +2875,8 @@ public machine lower_boundary_requirement_clauses(
                         upper: upper,
                         strict: strict,
                         require_nonneg: path.require_nonneg,
-                        endpoint: scale
+                        endpoint: scale,
+                        ..
                     }
                 )
         };
@@ -3023,6 +3025,160 @@ public machine lower_boundary_requirement_clauses(
         };
     }
 
+    machine drain_boundary_or_const_set(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        signature: |machines|::Machine,
+        member: u32,
+        stack: @mutable [|relocation|::PageHandle; 16],
+        count: u64,
+        fuel: u64,
+        has_param: bool8,
+        row: |lowered_program|::BoundaryRequirementPrecondition,
+        program: @mutable |lowered_program|::LoweredProgram
+    )
+        requires count <= 16u64 && row.const_count <= 8u8
+        terminates by fuel
+    {
+        match {
+            !|lowered_program|::is_ok(program) -> {},
+            count == 0u64 ->
+                match has_param && row.const_count > 0u8 {
+                    true -> append_boundary_req(program, row),
+                    false -> append_unproved(program, member)
+                },
+            fuel == 0u64 -> append_unproved(program, member),
+            _ -> {
+                let top: |relocation|::PageHandle = stack[count - 1u64];
+                let remaining_count: u64 = count - 1u64;
+                let entry_index: u64 = top.arena_index as u64;
+                match entry_index == 0u64 || entry_index - 1u64 >= tables.expressions.nodes.length {
+                    true -> append_unproved(program, member),
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, entry_index - 1u64) {
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Or) ->
+                                match remaining_count + 2u64 <= 16u64 {
+                                    true -> {
+                                        stack[remaining_count] = expression.right;
+                                        stack[remaining_count + 1u64] = expression.left;
+                                        drain_boundary_or_const_set(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            signature,
+                                            member,
+                                            stack,
+                                            remaining_count + 2u64,
+                                            fuel - 1u64,
+                                            has_param,
+                                            row,
+                                            program
+                                        )
+                                    },
+                                    false -> append_unproved(program, member)
+                                },
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Equal) -> {
+                                let left_path: |float_and_intervals|::BoundaryFieldPath = extract_param_or_field(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    signature,
+                                    member,
+                                    expression.left,
+                                    |float_and_intervals|::BoundaryFieldPath { .. },
+                                    16u64
+                                );
+                                let right_range: |lowered_program|::EntryRange = read_const_i128(prepared, expression.right);
+                                let right_path: |float_and_intervals|::BoundaryFieldPath = match left_path.valid {
+                                    true -> |float_and_intervals|::BoundaryFieldPath { .. },
+                                    false ->
+                                        extract_param_or_field(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            signature,
+                                            member,
+                                            expression.right,
+                                            |float_and_intervals|::BoundaryFieldPath { .. },
+                                            16u64
+                                        )
+                                };
+                                let left_range: |lowered_program|::EntryRange = match left_path.valid {
+                                    true -> |lowered_program|::EntryRange::Unrestricted,
+                                    false -> read_const_i128(prepared, expression.left)
+                                };
+                                let chosen_path: |float_and_intervals|::BoundaryFieldPath = match left_path.valid {
+                                    true -> left_path,
+                                    false -> right_path
+                                };
+                                let chosen_range: |lowered_program|::EntryRange = match left_path.valid {
+                                    true -> right_range,
+                                    false -> left_range
+                                };
+                                match chosen_path.valid && chosen_path.depth == 0u64 && !chosen_path.is_length && row.const_count < 8u8 {
+                                    false -> append_unproved(program, member),
+                                    true ->
+                                        match chosen_range {
+                                            |lowered_program|::EntryRange::Bounded { minimum, maximum } if minimum == maximum && (!chosen_path.require_nonneg || minimum >= 0i128) ->
+                                                match !has_param || (row.param_index == chosen_path.param_index && row.require_nonneg == chosen_path.require_nonneg) {
+                                                    false -> append_unproved(program, member),
+                                                    true -> {
+                                                        mutable next_row: |lowered_program|::BoundaryRequirementPrecondition = row;
+                                                        next_row.param_index = chosen_path.param_index;
+                                                        next_row.require_nonneg = chosen_path.require_nonneg;
+                                                        next_row.const_values[row.const_count as u64] = minimum;
+                                                        next_row.const_count = row.const_count + 1u8;
+                                                        drain_boundary_or_const_set(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            signature,
+                                                            member,
+                                                            stack,
+                                                            remaining_count,
+                                                            fuel - 1u64,
+                                                            true,
+                                                            next_row,
+                                                            program
+                                                        )
+                                                    }
+                                                },
+                                            _ -> append_unproved(program, member)
+                                        }
+                                }
+                            },
+                            _ -> append_unproved(program, member)
+                        }
+                }
+            }
+        };
+    }
+
+    machine record_boundary_or_const_set(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        signature: |machines|::Machine,
+        member: u32,
+        expression: |exprs|::TableBinaryExpression,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) {
+        mutable stack: [|relocation|::PageHandle; 16];
+        stack[0] = expression.right;
+        stack[1] = expression.left;
+        let initial_row: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::BoundaryRequirementPrecondition {
+            member: member,
+            kind: |lowered_program|::BOUNDARY_REQ_SCALAR_CONST_SET,
+            ..
+        };
+        drain_boundary_or_const_set(tables, resolved, typed, prepared, signature, member, @mutable stack, 2u64, 32u64, false, initial_row, program);
+    }
+
     machine drain_boundary_expr(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -3073,6 +3229,10 @@ public machine lower_boundary_requirement_clauses(
                                     },
                                     false -> append_unproved(program, member)
                                 },
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Or) -> {
+                                record_boundary_or_const_set(tables, resolved, typed, prepared, signature, member, expression, program);
+                                drain_boundary_expr(tables, resolved, typed, prepared, signature, member, stack, remaining_count, fuel - 1u64, program)
+                            },
                             |exprs|::ExpressionNode::Binary { expression } if !expression.negation -> {
                                 record_boundary_binary_cmp(tables, resolved, typed, prepared, signature, member, expression, program);
                                 drain_boundary_expr(tables, resolved, typed, prepared, signature, member, stack, remaining_count, fuel - 1u64, program)
