@@ -51,35 +51,64 @@ public const X86_FEATURE_AVX512_BITALG: u8 = 27u8;
 
 // Source feature cases index this table. Psi, target masks and
 // deployment identities use its one-based values.
+public const X86_TAG_AVX: u8 = 1u8;
+public const X86_TAG_FMA3: u8 = 2u8;
+public const X86_TAG_SSE2: u8 = 3u8;
+public const X86_TAG_SSE3: u8 = 4u8;
+public const X86_TAG_SSSE3: u8 = 5u8;
+public const X86_TAG_SSE4_1: u8 = 6u8;
+public const X86_TAG_SSE4_2: u8 = 7u8;
+public const X86_TAG_AVX2: u8 = 8u8;
+public const X86_TAG_PCLMULQDQ: u8 = 9u8;
+public const X86_TAG_AVX512F: u8 = 10u8;
+public const X86_TAG_AVX512BW: u8 = 11u8;
+public const X86_TAG_AVX512DQ: u8 = 12u8;
+public const X86_TAG_AVX512VL: u8 = 13u8;
+public const X86_TAG_F16C: u8 = 14u8;
+public const X86_TAG_AVX_VNNI: u8 = 15u8;
+public const X86_TAG_AES_NI: u8 = 16u8;
+public const X86_TAG_SHA_NI: u8 = 17u8;
+public const X86_TAG_CMPXCHG16B: u8 = 18u8;
+public const X86_TAG_AVX512_VNNI: u8 = 19u8;
+public const X86_TAG_BMI2: u8 = 20u8;
+public const X86_TAG_BMI1: u8 = 21u8;
+public const X86_TAG_LZCNT: u8 = 22u8;
+public const X86_TAG_POPCNT: u8 = 23u8;
+public const X86_TAG_MOVBE: u8 = 24u8;
+public const X86_TAG_ADX: u8 = 25u8;
+public const X86_TAG_AVX512_VBMI: u8 = 26u8;
+public const X86_TAG_AVX512_VBMI2: u8 = 27u8;
+public const X86_TAG_AVX512_BITALG: u8 = 28u8;
+
 public const X86_FEATURE_TAGS: [u8; X86_FEATURE_COUNT] = [
-    3u8,
-    4u8,
-    5u8,
-    6u8,
-    7u8,
-    1u8, // Avx
-    8u8, // Avx2
-    2u8, // Fma3
-    9u8,
-    10u8,
-    11u8,
-    12u8,
-    13u8,
-    14u8,
-    15u8,
-    16u8,
-    17u8,
-    18u8,
-    19u8,
-    20u8,
-    21u8,
-    22u8,
-    23u8,
-    24u8,
-    25u8,
-    26u8,
-    27u8,
-    28u8
+    X86_TAG_SSE2,
+    X86_TAG_SSE3,
+    X86_TAG_SSSE3,
+    X86_TAG_SSE4_1,
+    X86_TAG_SSE4_2,
+    X86_TAG_AVX,
+    X86_TAG_AVX2,
+    X86_TAG_FMA3,
+    X86_TAG_PCLMULQDQ,
+    X86_TAG_AVX512F,
+    X86_TAG_AVX512BW,
+    X86_TAG_AVX512DQ,
+    X86_TAG_AVX512VL,
+    X86_TAG_F16C,
+    X86_TAG_AVX_VNNI,
+    X86_TAG_AES_NI,
+    X86_TAG_SHA_NI,
+    X86_TAG_CMPXCHG16B,
+    X86_TAG_AVX512_VNNI,
+    X86_TAG_BMI2,
+    X86_TAG_BMI1,
+    X86_TAG_LZCNT,
+    X86_TAG_POPCNT,
+    X86_TAG_MOVBE,
+    X86_TAG_ADX,
+    X86_TAG_AVX512_VBMI,
+    X86_TAG_AVX512_VBMI2,
+    X86_TAG_AVX512_BITALG
 ];
 
 // --- Aarch64TargetFeature (exact `Aarch64TargetFeature::ALL` order, 0..=12) --
@@ -87,8 +116,34 @@ public const X86_FEATURE_TAGS: [u8; X86_FEATURE_COUNT] = [
 public const AARCH64_FEATURE_COUNT: u64 = |feature_tags|::AARCH64_FEATURE_COUNT;
 public const AARCH64_ALL_BITS: u32 = (1u32 << (AARCH64_FEATURE_COUNT as u32)) - 1u32;
 
+public const AARCH64_TAG_NEON: u8 = 1u8;
+public const AARCH64_TAG_DOT_PROD: u8 = 2u8;
+public const AARCH64_TAG_PMULL: u8 = 3u8;
+public const AARCH64_TAG_SHA3: u8 = 4u8;
+public const AARCH64_TAG_SVE: u8 = 5u8;
+public const AARCH64_TAG_LSE: u8 = 6u8;
+public const AARCH64_TAG_FP16: u8 = 7u8;
+public const AARCH64_TAG_RDM: u8 = 8u8;
+public const AARCH64_TAG_CRC32: u8 = 9u8;
+public const AARCH64_TAG_AES: u8 = 10u8;
+public const AARCH64_TAG_SHA2: u8 = 11u8;
+public const AARCH64_TAG_I8MM: u8 = 12u8;
+public const AARCH64_TAG_CSSC: u8 = 13u8;
+
 public const AARCH64_FEATURE_TAGS: [u8; AARCH64_FEATURE_COUNT] = [
-    1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8
+    AARCH64_TAG_NEON,
+    AARCH64_TAG_DOT_PROD,
+    AARCH64_TAG_PMULL,
+    AARCH64_TAG_SHA3,
+    AARCH64_TAG_SVE,
+    AARCH64_TAG_LSE,
+    AARCH64_TAG_FP16,
+    AARCH64_TAG_RDM,
+    AARCH64_TAG_CRC32,
+    AARCH64_TAG_AES,
+    AARCH64_TAG_SHA2,
+    AARCH64_TAG_I8MM,
+    AARCH64_TAG_CSSC
 ];
 
 public const AARCH64_FEATURE_NEON: u8 = 0u8;
