@@ -741,7 +741,7 @@ machine pointwise_apply_premises_step(
                                 arena_length,
                                 |arena|::make_apply_node(current_row, matched_hypothesis)
                             );
-                            match applied.ok && applied_premise_count < |arena|::MAX_SAFE_COUNT {
+                            match applied.ok && applied_premise_count < |arena|::NO_TERM {
                                 false ->
                                     make_pointwise_failure(
                                         applied.next_length,
@@ -800,7 +800,7 @@ machine pointwise_apply_premises_step(
                                         arena_length,
                                         |arena|::make_apply_node(current_row, searched.proof_handle)
                                     );
-                                    match applied.ok && applied_premise_count < |arena|::MAX_SAFE_COUNT {
+                                    match applied.ok && applied_premise_count < |arena|::NO_TERM {
                                         false ->
                                             make_pointwise_failure(
                                                 applied.next_length,
@@ -1161,7 +1161,7 @@ machine pointwise_peel_step(
                                         |judg|::SEARCH_ERR_KERNEL,
                                         |judg|::BUDGET_NONE
                                     ),
-                                !(strict_match.hypothesis_position < hypothesis_count && context_length < context_domains.length && wrapper_length < wrappers.length && opened_strict_count < |arena|::MAX_SAFE_COUNT) ->
+                                !(strict_match.hypothesis_position < hypothesis_count && context_length < context_domains.length && wrapper_length < wrappers.length && opened_strict_count < |arena|::NO_TERM) ->
                                     make_pointwise_failure(
                                         arena_length,
                                         opened_strict_count,
@@ -1228,7 +1228,7 @@ machine pointwise_peel_step(
                             }
                         },
                         goal_node.kind == |arena|::TERM_PI && remaining_binders > 0u64 ->
-                            match context_length < context_domains.length && wrapper_length < wrappers.length && introduced_binder_count < |arena|::MAX_SAFE_COUNT {
+                            match context_length < context_domains.length && wrapper_length < wrappers.length && introduced_binder_count < |arena|::NO_TERM {
                                 false ->
                                     make_pointwise_failure(
                                         arena_length,
@@ -1739,8 +1739,8 @@ public machine build_fuel_actuals(
 ) -> |arena|::TermWriteResult
     ensures result.next_length <= nodes.length
 {
-    let outcome: |arena|::TermWriteResult = match arena_length <= nodes.length && ranked_formal < formal_count && formal_count <= |arena|::MAX_SAFE_COUNT
-            && premise_count <= |arena|::MAX_SAFE_COUNT && formal_count + premise_count < actuals_out.length {
+    let outcome: |arena|::TermWriteResult = match arena_length <= nodes.length && ranked_formal < formal_count && formal_count <= |arena|::NO_TERM - premise_count
+            && formal_count + premise_count < actuals_out.length {
         false -> |arena|::TermWriteResult {
                 handle: |arena|::NO_TERM,
                 next_length: nodes.length,
@@ -1811,7 +1811,7 @@ machine build_case_failure_actuals_step(
                     )
                 },
                 false ->
-                    match formal_count <= |arena|::MAX_SAFE_COUNT && case_arity <= |arena|::MAX_SAFE_COUNT {
+                    match formal_index < formal_count && (formal_count - 1u64 - formal_index) <= |arena|::NO_TERM - case_arity {
                         false -> |arena|::TermWriteResult {
                                 handle: |arena|::NO_TERM,
                                 next_length: arena_length,

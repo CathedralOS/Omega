@@ -1558,7 +1558,7 @@ public machine instantiation_build_from_machines_slice(
     let authored: u64 = spec_summary.scalar_parameter_count;
     let rigid: u64 = generic_summary.rigid_value_parameter_count;
 
-    let scalar_counts_ok: bool8 = rigid <= |model|::INVALID_INDEX - authored && authored <= |model|::MAX_PROOF_ARENA_CAPACITY && generic_summary.scalar_parameter_count == authored + rigid;
+    let scalar_counts_ok: bool8 = rigid <= |model|::INVALID_INDEX - authored && generic_summary.scalar_parameter_count == authored + rigid;
     let outcome: u8 = match scalar_counts_ok {
         false -> |model|::STATUS_FOREIGN_IDENTITY,
         true -> {

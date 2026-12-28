@@ -71,17 +71,14 @@ machine check_block_param_types(
     inst_id: u32,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
+    requires edge <= end && end <= 8589934588u64
     terminates by end - edge
 {
     match edge < end && |cverdict|::is_ok(verdict) {
         false -> {},
         true -> {
             let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
-            match source < |check_workspace|::MAX_MACHINE_BLOCKS && !(|check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(
-                    workspace,
-                    source
-                )) {
+            match source < 4294967294u64 && !(|check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(workspace, source)) {
                 true -> {
                     let pred_slot: u64 = (first as u64) + source;
                     match pred_slot < program.blocks.length {
@@ -136,14 +133,14 @@ machine argument_bounds(
     end: u64,
     result: ArgumentFacts
 ) -> ArgumentFacts
-    requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
+    requires edge <= end && end <= 8589934588u64
     terminates by end - edge
 {
     let outcome: ArgumentFacts = match edge < end {
         false -> result,
         true -> {
             let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
-            match source < |check_workspace|::MAX_MACHINE_BLOCKS {
+            match source < 4294967294u64 {
                 false -> ArgumentFacts { .. },
                 true -> {
                     match |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(workspace, source) {
@@ -181,14 +178,14 @@ machine argument_collection_length(
     end: u64,
     result: |cverdict|::Interval
 ) -> |cverdict|::Interval
-    requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
+    requires edge <= end && end <= 8589934588u64
     terminates by end - edge
 {
     let outcome: |cverdict|::Interval = match edge < end {
         false -> result,
         true -> {
             let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
-            match source < |check_workspace|::MAX_MACHINE_BLOCKS {
+            match source < 4294967294u64 {
                 false -> |cverdict|::Interval { .. },
                 true -> {
                     match |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(workspace, source) {

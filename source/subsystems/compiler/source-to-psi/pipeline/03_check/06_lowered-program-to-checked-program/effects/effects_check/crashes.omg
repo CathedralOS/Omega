@@ -1619,8 +1619,7 @@ machine callees_first_roots_loop(
     requires stack_nodes.length > 0u64
     requires stack_cursors.length > 0u64
     requires output_count <= output_order.length
-    requires machine_count <= 4096u64
-    requires callee_indices.length <= 1048576u64
+    requires machine_count <= 4294967295u64
     ensures result <= output_order.length
     terminates by machine_count - root_index
 {
@@ -1645,7 +1644,7 @@ machine callees_first_roots_loop(
                     seen[root_index] = true;
                     stack_nodes[0u64] = root_index as u32;
                     stack_cursors[0u64] = machines[root_index].callee_start;
-                    let step_budget: u64 = (machine_count * 4u64) + callee_indices.length + 16u64;
+                    let step_budget: u64 = (machine_count *| 4u64) +| callee_indices.length +| 16u64;
                     let next_count: u64 = postorder_dfs_loop(
                         step_budget,
                         1u64,
@@ -1694,8 +1693,7 @@ public machine compute_callees_first_undeclared(
     requires machine_count <= seen.length
     requires stack_nodes.length > 0u64
     requires stack_cursors.length > 0u64
-    requires machine_count <= 4096u64
-    requires callee_indices.length <= 1048576u64
+    requires machine_count <= 4294967295u64
     ensures result <= output_order.length
 {
     _ = mark_eligible_undeclared_step(machines, 0u64, machine_count, buckets, guards, eligible, seen);

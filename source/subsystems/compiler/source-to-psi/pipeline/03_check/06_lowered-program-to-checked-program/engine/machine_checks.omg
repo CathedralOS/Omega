@@ -510,7 +510,7 @@ machine loop_machines_with_prior(
 
                     match local_start <= program.locals.length && local_count <= program.locals.length - local_start && local_start <= 4294967294u64
                             && local_count <= 4294967294u64 - local_start && block_start <= program.blocks.length && block_count <= program.blocks.length - block_start
-                            && block_count > 0u64 && block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                            && block_count > 0u64 && block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start && block_count <= 4294967294u64 {
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32),
                         true -> {
                             let entry_id: u64 = lowered_machine.entry_block as u64;
@@ -705,20 +705,20 @@ machine forwards_locals(
     next_index: u64,
     ordered_len: u64
 ) -> bool8
-    requires current < |check_workspace|::MAX_MACHINE_BLOCKS
-    requires ordered_len <= |check_workspace|::MAX_MACHINE_BLOCKS
+    requires current < 4294967294u64
+    requires ordered_len <= 4294967294u64
 {
     let outcome: bool8 = match {
         next_index >= ordered_len || block.terminator_kind != |lowered_program|::TERM_JUMP || !|check_workspace|::normal_exit_at(workspace, current) -> false,
         _ -> {
             let next: u64 = |check_workspace|::ordered_at(workspace, next_index);
             match {
-                next >= |check_workspace|::MAX_MACHINE_BLOCKS || next == entry || next == current -> false,
+                next >= 4294967294u64 || next == entry || next == current -> false,
                 !|check_workspace|::normal_entry_at(workspace, next) || |check_workspace|::block_checked_at(workspace, next) || (block.term_target_true as u64) != block_start +| next +| 1u64 ->
                     false,
                 _ -> {
                     let first: u64 = |check_workspace|::pred_offsets_at(workspace, next);
-                    first < |check_workspace|::MAX_MACHINE_EDGES && |check_workspace|::pred_offsets_at(workspace, next + 1) == first + 1 && |check_workspace|::pred_sources_at(
+                    first < 8589934588u64 && |check_workspace|::pred_offsets_at(workspace, next + 1) == first + 1 && |check_workspace|::pred_sources_at(
                         workspace,
                         first
                     ) == current
@@ -748,7 +748,7 @@ machine loop_rpo_blocks(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires order_index <= ordered_len && ordered_len <= block_count && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS
+    requires order_index <= ordered_len && ordered_len <= block_count && block_count <= 4294967294u64
     requires block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start
     requires entry_local_slot < block_count
     requires (local_start as u64) <= 4294967294u64 && (local_count as u64) <= 4294967294u64 - (local_start as u64)

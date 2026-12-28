@@ -151,14 +151,14 @@ public machine type_cannot_mutate_extent_descriptor(
     visited: @mutable [bool8],
     stack: @mutable [u64]
 ) -> bool8 {
-    let outcome: bool8 = match root_type < nodes.length && nodes.length <= visited.length && stack.length > 0u64 && stack.length <= 1048576u64 {
+    let outcome: bool8 = match root_type < nodes.length && nodes.length <= visited.length && stack.length > 0u64 && stack.length <= 4294967294u64 {
         false -> false,
         true -> {
             clear_visited_bools(visited, 0u64);
             stack[0u64] = root_type;
-            let init_rem: u64 = match nodes.length <= 1048576u64 {
+            let init_rem: u64 = match nodes.length <= 4294967294u64 {
                 true -> nodes.length,
-                false -> 1048576u64
+                false -> 4294967294u64
             };
             extent_descriptor_dfs(nodes, field_edges, visited, stack, 1u64, init_rem)
         }
@@ -207,8 +207,8 @@ machine extent_descriptor_dfs(
     top: u64,
     rem_unvisited: u64
 ) -> bool8
-    requires nodes.length <= visited.length && stack.length <= 1048576u64 && top <= stack.length && rem_unvisited <= 1048576u64
-    terminates by 1048577u64 * rem_unvisited + top
+    requires nodes.length <= visited.length && stack.length <= 4294967294u64 && top <= stack.length && rem_unvisited <= 4294967294u64
+    terminates by 4294967295u64 * rem_unvisited + top
 {
     let outcome: bool8 = match top == 0u64 {
         true -> true,
@@ -265,7 +265,7 @@ machine extent_descriptor_dfs(
                                                                         stack,
                                                                         next_top
                                                                     );
-                                                                    match pushed_top <= stack.length && (1048577u64 * next_rem + pushed_top) < (1048577u64 * rem_unvisited + top) {
+                                                                    match pushed_top <= stack.length && (4294967295u64 * next_rem + pushed_top) < (4294967295u64 * rem_unvisited + top) {
                                                                         false -> false,
                                                                         true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, pushed_top, next_rem)
                                                                     }

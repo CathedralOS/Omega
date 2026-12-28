@@ -191,7 +191,7 @@ machine observed_length(
     block_local_slot: u64,
     collection_slot: u64
 ) -> |cverdict|::Interval
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block_local_slot < 4294967294u64
 {
     let outcome: |cverdict|::Interval = match collection_slot >= 4294967294u64 {
         true -> |cverdict|::Interval { .. },
@@ -554,7 +554,7 @@ machine midpoint_below(
                                                 owner
                                             ).block_start {
                                             true -> ((block_idx -| 1u32) -| |lowered_program|::machines_at(program, owner).block_start) as u64,
-                                            false -> |check_workspace|::MAX_MACHINE_BLOCKS
+                                            false -> 4294967294u64
                                         };
                                         let base_operand: |branch_bounds|::Operand = |branch_bounds|::Operand { local: base_local, delta: 0i128, .. };
                                         let limit_operand: |branch_bounds|::Operand = |branch_bounds|::Operand { local: limit_local, delta: 0i128, .. };
@@ -1687,7 +1687,7 @@ machine branch_proves_ssa_slice_below(
     len_side: u32,
     ord: |branch_bounds|::Order
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let length_side_initializer: u32 = |branch_bounds|::unique_immutable_init(program, len_side);
@@ -1741,7 +1741,7 @@ machine guarded_ssa_slice_below_length(
     width: u64,
     slot: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+    requires block < 4294967294u64 && slot <= workspace.branches.length
     terminates by workspace.branches.length - slot
 {
     let outcome: bool8 = match slot < workspace.branches.length && (slot < |check_workspace|::dominators_at(workspace, block).positive.limit || slot < |check_workspace|::dominators_at(
@@ -1801,7 +1801,7 @@ machine guarded_index_below_length(
     index: u32,
     width: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let first_value: u64 = collection as u64;
@@ -1939,7 +1939,7 @@ machine guarded_index_below_length(
         constant_limit: u64,
         receiver: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         transition index_op.local == 0u32 || index_op.delta != 0i128 {
             true -> false,
@@ -1959,7 +1959,7 @@ machine guarded_index_below_length(
         constant_limit: u64,
         receiver: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let field_value_id: u64 = field_val as u64;
@@ -2024,7 +2024,7 @@ machine guarded_index_below_length(
         index_local: u32,
         field_val: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         // `bounded_cursor(..., CursorLimit::Read { value: field_val })` already
@@ -2054,7 +2054,7 @@ machine guarded_index_below_length(
         receiver: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -2158,7 +2158,7 @@ machine guarded_index_below_length(
         target_receiver: u32,
         is_length: bool8
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let by_local: bool8 = match index_op.local != 0u32 {
@@ -2370,7 +2370,7 @@ machine guarded_index_below_length(
         slot: u64,
         remaining: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && remaining <= program.comparisons.length
+        requires block < 4294967294u64 && remaining <= program.comparisons.length
         terminates by remaining
     {
         let outcome: bool8 = match remaining == 0 || slot == 0 || slot > program.comparison_count || slot > program.comparisons.length {
@@ -2443,7 +2443,7 @@ machine check_index_bounds(
     states: @|check_workspace|::LocalStateTable,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block_local_slot < 4294967294u64
 {
     match collection_val > 0u32 && ((collection_val - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS && index_val > 0u32 && ((index_val - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
         true -> {
@@ -2688,7 +2688,7 @@ machine minuend_in_bounds(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block_local_slot < 4294967294u64
 {
     let slot: u64 = (minuend_val as u64) -| 1u64;
     let outcome: bool8 = match minuend_val == 0u32 || slot >= |cverdict|::MAX_CHECKED_VALUES {
@@ -2762,7 +2762,7 @@ machine within_observed_extent(
     minimum: u64,
     width: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let receiver: u64 = collection as u64;
     let value: u64 = index as u64;
@@ -2909,7 +2909,7 @@ machine field_bounded_by_receiver_len(
     slot: u64,
     limit: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+    requires block < 4294967294u64 && slot <= limit && limit <= program.guards.length
     terminates by limit - slot
 {
     let outcome: bool8 = match slot == limit {
@@ -2981,7 +2981,7 @@ machine upper_field_le_receiver_len(
     f2_val: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let initializer_id: u32 = |branch_bounds|::unique_immutable_init(program, f2_val);
@@ -3264,7 +3264,7 @@ machine field_gap_from_ordered_pair(
     need_k: u64,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let lower_bound: u32 = |branch_bounds|::unique_immutable_init(program, lo_val);
     let upper_bound: u32 = |branch_bounds|::unique_immutable_init(program, hi_val);
@@ -3368,7 +3368,7 @@ machine field_gap_atom(
     need_k: u64,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let outcome: bool8 = match yes == no {
         true -> false,
@@ -3426,7 +3426,7 @@ machine field_gap_worklist(
     count: u64,
     fuel: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && count <= 16u64
+    requires block < 4294967294u64 && count <= 16u64
     terminates by fuel
 {
     let outcome: bool8 = match {
@@ -3498,7 +3498,7 @@ machine scan_field_offset_branches(
     receiver: u32,
     slot: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+    requires block < 4294967294u64 && slot <= workspace.branches.length
     terminates by workspace.branches.length - slot
 {
     let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -3567,7 +3567,7 @@ machine guarded_field_offset_below_length(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let dec: FieldPlusConst = decompose_field_plus_const(program, verdict, index);
     let outcome: bool8 = match !dec.valid || !|projection_bounds|::unmodified(@workspace.history, dec.field_val) {
@@ -3666,7 +3666,7 @@ machine access_fits_equal_len_local(
     width: u64,
     len_local: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let outcome: bool8 = match len_local == 0u32 || width == 0u64 {
@@ -3738,7 +3738,7 @@ machine scan_equal_length_branches(
     receiver: u32,
     slot: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+    requires block < 4294967294u64 && slot <= workspace.branches.length
     terminates by workspace.branches.length - slot
 {
     let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -3791,7 +3791,7 @@ machine guarded_equal_length_slice_access(
     width: u64,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     scan_equal_length_branches(program, facts, workspace, verdict, block, index, index_op, width, receiver, 0u64)
 }
@@ -3883,7 +3883,7 @@ machine branch_conjunct_le_const(
     target_val: u32,
     capacity: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     scan(program, facts, workspace, verdict, block, target_val, capacity, 0u64)
 
@@ -3897,7 +3897,7 @@ machine branch_conjunct_le_const(
         capacity: u64,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -3961,7 +3961,7 @@ machine branch_conjunct_index_below_fixed(
     index: u32,
     capacity: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let index_initializer: u32 = |branch_bounds|::unique_immutable_init(program, index);
@@ -4026,7 +4026,7 @@ machine scan_guards_below_fixed(
     slot: u64,
     limit: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+    requires block < 4294967294u64 && slot <= limit && limit <= program.guards.length
     terminates by limit - slot
 {
     let outcome: bool8 = match slot == limit {
@@ -4059,7 +4059,7 @@ machine branch_ne_field_and_field_le_cap(
     field_zero: u32,
     capacity: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     find_ne_field(program, facts, workspace, verdict, block, idx_local, rec_local, field_zero, capacity, 0u64)
 
@@ -4075,7 +4075,7 @@ machine branch_ne_field_and_field_le_cap(
         capacity: u64,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -4233,7 +4233,7 @@ machine branch_conjunct_index_below_slice(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let index_local: u32 = |branch_bounds|::stable_local(program, index);
     transition index_local == 0u32 {
@@ -4251,7 +4251,7 @@ machine branch_conjunct_index_below_slice(
         receiver: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -4333,7 +4333,7 @@ machine branch_proves_local_lt_subject(
     target: |lowered_program|::GuardSubject,
     slot: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+    requires block < 4294967294u64 && slot <= workspace.branches.length
     terminates by workspace.branches.length - slot
 {
     let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -4382,7 +4382,7 @@ machine subject_strictly_below_diff_value(
     glim: u64,
     slot: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= glim && glim <= program.guards.length
+    requires block < 4294967294u64 && slot <= glim && glim <= program.guards.length
     terminates by glim - slot
 {
     let outcome: bool8 = match {
@@ -4416,7 +4416,7 @@ machine transitive_diff_guard_index_below_slice(
     sum: |lowered_program|::LoweredInst,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let outcome: bool8 = match sum.op != |lowered_program|::OP_ADD || machine_idx == 0u32 {
         true -> false,
@@ -4444,7 +4444,7 @@ machine transitive_diff_guard_index_below_slice(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+        requires block < 4294967294u64 && slot <= limit && limit <= program.guards.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot == limit {
@@ -4541,7 +4541,7 @@ machine access_fits_via_bounded_end_param(
     slot: u64,
     limit: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.comparisons.length
+    requires block < 4294967294u64 && slot <= limit && limit <= program.comparisons.length
     terminates by limit - slot
 {
     let outcome: bool8 = match slot == limit {
@@ -4610,7 +4610,7 @@ machine branch_proves_end_minus_idx_ge(
     width: u64,
     slot: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+    requires block < 4294967294u64 && slot <= workspace.branches.length
     terminates by workspace.branches.length - slot
 {
     let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -4823,7 +4823,7 @@ machine guarded_param_equal_length_slice_access(
     width: u64,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let outcome: bool8 = match machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
         true -> false,
@@ -4849,7 +4849,7 @@ machine guarded_param_equal_length_slice_access(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.comparisons.length
+        requires block < 4294967294u64 && slot <= limit && limit <= program.comparisons.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot == limit {
@@ -4950,7 +4950,7 @@ machine window_stop_index_below_length(
     index_op: |branch_bounds|::Operand,
     width: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let peeled: u32 = |branch_bounds|::unique_immutable_init(program, collection);
@@ -5104,7 +5104,7 @@ machine call_upper_below_slice_length(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let outcome: bool8 = match receiver == 0u32 || index == 0u32 {
         true -> false,
@@ -5218,7 +5218,7 @@ machine call_upper_below_slice_length(
         count: u64,
         fuel: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && count <= 8u64
+        requires block < 4294967294u64 && count <= 8u64
         terminates by fuel
     {
         let outcome: bool8 = match count == 0u64 || fuel == 0u64 {
@@ -5308,7 +5308,7 @@ machine call_upper_below_slice_length(
         param_local: u32,
         receiver: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let parameter_id: u64 = param_local as u64;
@@ -5365,7 +5365,7 @@ machine call_upper_below_slice_length(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.result_upper_bounds.length
+        requires block < 4294967294u64 && slot <= limit && limit <= program.result_upper_bounds.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot == limit {
@@ -5405,7 +5405,7 @@ machine fixed_sum_via_guarded_upper(
     sum: |lowered_program|::LoweredInst,
     capacity: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let outcome: bool8 = match sum.op != |lowered_program|::OP_ADD {
@@ -5472,7 +5472,7 @@ machine fixed_sum_via_guarded_upper(
         capacity: u64,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -5514,7 +5514,7 @@ machine fixed_sum_via_guarded_upper(
         idx_val: u32,
         count_val: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let index_local: u32 = |branch_bounds|::stable_local(program, idx_val);
         let count_initializer: u32 = |branch_bounds|::unique_immutable_init(program, count_val);
@@ -5587,7 +5587,7 @@ machine fixed_sum_via_guarded_upper(
             cnt_val: u32,
             slot: u64
         ) -> bool8
-            requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+            requires block < 4294967294u64 && slot <= workspace.branches.length
             terminates by workspace.branches.length - slot
         {
             let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -5627,7 +5627,7 @@ machine fixed_sum_via_guarded_upper(
             cnt_val: u32,
             slot: u64
         ) -> bool8
-            requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+            requires block < 4294967294u64 && slot <= workspace.branches.length
             terminates by workspace.branches.length - slot
         {
             let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -5671,7 +5671,7 @@ machine fixed_sum_via_guarded_upper(
         hi_val: u32,
         ord: |branch_bounds|::Order
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let hi_init: u32 = |branch_bounds|::unique_immutable_init(program, hi_val);
         let hid: u64 = hi_init as u64;
@@ -5723,7 +5723,7 @@ machine fixed_sum_via_guarded_upper(
         capacity: u64,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -5828,7 +5828,7 @@ public machine strict_midpoint_below_carrier(
                         let end_local: u32 = count_local(program, facts, subtraction_instruction.arg_a);
                         let block_local: u64 = match owner < program.machines.length && block_idx > |lowered_program|::machines_at(program, owner).block_start {
                             true -> ((block_idx -| 1u32) -| |lowered_program|::machines_at(program, owner).block_start) as u64,
-                            false -> |check_workspace|::MAX_MACHINE_BLOCKS
+                            false -> 4294967294u64
                         };
                         match subtraction_instruction.op != |lowered_program|::OP_SUB || subtraction_instruction.imm_u64 != 0u64 || subtraction_instruction.type_id != carrier
                                 || base_local == |lowered_program|::LOCAL_NONE || base_local != sub_base || end_local == |lowered_program|::LOCAL_NONE
@@ -5912,7 +5912,7 @@ machine guarded_sub_index_below_slice(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let sub_id: u32 = |branch_bounds|::unique_immutable_init(program, index);
@@ -6125,7 +6125,7 @@ machine guarded_const_below_via_branch_length(
     width: u64,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let index_id: u64 = index as u64;
     let outcome: bool8 = match receiver == 0u32 || width == 0u64 || index_id == 0u64 || index_id > |cverdict|::MAX_CHECKED_VALUES || !|cverdict|::range_known_at(
@@ -6331,7 +6331,7 @@ machine guarded_const_below_via_branch_length(
         min_v: u64,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match {
@@ -6391,7 +6391,7 @@ machine guarded_const_below_via_branch_length(
         need: u64,
         receiver: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && need > 0u64
+        requires block < 4294967294u64 && need > 0u64
     {
         let outcome: bool8 = match !is_u64_inst(program, lv) || !is_u64_inst(program, rv) {
             true -> false,
@@ -6429,7 +6429,7 @@ machine guarded_const_below_via_branch_length(
         receiver: u32,
         remaining: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && need > 0u64
+        requires block < 4294967294u64 && need > 0u64
         terminates by remaining
     {
         let outcome: bool8 = match count == 0u64 || count > ids.length || remaining == 0u64 {
@@ -6469,7 +6469,7 @@ machine guarded_const_below_via_branch_length(
         receiver: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && need > 0u64 && slot <= workspace.branches.length
+        requires block < 4294967294u64 && need > 0u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -6541,7 +6541,7 @@ machine branch_conjunct_base_le_len_sub_const(
     width: u64,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     transition receiver == 0u32 || index_op.local == 0u32 || index_op.delta < 0i128 || width == 0u64 {
         true -> false,
@@ -6623,7 +6623,7 @@ machine branch_conjunct_base_le_len_sub_const(
         need: u64,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match {
@@ -6671,7 +6671,7 @@ machine branch_conjunct_base_le_len_sub_const(
         width: u64,
         receiver: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && width > 0u64
+        requires block < 4294967294u64 && width > 0u64
     {
         let left_operand_less_or_equal: bool8 = (yes && (operation == |lowered_program|::OP_LE || operation == |lowered_program|::OP_EQ)) || (!yes
             && operation == |lowered_program|::OP_GT);
@@ -6736,7 +6736,7 @@ machine branch_conjunct_base_le_len_sub_const(
         receiver: u32,
         fuel: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && count <= 16u64 && width > 0u64
+        requires block < 4294967294u64 && count <= 16u64 && width > 0u64
         terminates by fuel
     {
         let outcome: bool8 = match count == 0u64 || fuel == 0u64 {
@@ -6790,7 +6790,7 @@ machine branch_conjunct_base_le_len_sub_const(
         receiver: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length && width > 0u64
+        requires block < 4294967294u64 && slot <= workspace.branches.length && width > 0u64
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -6865,7 +6865,7 @@ machine div_of_length_below_length(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let peeled: u32 = |branch_bounds|::unique_immutable_init(program, index);
     let peeled_id: u64 = peeled as u64;
@@ -6985,7 +6985,7 @@ machine div_of_length_below_length(
         col: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -7033,7 +7033,7 @@ machine guarded_mutable_local_below_length(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let iid: u64 = index as u64;
     let load_local: u32 = match iid > 0u64 && iid <= program.insts.length && |lowered_program|::insts_at(program, iid - 1u64).op == |lowered_program|::OP_LOAD_LOCAL
@@ -7156,7 +7156,7 @@ machine guarded_mutable_local_below_length(
         receiver: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -7218,7 +7218,7 @@ machine bitwise_and_below_length(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let peeled: u32 = |branch_bounds|::unique_immutable_init(program, index);
     let peeled_id: u64 = peeled as u64;
@@ -7254,7 +7254,7 @@ machine bitwise_and_below_length(
         mask_val: u32,
         receiver: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let peeled: u32 = |branch_bounds|::unique_immutable_init(program, mask_val);
@@ -7364,7 +7364,7 @@ machine branch_ne_param_le_length_implies_pos(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let idx_c: ConstU64 = read_const_u64(program, verdict, index);
     transition receiver == 0u32 || machine_idx == 0u32 || !idx_c.known || idx_c.value != 0u64 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
@@ -7418,7 +7418,7 @@ machine branch_ne_param_le_length_implies_pos(
         receiver: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -7588,7 +7588,7 @@ machine shard2_has_dom_atom(
     receiver: u32,
     param_local: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     scan_slots(program, facts, workspace, block, mode, val_a, val_b, receiver, param_local, 0u64)
 
@@ -7702,7 +7702,7 @@ machine shard2_has_dom_atom(
         param_local: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -7765,7 +7765,7 @@ machine shard2_param_cmp_holds(
     receiver: u32,
     param_local: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let outcome: bool8 = match shard2_has_dom_atom(program, facts, workspace, block, mode, base_val, 0u32, receiver, param_local) {
         true -> true,
@@ -7826,7 +7826,7 @@ machine shard2_diff_sum_fits(
     value_subj: |lowered_program|::GuardSubject,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let initializer_id: u64 = |branch_bounds|::unique_immutable_init(program, sum_val) as u64;
     let outcome: bool8 = match initializer_id == 0u64 || initializer_id > program.insts.length || |lowered_program|::insts_at(program, initializer_id - 1u64).op != |lowered_program|::OP_ADD
@@ -7888,7 +7888,7 @@ machine shard2_guarded_index_rules(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let outcome: bool8 = match receiver == 0u32 || index == 0u32 || (index as u64) > program.insts.length {
         true -> false,
@@ -8023,7 +8023,7 @@ machine shard2_guarded_index_rules(
         receiver: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= program.guards.length
+        requires block < 4294967294u64 && slot <= program.guards.length
         terminates by program.guards.length - slot
     {
         let outcome: bool8 = match slot >= program.guard_count || slot >= program.guards.length {
@@ -8127,7 +8127,7 @@ machine shard2_bsearch_mid_fits(
     arg_b: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     check_side(program, facts, workspace, verdict, block, arg_a, arg_b, receiver) || check_side(
         program,
@@ -8150,7 +8150,7 @@ machine shard2_bsearch_mid_fits(
         step_val: u32,
         receiver: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let step_id: u64 = |branch_bounds|::unique_immutable_init(program, step_val) as u64;
         let outcome: bool8 = match step_id == 0u64 || step_id > program.insts.length {
@@ -8187,7 +8187,7 @@ machine shard2_sub_const_below_len(
     pid: u64,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && pid > 0u64 && pid <= program.insts.length
+    requires block < 4294967294u64 && pid > 0u64 && pid <= program.insts.length
 {
     let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, pid - 1u64);
     let count: ConstU64 = read_const_u64(program, verdict, row.arg_b);
@@ -8222,7 +8222,7 @@ machine shard2_sub_const_below_len(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.comparisons.length
+        requires block < 4294967294u64 && slot <= limit && limit <= program.comparisons.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot >= limit {
@@ -8264,7 +8264,7 @@ machine shard2_has_dom_bool_val(
     cond_val: u32,
     want_true: bool8
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     scan(program, workspace, row, block, cond_val, want_true, 0u64)
 
@@ -8277,7 +8277,7 @@ machine shard2_has_dom_bool_val(
         want_true: bool8,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || slot >= (row.block_count as u64) || (slot >= |check_workspace|::dominators_at(
@@ -8315,7 +8315,7 @@ machine shard2_correlated_addend_below_len(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let outcome: bool8 = match machine_idx == 0u32 || (machine_idx as u64) > program.machines.length {
         true -> false,
@@ -8334,7 +8334,7 @@ machine shard2_correlated_addend_below_len(
         block: u64,
         extra_val: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let first_initializer_id: u64 = |branch_bounds|::unique_immutable_init(program, extra_val) as u64;
         let outcome: bool8 = match first_initializer_id == 0u64 || first_initializer_id > program.insts.length || first_initializer_id >(program.inst_count as u64)
@@ -8395,7 +8395,7 @@ machine shard2_correlated_addend_below_len(
         pa: u64,
         pb: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let pa_slot: u64 = (row.block_start as u64) +| pa;
         let pb_slot: u64 = (row.block_start as u64) +| pb;
@@ -8474,7 +8474,7 @@ machine shard2_correlated_addend_below_len(
         sum_val: u32,
         index: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let second_initializer_id: u64 = |branch_bounds|::unique_immutable_init(program, sum_val) as u64;
         let outcome: bool8 = match second_initializer_id == 0u64 || second_initializer_id > program.insts.length || (second_initializer_id - 1u64) >= |cverdict|::exact_arithmetic_proved_len(verdict)
@@ -8520,7 +8520,7 @@ machine shard2_correlated_addend_below_len(
         index: u32,
         receiver: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let l_le: bool8 = (yes && (operation == |lowered_program|::OP_LT || operation == |lowered_program|::OP_LE || operation == |lowered_program|::OP_EQ))
             || (!yes && (operation == |lowered_program|::OP_GE || operation == |lowered_program|::OP_GT));
@@ -8544,7 +8544,7 @@ machine shard2_correlated_addend_below_len(
         receiver: u32,
         fuel: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && count <= 16u64
+        requires block < 4294967294u64 && count <= 16u64
         terminates by fuel
     {
         let outcome: bool8 = match count == 0u64 || fuel == 0u64 {
@@ -8583,7 +8583,7 @@ machine shard2_correlated_addend_below_len(
         receiver: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -8645,7 +8645,7 @@ machine shard2_entry_lt_add_one_below_len(
     pid: u64,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && pid > 0u64 && pid <= program.insts.length
+    requires block < 4294967294u64 && pid > 0u64 && pid <= program.insts.length
 {
     let outcome: bool8 = match machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
         true -> false,
@@ -8675,7 +8675,7 @@ machine shard2_entry_lt_add_one_below_len(
         receiver: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -8720,7 +8720,7 @@ machine shard2_entry_lt_add_one_below_len(
         cap_loc: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -8763,7 +8763,7 @@ machine shard2_entry_lt_add_one_below_len(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.comparisons.length
+        requires block < 4294967294u64 && slot <= limit && limit <= program.comparisons.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot >= limit {
@@ -8800,7 +8800,7 @@ machine shard2_entry_lt_add_one_below_len(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.comparisons.length
+        requires block < 4294967294u64 && slot <= limit && limit <= program.comparisons.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot >= limit {
@@ -8844,7 +8844,7 @@ machine linear_relation_index_below_slice(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let outcome: bool8 = match machine_idx == 0u32 || receiver == 0u32 || index == 0u32 || program.guard_count == 0u64 {
         true -> false,
@@ -8866,7 +8866,7 @@ machine linear_relation_index_below_slice(
         block: u64,
         peer_local: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let pslot: u64 = (peer_local as u64) -| 1u64;
         let from_entry: bool8 = match peer_local != 0u32 && pslot < program.locals.length {
@@ -8972,7 +8972,7 @@ machine linear_relation_index_below_slice(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+        requires block < 4294967294u64 && slot <= limit && limit <= program.guards.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot >= limit {
@@ -9026,7 +9026,7 @@ public machine linear_relation_u64_add_fits(
     add_a: u32,
     add_b: u32
 ) -> bool8 {
-    let outcome: bool8 = match machine_idx == 0u32 || add_a == 0u32 || add_b == 0u32 || block >= |check_workspace|::MAX_MACHINE_BLOCKS || program.guard_count == 0u64 {
+    let outcome: bool8 = match machine_idx == 0u32 || add_a == 0u32 || add_b == 0u32 || block >= 4294967294u64 || program.guard_count == 0u64 {
         true -> false,
         false -> {
             let glim: u64 = match program.guard_count <= program.guards.length {
@@ -9120,7 +9120,7 @@ public machine linear_relation_u64_add_fits(
         delta_val: u32,
         peer_local: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let pslot: u64 = (peer_local as u64) -| 1u64;
         let peer_immut: bool8 = peer_local != 0u32 && pslot < program.locals.length && !|lowered_program|::locals_at(program, pslot).is_mutable;
@@ -9164,7 +9164,7 @@ public machine linear_relation_u64_add_fits(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+        requires block < 4294967294u64 && slot <= limit && limit <= program.guards.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot >= limit {
@@ -9259,7 +9259,7 @@ machine shard2_fixed_sum_chain_below_cap(
     sum: |lowered_program|::LoweredInst,
     capacity: u64
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let outcome: bool8 = match machine_idx == 0u32 || sum.op != |lowered_program|::OP_ADD || sum.imm_u64 != 0u64 || sum.type_id != |lowered_types|::TYPE_U64
             || program.guard_count == 0u64 {
@@ -9299,7 +9299,7 @@ machine shard2_fixed_sum_chain_below_cap(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+        requires block < 4294967294u64 && slot <= limit && limit <= program.guards.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot >= limit {
@@ -9366,7 +9366,7 @@ machine shard2_fixed_sum_chain_below_cap(
         off_val: u32,
         bound_loc: u32
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         scan_dom_lt_param(program, workspace, block, off_val, bound_loc, 0u64) || scan_dom_chain_lt_param(
             program,
@@ -9387,7 +9387,7 @@ machine shard2_fixed_sum_chain_below_cap(
         bound_loc: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -9460,7 +9460,7 @@ machine shard2_fixed_sum_chain_below_cap(
         bound_loc: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let offset_local: u32 = |branch_bounds|::stable_local(program, off_val);
@@ -9652,7 +9652,7 @@ machine shard2_ssa_transitive_below_len(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     scan_len_bound_branches(program, facts, workspace, verdict, block, collection, index, receiver, 0u64) || (
         receiver != 0u32 && program.guard_count > 0u64 && scan_length_bound_guards(
@@ -9699,7 +9699,7 @@ machine shard2_ssa_transitive_below_len(
         allow_eq: bool8,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -9748,7 +9748,7 @@ machine shard2_ssa_transitive_below_len(
         receiver: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -9788,7 +9788,7 @@ machine shard2_ssa_transitive_below_len(
         receiver: u32,
         entry_index: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && entry_index <= 32u64
+        requires block < 4294967294u64 && entry_index <= 32u64
         terminates by 32u64 - entry_index
     {
         let outcome: bool8 = match entry_index >= atoms.count || entry_index >= 32u64 {
@@ -9897,7 +9897,7 @@ machine shard2_ssa_transitive_below_len(
         allow_lt: bool8,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -9943,7 +9943,7 @@ machine shard2_ssa_transitive_below_len(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+        requires block < 4294967294u64 && slot <= limit && limit <= program.guards.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot >= limit {
@@ -9977,7 +9977,7 @@ machine shard2_nested_sub_below_slice(
     index: u32,
     receiver: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let initializer_id: u64 = |branch_bounds|::unique_immutable_init(program, index) as u64;
     let outcome: bool8 = match initializer_id == 0u64 || initializer_id > program.insts.length || (initializer_id - 1u64) >= |cverdict|::exact_arithmetic_proved_len(verdict)
@@ -10017,7 +10017,7 @@ machine shard2_nested_sub_below_slice(
         receiver: u32,
         slot: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block).positive.limit
@@ -10395,7 +10395,7 @@ machine branch_peer_or_sub_below_length(
     index_val: u32,
     extent: |cverdict|::Interval
 ) -> bool8
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block_local_slot < 4294967294u64
 {
     let coll_local: u32 = |branch_bounds|::stable_collection_local(program, facts, collection_val);
     let index_initializer: u32 = |branch_bounds|::unique_immutable_init(program, index_val);
@@ -10567,7 +10567,7 @@ machine branch_peer_or_sub_below_length(
         extent: |cverdict|::Interval,
         slot: u64
     ) -> bool8
-        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block_local_slot < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let branch_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
@@ -10663,7 +10663,7 @@ machine strict_length_chain(
     index: u32,
     collection: u32
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let current: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     |projection_order|::ordered(

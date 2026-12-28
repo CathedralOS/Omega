@@ -237,9 +237,9 @@ public machine carry_verify_correspondence(
     spec_invocations: @[|model|::InvocationTableRow],
     spec_actuals: @[|model|::InvocationActualRow]
 ) -> u8 {
-    let outcome: u8 = match template_values.length >=
-    state.rigid_value_parameter_count {
-        false -> |model|::STATUS_FOREIGN_IDENTITY, true -> {
+    let outcome: u8 = match template_values.length >= state.rigid_value_parameter_count {
+        false -> |model|::STATUS_FOREIGN_IDENTITY,
+        true -> {
             let matched_count: u64 = template_values.length - state.rigid_value_parameter_count;
             match specialization_values.length >= matched_count && spec_invocations.length == template_invocations.length {
                 false -> |model|::STATUS_FOREIGN_IDENTITY,
@@ -266,8 +266,7 @@ public machine carry_verify_correspondence(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1825,7 +1824,7 @@ public machine carry_resolve_carried_assumption(
     let outcome: |model|::CitedResolutionResult = match source_assumption_index >= evidence_assumptions.length {
         true -> {
             let local_offset: u64 = source_assumption_index - evidence_assumptions.length;
-            match target_length <= |model|::MAX_PROOF_ARENA_CAPACITY && local_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
+            match target_length < |model|::INVALID_INDEX && local_offset < |model|::INVALID_INDEX - target_length {
                 false ->
                     |model|::CitedResolutionResult {
                         status: |model|::STATUS_CAPACITY_EXCEEDED,
@@ -1908,7 +1907,7 @@ public machine carry_resolve_witness_assumption(
     let outcome: |model|::CitedResolutionResult = match source_assumption_index >= evidence_assumptions.length {
         true -> {
             let local_offset: u64 = source_assumption_index - evidence_assumptions.length;
-            match target_length <= |model|::MAX_PROOF_ARENA_CAPACITY {
+            match target_length < |model|::INVALID_INDEX {
                 false ->
                     |model|::CitedResolutionResult {
                         status: |model|::STATUS_CAPACITY_EXCEEDED,
@@ -1918,7 +1917,7 @@ public machine carry_resolve_witness_assumption(
                         selection_index: |model|::INVALID_INDEX
                     },
                 true ->
-                    match local_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
+                    match local_offset < |model|::INVALID_INDEX - target_length {
                         false ->
                             |model|::CitedResolutionResult {
                                 status: |model|::STATUS_CAPACITY_EXCEEDED,

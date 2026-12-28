@@ -3,7 +3,6 @@
 
 public const NO_TERM: u64 = 18446744073709551615u64;
 public const NO_SYMBOL: u64 = 18446744073709551615u64;
-public const MAX_SAFE_COUNT: u64 = 1048576u64;
 public const DEFAULT_CONVERSION_STEPS: u64 = 4096u64;
 
 // Kernel term node tags.
@@ -484,7 +483,7 @@ machine leaf_nodes_equal_shifted(
                 true ->
                     match right_node.left < local_binders {
                         true -> left_node.left == right_node.left,
-                        false -> right_node.left <= MAX_SAFE_COUNT && shift_delta <= MAX_SAFE_COUNT && left_node.left == right_node.left + shift_delta
+                        false -> right_node.left <= NO_TERM - shift_delta && left_node.left == right_node.left + shift_delta
                     },
                 false ->
                     match left_node.kind == TERM_CONST {
@@ -544,7 +543,7 @@ machine arena_terms_equal_shifted_step(
                                     arena_terms_equal_shifted_step(nodes, arena_length, shift_delta, work_stack, stack_length, remaining_steps - 1u64)
                                 },
                                 2u8 ->
-                                    match stack_length < work_stack.length && item.local_binders < MAX_SAFE_COUNT {
+                                    match stack_length < work_stack.length && item.local_binders < NO_TERM {
                                         false -> false,
                                         true -> {
                                             let right_binders: u64 = match node_binds_right_child(left_node.kind) {
@@ -785,14 +784,14 @@ machine walk_step_var_leaf(
     let outcome: WalkStepDelta = match frame.mode {
         0u8 ->
             match {
-                !(frame.cutoff <= MAX_SAFE_COUNT && frame.binder_depth <= MAX_SAFE_COUNT && current_node.left >= frame.cutoff + frame.binder_depth) ->
+                !(frame.cutoff <= NO_TERM - frame.binder_depth && current_node.left >= frame.cutoff + frame.binder_depth) ->
                     WalkStepDelta {
                         next_length: arena_length,
                         next_stack_length: top_index,
                         next_last_result: frame.term_handle,
                         ok: true
                     },
-                !(current_node.left <= MAX_SAFE_COUNT && frame.shift_delta <= MAX_SAFE_COUNT) -> walk_fail(arena_length),
+                !(current_node.left <= NO_TERM - frame.shift_delta) -> walk_fail(arena_length),
                 _ -> walk_finish_push(arena_push_node(nodes, arena_length, make_variable_node(current_node.left + frame.shift_delta)), top_index)
             },
         2u8 ->
@@ -804,7 +803,7 @@ machine walk_step_var_leaf(
                         next_last_result: frame.term_handle,
                         ok: true
                     },
-                current_node.left >= MAX_SAFE_COUNT -> walk_fail(arena_length),
+                current_node.left >= NO_TERM -> walk_fail(arena_length),
                 _ -> walk_finish_push(arena_push_node(nodes, arena_length, make_variable_node(current_node.left + 1u64)), top_index)
             },
         _ ->
@@ -945,7 +944,7 @@ machine walk_step_stage1(
 {
     let outcome: WalkStepDelta = match {
         arity == 1u8 -> walk_finish_rebuild(nodes, arena_length, top_index, frame.term_handle, current_node, 1u8, 0u64, last_result, 0u64),
-        !(stack_length < walk_stack.length && frame.binder_depth < MAX_SAFE_COUNT) -> walk_fail(arena_length),
+        !(stack_length < walk_stack.length && frame.binder_depth < NO_TERM) -> walk_fail(arena_length),
         arity == 2u8 -> {
             let right_depth: u64 = match node_binds_right_child(current_node.kind) {
                 true -> frame.binder_depth + 1u64,

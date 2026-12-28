@@ -95,7 +95,7 @@ machine check_block(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires block_slot < 4294967294u64 && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block_slot < 4294967294u64 && block_local_slot < 4294967294u64
 {
     let block_id: u32 = (block_slot + 1u64) as u32;
     let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
@@ -345,7 +345,7 @@ machine check_block(
         match target_id > first {
             true -> {
                 let local_id: u64 = target_id - first;
-                match local_id > 0 && local_id <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                match local_id > 0 && local_id <= 4294967294u64 {
                     true -> {
                         |check_workspace|::set_normal_entry(workspace, local_id - 1, true);
                     },
@@ -374,7 +374,7 @@ machine check_block(
     )
         reaches |virtual_memory|::OsPageMemory
         requires offset <= icount && ibase <= |lowered_program|::MAX_LOWERED_INSTS && icount <= |lowered_program|::MAX_LOWERED_INSTS - ibase
-        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block_local_slot < 4294967294u64
         terminates by icount - offset
     {
         match offset < icount && |cverdict|::is_ok(verdict) {

@@ -105,7 +105,7 @@ public machine build_csr_topology(
     succ_cursor: @mutable [u64],
     pred_cursor: @mutable [u64]
 ) -> u8
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires edge_count <= edges.length
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
@@ -169,7 +169,7 @@ machine count_csr_degrees(
     succ_offsets: @mutable [u64],
     pred_offsets: @mutable [u64]
 ) -> u8
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires edge_count <= edges.length
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
@@ -188,7 +188,7 @@ machine count_csr_step(
     pred_offsets: @mutable [u64]
 ) -> u8
     requires index <= edge_count
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires edge_count <= edges.length
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
@@ -211,7 +211,7 @@ machine count_csr_step(
                                 false -> {
                                     let s_next: u64 = row.source_block;
                                     let t_next: u64 = row.target_block;
-                                    match succ_offsets[s_next] < 1048576u64 && pred_offsets[t_next] < 1048576u64 {
+                                    match succ_offsets[s_next] < 18446744073709551615u64 && pred_offsets[t_next] < 18446744073709551615u64 {
                                         true -> {
                                             succ_offsets[s_next] = succ_offsets[s_next] + 1u64;
                                             pred_offsets[t_next] = pred_offsets[t_next] + 1u64;
@@ -235,7 +235,7 @@ machine prefix_sum_offsets(
     offsets: @mutable [u64],
     cursor: @mutable [u64]
 ) -> u64
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires offsets.length > 0u64
     requires block_count <= offsets.length - 1u64
     requires block_count <= cursor.length
@@ -252,7 +252,7 @@ machine prefix_sum_step(
     cursor: @mutable [u64]
 ) -> u64
     requires slot <= block_count
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires offsets.length > 0u64
     requires block_count <= offsets.length - 1u64
     requires block_count <= cursor.length
@@ -286,7 +286,7 @@ machine scatter_csr_edges(
     pred_sources: @mutable [u64],
     incoming_edges: @mutable [u64]
 )
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires edge_count <= edges.length
     requires block_count <= succ_cursor.length
     requires block_count <= pred_cursor.length
@@ -306,7 +306,7 @@ machine scatter_csr_step(
     incoming_edges: @mutable [u64]
 )
     requires index <= edge_count
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires edge_count <= edges.length
     requires block_count <= succ_cursor.length
     requires block_count <= pred_cursor.length
@@ -350,7 +350,7 @@ public machine ordered_blocks(
     stack: @mutable [DfsFrame],
     out_order: @mutable [u64]
 ) -> u64
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires block_count <= visited.length
@@ -446,7 +446,7 @@ machine ordered_remaining_roots(
     out_order: @mutable [u64]
 ) -> u64
     requires root <= block_count
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires block_count <= visited.length
@@ -478,7 +478,7 @@ machine dfs_from_root(
     out_order: @mutable [u64]
 ) -> u64
     requires root < block_count
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires block_count <= visited.length
@@ -491,12 +491,7 @@ machine dfs_from_root(
             visited[root] = 1u8;
             stack[0u64] = DfsFrame { slot: root, next_edge: succ_offsets[root] };
             // Each step either advances an edge cursor or pops a frame, bounded by total edges + nodes.
-            let budget: u64 = match succ_targets.length <= 1048576u64 {
-                true -> {
-                    succ_targets.length + block_count + 1u64
-                },
-                false -> 2097153u64
-            };
+            let budget: u64 = succ_targets.length +| block_count +| 1u64;
             dfs_loop(1u64, post_len, budget, block_count, succ_offsets, succ_targets, visited, stack, out_order)
         }
     };
@@ -514,7 +509,7 @@ machine dfs_loop(
     stack: @mutable [DfsFrame],
     out_order: @mutable [u64]
 ) -> u64
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires block_count <= visited.length
@@ -619,7 +614,7 @@ public machine virtual_entries(
     pending: @mutable [u64],
     out_roots: @mutable [u8]
 ) -> u64
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires pred_offsets.length > 0u64
@@ -671,7 +666,7 @@ machine mark_reachable_loop(
     reachable: @mutable [u8],
     pending: @mutable [u64]
 )
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires block_count <= reachable.length
@@ -690,7 +685,7 @@ machine mark_reachable_step(
     reachable: @mutable [u8],
     pending: @mutable [u64]
 )
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires block_count <= reachable.length
@@ -832,7 +827,7 @@ machine assign_unreachable_sccs(
     pending: @mutable [u64]
 ) -> u64
     requires index <= block_count
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
     requires block_count <= ordered.length
@@ -876,7 +871,7 @@ machine flood_unreachable_scc(
     components: @mutable [u64],
     pending: @mutable [u64]
 )
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
     requires block_count <= reachable.length
@@ -962,7 +957,7 @@ machine clear_non_source_sccs(
     source_comp: @mutable [u8]
 )
     requires slot <= block_count
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
     requires block_count <= reachable.length
@@ -1041,7 +1036,7 @@ machine mark_virtual_roots(
     out_roots: @mutable [u8]
 ) -> u64
     requires slot <= block_count
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires block_count <= reachable.length
     requires block_count <= components.length
     requires comp_count <= source_comp.length
@@ -1089,7 +1084,7 @@ public machine cyclic_blocks(
     pending: @mutable [u64],
     out_cyclic: @mutable [u8]
 )
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires pred_offsets.length > 0u64
@@ -1234,7 +1229,7 @@ machine cyclic_blocks_step(
     out_cyclic: @mutable [u8]
 )
     requires index <= block_count
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires pred_offsets.length > 0u64
@@ -1309,7 +1304,7 @@ machine collect_kosaraju_scc(
     component_buf: @mutable [u64],
     pending: @mutable [u64]
 ) -> u64
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
     requires block_count <= assigned.length

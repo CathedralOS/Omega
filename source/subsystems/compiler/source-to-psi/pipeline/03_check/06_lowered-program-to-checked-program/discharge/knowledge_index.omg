@@ -480,7 +480,7 @@ public machine build_strict_dom_counts(
     strict_dom_block_count: @mutable [u64],
     strict_dom_edge_count: @mutable [u64]
 )
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires block_count <= preorder_slots.length
     requires block_count <= doms.length
     requires block_row_offsets.length > 0u64
@@ -506,7 +506,7 @@ machine strict_dom_step(
     strict_dom_edge_count: @mutable [u64]
 )
     requires index <= block_count
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires block_count <= preorder_slots.length
     requires block_count <= doms.length
     requires block_row_offsets.length > 0u64
@@ -525,7 +525,7 @@ machine strict_dom_step(
                 true -> {
                     let depth: DominanceInterval = doms[slot];
                     let parent: u64 = depth.idom_slot;
-                    match parent < 1048576u64 {
+                    match parent < 4294967294u64 {
                         true -> {
                             let next_p: u64 = parent + 1u64;
                             match parent < block_count && parent < strict_dom_block_count.length && parent < strict_dom_edge_count.length && parent < block_row_offsets.length
@@ -606,8 +606,8 @@ public machine build_cone_of_influence(
     cone_val_row_offsets: @mutable [u64],
     cone_val_rows: @mutable [ValueRowRef]
 ) -> u64
-    requires val_count <= 1048576u64
-    requires row_count <= 1048576u64
+    requires val_count <= 4294967294u64
+    requires row_count <= 4294967294u64
     requires row_count <= row_def_dense.length
     requires row_count <= row_seeds_constraint.length
     requires row_val_offsets.length > 0u64
@@ -768,7 +768,7 @@ machine count_val_defs(
 )
     requires row_idx <= row_count
     requires row_count <= row_def_dense.length
-    requires val_count <= 1048576u64
+    requires val_count <= 4294967294u64
     requires val_def_offsets.length > 0u64
     requires val_count <= val_def_offsets.length - 1u64
     terminates by row_count - row_idx
@@ -780,12 +780,12 @@ machine count_val_defs(
             match def_v != NO_DEF {
                 true -> {
                     let dv: u64 = def_v as u64;
-                    match dv < val_count && dv < 1048576u64 {
+                    match dv < val_count && dv < 4294967294u64 {
                         true -> {
                             match dv + 1u64 < val_def_offsets.length {
                                 true -> {
                                     let current: u64 = val_def_offsets[dv + 1u64];
-                                    match current < 1048576u64 {
+                                    match current < 4294967294u64 {
                                         true -> {
                                             val_def_offsets[dv + 1u64] = current + 1u64;
                                         },
@@ -813,7 +813,7 @@ machine prefix_sum_offsets(
     cursor: @mutable [u64]
 ) -> u64
     requires slot <= count
-    requires count <= 1048576u64
+    requires count <= 4294967294u64
     requires offsets.length > 0u64
     requires count <= offsets.length - 1u64
     requires count <= cursor.length
@@ -846,7 +846,7 @@ machine scatter_val_defs(
     val_def_rows: @mutable [u32]
 )
     requires row_idx <= row_count
-    requires row_count <= 1048576u64
+    requires row_count <= 4294967294u64
     requires row_count <= row_def_dense.length
     requires val_count <= val_def_cursor.length
     terminates by row_count - row_idx
@@ -891,7 +891,7 @@ machine seed_constrained_rows(
     work: @mutable [u32]
 ) -> u64
     requires row_idx <= row_count
-    requires row_count <= 1048576u64
+    requires row_count <= 4294967294u64
     requires row_count <= row_seeds_constraint.length
     requires row_val_offsets.length > 0u64
     requires row_count <= row_val_offsets.length - 1u64
@@ -971,8 +971,8 @@ machine propagate_constraints(
     def_reaches_constraint: @mutable [u8],
     work: @mutable [u32]
 )
-    requires val_count <= 1048576u64
-    requires row_count <= 1048576u64
+    requires val_count <= 4294967294u64
+    requires row_count <= 4294967294u64
     requires val_def_offsets.length > 0u64
     requires val_count <= val_def_offsets.length - 1u64
     requires row_val_offsets.length > 0u64
@@ -989,7 +989,7 @@ machine propagate_constraints(
             match next_sp < work.length {
                 true -> {
                     let dense: u64 = work[next_sp] as u64;
-                    match dense < val_count && dense < 1048576u64 && dense + 1u64 < val_def_offsets.length {
+                    match dense < val_count && dense < 4294967294u64 && dense + 1u64 < val_def_offsets.length {
                         true -> {
                             let d_start: u64 = val_def_offsets[dense];
                             let d_end: u64 = val_def_offsets[dense + 1u64];
@@ -1048,7 +1048,7 @@ machine expand_def_rows(
 ) -> u64
     requires index <= end
     requires end <= val_def_rows.length
-    requires row_count <= 1048576u64
+    requires row_count <= 4294967294u64
     requires row_val_offsets.length > 0u64
     requires row_count <= row_val_offsets.length - 1u64
     requires val_count <= val_constrained.length
@@ -1060,7 +1060,7 @@ machine expand_def_rows(
         true -> sp,
         false -> {
             let r_idx: u64 = val_def_rows[index] as u64;
-            let next_sp: u64 = match r_idx < row_count && r_idx < 1048576u64 && r_idx < def_reaches_constraint.length && r_idx < row_val_offsets.length
+            let next_sp: u64 = match r_idx < row_count && r_idx < 4294967294u64 && r_idx < def_reaches_constraint.length && r_idx < row_val_offsets.length
                     && r_idx + 1u64 < row_val_offsets.length {
                 true -> {
                     match def_reaches_constraint[r_idx] == 0u8 {
@@ -1109,7 +1109,7 @@ machine filter_cone_values(
     cone_val_rows: @mutable [ValueRowRef]
 ) -> u64
     requires dense <= val_count
-    requires val_count <= 1048576u64
+    requires val_count <= 4294967294u64
     requires row_count <= row_def_dense.length
     requires row_count <= def_reaches_constraint.length
     requires val_row_offsets.length > 0u64
@@ -1362,7 +1362,7 @@ public machine count_dominating_rows(
     cleanup_rows: @[u32],
     cleanup_count: u64
 ) -> u64
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires used_block < block_count
     requires block_count <= doms.length
     requires block_count <= strict_dom_block_count.length
@@ -1481,7 +1481,7 @@ machine walk_idom_edge_rows(
     edge_target_offsets: @[u64],
     edge_target_rows: @[u32]
 ) -> u64
-    requires block_count <= 1048576u64
+    requires block_count <= 4294967294u64
     requires used_block < block_count
     requires block_count <= doms.length
     requires edge_target_offsets.length > 0u64
@@ -1685,8 +1685,8 @@ public machine narrowed_bfs(
     queue: @mutable [u32],
     out_kept_rows: @mutable [u32]
 ) -> NarrowResult
-    requires val_count <= 1048576u64
-    requires row_count <= 1048576u64
+    requires val_count <= 4294967294u64
+    requires row_count <= 4294967294u64
     requires goal_val_count <= goal_dense_vals.length
     requires used_block < doms.length
     requires row_count <= row_locations.length
@@ -1833,8 +1833,8 @@ machine run_stamped_bfs(
     queue: @mutable [u32],
     out_kept_rows: @mutable [u32]
 ) -> u64
-    requires val_count <= 1048576u64
-    requires row_count <= 1048576u64
+    requires val_count <= 4294967294u64
+    requires row_count <= 4294967294u64
     requires used_block < doms.length
     requires row_count <= row_locations.length
     requires adj_offsets.length > 0u64
@@ -1854,7 +1854,7 @@ machine run_stamped_bfs(
             match next_sp < queue.length {
                 true -> {
                     let dense: u64 = queue[next_sp] as u64;
-                    match dense < val_count && dense < 1048576u64 && dense + 1u64 < adj_offsets.length {
+                    match dense < val_count && dense < 4294967294u64 && dense + 1u64 < adj_offsets.length {
                         true -> {
                             let start: u64 = adj_offsets[dense];
                             let end: u64 = adj_offsets[dense + 1u64];
@@ -1979,8 +1979,8 @@ machine visit_adj_rows(
 ) -> BfsStepOut
     requires index <= end
     requires end <= adj_rows.length
-    requires val_count <= 1048576u64
-    requires row_count <= 1048576u64
+    requires val_count <= 4294967294u64
+    requires row_count <= 4294967294u64
     requires used_block < doms.length
     requires row_count <= row_locations.length
     requires row_val_offsets.length > 0u64
@@ -1996,7 +1996,7 @@ machine visit_adj_rows(
         false -> {
             let entry: ValueRowRef = adj_rows[index];
             let r_idx: u64 = entry.row_idx as u64;
-            let next_state: BfsStepOut = match r_idx < row_count && r_idx < 1048576u64 && r_idx < visited_row.length && r_idx < row_locations.length
+            let next_state: BfsStepOut = match r_idx < row_count && r_idx < 4294967294u64 && r_idx < visited_row.length && r_idx < row_locations.length
                     && r_idx + 1u64 < row_val_offsets.length {
                 true -> {
                     let marked: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(row_marks_header, visited_row, entry.row_idx);

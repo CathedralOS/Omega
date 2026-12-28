@@ -5,7 +5,6 @@
 
 public const MAX_U64: u64 = 18446744073709551615u64;
 public const HIGH_BIT_U64: u64 = 9223372036854775808u64;
-public const MAX_KNOWN_BITS_EQUALITIES: u64 = 1048576u64;
 
 // Expression node kinds in the flat topological term arena (children have index < parent index).
 public const TERM_CONST: u8 = 1u8;
@@ -623,7 +622,6 @@ machine enqueue_value_watchers(
     queue_head: u64,
     queue_len: u64
 ) -> u64
-    requires eq_count <= MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eval_counts.length
     requires eq_count <= in_worklist.length
     requires eq_count <= worklist.length
@@ -719,7 +717,6 @@ machine backward_step_watch_value(
     queue_head: u64,
     queue_len: u64
 ) -> WatchWorklistStep
-    requires eq_count <= MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eval_counts.length
     requires eq_count <= in_worklist.length
     requires eq_count <= worklist.length
@@ -933,7 +930,6 @@ machine backward_pass_watch_nodes(
     requires remaining <= nodes.length
     requires remaining <= node_bits.length
     requires remaining <= node_targets.length
-    requires eq_count <= MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eval_counts.length
     requires eq_count <= in_worklist.length
     requires eq_count <= worklist.length
@@ -1049,7 +1045,6 @@ machine step_eq_worklist_item(
 ) -> WatchWorklistStep
     requires eq_index < eq_count
     requires eq_count >= 1u64
-    requires eq_count <= MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eqs.length
     requires node_count <= nodes.length
     requires node_count <= node_bits.length
@@ -1127,7 +1122,6 @@ machine drain_eq_worklist(
     fuel: u64
 ) -> bool8
     requires eq_count >= 1u64
-    requires eq_count <= MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eqs.length
     requires node_count <= nodes.length
     requires node_count <= node_bits.length
@@ -1211,7 +1205,6 @@ public machine propagate_equalities_worklist(
     in_worklist: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> bool8
-    requires eq_count <= MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eqs.length
     requires node_count <= nodes.length
     requires node_count <= node_bits.length
@@ -1227,7 +1220,7 @@ public machine propagate_equalities_worklist(
         },
         false -> {
             seed_eq_worklist(0u64, eq_count, eval_counts, in_worklist, worklist);
-            let fuel: u64 = eq_count * 32u64;
+            let fuel: u64 = eq_count *| 32u64;
             match drain_eq_worklist(
                     eq_count,
                     node_count,

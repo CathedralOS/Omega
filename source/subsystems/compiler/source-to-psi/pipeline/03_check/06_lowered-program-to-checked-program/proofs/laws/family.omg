@@ -543,8 +543,7 @@ machine rename_frame_variables_step(
                             }
                         },
                         false ->
-                            match inner_count <= |arena|::MAX_SAFE_COUNT && between <= |arena|::MAX_SAFE_COUNT && frame_count <= |arena|::MAX_SAFE_COUNT
-                                    && entry_index < frame_count {
+                            match entry_index < frame_count && inner_count <= |arena|::NO_TERM - between && inner_count + between <= |arena|::NO_TERM - (frame_count - 1u64 - entry_index) {
                                 false -> |arena|::TermWriteResult {
                                         handle: |arena|::NO_TERM,
                                         next_length: arena_length,
@@ -735,7 +734,7 @@ public machine fill_descending_variables_step(
     let outcome: |arena|::TermWriteResult = match item_index < item_count {
         false -> |arena|::TermWriteResult { handle: item_count, next_length: arena_length, ok: true },
         true ->
-            match item_count <= |arena|::MAX_SAFE_COUNT && extra_shift <= |arena|::MAX_SAFE_COUNT {
+            match item_count - 1u64 - item_index <= |arena|::NO_TERM - extra_shift {
                 false -> |arena|::TermWriteResult {
                         handle: |arena|::NO_TERM,
                         next_length: arena_length,
@@ -1310,7 +1309,7 @@ machine fill_unknown_constants_step(
     let outcome: |arena|::TermWriteResult = match unknown_index < unknown_count {
         false -> |arena|::TermWriteResult { handle: unknown_count, next_length: arena_length, ok: true },
         true ->
-            match first_declaration <= |arena|::MAX_SAFE_COUNT && unknown_index <= |arena|::MAX_SAFE_COUNT {
+            match first_declaration <= |arena|::NO_TERM - unknown_index {
                 false -> |arena|::TermWriteResult {
                         handle: |arena|::NO_TERM,
                         next_length: arena_length,
@@ -1537,7 +1536,7 @@ machine build_single_family_case_lemma(
     requires arena_length <= nodes.length
     ensures result.next_length <= nodes.length
 {
-    let outcome: |arena|::TermWriteResult = match case_spec.constraint_length > 0u64 && input.formal_count <= |arena|::MAX_SAFE_COUNT && case_spec.payload_count <= |arena|::MAX_SAFE_COUNT
+    let outcome: |arena|::TermWriteResult = match case_spec.constraint_length > 0u64 && input.formal_count <= |arena|::NO_TERM - case_spec.payload_count
             && input.formal_count + case_spec.payload_count <= unknowns_scratch.length && case_spec.constraint_start <= constraint_terms.length
             && case_spec.constraint_length <= constraint_terms.length - case_spec.constraint_start && case_spec.constraint_length <= constraints_scratch.length
             && case_spec.child_start <= child_specs.length && case_spec.child_length <= child_specs.length - case_spec.child_start && case_spec.child_length <= child_theorems_scratch.length {
@@ -1683,7 +1682,7 @@ machine prove_family_cases_step(
                         false -> make_family_failure(case_offset, total_steps, lemma_result.next_length, true, case_offset, |judg|::CAUSE_KERNEL_REFUSED),
                         true -> {
                             lemmas_out[case_offset] = lemma_result.handle;
-                            let next_steps: u64 = match total_steps <= |arena|::MAX_SAFE_COUNT && oracle_row.conversion_steps <= |arena|::MAX_SAFE_COUNT {
+                            let next_steps: u64 = match total_steps <= |arena|::NO_TERM - oracle_row.conversion_steps {
                                 true -> total_steps + oracle_row.conversion_steps,
                                 false -> total_steps
                             };

@@ -2548,7 +2548,7 @@ public machine insert_declaration_entry_bucket(
     buckets: @mutable [u32],
     hashes: @mutable [u64]
 ) -> bool8
-    requires buckets.length > 0u64 && buckets.length <= 1048576u64 && entry_index < hashes.length && entry_index < 1048576u64
+    requires buckets.length > 0u64 && buckets.length < 18446744073709551615u64 && entry_index < hashes.length && entry_index < (NO_NAMED_BUCKET as u64)
 {
     hashes[entry_index] = key_hash;
     let start_bucket: u64 = key_hash % buckets.length;
@@ -2560,7 +2560,7 @@ public machine insert_declaration_entry_bucket(
         remaining_steps: u64,
         buckets: @mutable [u32]
     ) -> bool8
-        requires buckets.length > 0u64 && buckets.length <= 1048576u64 && bucket_index < buckets.length && remaining_steps <= buckets.length
+        requires buckets.length > 0u64 && buckets.length < 18446744073709551615u64 && bucket_index < buckets.length && remaining_steps <= buckets.length
         terminates by remaining_steps
     {
         let outcome: bool8 = match remaining_steps > 0u64 {
@@ -2595,7 +2595,7 @@ public machine find_declaration_entry_indexed(
     key: NamedKey,
     key_hash: u64
 ) -> u64
-    requires entry_count <= entries.length && entry_count <= hashes.length && buckets.length > 0u64 && buckets.length <= 1048576u64
+    requires entry_count <= entries.length && entry_count <= hashes.length && buckets.length > 0u64 && buckets.length < 18446744073709551615u64
 {
     let start_bucket: u64 = key_hash % buckets.length;
     probe_step(entries, entry_count, buckets, hashes, key, key_hash, start_bucket, buckets.length)
@@ -2613,7 +2613,7 @@ public machine find_declaration_entry_indexed(
         requires entry_count <= entries.length
             && entry_count <= hashes.length
             && buckets.length > 0u64
-            && buckets.length <= 1048576u64
+            && buckets.length < 18446744073709551615u64
             && bucket_index < buckets.length
             && remaining_steps <= buckets.length
         terminates by remaining_steps

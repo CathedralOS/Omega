@@ -2365,13 +2365,13 @@ machine build_mutual_motives_step(
             },
         true -> {
             let member: MutualMemberSpec = members[member_index];
-            let next_branches: u64 = match total_branches <= |arena|::MAX_SAFE_COUNT && member.case_count <= |arena|::MAX_SAFE_COUNT {
+            let next_branches: u64 = match total_branches <= |arena|::NO_TERM - member.case_count {
                 true -> total_branches + member.case_count,
                 false -> total_branches
             };
             match member.has_law {
                 false ->
-                    match first_member_declaration <= |arena|::MAX_SAFE_COUNT && member_index <= |arena|::MAX_SAFE_COUNT {
+                    match first_member_declaration <= |arena|::NO_TERM - member_index {
                         false -> make_mutual_failure(arena_length, member_index, total_branches, |judg|::CAUSE_NO_DERIVATION),
                         true -> {
                             // Member without law gets motive `fun (_: MemberType) => Two` (`proving.rs:885-887`).
@@ -2708,10 +2708,7 @@ public machine judge_signature_laws(
     theorems_out: @mutable [u64],
     unproved_out: @mutable [|judg|::UnprovedLawRecord]
 ) -> JudgeSignatureResult {
-    let step_budget: u64 = match signature_check.declaration_count <= |arena|::MAX_SAFE_COUNT && signature_check.default_conversion_steps <= |arena|::MAX_SAFE_COUNT {
-        true -> |judg|::signature_step_budget(signature_check.declaration_count, signature_check.default_conversion_steps),
-        false -> 0u64
-    };
+    let step_budget: u64 = |judg|::signature_step_budget(signature_check.declaration_count, signature_check.default_conversion_steps);
     let outcome: JudgeSignatureResult = match signature_check.signature_check_ok {
         false -> {
             let recorded_count: u64 = match 0u64 < unproved_out.length {

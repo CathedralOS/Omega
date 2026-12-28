@@ -15,12 +15,6 @@ use {stage06_proof_search}/fact_tables.omg as s6_search;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-// Identifier bound from the input representation. Storage is sized by the
-// current machine and the words actually published by each block.
-const MAX_MACHINE_BLOCKS: u64 = |lowered_program|::MAX_LOWERED_BLOCKS;
-
-const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
-
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |s6_search|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
 public const VAL_ATOM_NONE: u8 = 0u8;
 public const VAL_ATOM_LOCAL: u8 = 1u8;
@@ -3692,7 +3686,7 @@ public machine record_val_retirement(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match block_local >= MAX_MACHINE_BLOCKS || block_local >= 4294967294u64 || !inst_slot_in_window(workspace, slot) {
+    match block_local >= 4294967294u64 || !inst_slot_in_window(workspace, slot) {
         true -> {
             workspace.proof_storage_failed = true;
         },
@@ -4685,7 +4679,7 @@ machine reset_machine_workspace(
     inst_base: u64,
     local_base: u64
 ) -> bool8
-    requires block_count <= MAX_MACHINE_BLOCKS
+    requires block_count <= 4294967294u64
 {
     clear_active_loans(workspace);
     workspace.history.latest = 0;
@@ -4716,7 +4710,7 @@ machine reset_machine_workspace(
     let dirty_end: u64 = workspace.block_dirty_end;
     let count: u64 = workspace.touched_count;
     let clear_retired: bool8 = workspace.val_retired_dirty;
-    let outcome: bool8 = match dirty_end <= MAX_MACHINE_BLOCKS && count <= workspace.touched_values.length {
+    let outcome: bool8 = match dirty_end <= 4294967294u64 && count <= workspace.touched_values.length {
         false -> false,
         true -> {
             match dirty_end != 0 {
@@ -4743,7 +4737,7 @@ machine reset_machine_workspace(
         block_index: u64,
         limit: u64
     )
-        requires block_index <= limit && limit <= MAX_MACHINE_BLOCKS
+        requires block_index <= limit && limit <= 4294967294u64
         terminates by limit - block_index
     {
         match block_index < limit {

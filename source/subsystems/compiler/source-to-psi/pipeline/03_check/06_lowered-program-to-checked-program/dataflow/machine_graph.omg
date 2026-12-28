@@ -12,8 +12,8 @@ machine collect_machine_cfg_edges(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> u64
     requires block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start
-    requires block_count <= |check_workspace|::MAX_MACHINE_BLOCKS
-    ensures result <= |check_workspace|::MAX_MACHINE_EDGES
+    requires block_count <= 4294967294u64
+    ensures result <= 8589934588u64
 {
     let min_block_id: u64 = block_start + 1u64;
     let max_block_id: u64 = block_start + block_count;
@@ -28,10 +28,10 @@ machine collect_machine_cfg_edges(
         workspace: @mutable |check_workspace|::MachineCheckWorkspace,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> u64
-        requires edge_count <= |check_workspace|::MAX_MACHINE_EDGES
-        ensures result <= |check_workspace|::MAX_MACHINE_EDGES
+        requires edge_count <= 8589934588u64
+        ensures result <= 8589934588u64
     {
-        let outcome: u64 = match edge_count < |check_workspace|::MAX_MACHINE_EDGES {
+        let outcome: u64 = match edge_count < 8589934588u64 {
             true -> {
                 |check_workspace|::set_cfg_edges(workspace, edge_count, |s6_cf|::EdgeRow { source_block: source_local_id, target_block: target_local_id });
                 edge_count + 1u64
@@ -57,8 +57,8 @@ machine collect_machine_cfg_edges(
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> u64
         requires offset <= block_count && block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start
-        requires block_count <= |check_workspace|::MAX_MACHINE_BLOCKS && edge_count <= |check_workspace|::MAX_MACHINE_EDGES
-        ensures result <= |check_workspace|::MAX_MACHINE_EDGES
+        requires block_count <= 4294967294u64 && edge_count <= 8589934588u64
+        ensures result <= 8589934588u64
         terminates by block_count - offset
     {
         let outcome: u64 = match offset < block_count && |cverdict|::is_ok(verdict) {
@@ -151,7 +151,7 @@ machine scan_for_cyclic_block(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires block_index <= block_count && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block_index <= block_count && block_count <= 4294967294u64
     requires block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start
     terminates by block_count - block_index
 {

@@ -271,12 +271,12 @@ machine follow(
     search: @mutable Search,
     next: u64
 ) -> bool8
-    requires next <= |flow|::MAX_MACHINE_EDGES
-    terminates by |flow|::MAX_MACHINE_EDGES - next
+    requires next <= 8589934588u64
+    terminates by 8589934588u64 - next
 {
     let outcome: bool8 = match {
         extend(program, branches, history, path, current, goal, search, 0) -> true,
-        next >= search.count || next >= |flow|::MAX_MACHINE_EDGES -> false,
+        next >= search.count || next >= 8589934588u64 -> false,
         _ -> {
             let item: Step = search_queue_at(search, next);
             follow(program, branches, history, path, item, goal, search, next + 1)
@@ -295,10 +295,10 @@ machine extend(
     search: @mutable Search,
     slot: u64
 ) -> bool8
-    requires slot <= |flow|::MAX_MACHINE_BLOCKS
-    terminates by |flow|::MAX_MACHINE_BLOCKS - slot
+    requires slot <= 4294967294u64
+    terminates by 4294967294u64 - slot
 {
-    let outcome: bool8 = match slot < branches.length && slot < |flow|::MAX_MACHINE_BLOCKS && (slot < path.positive.limit || slot < path.negative.limit) {
+    let outcome: bool8 = match slot < branches.length && slot < 4294967294u64 && (slot < path.positive.limit || slot < path.negative.limit) {
         false -> false,
         true -> {
             let positive_dominates: bool8 = |branches|::has_block(@path.positive, slot);

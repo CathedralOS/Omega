@@ -8,7 +8,6 @@ Stage 03_check/06_lowered-program-to-checked-program/proof_reuse_and_oracle/tran
 */
 
 public const EMPTY_TABLE_BUCKET: u32 = 4294967295u32;
-public const MAX_TABLE_ENTRIES: u64 = 4294967294u64;
 
 public data TransportedProofEntry [copy] {
     source_node_address: u64;
@@ -231,7 +230,7 @@ machine probe_transport_insert_loop(
             let entry_slot: u32 = buckets[bucket_index];
             match entry_slot == EMPTY_TABLE_BUCKET {
                 true -> {
-                    match entry_count < entries.length && entry_count < MAX_TABLE_ENTRIES {
+                    match entry_count < entries.length && entry_count < (EMPTY_TABLE_BUCKET as u64) {
                         true -> {
                             entries[entry_count] = TransportedProofEntry {
                                 source_node_address: source_node_address,
@@ -383,7 +382,7 @@ machine probe_relation_insert_loop(
             let entry_slot: u32 = buckets[bucket_index];
             match entry_slot == EMPTY_TABLE_BUCKET {
                 true -> {
-                    match entry_count < entries.length && entry_count < MAX_TABLE_ENTRIES {
+                    match entry_count < entries.length && entry_count < (EMPTY_TABLE_BUCKET as u64) {
                         true -> {
                             entries[entry_count] = RelationTableEntry { key: target_key, proved: proved };
                             buckets[bucket_index] = entry_count as u32;
@@ -545,7 +544,7 @@ machine probe_fixed_index_insert_loop(
             let entry_slot: u32 = buckets[bucket_index];
             match entry_slot == EMPTY_TABLE_BUCKET {
                 true -> {
-                    match entry_count < entries.length && entry_count < MAX_TABLE_ENTRIES {
+                    match entry_count < entries.length && entry_count < (EMPTY_TABLE_BUCKET as u64) {
                         true -> {
                             entries[entry_count] = FixedIndexTableEntry {
                                 key: target_key,

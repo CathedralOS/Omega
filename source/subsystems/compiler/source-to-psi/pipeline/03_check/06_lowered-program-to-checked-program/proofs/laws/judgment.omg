@@ -221,11 +221,8 @@ public machine entry_is_carrier(
 public machine signature_step_budget(
     decl_count: u64,
     default_steps: u64
-) -> u64
-    requires decl_count <= 1048576u64
-    requires default_steps <= 1048576u64
-{
-    default_steps * (decl_count + 1u64)
+) -> u64 {
+    default_steps *| (decl_count +| 1u64)
 }
 
 data CarrierPrefixEnd {
@@ -244,7 +241,7 @@ machine compute_carrier_prefix_end(
     let outcome: CarrierPrefixEnd = match decl.decl_kind == DECL_INDUCTIVE {
         false -> CarrierPrefixEnd { ok: true, prefix_end: position + 1u64 },
         true ->
-            match decl.mutual_index <= position && decl.num_mutual <= 1048576u64 && decl.num_constructors <= 1048576u64 {
+            match decl.mutual_index <= position && decl.num_mutual <= decl_count && decl.num_constructors <= decl_count {
                 false -> CarrierPrefixEnd { ok: false, prefix_end: 0u64 },
                 true -> {
                     let base: u64 = position - decl.mutual_index;

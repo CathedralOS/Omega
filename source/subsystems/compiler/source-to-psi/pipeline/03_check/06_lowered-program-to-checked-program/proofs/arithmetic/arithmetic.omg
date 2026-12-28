@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 // Canonical facade entrypoints for Stage 06 proof arithmetic.
 // Wires all 4 sibling modules (bounds_and_images, linear, ranges, widths),
@@ -566,7 +567,10 @@ public machine arithmetic_prove_math_remainder_zero(
     math_terms: @[|ranges|::MrzMathTerm],
     scalar_terms: @[|ranges|::MrzScalarTerm],
     facts: @[|ranges|::MrzProposition],
-    goal: |ranges|::MrzProposition
-) -> |ranges|::MathRemainderZeroProofResult {
-    |ranges|::prove_math_remainder_zero(math_terms, scalar_terms, facts, goal)
+    goal: |ranges|::MrzProposition,
+    premise_fact_indices_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> |ranges|::MathRemainderZeroProofResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ranges|::prove_math_remainder_zero(math_terms, scalar_terms, facts, goal, premise_fact_indices_out)
 }

@@ -295,7 +295,7 @@ public machine is_acyclic_rank_subgraph(
     out_targets: @mutable [u64],
     queue: @mutable [u64]
 ) -> u8
-    requires rank_count <= 1048576u64
+    requires rank_count <= 4294967294u64
     requires rank_count <= rank_blocks.length
     requires edge_count <= edges.length
     requires edge_count <= edge_mask.length
@@ -365,7 +365,7 @@ machine count_filtered_edges(
     out_offsets: @mutable [u64]
 ) -> bool8
     requires index <= edge_count
-    requires rank_count <= 1048576u64
+    requires rank_count <= 4294967294u64
     requires rank_count <= rank_blocks.length
     requires edge_count <= edges.length
     requires edge_count <= edge_mask.length
@@ -383,11 +383,11 @@ machine count_filtered_edges(
                     let row: RankEdgeRow = edges[index];
                     let source: u64 = find_rank_slot(rank_blocks, 0u64, rank_count, rank_count, row.source_block);
                     let destination: u64 = find_rank_slot(rank_blocks, 0u64, rank_count, rank_count, row.target_block);
-                    match source < rank_count && source < 1048576u64 && source + 1u64 < out_offsets.length && destination < rank_count && destination < in_degree.length {
+                    match source < rank_count && source < 4294967294u64 && source + 1u64 < out_offsets.length && destination < rank_count && destination < in_degree.length {
                         true -> {
                             let cur_in: u64 = in_degree[destination];
                             let cur_out: u64 = out_offsets[source + 1u64];
-                            match cur_in < 1048576u64 && cur_out < 1048576u64 {
+                            match cur_in < 18446744073709551615u64 && cur_out < 18446744073709551615u64 {
                                 true -> {
                                     in_degree[destination] = cur_in + 1u64;
                                     out_offsets[source + 1u64] = cur_out + 1u64;
@@ -413,7 +413,7 @@ machine prefix_sum_rank_offsets(
     out_cursor: @mutable [u64]
 ) -> u64
     requires slot <= rank_count
-    requires rank_count <= 1048576u64
+    requires rank_count <= 4294967294u64
     requires out_offsets.length > 0u64
     requires rank_count <= out_offsets.length - 1u64
     requires rank_count <= out_cursor.length
@@ -448,7 +448,7 @@ machine scatter_filtered_edges(
     out_targets: @mutable [u64]
 )
     requires index <= edge_count
-    requires rank_count <= 1048576u64
+    requires rank_count <= 4294967294u64
     requires rank_count <= rank_blocks.length
     requires edge_count <= edges.length
     requires edge_count <= edge_mask.length
@@ -522,7 +522,7 @@ machine kahn_drain(
     out_targets: @[u64],
     queue: @mutable [u64]
 ) -> u64
-    requires rank_count <= 1048576u64
+    requires rank_count <= 4294967294u64
     requires rank_count <= in_degree.length
     requires out_offsets.length > 0u64
     requires rank_count <= out_offsets.length - 1u64
@@ -534,7 +534,7 @@ machine kahn_drain(
         true -> removed,
         false -> {
             let node: u64 = queue[q_head];
-            let next_tail: u64 = match node < rank_count && node < 1048576u64 && node + 1u64 < out_offsets.length {
+            let next_tail: u64 = match node < rank_count && node < 4294967294u64 && node + 1u64 < out_offsets.length {
                 true -> {
                     let start: u64 = out_offsets[node];
                     let end: u64 = out_offsets[node + 1u64];
@@ -639,7 +639,7 @@ public machine settle_cycle_comparisons(
     out_targets: @mutable [u64],
     queue: @mutable [u64]
 ) -> u8
-    requires rank_count <= 1048576u64
+    requires rank_count <= 4294967294u64
     requires rank_count <= rank_blocks.length
     requires edge_count <= edges.length
     requires edge_count <= edge_verdicts.length

@@ -1715,7 +1715,7 @@ public machine prove_entry_cond_orders(
                 false -> {
                     let pred_local: u64 = |flow|::pred_sources_at(workspace, edge_idx);
                     let next: UniquePred2 = match {
-                        pred_local >= (owner_row.block_count as u64) || pred_local >= |flow|::MAX_MACHINE_BLOCKS || !|flow|::block_checked_at(workspace, pred_local) ->
+                        pred_local >= (owner_row.block_count as u64) || pred_local >= 4294967294u64 || !|flow|::block_checked_at(workspace, pred_local) ->
                             UniquePred2 { block_local: 0u64, found: false, valid: false },
                         !|flow|::normal_exit_at(workspace, pred_local) -> acc,
                         acc.found -> UniquePred2 { block_local: 0u64, found: false, valid: false },
@@ -1796,7 +1796,7 @@ public machine prove_entry_cond_orders(
                     let pred_local: u64 = |flow|::pred_sources_at(workspace, edge_idx);
                     let pred_abs: u64 = (owner_row.block_start as u64) +| pred_local;
                     let next: JumpPreds2 = match {
-                        pred_local >= (owner_row.block_count as u64) || pred_local >= |flow|::MAX_MACHINE_BLOCKS || pred_abs >= program.blocks.length || !|flow|::block_checked_at(workspace, pred_local) ->
+                        pred_local >= (owner_row.block_count as u64) || pred_local >= 4294967294u64 || pred_abs >= program.blocks.length || !|flow|::block_checked_at(workspace, pred_local) ->
                             JumpPreds2 { valid: false, .. },
                         !|flow|::normal_exit_at(workspace, pred_local) -> acc,
                         _ -> {
@@ -3156,8 +3156,7 @@ machine eg_phi_proves_not_equal(
             false -> {
                 let src_local: u64 = |flow|::pred_sources_at(workspace, edge);
                 let src_abs: u64 = (owner.block_start as u64) +| src_local;
-                match src_local < (owner.block_count as u64) && src_local < |flow|::MAX_MACHINE_BLOCKS && |flow|::block_checked_at(workspace, src_local)
-                        && src_abs < program.blocks.length {
+                match src_local < (owner.block_count as u64) && src_local < 4294967294u64 && |flow|::block_checked_at(workspace, src_local) && src_abs < program.blocks.length {
                     false -> false,
                     true -> {
                         let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, src_abs);
@@ -4621,7 +4620,7 @@ public machine prove_param_negated_conjunctions(
                     let src_local: u64 = |flow|::pred_sources_at(workspace, edge);
                     let src_abs: u64 = (owner.block_start as u64) +| src_local;
                     let abs_target: u64 = (owner.block_start as u64) +| target_block +| 1u64;
-                    match src_local < (owner.block_count as u64) && src_local < |flow|::MAX_MACHINE_BLOCKS && |flow|::block_checked_at(workspace, src_local)
+                    match src_local < (owner.block_count as u64) && src_local < 4294967294u64 && |flow|::block_checked_at(workspace, src_local)
                             && src_abs < program.blocks.length {
                         false -> false,
                         true ->

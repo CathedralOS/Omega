@@ -34,7 +34,7 @@ public machine counterexample_relax_var_orders_csr_worklist(
     worklist: @mutable [u64]
 )
     requires var_count >= 1u64
-    requires var_count <= |ranges|::MAX_COUNTEREXAMPLE_VARS
+    requires var_count < |ranges|::RANGE_MAX_U64
     requires var_count + 1u64 <= lower_offsets.length
     requires var_count + 1u64 <= upper_offsets.length
     requires var_count <= intervals.length
@@ -70,7 +70,7 @@ public machine counterexample_propagate_determined_equations_kahn(
     queue: @mutable [u64],
     queued: @mutable [bool8]
 ) -> u64
-    requires value_count <= |ranges|::MAX_COUNTEREXAMPLE_VARS
+    requires value_count < |ranges|::RANGE_MAX_U64
     requires unreached.length >= value_count
     requires determined.length >= value_count
     requires watcher_offsets.length >= value_count + 1u64
@@ -110,7 +110,6 @@ public machine counterexample_propagate_equalities_worklist(
     in_worklist: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> bool8
-    requires eq_count <= |known_bits|::MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eqs.length
     requires node_count <= nodes.length
     requires node_count <= node_bits.length

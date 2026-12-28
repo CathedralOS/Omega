@@ -4456,7 +4456,7 @@ machine proves_upper_param_field_bound(
                             },
                             instruction.op == |lowered_program|::OP_BLOCK_PARAM && |check_workspace|::inst_slot_in_window(workspace, uid - 1u64) -> {
                                 let def_slot: u64 = |check_workspace|::val_def_block_at(workspace, uid - 1u64) as u64;
-                                match def_slot > 0u64 && def_slot <= (owner_row.block_count as u64) && def_slot <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                match def_slot > 0u64 && def_slot <= (owner_row.block_count as u64) && def_slot <= 4294967294u64 {
                                     false -> false,
                                     true -> {
                                         let edge_lo: u64 = |check_workspace|::pred_offsets_at(workspace, def_slot - 1u64);
@@ -6605,23 +6605,20 @@ machine proves_ensures_field_bounds(
         count: u64,
         incoming: u64
     ) -> u64
-        requires block > 0u64 && block <= |check_workspace|::MAX_MACHINE_BLOCKS
-        requires incoming <= |check_workspace|::MAX_MACHINE_EDGES
-        terminates by |check_workspace|::MAX_MACHINE_EDGES - incoming
+        requires block > 0u64 && block <= 4294967294u64
+        requires incoming <= 8589934588u64
+        terminates by 8589934588u64 - incoming
     {
         let edge: u64 = |check_workspace|::pred_offsets_at(workspace, block - 1u64) +| incoming;
         let end: u64 = |check_workspace|::pred_offsets_at(workspace, block);
         let outcome: u64 = match {
             edge == end -> count,
-            incoming == |check_workspace|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length ->
-                0u64,
+            incoming == 8589934588u64 || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0u64,
             _ -> {
                 let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
                 let slot: u64 = (owner_row.block_start as u64) +| source;
-                match source < (owner_row.block_count as u64) && source < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(
-                        workspace,
-                        source
-                    ) && slot < program.blocks.length {
+                match source < (owner_row.block_count as u64) && source < 4294967294u64 && |check_workspace|::block_checked_at(workspace, source)
+                        && slot < program.blocks.length {
                     false -> 0u64,
                     true -> {
                         let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
@@ -6910,7 +6907,7 @@ machine proves_ensures_field_bounds(
                         match instruction.op == |lowered_program|::OP_BLOCK_PARAM {
                             true -> {
                                 let def_block: u64 = |check_workspace|::val_def_block_at(workspace, effective_value_id - 1u64) as u64;
-                                match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= 4294967294u64 {
                                     false -> false,
                                     true -> {
                                         let next: u64 = push_guard_inputs(program, workspace, owner_row, def_block, effective_value_id, pending, slot, 0u64);
@@ -8466,7 +8463,7 @@ machine proves_ensures_field_bounds(
                             match instruction.op == |lowered_program|::OP_BLOCK_PARAM {
                                 true -> {
                                     let def_block: u64 = |check_workspace|::val_def_block_at(workspace, effective_value_id - 1u64) as u64;
-                                    match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                    match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= 4294967294u64 {
                                         false -> false,
                                         true -> {
                                             let next: u64 = push_guard_inputs(program, workspace, owner_row, def_block, effective_value_id, pending, slot, 0u64);
@@ -10091,7 +10088,7 @@ machine proves_ensures_field_bounds(
                             true -> {
                                 let owner_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
                                 let def_block: u64 = |check_workspace|::val_def_block_at(workspace, effective_id - 1u64) as u64;
-                                match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= 4294967294u64 {
                                     false -> false,
                                     true ->
                                         check_length_join_edges(program, workspace, owner_row, def_block, effective_id, bound, third_field_bound, 0u64, false)
@@ -10271,23 +10268,20 @@ machine proves_ensures_field_bounds(
             incoming: u64,
             saw_live: bool8
         ) -> bool8
-            requires block > 0u64 && block <= |check_workspace|::MAX_MACHINE_BLOCKS
-            requires incoming <= |check_workspace|::MAX_MACHINE_EDGES && bound.prefix_depth <= 8u64
-            terminates by |check_workspace|::MAX_MACHINE_EDGES - incoming
+            requires block > 0u64 && block <= 4294967294u64
+            requires incoming <= 8589934588u64 && bound.prefix_depth <= 8u64
+            terminates by 8589934588u64 - incoming
         {
             let edge: u64 = |check_workspace|::pred_offsets_at(workspace, block - 1u64) +| incoming;
             let end: u64 = |check_workspace|::pred_offsets_at(workspace, block);
             let outcome: bool8 = match {
                 edge == end -> saw_live,
-                incoming == |check_workspace|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length ->
-                    false,
+                incoming == 8589934588u64 || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> false,
                 _ -> {
                     let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
                     let slot: u64 = (owner_row.block_start as u64) +| source;
-                    match source < (owner_row.block_count as u64) && source < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(
-                            workspace,
-                            source
-                        ) && slot < program.blocks.length {
+                    match source < (owner_row.block_count as u64) && source < 4294967294u64 && |check_workspace|::block_checked_at(workspace, source)
+                            && slot < program.blocks.length {
                         false -> false,
                         true -> {
                             let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
@@ -11053,22 +11047,20 @@ machine push_phi_value_ids(
     count: u64,
     incoming: u64
 ) -> u64
-    requires block > 0u64 && block <= |check_workspace|::MAX_MACHINE_BLOCKS
-    requires incoming <= |check_workspace|::MAX_MACHINE_EDGES
-    terminates by |check_workspace|::MAX_MACHINE_EDGES - incoming
+    requires block > 0u64 && block <= 4294967294u64
+    requires incoming <= 8589934588u64
+    terminates by 8589934588u64 - incoming
 {
     let edge: u64 = |check_workspace|::pred_offsets_at(workspace, block - 1u64) +| incoming;
     let end: u64 = |check_workspace|::pred_offsets_at(workspace, block);
     let outcome: u64 = match {
         edge == end -> count,
-        incoming == |check_workspace|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0u64,
+        incoming == 8589934588u64 || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0u64,
         _ -> {
             let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
             let slot: u64 = (owner_row.block_start as u64) +| source;
-            match source < (owner_row.block_count as u64) && source < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(
-                    workspace,
-                    source
-                ) && slot < program.blocks.length {
+            match source < (owner_row.block_count as u64) && source < 4294967294u64 && |check_workspace|::block_checked_at(workspace, source)
+                    && slot < program.blocks.length {
                 false -> 0u64,
                 true -> {
                     let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
@@ -11202,7 +11194,7 @@ machine proves_all_result_excluded_variants(
                         match {
                             instruction.op == |lowered_program|::OP_BLOCK_PARAM -> {
                                 let def_block: u64 = |check_workspace|::val_def_block_at(workspace, effective_value_id - 1u64) as u64;
-                                match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= 4294967294u64 {
                                     false -> false,
                                     true -> {
                                         let next: u64 = push_phi_value_ids(program, workspace, owner_row, def_block, effective_value_id, pending, slot, 0u64);
@@ -11353,7 +11345,7 @@ machine proves_all_result_case_disjunctions(
                         match {
                             instruction.op == |lowered_program|::OP_BLOCK_PARAM -> {
                                 let def_block: u64 = |check_workspace|::val_def_block_at(workspace, effective_value_id - 1u64) as u64;
-                                match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= 4294967294u64 {
                                     false -> false,
                                     true -> {
                                         let next: u64 = push_phi_value_ids(program, workspace, owner_row, def_block, effective_value_id, pending, slot, 0u64);
@@ -11512,23 +11504,20 @@ machine proves_variant_guarded(
         count: u64,
         incoming: u64
     ) -> u64
-        requires block > 0u64 && block <= |check_workspace|::MAX_MACHINE_BLOCKS
-        requires incoming <= |check_workspace|::MAX_MACHINE_EDGES
-        terminates by |check_workspace|::MAX_MACHINE_EDGES - incoming
+        requires block > 0u64 && block <= 4294967294u64
+        requires incoming <= 8589934588u64
+        terminates by 8589934588u64 - incoming
     {
         let edge: u64 = |check_workspace|::pred_offsets_at(workspace, block - 1u64) +| incoming;
         let end: u64 = |check_workspace|::pred_offsets_at(workspace, block);
         let outcome: u64 = match {
             edge == end -> count,
-            incoming == |check_workspace|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length ->
-                0u64,
+            incoming == 8589934588u64 || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0u64,
             _ -> {
                 let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
                 let slot: u64 = (owner_row.block_start as u64) +| source;
-                match source < (owner_row.block_count as u64) && source < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(
-                        workspace,
-                        source
-                    ) && slot < program.blocks.length {
+                match source < (owner_row.block_count as u64) && source < 4294967294u64 && |check_workspace|::block_checked_at(workspace, source)
+                        && slot < program.blocks.length {
                     false -> 0u64,
                     true -> {
                         let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
@@ -12388,7 +12377,7 @@ machine proves_variant_guarded(
                         match {
                             instruction.op == |lowered_program|::OP_BLOCK_PARAM -> {
                                 let def_block: u64 = |check_workspace|::val_def_block_at(workspace, effective_value_id - 1u64) as u64;
-                                match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                match def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= 4294967294u64 {
                                     false -> false,
                                     true -> {
                                         let next: u64 = push_variant_inputs(program, workspace, owner_row, def_block, effective_value_id, pending, slot, 0u64);
@@ -12631,7 +12620,7 @@ machine proves_all_result_sum_bounds(
                                     is_base || is_sum_le -> drain_upper_sum(program, facts, workspace, owner_row, row, verdict, stack, next_top, fuel - 1u64),
                                     instruction.op == |lowered_program|::OP_BLOCK_PARAM && |check_workspace|::inst_slot_in_window(workspace, effective_id - 1u64) -> {
                                         let def_slot: u64 = |check_workspace|::val_def_block_at(workspace, effective_id - 1u64) as u64;
-                                        match def_slot > 0u64 && def_slot <= (owner_row.block_count as u64) && def_slot <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                        match def_slot > 0u64 && def_slot <= (owner_row.block_count as u64) && def_slot <= 4294967294u64 {
                                             false -> false,
                                             true -> {
                                                 let edge_lo: u64 = |check_workspace|::pred_offsets_at(workspace, def_slot - 1u64);
@@ -13295,7 +13284,7 @@ machine proves_all_result_const_sets(
                                     },
                                     instruction.op == |lowered_program|::OP_BLOCK_PARAM && |check_workspace|::inst_slot_in_window(workspace, effective_id - 1u64) -> {
                                         let def_slot: u64 = |check_workspace|::val_def_block_at(workspace, effective_id - 1u64) as u64;
-                                        match def_slot > 0u64 && def_slot <= (owner_row.block_count as u64) && def_slot <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                        match def_slot > 0u64 && def_slot <= (owner_row.block_count as u64) && def_slot <= 4294967294u64 {
                                             false -> false,
                                             true -> {
                                                 let edge_lo: u64 = |check_workspace|::pred_offsets_at(workspace, def_slot - 1u64);

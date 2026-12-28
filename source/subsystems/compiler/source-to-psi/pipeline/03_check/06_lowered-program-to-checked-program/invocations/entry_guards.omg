@@ -10058,7 +10058,7 @@ machine machine_has_vector_control_writes(
     limit: u64,
     slot: u64
 ) -> bool8
-    requires slot <= limit && limit <= |flow|::MAX_MACHINE_BLOCKS
+    requires slot <= limit && limit <= 4294967294u64
     terminates by limit - slot
 {
     let outcome: bool8 = match {
@@ -10081,7 +10081,7 @@ machine vector_control_write_between(
     to_slot: u64,
     to_inst_id: u32
 ) -> bool8
-    requires limit <= |flow|::MAX_MACHINE_BLOCKS
+    requires limit <= 4294967294u64
 {
     let outcome: bool8 = match {
         to_slot >= limit || from_slot >= limit -> true,
@@ -10110,7 +10110,7 @@ machine vector_control_write_between(
         to_slot: u64,
         enter: u8
     ) -> bool8
-        requires to_slot < limit && from_slot < limit && limit <= |flow|::MAX_MACHINE_BLOCKS && enter <= 1u8
+        requires to_slot < limit && from_slot < limit && limit <= 4294967294u64 && enter <= 1u8
         terminates by 1u8 - enter
     {
         let outcome: bool8 = match enter == 0u8 {
@@ -10151,7 +10151,7 @@ machine vector_control_write_between(
         work: @mutable [u32],
         count: u64
     ) -> u64
-        requires block < limit && limit <= |flow|::MAX_MACHINE_BLOCKS && limit <= visited.length && limit <= work.length && count <= work.length
+        requires block < limit && limit <= 4294967294u64 && limit <= visited.length && limit <= work.length && count <= work.length
         ensures result <= work.length
     {
         let start: u64 = |flow|::pred_offsets_at(workspace, block);
@@ -10203,7 +10203,7 @@ machine vector_control_write_between(
         count: u64,
         fuel: u64
     ) -> bool8
-        requires limit <= visited.length && limit <= work.length && count <= work.length && limit <= |flow|::MAX_MACHINE_BLOCKS
+        requires limit <= visited.length && limit <= work.length && count <= work.length && limit <= 4294967294u64
         terminates by fuel
     {
         let outcome: bool8 = match {
@@ -10244,9 +10244,9 @@ machine dominating_branch_proves_cpu_guard(
         false -> {
             let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_id - 1u64);
             let count: u64 = row.block_count as u64;
-            let limit: u64 = match count <= |flow|::MAX_MACHINE_BLOCKS {
+            let limit: u64 = match count <= 4294967294u64 {
                 true -> count,
-                false -> |flow|::MAX_MACHINE_BLOCKS
+                false -> 4294967294u64
             };
             scan_dom(program, workspace, row.block_start as u64, block_local, call_inst_id, has_vec_writes, need, 0u64, limit)
         }
@@ -10258,7 +10258,7 @@ machine dominating_branch_proves_cpu_guard(
         target_slot: u64,
         pred_slot: u64
     ) -> bool8 {
-        let outcome: bool8 = match target_slot >= |flow|::MAX_MACHINE_BLOCKS || target_slot + 1u64 >= workspace.pred_offsets.length {
+        let outcome: bool8 = match target_slot >= 4294967294u64 || target_slot + 1u64 >= workspace.pred_offsets.length {
             true -> false,
             false -> {
                 let pstart: u64 = |flow|::pred_offsets_at(workspace, target_slot);
@@ -10394,7 +10394,7 @@ machine dominating_branch_proves_cpu_guard(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires first_block <= 4294967295u64 && block_local < workspace.dominators.length && slot <= limit && limit <= |flow|::MAX_MACHINE_BLOCKS
+        requires first_block <= 4294967295u64 && block_local < workspace.dominators.length && slot <= limit && limit <= 4294967294u64
         terminates by limit - slot
     {
         let outcome: bool8 = match slot >= limit {
@@ -10471,9 +10471,9 @@ machine admits_cpu_guards(
         false -> false,
         true -> {
             let crow: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, cmid - 1u64);
-            let cblk_limit: u64 = match (crow.block_count as u64) <= |flow|::MAX_MACHINE_BLOCKS {
+            let cblk_limit: u64 = match (crow.block_count as u64) <= 4294967294u64 {
                 true -> crow.block_count as u64,
-                false -> |flow|::MAX_MACHINE_BLOCKS
+                false -> 4294967294u64
             };
             machine_has_vector_control_writes(program, crow.block_start as u64, cblk_limit, 0u64)
         }
@@ -10482,9 +10482,9 @@ machine admits_cpu_guards(
         false -> false,
         true -> {
             let crow: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, cmid - 1u64);
-            let cblk_limit: u64 = match (crow.block_count as u64) <= |flow|::MAX_MACHINE_BLOCKS {
+            let cblk_limit: u64 = match (crow.block_count as u64) <= 4294967294u64 {
                 true -> crow.block_count as u64,
-                false -> |flow|::MAX_MACHINE_BLOCKS
+                false -> 4294967294u64
             };
             vector_control_write_between(program, workspace, crow.block_start as u64, cblk_limit, 0u64, block_local, call_inst_id)
         }
