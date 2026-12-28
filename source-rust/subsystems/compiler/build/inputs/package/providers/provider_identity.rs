@@ -6,7 +6,9 @@ use retained_product_selections::{
 };
 use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
 use source_admission::{RetainedDeclaration, SourceFile, SourceOrigin, SourceResolutionStratum};
-use source_declarations::declaration_selection::product_operands::ProductExpressionKind;
+use source_declarations::declaration_selection::product_operands::{
+    ProductExpressionKind, ProductStaticOperandGraph,
+};
 use source_provenance::DependencyScope;
 use source_text::SourceId;
 use symbols::SymbolKind;
@@ -140,7 +142,7 @@ impl SelectionSources {
 
     fn intern_application(&mut self, application: &RetainedProductApplication) {
         let mut seen_source_ids: Vec<bool> = Vec::new();
-        let mut visit_span = |span: source_text::SourceSpan| {
+        Self::visit_spans(&application.graph, |span| {
             let id = span.source_id.0;
             if seen_source_ids.get(id).copied().unwrap_or(false) {
                 return;
@@ -154,8 +156,13 @@ impl SelectionSources {
                 .get(span.source_id)
                 .expect("captured application source coordinates belong to their retained map");
             self.intern_source(source);
-        };
-        let graph = &application.graph;
+        });
+    }
+
+    fn visit_spans(
+        graph: &ProductStaticOperandGraph,
+        mut visit_span: impl FnMut(source_text::SourceSpan),
+    ) {
         for (_, name) in graph.names.iter() {
             visit_span(name.source_span);
             if let Some(declaration) = name.declaration {
@@ -227,16 +234,15 @@ impl SelectionSources {
         SourceId(slot)
     }
 
-    fn application(&self, application: Option<&RetainedProductApplication>, output: &mut Vec<u8>) {
-        let Some(application) = application else {
-            output.push(0);
-            return;
-        };
-        output.push(1);
-        push_framed(output, application.identity.as_bytes());
+    /// Preserve the source coordinates of the retained application. Only
+    /// allocate a private graph if at least one referenced file moves.
+    fn normalized_graph<'a>(
+        &self,
+        application: &'a RetainedProductApplication,
+    ) -> std::borrow::Cow<'a, ProductStaticOperandGraph> {
         let mut remapped_ids: Vec<Option<SourceId>> = Vec::new();
-        let mut graph = application.graph.clone();
-        graph.remap_source_spans(|span| {
+        let mut changed = false;
+        Self::visit_spans(&application.graph, |span| {
             let id = span.source_id.0;
             let mapped_source_id = if let Some(Some(mapped)) = remapped_ids.get(id) {
                 *mapped
@@ -255,15 +261,35 @@ impl SelectionSources {
                 remapped_ids[id] = Some(mapped);
                 mapped
             };
-            source_text::SourceSpan::new(mapped_source_id, span.span)
+            changed |= mapped_source_id != span.source_id;
         });
+        if !changed {
+            return std::borrow::Cow::Borrowed(&application.graph);
+        }
+        let mut graph = application.graph.clone();
+        graph.remap_source_spans(|span| {
+            let mapped =
+                remapped_ids[span.source_id.0].expect("the span was visited before remapping");
+            source_text::SourceSpan::new(mapped, span.span)
+        });
+        std::borrow::Cow::Owned(graph)
+    }
+
+    fn application(&self, application: Option<&RetainedProductApplication>, output: &mut Vec<u8>) {
+        let Some(application) = application else {
+            output.push(0);
+            return;
+        };
+        output.push(1);
+        push_framed(output, application.identity.as_bytes());
+        let graph = self.normalized_graph(application);
         let limits = record_storage::RecordLimits {
             bytes: usize::MAX,
             allocation: usize::MAX,
             elements: usize::MAX,
             depth: usize::MAX,
         };
-        let bytes = record_storage::encode(&graph, limits)
+        let bytes = record_storage::encode(graph.as_ref(), limits)
             .expect("owned graph encoding has no external resource limits");
         push_framed(output, &bytes);
     }
@@ -709,6 +735,15 @@ mod tests {
         let first = make_application(false, "demo item");
         let reindexed = make_application(true, "demo item");
         let modified = make_application(false, "demo other");
+
+        let mut pool = SelectionSources::new();
+        pool.intern_application(&first);
+        let same = pool.normalized_graph(&first);
+        assert!(matches!(same, std::borrow::Cow::Borrowed(_)));
+        let moved = pool.normalized_graph(&reindexed);
+        assert!(matches!(moved, std::borrow::Cow::Owned(_)));
+        assert_eq!(same, moved);
+        assert_ne!(reindexed.graph, *moved);
 
         assert_eq!(
             product_applications_digest(&[Some(&first)]),
