@@ -1667,6 +1667,7 @@ fn register_semantic_kind(operation: crate::RegisterOperation) -> MachineSemanti
         RegisterOperation::TimeStampCounterRead => MachineSemanticKind::TimeStampCounterRead,
         RegisterOperation::PrefetchRead { .. } => MachineSemanticKind::PrefetchRead,
         RegisterOperation::CpuPause => MachineSemanticKind::CpuPause,
+        RegisterOperation::CpuNop => MachineSemanticKind::CpuNop,
         RegisterOperation::ProcessorHalt => MachineSemanticKind::ProcessorHalt,
         RegisterOperation::SwapGsBase => MachineSemanticKind::SwapGsBase,
         RegisterOperation::SoftwareInterrupt(_) => MachineSemanticKind::SoftwareInterrupt,

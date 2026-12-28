@@ -345,7 +345,7 @@ fn prepare_inlining_graph<Workers: optimization_core::function_ranges::FunctionR
 pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::FunctionRanges>(
     plan: &mut AbstractOperationPlan,
     unit: &mut PsiOptimizationUnit,
-    lowering_facts: &AdmittedLoweringFacts,
+    lowering_facts: &mut AdmittedLoweringFacts,
     target: target::NativeTarget,
     selections: &OptimizationSelections,
     take_blocks: bool,
@@ -417,7 +417,9 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
         target,
         plan.structural_types.as_slice(),
         |machine| {
-            lowering_facts.assembly_call_plan(machine).is_none()
+            !lowering_facts.is_assembly_verbatim(machine)
+                && lowering_facts.assembly_hardware_entry(machine).is_none()
+                && lowering_facts.assembly_call_plan(machine).is_none()
                 && !excluded_machines.contains_key(&machine)
         },
     );
@@ -463,11 +465,17 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                              caller: &mut AbstractFunction,
                              read_slots: &[Option<AbstractFunction>],
                              read_facts: &[CalleeInlineFacts],
-                             layouts: &StructuralLayoutResolver<'_>|
-     -> Option<CalleeInlineFacts> {
+                             layouts: &StructuralLayoutResolver<'_>,
+                             lowering_facts: &AdmittedLoweringFacts|
+     -> (Option<CalleeInlineFacts>, bool) {
         let caller_machine = caller.machine;
-        if lowering_facts.assembly_call_plan(caller_machine).is_some() {
-            return None;
+        if lowering_facts.is_assembly_verbatim(caller_machine)
+            || lowering_facts
+                .assembly_hardware_entry(caller_machine)
+                .is_some()
+            || lowering_facts.assembly_call_plan(caller_machine).is_some()
+        {
+            return (None, false);
         }
         let has_eligible_callee = edges.row(caller_idx as u32).iter().any(|&callee_idx| {
             callee_idx != caller_idx
@@ -489,14 +497,15 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                 })
         });
         if !has_eligible_callee {
-            return None;
+            return (None, false);
         }
         let mut caller_ops = function_op_count(caller);
         if caller_ops > SMALL_LEAF_CALLER_MAX_OPS {
-            return None;
+            return (None, false);
         }
         let mut caller_local_bytes = callee_non_vector_local_bytes(caller, layouts);
         let mut changed = false;
+        let mut caller_became_verbatim = false;
         let mut guard_rounds = 0usize;
         let mut cursor_block = 0usize;
         let mut cursor_op = 0usize;
@@ -538,6 +547,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
             let Some(callee_ref) = read_slots[site.callee_index].as_ref() else {
                 break;
             };
+            let callee_is_verbatim = lowering_facts.is_assembly_verbatim(callee_ref.machine);
             let allocator = id_allocator.get_or_insert_with(|| IdAllocator::from_function(caller));
             let roots_ref = caller_roots
                 .as_mut()
@@ -551,6 +561,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                 allocator,
             ) {
                 changed = true;
+                caller_became_verbatim |= callee_is_verbatim;
                 cursor_block = site.block_index;
                 cursor_op = site.operation_index;
                 caller_ops = (caller_ops as isize + op_delta).max(0) as usize;
@@ -560,10 +571,12 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
             }
         }
         if !changed {
-            return None;
+            return (None, false);
         }
-        fold_impossible_cpu_feature_probes(caller, target, structural_types);
-        merge_trivial_jump_blocks(caller);
+        if !caller_became_verbatim {
+            fold_impossible_cpu_feature_probes(caller, target, structural_types);
+            merge_trivial_jump_blocks(caller);
+        }
         if caller.blocks.len() > 1 && !caller.blocks.is_sorted_by_key(|block| block.block) {
             caller.blocks.sort_by_key(|block| block.block);
         }
@@ -583,14 +596,17 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                 structural_types,
             );
         let frame_bytes = callee_local_frame_bytes(caller, layouts);
-        Some(CalleeInlineFacts {
-            op_count: Some(ops),
-            local_frame_bytes: Some(frame_bytes),
-            is_simd_or_bitop: Some(is_simd),
-            has_cfg_loop: Some(has_loop),
-            local_bytes: Some(local_bytes),
-            sound: Some(sound),
-        })
+        (
+            Some(CalleeInlineFacts {
+                op_count: Some(ops),
+                local_frame_bytes: Some(frame_bytes),
+                is_simd_or_bitop: Some(is_simd),
+                has_cfg_loop: Some(has_loop),
+                local_bytes: Some(local_bytes),
+                sound: Some(sound),
+            }),
+            caller_became_verbatim,
+        )
     };
 
     struct WaveCaller {
@@ -598,6 +614,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
         function: AbstractFunction,
         facts: CalleeInlineFacts,
         changed: bool,
+        became_verbatim: bool,
     }
 
     // Layout queries memoize storage shapes. Give each worker its own resolver
@@ -624,6 +641,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                     .expect("each function exists in exactly one SCC wave"),
                 facts: CalleeInlineFacts::default(),
                 changed: false,
+                became_verbatim: false,
             }
         }));
         let ranges = optimization_core::function_ranges::instruction_ranges(
@@ -639,41 +657,54 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
             jobs.push((resolver, chunk));
             remaining = tail;
         }
-        Workers::map(jobs, |(resolver, chunk)| {
-            for item in chunk {
-                let index = item.index;
-                let function = &mut item.function;
-                if let Some(updated) =
-                    inline_one_caller(index, function, &slots, &callee_facts, resolver)
-                {
-                    item.changed = true;
-                    item.facts = updated;
-                } else if call_site_counts[index] != 0 && !is_cyclic[index] {
-                    // Compute this callee's facts once while it is local. All
-                    // eligible callers are in later waves.
-                    let facts = &mut item.facts;
-                    if facts.op_count(function) <= SINGLE_SITE_CALLEE_MAX_OPS
-                        && function.blocks.len() <= SINGLE_SITE_CALLEE_MAX_BLOCKS
-                        && facts.local_frame_bytes(function, resolver)
-                            <= MAX_INLINED_CALLEE_FRAME_BYTES
-                    {
-                        facts.is_simd_or_bitop(function);
-                        facts.has_cfg_loop(function);
-                        facts.local_bytes(function, resolver);
-                        facts.is_sound(
-                            function,
-                            lowering_facts,
-                            &excluded_machines,
-                            &slice_borrows,
-                            structural_types,
-                        );
+        {
+            let facts_ref: &AdmittedLoweringFacts = lowering_facts;
+            Workers::map(jobs, |(resolver, chunk)| {
+                for item in chunk {
+                    let index = item.index;
+                    let function = &mut item.function;
+                    let (updated, became_verbatim) = inline_one_caller(
+                        index,
+                        function,
+                        &slots,
+                        &callee_facts,
+                        resolver,
+                        facts_ref,
+                    );
+                    item.became_verbatim = became_verbatim;
+                    if let Some(updated) = updated {
+                        item.changed = true;
+                        item.facts = updated;
+                    } else if call_site_counts[index] != 0 && !is_cyclic[index] {
+                        // Compute this callee's facts once while it is local. All
+                        // eligible callers are in later waves.
+                        let facts = &mut item.facts;
+                        if facts.op_count(function) <= SINGLE_SITE_CALLEE_MAX_OPS
+                            && function.blocks.len() <= SINGLE_SITE_CALLEE_MAX_BLOCKS
+                            && facts.local_frame_bytes(function, resolver)
+                                <= MAX_INLINED_CALLEE_FRAME_BYTES
+                        {
+                            facts.is_simd_or_bitop(function);
+                            facts.has_cfg_loop(function);
+                            facts.local_bytes(function, resolver);
+                            facts.is_sound(
+                                function,
+                                facts_ref,
+                                &excluded_machines,
+                                &slice_borrows,
+                                structural_types,
+                            );
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
 
         // A caller can only read completed, immutable earlier waves.
         for item in wave_items.drain(..) {
+            if item.became_verbatim {
+                lowering_facts.mark_assembly_verbatim(item.function.machine);
+            }
             if item.changed {
                 modified_machines.push(item.function.machine);
             }
@@ -769,9 +800,6 @@ fn compute_reachable_machines(
         if excluded_machines.contains_key(&function.machine)
             || lowering_facts
                 .assembly_hardware_entry(function.machine)
-                .is_some()
-            || lowering_facts
-                .assembly_call_plan(function.machine)
                 .is_some()
         {
             roots.push(function.machine);

@@ -545,8 +545,18 @@ impl PreparedEmissionSession {
             ))
         })?;
 
+        let function_abi = self.contracts.function_abi(selected.machine);
+        let is_verbatim_or_hardware_entry = function_abi
+            .is_some_and(|abi| abi.assembly_verbatim || abi.assembly_hardware_entry.is_some());
+        let is_checked_assembly = function_abi.is_some_and(|abi| {
+            abi.assembly_verbatim
+                || abi.assembly_return.is_some()
+                || abi.assembly_hardware_entry.is_some()
+        });
+
         // --- Stage 08b: Function-relative layout optimizations ---
-        let jt_usage = if self.layout_rules.thread_direct_branches {
+        let jt_usage = if self.layout_rules.thread_direct_branches && !is_verbatim_or_hardware_entry
+        {
             jump_threading::thread_one_function(
                 &mut resolved,
                 &controls,
@@ -581,23 +591,24 @@ impl PreparedEmissionSession {
         } else {
             RelaxationFunctionStats::default()
         };
-        let elide_usage = if self.layout_rules.elide_fallthrough_jumps {
-            x86_fallthrough::elide_one_function(
-                &mut resolved,
-                &controls,
-                self.budget,
-                &mut scratch.block_offsets,
-            )
-            .map_err(|error| {
-                Ok(StreamedEmissionError::Layout(
-                    FunctionTextLayoutError::Layout(LayoutError::Relaxation(
-                        crate::ResolvedLayoutOptimizationError::Relaxation(error),
-                    )),
-                ))
-            })?
-        } else {
-            OptimizationWorkUsage::default()
-        };
+        let elide_usage =
+            if self.layout_rules.elide_fallthrough_jumps && !is_verbatim_or_hardware_entry {
+                x86_fallthrough::elide_one_function(
+                    &mut resolved,
+                    &controls,
+                    self.budget,
+                    &mut scratch.block_offsets,
+                )
+                .map_err(|error| {
+                    Ok(StreamedEmissionError::Layout(
+                        FunctionTextLayoutError::Layout(LayoutError::Relaxation(
+                            crate::ResolvedLayoutOptimizationError::Relaxation(error),
+                        )),
+                    ))
+                })?
+            } else {
+                OptimizationWorkUsage::default()
+            };
 
         // --- Stage 08c: Per-function whole-function exit contract check ---
         check_streamed_function_exits(
@@ -632,7 +643,7 @@ impl PreparedEmissionSession {
             emit_function_from_selected(selected, &resolved, writer)
                 .map_err(|error| Ok(StreamedEmissionError::Layout(error)))?;
 
-        let mut resolved_controls = if self.run_pgo_layout {
+        let mut resolved_controls = if self.run_pgo_layout && !is_checked_assembly {
             scratch
                 .pgo_scratch
                 .reorder_function_fragment(
@@ -647,12 +658,6 @@ impl PreparedEmissionSession {
             ResolvedControls::unchanged(&controls)
         };
 
-        let is_checked_assembly =
-            self.contracts
-                .function_abi(selected.machine)
-                .is_some_and(|abi| {
-                    abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
-                });
         let next_machine = self
             .ordered_machines
             .get(sorted_index + 1)

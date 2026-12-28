@@ -89,10 +89,12 @@ machine read_machine_header(
 ) -> Parent {
     let identity: |fields|::ReadU64Result = |fields|::read_id(reader, input);
     let target: |fields|::ReadU8Result = |fields|::read_u8(reader, input);
+    let verbatim: |fields|::ReadBoolResult = |fields|::read_bool(reader, input);
     mutable sites: |evidence|::SiteMatches;
     mutable keys: [|prefix|::IdentitySlot; 0];
     let outcome: Parent = match {
-        identity.status != |err|::CODEC_OK || target.status != |err|::CODEC_OK || target.value > |catalog|::ASSEMBLY_TARGET_AARCH64 -> Parent { .. },
+        identity.status != |err|::CODEC_OK || target.status != |err|::CODEC_OK || target.value > |catalog|::ASSEMBLY_TARGET_AARCH64 || verbatim.status != |err|::CODEC_OK ->
+            Parent { .. },
         |fields|::read_optional_id(reader, input).status != |err|::CODEC_OK || |body|::decode_ranked_scc(reader, input) != |err|::CODEC_OK -> Parent { .. },
         |body|::decode_structural_places(reader, input).status != |err|::CODEC_OK || |body|::decode_entry_claims(reader, input, @keys[..], @mutable sites) != |err|::CODEC_OK ->
             Parent { .. },

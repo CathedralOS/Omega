@@ -1464,6 +1464,7 @@ mod tests {
         let mut handler = TerminalMachine {
             id: handler_id,
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             attachment: None,
             ranked_scc: None,
             structural_places: structural_places.into(),

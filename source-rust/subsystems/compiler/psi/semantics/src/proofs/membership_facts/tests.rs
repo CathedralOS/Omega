@@ -326,6 +326,7 @@ fn scalar_successor_module() -> TerminalModule {
         attachment: None,
         ranked_scc: None,
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         call_formations: Default::default(),
         structural_places: Default::default(),
         block_entry_claims: Default::default(),

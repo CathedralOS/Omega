@@ -291,11 +291,11 @@ machine put_two_operation_header(
     crashes? Trap
 {
     put_id(writer, target, machine_id);
-    // Remaining 67 bytes of machine header + BlockRow header (from Rust `tick`)
+    // Remaining 68 bytes of machine header + BlockRow header (from Rust `tick`, Format 331)
     put_bytes(
         writer,
         target,
-        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0"
+        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0"
     );
 }
 

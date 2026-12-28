@@ -41,7 +41,8 @@ public machine validate_asm_block_adjacent_and_exit(
     has_next_block: bool8,
     next_has_label: bool8,
     next_label: u32,
-    next_parent: u32
+    next_parent: u32,
+    has_nested_continuations: bool8
 ) -> u8 {
     let outcome: u8 = match has_adjacent {
         true ->
@@ -57,9 +58,18 @@ public machine validate_asm_block_adjacent_and_exit(
                 }
             },
         false ->
-            match block_exit == ASM_EXIT_FALLTHROUGH || block_exit == ASM_EXIT_ZERO_FLAG {
-                true -> ASM_CFG_ERR_INCOMPLETE_MACHINE_TERMINATOR,
-                false -> ASM_CFG_OK
+            match block_exit == ASM_EXIT_FALLTHROUGH {
+                true ->
+                    match has_nested_continuations {
+                        true -> ASM_CFG_ERR_INCOMPLETE_MACHINE_TERMINATOR,
+                        false -> ASM_CFG_OK
+                    },
+                false ->
+                    match block_exit == ASM_EXIT_ADJACENT || block_exit == ASM_EXIT_JUMP || block_exit == ASM_EXIT_RETURN || block_exit == ASM_EXIT_PRIVILEGE_EXIT
+                            || block_exit == ASM_EXIT_ENCLOSING_TRANSITION {
+                        true -> ASM_CFG_OK,
+                        false -> ASM_CFG_ERR_INCOMPLETE_MACHINE_TERMINATOR
+                    }
             }
     };
     outcome

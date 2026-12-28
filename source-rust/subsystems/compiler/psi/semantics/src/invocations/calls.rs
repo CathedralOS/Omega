@@ -1061,6 +1061,7 @@ mod visited_type_pair_set_tests {
         let machine = TerminalMachine {
             id: MachineId::new(1).unwrap(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             attachment: None,
             ranked_scc: None,
             structural_places: Default::default(),

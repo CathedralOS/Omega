@@ -1293,6 +1293,7 @@ mod premise_tests {
         let entry = BlockId::new(1).unwrap();
         TerminalMachine {
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: MachineId::new(id).unwrap(),
             attachment: None,
             ranked_scc: None,

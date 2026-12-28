@@ -1808,7 +1808,7 @@ machine scan_pass0_functions(
                 true -> {
                     out_facts[fn_cursor] = |ipra_pass|::StreamFunctionFacts {
                         machine_id: fn_row.machine_id,
-                        is_hw_entry: fn_row.machine_id == entry_machine_id,
+                        is_hw_entry: fn_row.machine_id == entry_machine_id || fn_row.assembly_verbatim,
                         has_any_call: scanned.has_any_call,
                         virtual_register_count: 0u64
                     };

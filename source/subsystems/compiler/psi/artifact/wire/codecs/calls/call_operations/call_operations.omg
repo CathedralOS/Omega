@@ -60,6 +60,7 @@ public const TAG_FENCE_AARCH64_FULL: u16 = 0x0505u16;
 public const TAG_CPU_PAUSE: u16 = 0x0506u16;
 public const TAG_PREFETCH_READ: u16 = 0x0507u16;
 public const TAG_PREFETCH_READ_STREAMING: u16 = 0x0508u16;
+public const TAG_CPU_NOP: u16 = 0x0509u16;
 
 public const TAG_GDT_STORE: u16 = 0x0600u16;
 public const TAG_GDT_LOAD: u16 = 0x0601u16;
@@ -222,7 +223,7 @@ public machine classify_catalog_tag(
 machine classify_non_descriptor_tag(
     tag: u16
 ) -> CatalogInfo {
-    let outcome: CatalogInfo = match tag >= 0x0500u16 && tag <= 0x0506u16 {
+    let outcome: CatalogInfo = match (tag >= 0x0500u16 && tag <= 0x0506u16) || tag == TAG_CPU_NOP {
         true -> CatalogInfo {
                 known: true,
                 requires_service: false,

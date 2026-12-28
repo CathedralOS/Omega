@@ -151,6 +151,7 @@ pub fn prepare_object_for_image(
         }
         let mut function = ObjectFunction {
             location,
+            assembly_verbatim: abi.assembly_verbatim,
             attachment,
             scalar_abi: abi.scalar.clone(),
             mixed_structural_scalar_abi: abi.mixed_structural_scalar.clone(),
@@ -505,6 +506,7 @@ pub fn prepare_streamed_object_for_image(
         };
         functions.push(ObjectFunction {
             location,
+            assembly_verbatim: abi.assembly_verbatim,
             attachment: projection.attachment,
             scalar_abi: abi.scalar.clone(),
             mixed_structural_scalar_abi: abi.mixed_structural_scalar.clone(),

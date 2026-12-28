@@ -17,6 +17,7 @@ use arena::{Handle, HandleSpan};
 )]
 pub struct AuthoredAssembly {
     pub source_span: source_text::SourceSpan,
+    pub verbatim: bool,
     pub requires: std::sync::Arc<[ExpressionHandle]>, // Entry contract expressions on the outer `asm` block.
     pub ensures: std::sync::Arc<[ExpressionHandle]>, // Exit contract expressions on the outer `asm` block.
     pub registers: std::sync::Arc<[(Identifier, ExpressionHandle)]>, // Authored `(register_name, operand)` entry bindings.

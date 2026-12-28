@@ -176,6 +176,7 @@ fn function_abi_finds_the_described_machine() {
         assembly_return: None,
         assembly_register_versions: std::sync::Arc::from([]),
         assembly_hardware_entry: None,
+        assembly_verbatim: false,
         machine: function.machine,
         call_plan: function.call_plan.clone(),
         entry_scalar_codecs: vec![Some(0); function.call_plan.parameters.len()].into(),

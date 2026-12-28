@@ -14,7 +14,7 @@ pub(super) enum OperationObservation {
 }
 
 // We intentionally omit a wildcard arm so adding a new `OperationKind` forces an
-// explicit decision here. Hardware hint events (`CpuPause`, `PrefetchRead`) have no
+// explicit decision here. Hardware hint events (`CpuPause`, `CpuNop`, `PrefetchRead`) have no
 // observable side effects and stay `Internal`, while all other `RegisterAccess`
 // variants fail closed as `Unsupported`.
 pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
@@ -42,6 +42,7 @@ pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
         RegisterAccess {
             event:
                 terminal_psi::RegisterAccessEvent::CpuPause
+                | terminal_psi::RegisterAccessEvent::CpuNop
                 | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
             ..
         } => OperationObservation::Internal,

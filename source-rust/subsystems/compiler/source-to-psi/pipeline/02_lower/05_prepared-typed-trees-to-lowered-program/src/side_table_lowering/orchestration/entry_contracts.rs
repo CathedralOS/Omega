@@ -1414,6 +1414,7 @@ pub fn build_side_table_entry_arrival_witnesses(
             }]
             .into(),
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::default(),
+            assembly_verbatim: false,
             id: caller_id,
             attachment: None,
             ranked_scc: None,

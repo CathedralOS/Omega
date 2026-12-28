@@ -775,6 +775,7 @@ pub(super) fn is_machine_clause_keyword(text: &str) -> bool {
             | "same_stack"
             | "registers"
             | "clobbers"
+            | "verbatim"
             | "outcomes"
             | "selectors"
             | "where"

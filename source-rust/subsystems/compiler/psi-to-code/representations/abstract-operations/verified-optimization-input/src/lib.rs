@@ -579,6 +579,7 @@ impl VerifiedPsiOptimizationInput {
             x86_features: self.x86_features,
             native_callbacks: self.admitted_native_callbacks,
             installed_interrupts: self.admitted_installed_interrupts,
+            inlined_verbatim_machines: Vec::new(),
         };
         (self.plan, facts)
     }
@@ -683,6 +684,7 @@ pub struct AdmittedLoweringFacts {
     x86_features: target::X86FeatureSet,
     native_callbacks: provider_admission::AdmittedNativeCallbackCohort,
     installed_interrupts: provider_admission::AdmittedInstalledInterruptCohort,
+    inlined_verbatim_machines: Vec<semantic_vocabulary::MachineId>,
 }
 
 impl AdmittedLoweringFacts {
@@ -719,6 +721,29 @@ impl AdmittedLoweringFacts {
         self.native_execution_scope
             .as_ref()?
             .assembly_hardware_entry(machine)
+    }
+
+    pub fn is_assembly_verbatim(&self, machine: semantic_vocabulary::MachineId) -> bool {
+        let declared = match self.native_execution_scope.as_ref() {
+            Some(scope) => scope.is_assembly_verbatim(machine),
+            None => self
+                .artifact
+                .artifact()
+                .semantic_module()
+                .machine(machine)
+                .is_some_and(|body| body.assembly_verbatim),
+        };
+        declared
+            || self
+                .inlined_verbatim_machines
+                .binary_search(&machine)
+                .is_ok()
+    }
+
+    pub fn mark_assembly_verbatim(&mut self, machine: semantic_vocabulary::MachineId) {
+        if let Err(position) = self.inlined_verbatim_machines.binary_search(&machine) {
+            self.inlined_verbatim_machines.insert(position, machine);
+        }
     }
 
     pub fn require_lowering_context(

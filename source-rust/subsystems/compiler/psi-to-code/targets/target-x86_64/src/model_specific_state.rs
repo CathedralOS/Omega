@@ -86,6 +86,7 @@ pub fn x86_64_model_specific_register_state(
             None => Err("MSR write selector is not an exact retained u32 constant"),
         },
         RegisterOperation::CpuPause
+        | RegisterOperation::CpuNop
         | RegisterOperation::PrefetchRead { .. }
         | RegisterOperation::ProcessorHalt
         | RegisterOperation::SwapGsBase

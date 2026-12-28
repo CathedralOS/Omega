@@ -95,7 +95,11 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     let (body, input) = match language {
         BodyLanguage::Omega => parse_body(syntax_trees, input, machine_return_type.is_valid())?,
         BodyLanguage::Assembly => {
-            let (body, rest) = crate::assembly::parse::parse_machine_body(syntax_trees, input)?;
+            let (body, rest) = crate::assembly::parse::parse_machine_body(
+                syntax_trees,
+                input,
+                clauses.assembly_verbatim,
+            )?;
             (Some(body), rest)
         }
     };
@@ -116,12 +120,14 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     }
     let bodyless = body.is_none();
     let body = body.unwrap_or_default();
+    let assembly_verbatim = body.assembly_verbatim || clauses.assembly_verbatim;
     let entry = State {
         name: entry_name.unwrap_or_else(|| Identifier::generated("entry")),
         parameters: machine_parameters,
         return_type: machine_return_type,
         contracts: HandleSpan::empty(),
         assembly_target_requirement: body.assembly_target_requirement,
+        assembly_verbatim,
         statements: body.statements,
     };
     let state = syntax_trees.items.insert_state(&entry);
@@ -176,6 +182,7 @@ pub(crate) fn parse_machine<'tokens, 'source>(
             suspend_modality: clauses.suspend_modality,
             block_modality: clauses.block_modality,
             admitted_same_stack_bytes: clauses.admitted_same_stack_bytes,
+            assembly_verbatim,
             declares_no_crash_route: clauses.declares_no_crash_route,
             contracts: clauses.contracts,
             states: HandleSpan::from_parts(state, 1),

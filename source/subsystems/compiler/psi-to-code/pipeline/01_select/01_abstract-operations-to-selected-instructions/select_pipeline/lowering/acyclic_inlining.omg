@@ -56,6 +56,7 @@ public machine no_direct_return(
 
 public data DirectInlinePlan [copy] {
     eligible: bool8;
+    callee_verbatim: bool8;
     callee_machine_id: u64;
     ops_start: u64;
     ops_len: u64;
@@ -320,9 +321,21 @@ machine map_op_to_compat_desc(
                                             ..
                                         },
                                     false ->
-                                        match op_is_pure_scalar_kind(kind) {
-                                            true -> |compat|::AbstractOpDesc { kind: |compat|::OP_SCALAR_PURE, .. },
-                                            false -> |compat|::AbstractOpDesc { kind: 255u8, .. }
+                                        match {
+                                            kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE ->
+                                                |compat|::AbstractOpDesc {
+                                                    kind: |compat|::OP_REGISTER_ACCESS,
+                                                    reg_access_event: |compat|::REG_EVENT_CPU_PAUSE,
+                                                    ..
+                                                },
+                                            kind == |abstract_ir|::ADMIT_OP_CPU_NOP ->
+                                                |compat|::AbstractOpDesc {
+                                                    kind: |compat|::OP_REGISTER_ACCESS,
+                                                    reg_access_event: |compat|::REG_EVENT_CPU_NOP,
+                                                    ..
+                                                },
+                                            op_is_pure_scalar_kind(kind) -> |compat|::AbstractOpDesc { kind: |compat|::OP_SCALAR_PURE, .. },
+                                            _ -> |compat|::AbstractOpDesc { kind: 255u8, .. }
                                         }
                                 }
                         }
@@ -547,7 +560,7 @@ machine plan_frame_with_callee(
             };
             let header: |compat|::CalleeSoundnessHeader = |compat|::CalleeSoundnessHeader {
                 entry_has_params: false,
-                has_assembly_call_plan: callee.assembly_target_req != 0u8,
+                has_assembly_call_plan: false,
                 has_entry_claims: false,
                 block_count: 1u64,
                 has_normal_return: term_ok,
@@ -683,6 +696,7 @@ machine plan_frame_with_ops(
                 true ->
                     DirectInlinePlan {
                         eligible: true,
+                        callee_verbatim: callee.assembly_verbatim,
                         callee_machine_id: callee.row.machine_id,
                         ops_start: operations_start,
                         ops_len: operations_length,
@@ -1149,6 +1163,7 @@ public machine plan_direct_call_inline_at_depth(
 
 public data GuardBranchInlinePlan [copy] {
     eligible: bool8;
+    callee_verbatim: bool8;
     callee_machine_id: u64;
     blocks_start: u64;
     blocks_len: u64;
@@ -2058,7 +2073,7 @@ public machine plan_leaf_guard_branch_inline(
                     );
                     let header: |compat|::CalleeSoundnessHeader = |compat|::CalleeSoundnessHeader {
                         entry_has_params: false,
-                        has_assembly_call_plan: callee.assembly_target_req != 0u8,
+                        has_assembly_call_plan: false,
                         has_entry_claims: false,
                         block_count: blocks_length,
                         has_normal_return: true,
@@ -2139,6 +2154,7 @@ public machine plan_leaf_guard_branch_inline(
                                 true ->
                                     GuardBranchInlinePlan {
                                         eligible: true,
+                                        callee_verbatim: callee.assembly_verbatim,
                                         callee_machine_id: callee.row.machine_id,
                                         blocks_start: blocks_start,
                                         blocks_len: blocks_length,
@@ -2403,7 +2419,7 @@ machine plan_guard_with_callee(
     );
     let header: |compat|::CalleeSoundnessHeader = |compat|::CalleeSoundnessHeader {
         entry_has_params: false,
-        has_assembly_call_plan: callee.assembly_target_req != 0u8,
+        has_assembly_call_plan: false,
         has_entry_claims: false,
         block_count: blocks_length,
         has_normal_return: true,
@@ -2480,6 +2496,7 @@ machine plan_guard_with_callee(
                 true ->
                     GuardBranchInlinePlan {
                         eligible: true,
+                        callee_verbatim: callee.assembly_verbatim,
                         callee_machine_id: callee.row.machine_id,
                         blocks_start: blocks_start,
                         blocks_len: blocks_length,

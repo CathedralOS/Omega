@@ -5,8 +5,8 @@
 use arena::Handle;
 use language_core::inline_assembly::{
     AsmAuthorityRequirement, AsmCatalogEntry, AsmFenceKind, AsmInstructionShape,
-    AsmMemoryTransferKind, AsmRegisterOperation, AsmRegisterView, AsmTargetApplicability,
-    asm_catalog_entry, scratch_register,
+    AsmMemoryTransferKind, AsmRegisterOperation, AsmRegisterView, AsmSchedulingHintKind,
+    AsmTargetApplicability, asm_catalog_entry, scratch_register,
 };
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerSign, IntegerType, IntegerValue,
@@ -53,6 +53,7 @@ pub(super) fn lower_authored_assembly(
         .statements
         .authored_assembly(authored_handle)
         .clone();
+    lowerer.assembly_verbatim |= authored.verbatim;
     let asm_source = SourceOrigin::of(authored.source_span);
 
     let formal_count = lowerer.scope.slot_count();
@@ -295,6 +296,7 @@ pub(super) fn lower_authored_assembly(
 
     // Each authored block occupies exactly one slot in lexical preorder.
     let mut lowered_blocks = Vec::with_capacity(authored.blocks.len());
+    let mut implicit_return_source: Option<SourceOrigin> = None;
     for (block_index, block) in authored.blocks.iter().enumerate() {
         let block_source = block
             .label
@@ -417,11 +419,21 @@ pub(super) fn lower_authored_assembly(
                 "a conditional branch requires a complete explicit terminator followed by `transition -> next;`",
             ));
         } else if exit == AssemblyGraphExit::Fallthrough {
-            return Err(reject(
-                lowerer.machine_id,
-                block_source,
-                "assembly block requires an explicit transfer or exit",
-            ));
+            let has_nested_continuations = authored
+                .blocks
+                .iter()
+                .any(|child| child.parent == Some(block_index as u32));
+            if has_nested_continuations {
+                return Err(reject(
+                    lowerer.machine_id,
+                    block_source,
+                    "assembly block with nested continuations requires an explicit transfer or exit",
+                ));
+            }
+            exit = AssemblyGraphExit::Return;
+            if implicit_return_source.is_none() {
+                implicit_return_source = Some(block_source);
+            }
         }
 
         lowered_blocks.push(AssemblyGraphBlock {
@@ -433,6 +445,35 @@ pub(super) fn lower_authored_assembly(
             exit,
             source: block_source,
         });
+    }
+
+    let has_exact_control_privilege_exit = lowered_blocks.iter().any(|block| {
+        block.statements.iter().any(|statement| {
+            matches!(
+                statement,
+                Statement::PrivilegeExit {
+                    kind: language_core::inline_assembly::AsmPrivilegeExitKind::SystemReturn
+                        | language_core::inline_assembly::AsmPrivilegeExitKind::InterruptReturn,
+                    ..
+                }
+            )
+        })
+    });
+    if has_exact_control_privilege_exit {
+        if !authored.registers.is_empty() {
+            return Err(reject(
+                lowerer.machine_id,
+                asm_source,
+                "exact-control hardware entry cannot synthesize compiler-generated `registers` moves",
+            ));
+        }
+        if let Some(return_source) = implicit_return_source {
+            return Err(reject(
+                lowerer.machine_id,
+                return_source,
+                "exact-control hardware entry rejects implicit `}` completion and requires an explicit exit",
+            ));
+        }
     }
 
     // Only a bare system return consumes the hardware arrival registers.
@@ -864,13 +905,42 @@ fn lower_block_instructions(
                 };
                 push_register_access(out, operation, &[], None, None, None, instr_source);
             }
-            AsmInstructionShape::SchedulingHint(_) => {
+            AsmInstructionShape::SchedulingHint(kind) => {
                 if !operand_handles.is_empty() {
                     return Err(reject(
                         lowerer.machine_id,
                         instr_source,
                         format!("assembly `{mnemonic}` takes no operands"),
                     ));
+                }
+                match kind {
+                    AsmSchedulingHintKind::Nop => {
+                        push_register_access(
+                            out,
+                            AsmRegisterOperation::CpuNop,
+                            &[],
+                            None,
+                            None,
+                            None,
+                            instr_source,
+                        );
+                    }
+                    AsmSchedulingHintKind::SpinPause => {
+                        push_register_access(
+                            out,
+                            AsmRegisterOperation::CpuPause,
+                            &[],
+                            None,
+                            None,
+                            None,
+                            instr_source,
+                        );
+                    }
+                    AsmSchedulingHintKind::Yield
+                    | AsmSchedulingHintKind::WaitForEvent
+                    | AsmSchedulingHintKind::WaitForInterrupt
+                    | AsmSchedulingHintKind::SendEvent
+                    | AsmSchedulingHintKind::SendEventLocal => {}
                 }
             }
             AsmInstructionShape::TimeStampCounterRead => {

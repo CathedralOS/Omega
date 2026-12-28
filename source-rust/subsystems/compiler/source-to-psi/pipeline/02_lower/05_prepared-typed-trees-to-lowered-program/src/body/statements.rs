@@ -11,6 +11,7 @@ use semantic_vocabulary::{CrashCause, Proposition};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
     pub assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
+    pub assembly_verbatim: bool,
     pub slots: Arc<[ValueType]>,
     pub statements: Arc<[Statement]>,
     pub has_selected_call: bool,

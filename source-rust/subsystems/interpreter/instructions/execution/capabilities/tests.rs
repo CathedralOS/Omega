@@ -78,6 +78,7 @@ fn machine(selected_origins: usize, operations: Vec<OperationKind>) -> TerminalM
     };
     TerminalMachine {
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: MachineId::new(1).unwrap(),
         attachment: None,
         structural_places: (if selected_origins > 0 {

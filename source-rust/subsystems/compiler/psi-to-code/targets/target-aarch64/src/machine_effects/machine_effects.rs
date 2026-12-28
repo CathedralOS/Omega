@@ -91,6 +91,9 @@ pub fn aarch64_machine_effect_catalog(
                     MachineSemanticKind::CpuPause => {
                         Ok(MachineEffectDeclaration::cpu_pause(constraint, 4))
                     }
+                    MachineSemanticKind::CpuNop => {
+                        Ok(MachineEffectDeclaration::cpu_nop(constraint, 4))
+                    }
                     MachineSemanticKind::MemoryFence => {
                         Ok(crate::form_effects::memory_fence::declaration(constraint))
                     }
@@ -780,7 +783,7 @@ fn encoded_and_size(
             [AddressOffset] => (plain(vec![0], vec![1]), range(4, Some(crate::form_effects::MAX_ADDRESS_BYTES)));
             [AtomicFence] => (MachineEncodedEffects::atomic_fence_v1(), exact(4));
             [CpuFeatureProbe] => (crate::form_effects::register_access::probe_effects(), exact(4));
-            [CpuPause] => (MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()), exact(4));
+            [CpuPause, CpuNop] => (MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()), exact(4));
             [Crash] => (MachineEncodedEffects::crash_v1(&units("pc")?), exact(4));
             [ImageAddress] => (plain(vec![], vec![0]), exact(8));
             [Load8] => (load(1, vec![1]), exact(4));

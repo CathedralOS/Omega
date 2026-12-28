@@ -913,6 +913,7 @@ machine write_register_access_op(
                             |format_primitives|::write_slice(cursor, output_bytes, " }");
                         },
                         catalog_tag == 0x506u16 -> |format_primitives|::write_slice(cursor, output_bytes, "CpuPause"),
+                        catalog_tag == 0x509u16 -> |format_primitives|::write_slice(cursor, output_bytes, "CpuNop"),
                         catalog_tag == 0x507u16 || catalog_tag == 0x508u16 -> {
                             |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "PrefetchRead { source: PlaceId(");
                             |format_primitives|::write_slice(cursor, output_bytes, ", streaming: ");

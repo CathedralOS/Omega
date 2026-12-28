@@ -51,6 +51,7 @@ machine is_pure_leaf_op(
         |selected_ir|::SEL_OP_MUL_ADD_SHIFTED -> true,
         |selected_ir|::SEL_OP_SHIFTED_ALU_RR -> true,
         |selected_ir|::SEL_OP_BIT_OP -> true,
+        |selected_ir|::SEL_OP_CPU_NOP -> true,
         _ -> false
     }
 }
@@ -58,7 +59,7 @@ machine is_pure_leaf_op(
 machine op_uses_left(
     operation: u8
 ) -> bool8 {
-    operation != |selected_ir|::SEL_OP_MOV_IMM64 && operation != |selected_ir|::SEL_OP_MAT_BOOL
+    operation != |selected_ir|::SEL_OP_MOV_IMM64 && operation != |selected_ir|::SEL_OP_MAT_BOOL && operation != |selected_ir|::SEL_OP_CPU_NOP
 }
 
 machine op_uses_right(
@@ -73,7 +74,7 @@ machine op_writes_dst(
     operation: u8
 ) -> bool8 {
     operation != |selected_ir|::SEL_OP_CMP_RR && operation != |selected_ir|::SEL_OP_CMP_RI && operation != |selected_ir|::SEL_OP_CMP_ZERO && operation != |selected_ir|::SEL_OP_TEST_RR
-        && operation != |selected_ir|::SEL_OP_TEST_RI
+        && operation != |selected_ir|::SEL_OP_TEST_RI && operation != |selected_ir|::SEL_OP_CPU_NOP
 }
 
 machine find_callee_index(
@@ -250,11 +251,10 @@ machine max_vreg_in_function(
             let block: @|selected_ir|::SelectedBlockEntry = @selected_blocks[index];
             let state: u64 = block.instructions_start;
             let count: u64 = block.instructions_len;
-            let next_max: u64 = match
-            state <= selected_instructions.length && count <= selected_instructions.length - state {
-                true -> max_vreg_in_range(@selected_instructions[..], state, count, 0u64, current_max), false -> LEAF_INLINE_MAX_CALLER_VREG
-            }
-            ;
+            let next_max: u64 = match state <= selected_instructions.length && count <= selected_instructions.length - state {
+                true -> max_vreg_in_range(@selected_instructions[..], state, count, 0u64, current_max),
+                false -> LEAF_INLINE_MAX_CALLER_VREG
+            };
             let tc: u64 = selected_terminators[index].condition_vreg;
             let with_term: u64 = match tc > next_max {
                 true -> tc,
@@ -894,6 +894,7 @@ machine try_inline_validated_callee(
     requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     let callee: @|selected_ir|::SelectedFunctionEntry = @selected_functions[callee_function];
+    let callee_verbatim: bool8 = callee.assembly_verbatim;
     let cblk_index: u64 = callee.blocks_start;
     let cparams: u64 = callee.parameter_count;
     let arguments_start: u64 = call_instruction.arguments.start as u64;
@@ -945,8 +946,8 @@ machine try_inline_validated_callee(
                     };
                     match !$next_virtual_register_ready {
                         true -> false,
-                        false ->
-                            splice_inlined_callee(
+                        false -> {
+                            let spliced: bool8 = splice_inlined_callee(
                                 program,
                                 selected_functions,
                                 selected_blocks,
@@ -967,7 +968,15 @@ machine try_inline_validated_callee(
                                 is_ret_value,
                                 ret_virtual_register,
                                 next_virtual_register
-                            )
+                            );
+                            match spliced && callee_verbatim {
+                                true -> {
+                                    selected_functions[caller_function].assembly_verbatim = true;
+                                },
+                                false -> {}
+                            };
+                            spliced
+                        }
                     }
                 }
             }
@@ -1212,11 +1221,27 @@ public machine inline_leaf_calls(
         let outcome: bool8 = match function_index >= total_functions {
             true -> changed,
             false -> {
+                let caller_verbatim: bool8 = selected_functions[function_index].assembly_verbatim;
                 let bstart: u64 = selected_functions[function_index].blocks_start;
                 let blen: u64 = selected_functions[function_index].blocks_len;
-                match bstart > total_blocks || blen > total_blocks - bstart {
-                    true -> changed,
-                    false -> {
+                match {
+                    caller_verbatim ->
+                        walk_functions(
+                            prog,
+                            selected_functions,
+                            selected_blocks,
+                            selected_instructions,
+                            selected_terminators,
+                            si_trapping,
+                            selected_argument_virtual_registers,
+                            selected_argument_parameter_bits,
+                            total_functions,
+                            total_blocks,
+                            function_index + 1u64,
+                            changed
+                        ),
+                    bstart > total_blocks || blen > total_blocks - bstart -> changed,
+                    _ -> {
                         mutable next_virtual_register: u64 = 0u64;
                         mutable next_virtual_register_ready: bool8 = false;
                         let function_changed: bool8 = walk_blocks(

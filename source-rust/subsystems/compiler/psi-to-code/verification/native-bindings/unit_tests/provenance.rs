@@ -219,6 +219,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             TerminalMachine {
                 call_formations: Default::default(),
                 assembly_target_requirement: Default::default(),
+                assembly_verbatim: false,
                 id,
                 attachment: None,
                 ranked_scc: None,
@@ -998,6 +999,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
                         blocks: Vec<Block>| TerminalMachine {
         call_formations: Default::default(),
         assembly_target_requirement: Default::default(),
+        assembly_verbatim: false,
         id,
         attachment: None,
         ranked_scc: None,

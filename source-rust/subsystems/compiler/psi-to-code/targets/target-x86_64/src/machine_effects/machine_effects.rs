@@ -762,6 +762,7 @@ fn encoded_and_size(
             [AtomicFence] => (MachineEncodedEffects::atomic_fence_v1(), exact(3));
             [CopyI64] => (plain(vec![0], vec![1]), bound(0, 3));
             [CpuPause] => (plain(Vec::new(), Vec::new()), exact(2));
+            [CpuNop] => (plain(Vec::new(), Vec::new()), exact(1));
             [Crash] => (MachineEncodedEffects::crash_v1(cached.slice(cached.rip)), exact(2));
             [ExtendIntegerWord] => (clobber_flags(vec![0], vec![1]), bound(6, 11));
             [ImageAddress] => (plain(vec![], vec![0]), exact(7));

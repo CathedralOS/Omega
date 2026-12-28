@@ -849,7 +849,7 @@ machine encode_fallback_inst(
     let src_r: u64 = inst.source_right_vreg as u64;
     let dst: u64 = inst.destination_vreg as u64;
     let mem_barrier: bool8 = is_call || opc == |selected_ir|::SEL_OP_COPY_BYTES || opc == |selected_ir|::SEL_OP_ZERO_BYTES || opc == |selected_ir|::SEL_OP_RESULT_POINTER
-        || opc == |selected_ir|::SEL_OP_FRAME_ADDRESS || opc == |selected_ir|::SEL_OP_CPU_PAUSE;
+        || opc == |selected_ir|::SEL_OP_FRAME_ADDRESS || opc == |selected_ir|::SEL_OP_CPU_PAUSE || opc == |selected_ir|::SEL_OP_CPU_NOP;
     let kind: u8 = match is_call {
         true -> |regs|::INST_CALL_LIKE,
         false -> |regs|::INST_OTHER
@@ -1704,17 +1704,21 @@ public machine run_address_cse_functions(
             && function_index < function_limit {
         false -> {},
         true -> {
-            run_address_cse_on_function(
-                program,
-                @si_functions[function_index],
-                si_blocks,
-                si_instructions,
-                si_terminators,
-                si_arg_vregs,
-                allow_addr,
-                allow_mat_i64,
-                scratch
-            );
+            match si_functions[function_index].assembly_verbatim {
+                true -> {},
+                false ->
+                    run_address_cse_on_function(
+                        program,
+                        @si_functions[function_index],
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_arg_vregs,
+                        allow_addr,
+                        allow_mat_i64,
+                        scratch
+                    )
+            };
             run_address_cse_functions(
                 program,
                 si_functions,

@@ -518,7 +518,7 @@ machine put_machine_body(
     put_bytes(
         writer,
         target,
-        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     put_u32(writer, target, 2u32);
     put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02");
@@ -2534,9 +2534,10 @@ machine put_machine_bodies_m1(
 )
     crashes? Trap
 {
-    // Fields 1..3: id=1, assembly_target=Any, attachment=None
+    // Fields 1..4: id=1, assembly_target=Any, assembly_verbatim=false, attachment=None
     put_id(writer, target, 1u64);
     put_u8(writer, target, 0u8);
+    put_bool(writer, target, false);
     put_bool(writer, target, false);
 
     // Field 4: ranked_scc = Natural (tag 3) with 1 component, 1 rank entry, 1 edge (1: 1->2)
@@ -2858,9 +2859,10 @@ machine put_machine_bodies_m2(
 )
     crashes? Trap
 {
-    // Fields 1..3: id=2, assembly_target=Any, attachment=Some(type:1 "ServiceA")
+    // Fields 1..4: id=2, assembly_target=Any, assembly_verbatim=false, attachment=Some(type:1 "ServiceA")
     put_id(writer, target, 2u64);
     put_u8(writer, target, 0u8);
+    put_bool(writer, target, false);
     put_bool(writer, target, true);
     put_id(writer, target, 1u64);
     // Field 4: ranked_scc = None
@@ -3393,9 +3395,10 @@ machine put_sync_retry_m1(
 )
     crashes? Trap
 {
-    // Fields 1..3: id=1, assembly_target=Any, attachment=None
+    // Fields 1..4: id=1, assembly_target=Any, assembly_verbatim=false, attachment=None
     put_id(writer, target, 1u64);
     put_u8(writer, target, 0u8);
+    put_bool(writer, target, false);
     put_bool(writer, target, false);
 
     // Field 4: ranked_scc = SynchronizationRetry (tag 4), 1 component, 1 block, 2 edges.
@@ -3497,9 +3500,9 @@ public machine test_module_report_sync_retry_skips_control_cycle_and_fails_close
                     // Negative twin: invalid synchronization retry edge kind (4) fails closed.
                     let m1_start: u64 = buffers.slices.machines[0u64].body.start;
                     let m1_end: u64 = buffers.slices.machines[0u64].body.blocks_end;
-                    match m1_start <= m1_end && m1_end <= s_len && 81u64 <= m1_end - m1_start && s_start + m1_start + 80u64 < 8192u64 {
+                    match m1_start <= m1_end && m1_end <= s_len && 82u64 <= m1_end - m1_start && s_start + m1_start + 81u64 < 8192u64 {
                         true -> {
-                            let kind_index: u64 = s_start + m1_start + 80u64;
+                            let kind_index: u64 = s_start + m1_start + 81u64;
                             require_ok(buffers.tables.expanded.bytes[kind_index] == 3u8);
                             buffers.tables.expanded.bytes[kind_index] = 4u8;
                             let bad: |report|::ReportWriteResult = |report|::format_module_summary(

@@ -468,6 +468,9 @@ impl Lowering<'_> {
                             (AsmRegisterOperation::CpuPause, []) => {
                                 terminal_psi::RegisterAccessEvent::CpuPause
                             }
+                            (AsmRegisterOperation::CpuNop, []) => {
+                                terminal_psi::RegisterAccessEvent::CpuNop
+                            }
                             (AsmRegisterOperation::ProcessorHalt, []) => {
                                 terminal_psi::RegisterAccessEvent::ProcessorHalt
                             }

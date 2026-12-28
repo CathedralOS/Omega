@@ -607,6 +607,7 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
     let cases: &[(Form, &[&str], &[u32], bool)] = scalar_cases! {
         AtomicFence [] => [0xd503_3fbf];
         (reg_access(RegisterOperation::CpuPause, MachineAlternativeFamily::CpuPause)) [] => [0xd503_203f];
+        (reg_access(RegisterOperation::CpuNop, MachineAlternativeFamily::CpuNop)) [] => [0xd503_201f];
         (reg_access(RegisterOperation::PrefetchRead { streaming: false }, MachineAlternativeFamily::PrefetchRead)) ["x3"] => [0xf980_0060];
         (reg_access(RegisterOperation::PrefetchRead { streaming: true }, MachineAlternativeFamily::PrefetchRead)) ["x4"] => [0xf980_0081];
         Crash [] => [0xd420_0000];

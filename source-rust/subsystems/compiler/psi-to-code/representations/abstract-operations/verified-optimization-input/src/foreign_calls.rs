@@ -515,6 +515,7 @@ mod tests {
                 contract,
                 blocks: vec![body].into(),
                 assembly_target_requirement: RegisterTargetApplicability::Any,
+                assembly_verbatim: false,
                 attachment: None,
                 ranked_scc: None,
                 structural_places: Default::default(),

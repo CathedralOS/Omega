@@ -299,23 +299,26 @@ impl FunctionValidationContext<'_> {
             .contracts
             .and_then(|contracts| contracts.function_abi(source.machine))
             .is_some_and(|abi| {
-                abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
+                abi.assembly_verbatim
+                    || abi.assembly_return.is_some()
+                    || abi.assembly_hardware_entry.is_some()
             });
         let preserve_unwritten_volatiles = self.ipra_callees.binary_search(&source.machine).is_ok();
-        let (reordered, mut resolved_controls) = if self.options.run_pgo_layout {
-            let (reordered, resolved_controls) = crate::pgo_layout::replay_reordered_source(
-                source,
-                architecture,
-                controls,
-                self.pgo_profile,
-            )?;
-            (FragmentRef::Owned(reordered), resolved_controls)
-        } else {
-            (
-                FragmentRef::Borrowed(source),
-                crate::pgo_layout::ResolvedControls::unchanged(controls),
-            )
-        };
+        let (reordered, mut resolved_controls) =
+            if self.options.run_pgo_layout && !is_checked_assembly {
+                let (reordered, resolved_controls) = crate::pgo_layout::replay_reordered_source(
+                    source,
+                    architecture,
+                    controls,
+                    self.pgo_profile,
+                )?;
+                (FragmentRef::Owned(reordered), resolved_controls)
+            } else {
+                (
+                    FragmentRef::Borrowed(source),
+                    crate::pgo_layout::ResolvedControls::unchanged(controls),
+                )
+            };
         let source = if !self.options.run_post_alloc_peephole || is_checked_assembly {
             reordered
         } else {

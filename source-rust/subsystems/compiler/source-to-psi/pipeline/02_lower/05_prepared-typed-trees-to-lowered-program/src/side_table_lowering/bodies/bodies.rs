@@ -237,6 +237,7 @@ pub(crate) fn lower_const_initializer_body(
         active_dispatch_case: None,
         active_pattern_case: None,
         assembly_target_requirement: Default::default(),
+        assembly_verbatim: false,
         skip_top_level_const_fold: true,
         erased_context: false,
         allow_mutable_omission: false,
@@ -250,6 +251,7 @@ pub(crate) fn lower_const_initializer_body(
     let body_slots = lowerer.scope.slot_types();
     Ok(Body {
         assembly_target_requirement: Default::default(),
+        assembly_verbatim: false,
         slots: std::sync::Arc::from(body_slots),
         statements: std::sync::Arc::from([Statement::Arm {
             guard: ArmGuard::Always,
@@ -325,6 +327,7 @@ pub(crate) fn lower_open_generic_callback_body(
         active_dispatch_case: None,
         active_pattern_case: None,
         assembly_target_requirement: state.assembly_target_requirement,
+        assembly_verbatim: state.assembly_verbatim,
         skip_top_level_const_fold: false,
         erased_context: false,
         allow_mutable_omission: false,
@@ -382,6 +385,7 @@ pub(crate) fn lower_open_generic_callback_body(
     let body_slots = lowerer.scope.slot_types();
     Ok(Body {
         assembly_target_requirement: state.assembly_target_requirement,
+        assembly_verbatim: state.assembly_verbatim,
         slots: std::sync::Arc::from(body_slots),
         statements: std::sync::Arc::from(lowered_statements),
         has_selected_call: lowerer.has_selected_call,
@@ -473,6 +477,7 @@ pub(crate) fn lower_open_generic_layout_body(
         active_dispatch_case: None,
         active_pattern_case: None,
         assembly_target_requirement: state.assembly_target_requirement,
+        assembly_verbatim: state.assembly_verbatim,
         skip_top_level_const_fold: false,
         erased_context: false,
         allow_mutable_omission: false,
@@ -530,6 +535,7 @@ pub(crate) fn lower_open_generic_layout_body(
     let body_slots = lowerer.scope.slot_types();
     Ok(Body {
         assembly_target_requirement: state.assembly_target_requirement,
+        assembly_verbatim: state.assembly_verbatim,
         slots: std::sync::Arc::from(body_slots),
         statements: std::sync::Arc::from(lowered_statements),
         has_selected_call: lowerer.has_selected_call,
@@ -618,6 +624,7 @@ pub(super) fn lower_machine_bodies_with_tail(
             let offset = (plan.machine_id.get() - tail.first_machine_id.get()) as usize;
             let pushed_id = bodies.push(Body {
                 assembly_target_requirement: Default::default(),
+                assembly_verbatim: false,
                 slots: std::sync::Arc::from([]),
                 statements: std::sync::Arc::from([]),
                 has_selected_call: false,
@@ -1294,6 +1301,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     active_dispatch_case: Option<usize>, // Enclosing sum case index inside a dispatch/match arm.
     active_pattern_case: Option<(ExpressionHandle, usize)>, // Case-headed `let` subject + case index.
     pub(super) assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
+    pub(super) assembly_verbatim: bool,
     skip_top_level_const_fold: bool, // True once for `const` initializers so Stage 06 checks `data requires`.
     erased_context: bool, // Permits reading `erased_slots` inside witness/erased-argument lowering.
     allow_mutable_omission: bool, // True only for direct RHS of mutable binding or assignment.
@@ -1382,6 +1390,7 @@ fn lower_single_machine(
         return Ok((
             Body {
                 assembly_target_requirement: Default::default(),
+                assembly_verbatim: false,
                 slots: signature.parameters.clone(),
                 statements: std::sync::Arc::from([]),
                 has_selected_call: false,
@@ -1395,6 +1404,7 @@ fn lower_single_machine(
         return Ok((
             Body {
                 assembly_target_requirement: Default::default(),
+                assembly_verbatim: false,
                 slots: std::sync::Arc::from(scratch.scope.slot_types()),
                 statements: std::sync::Arc::from([]),
                 has_selected_call: false,
@@ -1493,6 +1503,7 @@ fn lower_single_machine(
         .statement_handles
         .extend_from_slice(context.syntax.items.statements(state.statements));
     let assembly_target_requirement = state.assembly_target_requirement;
+    let assembly_verbatim = state.assembly_verbatim;
 
     let return_reference_access = match signature.result {
         Some(ValueType::Record(rec_id, _, _)) => {
@@ -1542,6 +1553,7 @@ fn lower_single_machine(
         active_dispatch_case: None,
         active_pattern_case: None,
         assembly_target_requirement,
+        assembly_verbatim,
         skip_top_level_const_fold: false,
         erased_context: false,
         allow_mutable_omission: false,
@@ -1896,12 +1908,14 @@ fn lower_single_machine(
     }
     let body_slots = lowerer.scope.slot_types();
     let assembly_target_requirement = lowerer.assembly_target_requirement;
+    let assembly_verbatim = lowerer.assembly_verbatim;
     let has_selected_call = lowerer.has_selected_call;
     scratch.record_machine_watermarks();
 
     Ok((
         Body {
             assembly_target_requirement,
+            assembly_verbatim,
             slots: std::sync::Arc::from(body_slots),
             statements: std::sync::Arc::from(lowered_statements),
             has_selected_call,

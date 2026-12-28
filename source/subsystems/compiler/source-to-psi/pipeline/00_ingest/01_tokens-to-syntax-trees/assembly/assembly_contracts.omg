@@ -8,6 +8,7 @@ public const ASSEMBLY_CLAUSE_ENSURES: u32 = 2u32;
 public const ASSEMBLY_CLAUSE_TERMINATES: u32 = 3u32;
 public const ASSEMBLY_CLAUSE_REGISTERS: u32 = 4u32;
 public const ASSEMBLY_CLAUSE_CLOBBERS: u32 = 5u32;
+public const ASSEMBLY_CLAUSE_VERBATIM: u32 = 6u32;
 
 public const ASSEMBLY_CONTRACT_OK: u32 = 0u32;
 public const ASSEMBLY_CONTRACT_ROOT_RANKING_REFUSED: u32 = 1u32;
@@ -37,8 +38,8 @@ public machine classify_assembly_clause_word(
         false -> {
             match word_bytes.length == 8u64 {
                 true -> {
-                    match word_bytes[0u64] == 114u8 {
-                        true -> {
+                    match word_bytes[0u64] {
+                        114u8 -> {
                             let is_requires: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 105u8
                                 && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8 && word_bytes[7u64] == 115u8;
                             match is_requires {
@@ -46,14 +47,23 @@ public machine classify_assembly_clause_word(
                                 false -> ASSEMBLY_CLAUSE_OTHER
                             }
                         },
-                        false -> {
-                            let is_clobbers: bool8 = word_bytes[0u64] == 99u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 98u8
-                                && word_bytes[4u64] == 98u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 114u8 && word_bytes[7u64] == 115u8;
+                        99u8 -> {
+                            let is_clobbers: bool8 = word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 98u8 && word_bytes[4u64] == 98u8
+                                && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 114u8 && word_bytes[7u64] == 115u8;
                             match is_clobbers {
                                 true -> ASSEMBLY_CLAUSE_CLOBBERS,
                                 false -> ASSEMBLY_CLAUSE_OTHER
                             }
-                        }
+                        },
+                        118u8 -> {
+                            let is_verbatim: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8 && word_bytes[3u64] == 98u8 && word_bytes[4u64] == 97u8
+                                && word_bytes[5u64] == 116u8 && word_bytes[6u64] == 105u8 && word_bytes[7u64] == 109u8;
+                            match is_verbatim {
+                                true -> ASSEMBLY_CLAUSE_VERBATIM,
+                                false -> ASSEMBLY_CLAUSE_OTHER
+                            }
+                        },
+                        _ -> ASSEMBLY_CLAUSE_OTHER
                     }
                 },
                 false -> {

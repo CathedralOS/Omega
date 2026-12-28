@@ -30,11 +30,14 @@ pub struct PsiOpSummary {
     pub obligations_start: u32,
     pub obligations_len: u32,
     pub requires_runtime_trap: bool,
+    pub is_cpu_nop: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct PsiMachineSummary {
     pub(crate) direct_only: bool,
+    pub assembly_verbatim: bool,
+    pub cpu_nop_count: u32,
     pub machine_id: MachineId,
     pub valid_values: Arc<[u32]>,
     pub valid_obligations: Arc<[u32]>,
@@ -64,9 +67,20 @@ impl PsiMachineSummary {
         let mut operations = Vec::new();
         let mut operation_obligations = Vec::new();
         let mut scratch_obls = Vec::new();
+        let mut cpu_nop_count = 0u32;
         for block in &machine.blocks {
             for operation in &block.operations {
                 scratch_obls.clear();
+                let is_cpu_nop = matches!(
+                    operation.kind,
+                    OperationKind::RegisterAccess {
+                        event: RegisterAccessEvent::CpuNop,
+                        ..
+                    }
+                );
+                if is_cpu_nop {
+                    cpu_nop_count = cpu_nop_count.saturating_add(1);
+                }
                 let (result_value, requires_runtime_trap) =
                     summarize_operation(operation, &mut scratch_obls);
                 if let Some(result_val) = result_value {
@@ -84,6 +98,7 @@ impl PsiMachineSummary {
                     obligations_start,
                     obligations_len,
                     requires_runtime_trap,
+                    is_cpu_nop,
                 });
             }
             collect_terminator_obligations(&block.terminator, &mut valid_obligations);
@@ -98,6 +113,8 @@ impl PsiMachineSummary {
         Self {
             machine_id: machine.id,
             direct_only: false,
+            assembly_verbatim: machine.assembly_verbatim,
+            cpu_nop_count,
             valid_values: Arc::from(valid_values),
             valid_obligations: Arc::from(valid_obligations),
             operations: Arc::from(operations),
@@ -712,6 +729,7 @@ fn summarize_operation(
         }
         OperationKind::RegisterAccess { event, .. } => match event {
             RegisterAccessEvent::CpuPause
+            | RegisterAccessEvent::CpuNop
             | RegisterAccessEvent::PrefetchRead { .. }
             | RegisterAccessEvent::ProcessorHalt
             | RegisterAccessEvent::SwapGsBase

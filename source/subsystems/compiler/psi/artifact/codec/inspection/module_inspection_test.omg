@@ -453,8 +453,8 @@ machine put_machine_body(
     let safety_op_count: u8 = spec.safety_op_count;
     let safety_tag: u8 = spec.safety_tag;
     put_id(writer, target, machine_id);
-    // Machine fields 2..11 + block_count(1) + block_id(1)
-    put_bytes(writer, target, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0");
+    // Machine fields 2..12 + block_count(1) + block_id(1)
+    put_bytes(writer, target, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0");
     match spec.block_parameter {
         true -> {
             put_u32(writer, target, 1);

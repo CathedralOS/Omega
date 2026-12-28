@@ -139,6 +139,34 @@ public machine cpu_pause(
         && operation.left == 0 && operation.right == 0 && operation.callee == 0 && operation.obligation == 0 && operation.constant_high == 0
 }
 
+public machine cpu_nop(
+    operation: @ScalarOperation
+) -> bool8 {
+    operation.kind == |register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED && operation.constant == |register_ops|::TAG_CPU_NOP as u64 && operation.id != 0
+        && operation.result.id == 0 && operation.result.scalar_type.tag == unit_result_type().tag && !operation.has_binding && operation.argument_count == 0
+        && operation.left == 0 && operation.right == 0 && operation.callee == 0 && operation.obligation == 0 && operation.constant_high == 0
+}
+
+machine read_assembly_header_flags(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    assembly_target: @mutable u8,
+    assembly_verbatim: @mutable bool8
+) -> bool8 {
+    let target_byte: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+    let verbatim_byte: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+    let attachment_absent: bool8 = |row_fields|::byte_is(bytes, cursor_position, 0);
+    let valid: bool8 = target_byte.ok && target_byte.value <= 2u8 && verbatim_byte.ok && verbatim_byte.value <= 1u8 && attachment_absent;
+    match valid {
+        true -> {
+            $assembly_target = target_byte.value;
+            $assembly_verbatim = verbatim_byte.value == 1u8;
+        },
+        false -> {}
+    };
+    valid
+}
+
 public machine direct_call(
     kind: u8
 ) -> bool8 {
@@ -740,6 +768,8 @@ public data ScalarBodyResult [copy] {
     last_call_obligation: u64;
     // The normal clause is an obligation even when no operation needs a seal.
     result_bound: ResultBound;
+    assembly_target: u8;
+    assembly_verbatim: bool8;
 }
 
 // A successor owns its transfer identity and a contiguous slice of runtime
@@ -2226,6 +2256,8 @@ public machine read_with_records_and_exits_reusing(
     body.result_bound.forwarded_callee = 0;
     body.result_bound.direct_proved = false;
     body.result_bound.bit_return = BitReturn::None;
+    body.assembly_target = 0u8;
+    body.assembly_verbatim = false;
     let prior_local_count: u64 = locals.count;
     |local_records|::reset_locals_prefix(locals);
     bindings.total = 0;
@@ -2234,7 +2266,7 @@ public machine read_with_records_and_exits_reusing(
     match {
         declaration_start >= declaration_end || declaration_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> {},
         !|signatures|::record_parameters(bytes, contract.structural_parameters, @mutable table.records, record_rows, @mutable body.layout.parameters) -> {},
-        !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) -> {},
+        !read_assembly_header_flags(bytes, @mutable cursor_position, @mutable body.assembly_target, @mutable body.assembly_verbatim) -> {},
         !read_ranked_scc(bytes, @mutable cursor_position, @mutable body.has_ranked_scc) -> {},
         !|signatures|::record_declarations(bytes, @mutable cursor_position, records, locals, @mutable table.records, record_rows, @mutable body.layout.parameters) -> {},
         !|row_fields|::empty_lists(bytes, @mutable cursor_position, 1) -> {},
@@ -3153,6 +3185,8 @@ machine read_with_arrival_facts(
     body.result_bound.forwarded_callee = 0;
     body.result_bound.direct_proved = false;
     body.result_bound.bit_return = BitReturn::None;
+    body.assembly_target = 0u8;
+    body.assembly_verbatim = false;
     let prior_local_count: u64 = locals.count;
     match retained != 0 {
         true -> {
@@ -3173,7 +3207,7 @@ machine read_with_arrival_facts(
     match {
         declaration_start >= declaration_end || declaration_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> {},
         !|signatures|::record_parameters(bytes, contract.structural_parameters, @mutable table.records, record_rows, @mutable body.layout.parameters) -> {},
-        !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) -> {},
+        !read_assembly_header_flags(bytes, @mutable cursor_position, @mutable body.assembly_target, @mutable body.assembly_verbatim) -> {},
         !read_ranked_scc(bytes, @mutable cursor_position, @mutable body.has_ranked_scc) -> {},
         !|signatures|::record_declarations(bytes, @mutable cursor_position, records, locals, @mutable table.records, record_rows, @mutable body.layout.parameters) -> {},
         !|row_fields|::empty_lists(bytes, @mutable cursor_position, 1) -> {},

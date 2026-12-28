@@ -10,6 +10,7 @@ public data AuthoredAssembly [copy] {
     contract: Contract;
     registers: |relocation|::PageHandleSpan;
     blocks: |relocation|::PageHandleSpan;
+    verbatim: bool8;
 }
 
 // Only the independent graph entry can bind registers. A nested block

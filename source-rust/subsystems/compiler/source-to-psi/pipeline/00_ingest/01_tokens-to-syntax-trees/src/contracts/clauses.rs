@@ -38,6 +38,7 @@ pub(crate) struct MachineClauses {
     pub return_type: syntax_trees::types::TypeReferenceHandle, // Invalid handle when the header omits `-> Type`.
     pub admitted_same_stack_bytes: u64,
     pub same_stack_clause_span: Option<source_text::SourceSpan>,
+    pub assembly_verbatim: bool,
     /// True when the header declared no crash routes (the uniform default).
     pub declares_no_crash_route: bool,
 }
@@ -78,12 +79,30 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
     let mut return_type = syntax_trees::types::TypeReferenceHandle::invalid();
     let mut admitted_same_stack_bytes = 0u64;
     let mut same_stack_clause_span = None;
+    let mut assembly_verbatim = false;
 
     while !input.at_punctuation(PunctuationKind::LeftBrace)
         && !input.at_punctuation(PunctuationKind::Semicolon)
     {
         match input.current_word_spelling() {
             Some("registers" | "clobbers") if allow_assembly_body_clauses => break,
+            Some("verbatim") if !input.clause_word_is_an_operand() => {
+                if !allow_assembly_body_clauses {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidClause,
+                        "`verbatim` is valid only on `asm machine` declarations",
+                    ));
+                }
+                if assembly_verbatim {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidClause,
+                        "duplicate `verbatim` assembly clause",
+                    ));
+                }
+                assembly_verbatim = true;
+                input = input.take_contextual("verbatim")?;
+                continue;
+            }
             Some("terminates") => {
                 let keyword_source_span = Some(input.current_source_span());
                 input = input.take_contextual("terminates")?;
@@ -356,8 +375,9 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                             || (allow_assembly_body_clauses
                                 && matches!(
                                     input.current_word_spelling(),
-                                    Some("registers" | "clobbers")
-                                ))
+                                    Some("registers" | "clobbers" | "verbatim")
+                                )
+                                && !input.clause_word_is_an_operand())
                     },
                     true,
                 )?;
@@ -464,6 +484,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             return_type,
             admitted_same_stack_bytes,
             same_stack_clause_span,
+            assembly_verbatim,
             declares_no_crash_route,
         },
         input,
@@ -480,7 +501,7 @@ fn machine_contract_fact_boundary(input: Input<'_, '_>) -> bool {
         // proof fact; only end the fact list when the word is not in operand position.
         Some(
             "terminates" | "decreases" | "reaches" | "effects" | "invokes" | "suspends" | "blocks"
-            | "crashes" | "boundary",
+            | "crashes" | "boundary" | "verbatim",
         ) => !input.clause_word_is_an_operand(),
         Some("stack") => input.at_same_stack_demand(),
         _ => false,
@@ -574,6 +595,7 @@ fn reject_ambiguous_outcome_specific_ensures(input: Input<'_, '_>) -> Result<(),
                         | "blocks"
                         | "satisfies"
                         | "stack"
+                        | "verbatim"
                 ) {
                     return Ok(());
                 }
@@ -645,6 +667,7 @@ fn machine_reaches_clause_boundary(input: Input<'_, '_>) -> bool {
         || input.at_contract_continuation_keyword()
         || input.at_contextual("satisfies")
         || input.at_same_stack_demand()
+        || (input.at_contextual("verbatim") && !input.clause_word_is_an_operand())
 }
 
 fn parse_crash_header<'tokens, 'source>(

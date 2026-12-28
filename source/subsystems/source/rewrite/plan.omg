@@ -245,8 +245,11 @@ machine is_header_clause_start(
         kind != |rewrite_tokens|::TOK_IDENT -> false,
         _ ->
             token_text_matches(source, token, "satisfies") || token_text_matches(source, token, "same_stack") || token_text_matches(source, token, "registers")
-                || token_text_matches(source, token, "outcomes") || token_text_matches(source, token, "selectors") || token_text_matches(source, token, "where")
-                || is_stack_demand_clause_start(source, tokens, token_index)
+                || token_text_matches(source, token, "outcomes") || token_text_matches(source, token, "selectors") || token_text_matches(
+                source,
+                token,
+                "verbatim"
+            ) || token_text_matches(source, token, "where") || is_stack_demand_clause_start(source, tokens, token_index)
     };
     outcome
 }

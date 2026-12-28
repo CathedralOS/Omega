@@ -1206,6 +1206,7 @@ fn x86_sysv_contracts(
             assembly_return: None,
             assembly_register_versions: Arc::from([]),
             assembly_hardware_entry: None,
+            assembly_verbatim: false,
         }
     };
     let abis = [
@@ -1634,6 +1635,7 @@ fn x86_64_indirect_parameter_and_return_liveness_stay_precise() {
         assembly_return: None,
         assembly_register_versions: Arc::from([]),
         assembly_hardware_entry: None,
+        assembly_verbatim: false,
     };
 
     let abis = [

@@ -45,27 +45,35 @@ public machine decode_machine_fields(
                 target_result.value > |cat_root|::ASSEMBLY_TARGET_AARCH64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
                     summary.assembly_target = target_result.value;
-                    // Field 3: attachment
-                    let attachment_result: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
-                    match attachment_result.status != |codec|::CODEC_OK {
-                        true -> attachment_result.status,
-                        false ->
-                            decode_machine_header_collections(
-                                reader,
-                                bytes,
-                                scope,
-                                formals,
-                                descriptors,
-                                keys,
-                                sites,
-                                dense_ops,
-                                sparse_ops,
-                                sparse_sealed,
-                                goals,
-                                values,
-                                edges,
-                                summary
-                            )
+                    // Field 3: assembly_verbatim
+                    let verbatim_result: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+                    match verbatim_result.status != |codec|::CODEC_OK {
+                        true -> verbatim_result.status,
+                        false -> {
+                            summary.assembly_verbatim = verbatim_result.value;
+                            // Field 4: attachment
+                            let attachment_result: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
+                            match attachment_result.status != |codec|::CODEC_OK {
+                                true -> attachment_result.status,
+                                false ->
+                                    decode_machine_header_collections(
+                                        reader,
+                                        bytes,
+                                        scope,
+                                        formals,
+                                        descriptors,
+                                        keys,
+                                        sites,
+                                        dense_ops,
+                                        sparse_ops,
+                                        sparse_sealed,
+                                        goals,
+                                        values,
+                                        edges,
+                                        summary
+                                    )
+                            }
+                        }
                     }
                 }
             }

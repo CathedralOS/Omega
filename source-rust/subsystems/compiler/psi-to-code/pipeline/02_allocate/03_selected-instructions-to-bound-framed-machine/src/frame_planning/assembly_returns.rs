@@ -178,6 +178,28 @@ fn validate_scalar_return_function(
         )
     };
     for instruction in writes {
+        let definition = selected
+            .find(|source| source.id == instruction.instruction)
+            .ok_or("physical assembly write has no ordered selected definition")?;
+        if matches!(
+            definition.kind,
+            SelectedInstructionKind::RegisterAccess {
+                operation: terminal_psi::RegisterOperation::CpuNop
+                    | terminal_psi::RegisterOperation::CpuPause,
+            }
+        ) {
+            if instruction.alternative.encoded
+                != MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new())
+                || !instruction.unit_defs.is_empty()
+                || !instruction.unit_clobbers.is_empty()
+                || !instruction.unit_uses.is_empty()
+            {
+                return Err(
+                    "physical assembly nop changes its required register or flag footprint",
+                );
+            }
+            continue;
+        }
         // The chosen alternative must preserve flags. A materialization of zero
         // implemented by XOR is a different footprint from an immediate move.
         if Some(&instruction.alternative.encoded) != expected_write.as_deref()
@@ -187,9 +209,6 @@ fn validate_scalar_return_function(
         {
             return Err("physical assembly write changes its required register or flag footprint");
         }
-        let definition = selected
-            .find(|source| source.id == instruction.instruction)
-            .ok_or("physical assembly write has no ordered selected definition")?;
         let SelectedInstructionKind::MaterializeI64 { value } = definition.kind else {
             return Err("physical assembly write is not an immediate register definition");
         };

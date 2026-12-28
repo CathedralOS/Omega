@@ -315,6 +315,34 @@ public machine decode_assembly_target(
     outcome
 }
 
+public machine encode_assembly_verbatim(
+    buffer: @mutable [u8],
+    offset: u64,
+    verbatim: bool8
+) -> WireCursor {
+    let flag: u8 = match verbatim {
+        true -> 1u8,
+        false -> 0u8
+    };
+    write_u8(buffer, offset, flag)
+}
+
+public machine decode_assembly_verbatim(
+    buffer: @[u8],
+    offset: u64
+) -> ReadU8 {
+    let range_value: ReadU8 = read_u8(buffer, offset);
+    let outcome: ReadU8 = match range_value.code == OK {
+        false -> range_value,
+        true ->
+            match range_value.value <= 1u8 {
+                true -> range_value,
+                false -> ReadU8 { code: ERR_INVALID_BOOLEAN, offset: offset, value: 0u8 }
+            }
+    };
+    outcome
+}
+
 public machine encode_call_site(
     buffer: @mutable [u8],
     offset: u64,

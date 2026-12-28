@@ -371,3 +371,62 @@ public machine test_assembly_helpers_have_lexical_scope_and_private_blocks()
     check(|source_syntax|::parse_text("machine outer() { public asm machine fence() { ret; } }", @mutable file) in |source_syntax|::ParseResult::Parse);
     |source_syntax|::parsed_text_release(move file);
 }
+
+public machine test_assembly_verbatim_clause_acceptance_and_refusals()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
+            // Positive: `verbatim` before `registers`, after `registers`, and standalone with implicit `}` completion.
+            check(|syntax|::parse_text("public asm machine padded(value: u32) -> u32 verbatim registers eax = value { nop; add eax, 1; }", @mutable file) in |syntax|::ParseResult::Complete);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Machine { declaration } -> {
+                    check(declaration.assembly_verbatim);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|assembly|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).verbatim);
+
+            check(|syntax|::parse_text("asm machine trailing(value: u32) -> u32 registers eax = value verbatim { nop; add eax, 1; }", @mutable file) in |syntax|::ParseResult::Complete);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Machine { declaration } -> {
+                    check(declaration.assembly_verbatim);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|assembly|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).verbatim);
+
+            check(|syntax|::parse_text("asm machine checked_only(x: u32) -> u32 requires x > 0 verbatim { nop; }", @mutable file) in |syntax|::ParseResult::Complete);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Machine { declaration } -> {
+                    check(declaration.assembly_verbatim);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|assembly|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).verbatim);
+
+            // Contextual: `verbatim` remains a valid identifier outside the clause position.
+            check(|syntax|::parse_text("machine ordinary(verbatim: u32) -> u32 requires verbatim > 0 { verbatim }", @mutable file) in |syntax|::ParseResult::Complete);
+
+            // Negative: `verbatim` rejected on ordinary `machine`, trait signature, duplicate, and nested asm block.
+            check(|syntax|::parse_text("machine bad() verbatim {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("trait Bad { machine f() verbatim; }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine dup() verbatim verbatim { nop; }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine dup_cross(value: u32) verbatim registers eax = value verbatim { nop; }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine dup_late(value: u32) registers eax = value verbatim verbatim { nop; }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine nested() { transition -> inner; asm machine inner verbatim { nop; } }", @mutable file) in |syntax|::ParseResult::Parse);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
+}

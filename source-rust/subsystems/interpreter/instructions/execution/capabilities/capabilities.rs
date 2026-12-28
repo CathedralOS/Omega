@@ -751,7 +751,10 @@ fn check_reach(
                         None
                     }
                     OperationKind::RegisterAccess {
-                        event: terminal_psi::RegisterAccessEvent::CpuPause | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
+                        event:
+                            terminal_psi::RegisterAccessEvent::CpuPause
+                            | terminal_psi::RegisterAccessEvent::CpuNop
+                            | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
                         ..
                     } => None,
                     OperationKind::RegisterAccess {

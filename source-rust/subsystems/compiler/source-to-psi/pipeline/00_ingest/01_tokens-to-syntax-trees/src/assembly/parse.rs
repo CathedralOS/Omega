@@ -20,13 +20,15 @@ use tokens::{KeywordKind, PunctuationKind};
 pub(crate) fn parse_machine_body<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     start: Input<'tokens, 'source>,
+    header_verbatim: bool,
 ) -> ParseResult<'tokens, 'source, syntax_trees::item::MachineBody> {
     // Contracts and instructions append operands and targets before the
     // closing brace. Only a complete graph can retain those rows.
     let checkpoint = syntax.append_checkpoint();
-    let (graph, rest) = parse_graph(syntax, start).inspect_err(|_| {
+    let (graph, rest) = parse_graph(syntax, start, header_verbatim).inspect_err(|_| {
         syntax.rewind_appended(checkpoint);
     })?;
+    let assembly_verbatim = graph.verbatim;
     let graph_handle = syntax.statements.insert_authored_assembly(graph);
     let statement = syntax
         .statements
@@ -35,6 +37,7 @@ pub(crate) fn parse_machine_body<'tokens, 'source>(
     Ok((
         syntax_trees::item::MachineBody {
             assembly_target_requirement: Default::default(),
+            assembly_verbatim,
             statements: HandleSpan::from_parts(handle, 1),
             nested_machines: HandleSpan::empty(),
         },
@@ -45,14 +48,16 @@ pub(crate) fn parse_machine_body<'tokens, 'source>(
 fn parse_graph<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     start: Input<'tokens, 'source>,
+    header_verbatim: bool,
 ) -> ParseResult<'tokens, 'source, AuthoredAssembly> {
-    let (contract, input) = parse_asm_contract(syntax, start, true)?;
+    let (contract, input) = parse_asm_contract(syntax, start, true, header_verbatim)?;
     refuse_root_ranking(&contract, start)?;
     let mut blocks = Vec::new();
     let rest = parse_machine_block(syntax, input, &mut blocks, None, None, Default::default())?;
     Ok((
         AuthoredAssembly {
             source_span: start.source_span_until(rest),
+            verbatim: contract.verbatim,
             requires: contract.requires.into(),
             ensures: contract.ensures.into(),
             registers: contract.registers.into(),
@@ -121,7 +126,7 @@ fn parse_machine_block<'tokens, 'source>(
             .take_contextual("asm")?
             .take_keyword(KeywordKind::Machine, "machine")?;
         let (name, rest) = rest.take_identifier()?;
-        let (contract, rest) = parse_asm_contract(syntax, rest, false)?;
+        let (contract, rest) = parse_asm_contract(syntax, rest, false, false)?;
         input = parse_machine_block(syntax, rest, blocks, Some(index), Some(name), contract)?;
     }
     input.take_punctuation(PunctuationKind::RightBrace, "}")
@@ -216,6 +221,7 @@ fn refuse_root_ranking(
 
 #[derive(Default)]
 struct ParsedAsmContract {
+    verbatim: bool,
     requires: Vec<ExpressionHandle>,
     ensures: Vec<ExpressionHandle>,
     registers: Vec<(Identifier, ExpressionHandle)>, // Only permitted on an independently entered root `asm machine`.
@@ -226,12 +232,36 @@ fn parse_asm_contract<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     allow_registers: bool,
+    initial_verbatim: bool,
 ) -> ParseResult<'tokens, 'source, ParsedAsmContract> {
     let mut input = input;
-    let mut contract = ParsedAsmContract::default();
+    let mut contract = ParsedAsmContract {
+        verbatim: initial_verbatim,
+        ..Default::default()
+    };
 
     while !input.at_punctuation(PunctuationKind::LeftBrace) {
         match input.current_word_spelling() {
+            Some("verbatim") if !input.clause_word_is_an_operand() => {
+                if !allow_registers {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidAssembly,
+                        "`verbatim` is valid only on an independently entered `asm machine` declaration",
+                    ));
+                }
+                if contract.verbatim {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidAssembly,
+                        "duplicate `verbatim` assembly clause",
+                    ));
+                }
+                contract.verbatim = true;
+                input = input.take_contextual("verbatim")?;
+                if input.at_punctuation(PunctuationKind::Semicolon) {
+                    input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+                }
+                continue;
+            }
             Some(clause_word @ ("requires" | "ensures")) => {
                 let kind = if clause_word == "requires" {
                     AssemblyFactKind::Requires
@@ -339,6 +369,7 @@ fn parse_asm_contract<'tokens, 'source>(
                 return Err(input.expected_one_of_here(if allow_registers {
                     &[
                         "`registers <reg> = <expr>`",
+                        "`verbatim`",
                         "`requires`",
                         "`ensures`",
                         "`terminates by`",

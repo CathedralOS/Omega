@@ -287,6 +287,7 @@ mod tests {
         TerminalMachine {
             call_formations: vec![].into(),
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id,
             attachment: None,
             ranked_scc: None,

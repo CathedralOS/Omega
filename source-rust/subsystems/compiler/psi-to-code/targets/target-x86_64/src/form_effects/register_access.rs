@@ -69,6 +69,7 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
             Semantic::MemoryFence
         }
         Operation::CpuPause => Semantic::CpuPause,
+        Operation::CpuNop => Semantic::CpuNop,
         Operation::PrefetchRead { .. } => Semantic::PrefetchRead,
         Operation::ProcessorHalt => Semantic::ProcessorHalt,
         Operation::SwapGsBase => Semantic::SwapGsBase,
@@ -130,6 +131,7 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::TimeStampCounterRead => Operation::TimeStampCounterRead,
         Semantic::MemoryFence => Operation::MemoryFence(MemoryFenceKind::Full),
         Semantic::CpuPause => Operation::CpuPause,
+        Semantic::CpuNop => Operation::CpuNop,
         Semantic::PrefetchRead => Operation::PrefetchRead { streaming: false },
         Semantic::ProcessorHalt => Operation::ProcessorHalt,
         Semantic::SwapGsBase => Operation::SwapGsBase,
@@ -183,6 +185,7 @@ pub fn scratch(operation: Operation) -> &'static [&'static str] {
         Operation::CpuFeatureProbe(_) => &["rax", "rcx", "rdx", "r11", "condition_flags"],
         Operation::TimeStampCounterRead => &["rax", "rdx"],
         Operation::CpuPause
+        | Operation::CpuNop
         | Operation::PrefetchRead { .. }
         | Operation::ProcessorHalt
         | Operation::SwapGsBase
@@ -200,7 +203,7 @@ pub fn scratch(operation: Operation) -> &'static [&'static str] {
 
 pub fn effects(operation: Operation) -> MachineEncodedEffects {
     use selected_instructions::ImplicitMachineState as State;
-    if operation == Operation::CpuPause {
+    if operation == Operation::CpuPause || operation == Operation::CpuNop {
         return MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new());
     }
     if matches!(operation, Operation::MemoryFence(_)) {
@@ -227,6 +230,7 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
             Operation::SystemRead(_)
             | Operation::SystemWrite(_)
             | Operation::CpuPause
+            | Operation::CpuNop
             | Operation::PrefetchRead { .. }
             | Operation::ProcessorHalt
             | Operation::InterruptControl(_)
@@ -370,6 +374,7 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
         Operation::CpuPause
+        | Operation::CpuNop
         | Operation::PrefetchRead { .. }
         | Operation::ProcessorHalt
         | Operation::SwapGsBase
@@ -410,6 +415,9 @@ pub fn declaration(
     }
     if operation == Operation::CpuPause {
         return MachineEffectDeclaration::cpu_pause(constraint, 2);
+    }
+    if operation == Operation::CpuNop {
+        return MachineEffectDeclaration::cpu_nop(constraint, 1);
     }
     if matches!(operation, Operation::PrefetchRead { .. }) {
         return MachineEffectDeclaration::prefetch_read(

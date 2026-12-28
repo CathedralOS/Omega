@@ -336,6 +336,7 @@ impl SelectedConstraintKeys {
                 interrupt_control: [InterruptControl],
                 prefetch_read: [PrefetchRead],
                 cpu_pause: [CpuPause],
+                cpu_nop: [CpuNop],
                 memory_fence: [MemoryFence],
                 atomic_fence: [AtomicFence],
                 packed_load_i16x4_zero_extend: [PackedLoadI16x4ZeroExtend],

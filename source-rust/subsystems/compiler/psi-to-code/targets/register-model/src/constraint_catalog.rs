@@ -180,6 +180,7 @@ define_environment_constraint_keys! {
         interrupt_control,
         prefetch_read,
         cpu_pause,
+        cpu_nop,
         memory_fence,
         atomic_fence,
         atomic_load,

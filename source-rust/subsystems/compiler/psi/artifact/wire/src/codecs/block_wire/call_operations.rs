@@ -68,6 +68,7 @@ pub(crate) fn decode_register_access(
         }
         RegisterOperation::MemoryFence(kind) => RegisterAccessEvent::MemoryFence { kind },
         RegisterOperation::CpuPause => RegisterAccessEvent::CpuPause,
+        RegisterOperation::CpuNop => RegisterAccessEvent::CpuNop,
         RegisterOperation::PrefetchRead { streaming } => RegisterAccessEvent::PrefetchRead {
             source: reader.id("PlaceId")?,
             streaming,

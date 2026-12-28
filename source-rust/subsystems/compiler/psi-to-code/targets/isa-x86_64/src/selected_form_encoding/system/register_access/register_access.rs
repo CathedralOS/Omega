@@ -341,6 +341,12 @@ pub(crate) fn encode(operation: Operation, registers: &[u8]) -> Result<Vec<u8>, 
             }
             Ok(vec![0xf3, 0x90])
         }
+        Operation::CpuNop => {
+            if !registers.is_empty() {
+                return Err(Error::OperandCountMismatch);
+            }
+            Ok(vec![0x90])
+        }
         Operation::ProcessorHalt => {
             if !registers.is_empty() {
                 return Err(Error::OperandCountMismatch);
@@ -513,6 +519,7 @@ pub(crate) fn encode(operation: Operation, registers: &[u8]) -> Result<Vec<u8>, 
                     bytes.extend([0x0f, 0x30]);
                 }
                 Operation::CpuPause
+                | Operation::CpuNop
                 | Operation::PrefetchRead { .. }
                 | Operation::ProcessorHalt
                 | Operation::SwapGsBase

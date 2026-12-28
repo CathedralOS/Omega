@@ -1818,7 +1818,7 @@ public machine create_batch_ipra_session(
                             false -> {
                                 out_facts[fn_index] = StreamFunctionFacts {
                                     machine_id: fn_row.machine_id,
-                                    is_hw_entry: false,
+                                    is_hw_entry: fn_row.assembly_verbatim,
                                     has_any_call: has_call,
                                     virtual_register_count: 0u64
                                 };

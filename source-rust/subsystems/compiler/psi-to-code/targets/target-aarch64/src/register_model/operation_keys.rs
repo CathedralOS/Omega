@@ -299,5 +299,6 @@ register_model::isa_instruction_keys! {
         AARCH64_COUNT_ONES_U64 = 1999 => count_ones_u64,
         AARCH64_COUNT_ONES_U32 = 2000 => count_ones_u32,
         AARCH64_PACKED_STORE_128_STREAMING = 2001 => packed_store_128_streaming,
+        AARCH64_CPU_NOP = 2002 => cpu_nop,
     }
 }

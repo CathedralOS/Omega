@@ -172,6 +172,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         interrupt_control: None,
         prefetch_read: None,
         cpu_pause: None,
+        cpu_nop: None,
         memory_fence: None,
         atomic_fence: None,
         access_read: None,

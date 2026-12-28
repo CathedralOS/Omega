@@ -137,7 +137,7 @@ pub(crate) fn admit_abstract_body<Workers: optimization_core::function_ranges::F
         .authorized()
         .map_err(|_| AbstractInputError::ProducerTrustRequired)?;
     let (mut unit, index_orders) = build_unit::<Workers>(&mut input, target)?;
-    let (mut plan, lowering_facts) = input.into_plan_and_lowering_facts();
+    let (mut plan, mut lowering_facts) = input.into_plan_and_lowering_facts();
     plan.proved_value_ranges
         .set_sealed_index_orders(index_orders);
     let wants_inlining = selections
@@ -154,7 +154,7 @@ pub(crate) fn admit_abstract_body<Workers: optimization_core::function_ranges::F
     let modified_machines = crate::abstract_inlining::inline_acyclic_calls::<Workers>(
         &mut plan,
         &mut unit,
-        &lowering_facts,
+        &mut lowering_facts,
         target,
         selections,
         take_blocks,
@@ -1163,6 +1163,7 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
         id: machine(),
         call_formations: Default::default(),
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         attachment: None,
         ranked_scc: None,
         structural_places: Default::default(),
@@ -1351,6 +1352,7 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
         id: caller_id,
         call_formations: Default::default(),
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         attachment: None,
         ranked_scc: None,
         structural_places: Default::default(),
@@ -1429,6 +1431,7 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
         id: pruned_id,
         call_formations: Default::default(),
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         attachment: None,
         ranked_scc: None,
         structural_places: Default::default(),

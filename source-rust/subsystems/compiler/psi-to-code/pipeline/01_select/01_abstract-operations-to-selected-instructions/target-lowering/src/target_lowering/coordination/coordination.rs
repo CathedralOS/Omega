@@ -290,6 +290,8 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
         }
         lowered.assembly_hardware_entry =
             verified_input.and_then(|facts| facts.assembly_hardware_entry(function.machine));
+        lowered.assembly_verbatim =
+            verified_input.is_some_and(|facts| facts.is_assembly_verbatim(function.machine));
         super::function_contract::retain_storage(
             function,
             optimized,

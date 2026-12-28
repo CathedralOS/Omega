@@ -22,11 +22,17 @@ pub(super) fn derive(
     let mut incoming: Vec<(ValueId, AssemblyRegisterVersion)> = Vec::new();
     let mut arrived: Vec<(ValueId, AssemblyRegisterVersion)> = Vec::new();
     for (index, block) in machine.blocks.iter().enumerate() {
-        if block
-            .operations
-            .iter()
-            .any(|operation| !matches!(operation.kind, OperationKind::IntegerConstant { .. }))
-        {
+        if block.operations.iter().any(|operation| {
+            !matches!(
+                operation.kind,
+                OperationKind::IntegerConstant { .. }
+                    | OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::CpuNop
+                            | terminal_psi::RegisterAccessEvent::CpuPause,
+                        ..
+                    }
+            )
+        }) {
             return Err(
                 "the assembly instruction's register placement and effects are not yet represented"
                     .into(),

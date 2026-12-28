@@ -15,6 +15,8 @@ pub struct LegalizedFunctionAbi {
         std::sync::Arc<[operation_operands::values::AssemblyRegisterVersion]>,
     /// The exact-control hardware-entry arrival contract for an x86-64 `asm machine` entered by hardware.
     pub assembly_hardware_entry: Option<terminal_psi::AssemblyHardwareEntry>,
+    /// True when this function (or an inlined `verbatim` callee) must preserve its exact authored assembly sequence 1:1.
+    pub assembly_verbatim: bool,
     pub machine: MachineId,
     /// The function's own calling plan, whatever its result shape.
     pub call_plan: CallPlan,
@@ -40,6 +42,7 @@ impl PartialEq for LegalizedFunctionAbi {
         self.machine == other.machine
             && self.assembly_return == other.assembly_return
             && self.assembly_hardware_entry == other.assembly_hardware_entry
+            && self.assembly_verbatim == other.assembly_verbatim
             && self.call_plan == other.call_plan
             && self.ordinary_entry == other.ordinary_entry
             && (std::sync::Arc::ptr_eq(

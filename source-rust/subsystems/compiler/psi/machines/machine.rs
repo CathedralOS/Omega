@@ -16,6 +16,7 @@ pub struct TerminalMachine {
     /// Sorted by site; these do not select a callee or create a pause.
     pub call_formations: crate::SlabRange<crate::CallFormation>,
     pub assembly_target_requirement: crate::RegisterTargetApplicability,
+    pub assembly_verbatim: bool,
     pub id: MachineId,
     pub attachment: Option<StructuralTypeId>, // Owner type when this machine is attached to a structural type.
     pub ranked_scc: Option<TerminalRankedScc>, // Loop-termination ranking witnesses for cyclic blocks in this machine.
@@ -318,6 +319,7 @@ mod tests {
         TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: crate::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: MachineId::new(1).unwrap(),
             attachment: None,
             ranked_scc: None,

@@ -4863,6 +4863,11 @@ public machine tier6b_summarize_admitted_input(
                 |digest_encoder|::dde_u64(depth, function.result_structural_type);
                 |digest_encoder|::dde_u64(depth, function.blocks_len);
                 |digest_encoder|::dde_byte(depth, function.assembly_target_req);
+                let verbatim_byte: u8 = match function.assembly_verbatim {
+                    true -> 1u8,
+                    false -> 0u8
+                };
+                |digest_encoder|::dde_byte(depth, verbatim_byte);
                 |digest_encoder|::dde_byte(depth, function.result_kind);
                 |digest_encoder|::dde_byte(depth, function.result_scalar_type);
                 |digest_encoder|::dde_u32(depth, function.parameter_types.count);

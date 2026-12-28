@@ -384,6 +384,7 @@ impl<'a> NativeScopeBinding<'a> {
         selected_candidate_positions: Vec<usize>,
         mut assembly_returns: Vec<AssemblyCallingPlan>,
         mut assembly_hardware_entries: Vec<AssemblyHardwareEntryPlan>,
+        mut verbatim_machines: Vec<MachineId>,
         mut prepared_workers: Vec<crate::PreparedWorker>,
     ) -> Result<NativeExecutionScope, String> {
         if assembly_returns.len() > 1 && !assembly_returns.is_sorted_by_key(|plan| plan.machine) {
@@ -394,6 +395,10 @@ impl<'a> NativeScopeBinding<'a> {
         {
             assembly_hardware_entries.sort_unstable_by_key(|plan| plan.machine);
         }
+        if verbatim_machines.len() > 1 && !verbatim_machines.is_sorted() {
+            verbatim_machines.sort_unstable();
+        }
+        verbatim_machines.dedup();
         if !prepared_workers.is_empty() {
             if prepared_workers.len() > 1
                 && !prepared_workers.is_sorted_by_key(|worker| worker.shape().selected.preparation)
@@ -427,6 +432,7 @@ impl<'a> NativeScopeBinding<'a> {
             direct_only,
             assembly_returns,
             assembly_hardware_entries,
+            verbatim_machines,
             prepared_workers,
             reach,
             source: Arc::clone(self.source),
@@ -444,6 +450,7 @@ pub struct NativeExecutionScope {
     direct_only: Vec<MachineId>, // Sorted machine IDs eligible for extended arguments (program entry only); binary-searched.
     assembly_returns: Vec<AssemblyCallingPlan>, // Sorted by `machine` for binary search in `assembly_call_plan`.
     assembly_hardware_entries: Vec<AssemblyHardwareEntryPlan>, // Sorted by `machine` for binary search in `assembly_hardware_entry`.
+    verbatim_machines: Vec<MachineId>, // Sorted reachable `asm machine` IDs declaring `verbatim`.
     prepared_workers: Vec<crate::PreparedWorker>, // Sorted and deduplicated by `shape().selected.preparation`.
     reach: TargetBoundReach, // Target-bound reach, layouts, and scalar demand for this entry.
     source: Arc<NativeScopeSource>, // Shared immutable proposal inputs.
@@ -494,6 +501,10 @@ impl NativeExecutionScope {
             .binary_search_by_key(&machine, |plan| plan.machine)
             .ok()
             .map(|index| self.assembly_hardware_entries[index].entry)
+    }
+
+    pub fn is_assembly_verbatim(&self, machine: MachineId) -> bool {
+        self.verbatim_machines.binary_search(&machine).is_ok()
     }
 
     pub fn artifact_identity(&self) -> TerminalArtifactIdentity {

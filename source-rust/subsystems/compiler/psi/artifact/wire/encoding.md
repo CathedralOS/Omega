@@ -40,13 +40,15 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-### Flat tables in format 330
+### Flat tables in format 331
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 330 stores six independent tables after the magic and little-endian
-`u16` format and vocabulary markers. It shares repeated byte sequences
+Format 331 stores six independent tables after the magic and little-endian
+`u16` format and vocabulary markers (extending format 330's flat machine rows
+with `assembly_verbatim: Flag` right after `assembly_target_requirement` and
+register event `0x509` for `CpuNop`). It shares repeated byte sequences
 within each page, including repeated parts of otherwise distinct records.
-Marker 329 and older payloads must be regenerated.
+Marker 330 and older payloads must be regenerated.
 
 1. Identities start with a `u32` count including the required empty string
    at index zero. Each string has a `u32` byte length and at most 1 MiB of
@@ -1646,7 +1648,9 @@ ordering mask; these are not aliases for ordinary `AtomicFence`. Unknown
 identities, service-bearing encodings and invented operands reject. Execution
 still needs an explicitly supplied compatible environment; wire admission
 supplies neither that environment nor access authority. The authority-free
-register event 0x506 is a CPU pause hint with no scalar operands or result.
+register event 0x506 is a CPU pause hint with no scalar operands or result, and
+event 0x509 (`CpuNop`) is an explicit architectural no-op with no scalar
+operands or result.
 Events 0x507 and 0x508 prefetch a checked byte sequence for temporal and
 streaming reads respectively. Their only payload is the sequence place id.
 
@@ -2592,6 +2596,7 @@ target. Only that step gives executable storage the corresponding tag mapping.
 
 The machine roster is strictly
 ordered by machine id. A machine row is its machine id followed, in order, by
+its assembly target requirement byte, its `assembly_verbatim` boolean flag,
 an optional attachment structural type identity, counted parameter value
 declarations, counted runtime parameter-order tags, counted structural parameters,
 a ranked-cycle byte, a machine
@@ -4075,7 +4080,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 330 | yes |
+| semantic module | `PSITERM\0` | 331 | yes |
 | canonical artifact | `PSIART\0\0` | 4 | no |
 | operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

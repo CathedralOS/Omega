@@ -1572,8 +1572,11 @@ machine emit_hosted_image_impl(
                                             false -> {}
                                         };
                                         mutable cfg_live_out_buf: [u16; 256];
-                                        let use_cfg_live: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && spill_slots == 0u64 && blen >= 2u64
-                                            && blen <= 256u64 && |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_POST_ALLOC_PEEPHOLE);
+                                        let use_cfg_live: bool8 = !function.assembly_verbatim && prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64
+                                            && spill_slots == 0u64 && blen >= 2u64 && blen <= 256u64 && |selections|::opt_selections_contains(
+                                            ws.selections,
+                                            |catalog|::OPT_POST_ALLOC_PEEPHOLE
+                                        );
                                         let cfg_live_len: u64 = match use_cfg_live {
                                             true -> {
                                                 compute_x86_64_cfg_live_out(
@@ -1611,6 +1614,7 @@ machine emit_hosted_image_impl(
                                             bf_argument_rows,
                                             profile,
                                             is_entry_function,
+                                            function.assembly_verbatim,
                                             frame_bytes,
                                             spill_slots,
                                             function.has_calls,
@@ -1799,6 +1803,7 @@ machine emit_hosted_image_impl(
         bf_argument_rows: @[|bound_ir|::CallArgument],
         profile: u8,
         is_entry_function: bool8,
+        assembly_verbatim: bool8,
         frame_bytes: u64,
         spill_slot_count: u64,
         has_calls: bool8,
@@ -1881,8 +1886,8 @@ machine emit_hosted_image_impl(
                             true -> ilen,
                             false -> 0u64
                         };
-                        let run_x86_peephole: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && spill_slot_count == 0u64 && ilen >= 2u64
-                            && |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_POST_ALLOC_PEEPHOLE);
+                        let run_x86_peephole: bool8 = !assembly_verbatim && prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && spill_slot_count == 0u64
+                            && ilen >= 2u64 && |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_POST_ALLOC_PEEPHOLE);
                         let live_gpr_at_end: u16 = match run_x86_peephole {
                             true ->
                                 match boffset < cfg_live_out.length {
@@ -1897,6 +1902,7 @@ machine emit_hosted_image_impl(
                             @flag_events[..events_length],
                             dead,
                             live_gpr_at_end,
+                            assembly_verbatim,
                             run_x86_peephole,
                             call_patches_before,
                             prog,
@@ -1924,7 +1930,7 @@ machine emit_hosted_image_impl(
                                 mutable term_entry: |bound_ir|::BoundTerminatorEntry = bound_terminators[bslot];
                                 let term_spilled: bool8 = term_entry.condition_preg == |bound_ir|::PHYS_REG_NONE && term_entry.condition_spill_slot != |bound_ir|::SPILL_SLOT_NONE
                                     && (term_entry.condition_spill_slot as u64) <= spill_slot_count;
-                                let folded_len: u64 = match prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && ws.call_patch_count == call_patches_before
+                                let folded_len: u64 = match !assembly_verbatim && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && ws.call_patch_count == call_patches_before
                                         && !term_spilled && !term_entry.high_result.present && term_entry.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH
                                         && (term_entry.branch_condition_kind == 2u64 || term_entry.branch_condition_kind == 3u64) {
                                     true ->
@@ -2059,6 +2065,7 @@ machine emit_hosted_image_impl(
                                             bf_argument_rows,
                                             profile,
                                             is_entry_function,
+                                            assembly_verbatim,
                                             frame_bytes,
                                             spill_slot_count,
                                             has_calls,
@@ -2100,6 +2107,7 @@ machine emit_hosted_image_impl(
         events: @[u8],
         flags_dead_at_end: bool8,
         live_gpr_at_end: u16,
+        assembly_verbatim: bool8,
         run_x86_peephole: bool8,
         call_patches_before: u64,
         prog: @|bound_ir|::BoundFramedMachineProgram,
@@ -2179,7 +2187,7 @@ machine emit_hosted_image_impl(
                             call_patch_offsets,
                             calls
                         );
-                        match raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && text_length < raw_after.text_len
+                        match !assembly_verbatim && raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && text_length < raw_after.text_len
                                 && raw_after.text_len <= text_store.length && ilen >= 2u64 {
                             false -> BlockEncodeResult { cursor: raw_after, rewritten: false },
                             true -> {
@@ -2251,7 +2259,7 @@ machine emit_hosted_image_impl(
                             calls
                         );
                         let same_patches: bool8 = raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && raw_after.text_len <= text_store.length;
-                        let opt_text_length: u64 = match same_patches && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 {
+                        let opt_text_length: u64 = match !assembly_verbatim && same_patches && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 {
                             true -> optimize_a64_block_text_with_block_scratch(text_store, text_length, raw_after.text_len, @mutable scratch_sl[0u64]),
                             false -> raw_after.text_len
                         };

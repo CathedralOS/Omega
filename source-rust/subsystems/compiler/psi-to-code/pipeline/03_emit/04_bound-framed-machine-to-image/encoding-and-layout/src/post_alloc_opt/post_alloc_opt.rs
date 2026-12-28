@@ -530,6 +530,7 @@ fn optimize_fragment_into(
             if let Some(abi) = context
                 .contracts
                 .and_then(|contracts| contracts.function_abi(fragment.machine))
+                && !abi.assembly_verbatim
                 && abi.assembly_return.is_none()
                 && abi.assembly_hardware_entry.is_none()
                 && abi.assembly_register_versions.is_empty()
@@ -599,6 +600,7 @@ fn aarch64_return_live_out(
         return AARCH64_ALL_GPRS;
     };
     if !abi.call_plan.policy.is_aapcs64()
+        || abi.assembly_verbatim
         || abi.assembly_return.is_some()
         || abi.assembly_hardware_entry.is_some()
         || !abi.assembly_register_versions.is_empty()
@@ -1388,6 +1390,7 @@ fn x86_64_call_arg_live_mask(
         return 0xffff;
     };
     if !abi.call_plan.callback_materializations.is_empty()
+        || abi.assembly_verbatim
         || abi.assembly_hardware_entry.is_some()
         || !abi.assembly_register_versions.is_empty()
     {
@@ -1449,6 +1452,7 @@ fn x86_64_return_live_out(
         return DEFAULT_X86_RETURN_LIVE;
     };
     if !abi.call_plan.callback_materializations.is_empty()
+        || abi.assembly_verbatim
         || abi.assembly_return.is_some()
         || abi.assembly_hardware_entry.is_some()
         || !abi.assembly_register_versions.is_empty()
@@ -1484,6 +1488,7 @@ fn x86_64_call_result_def_mask(
         return 0;
     };
     if !abi.call_plan.callback_materializations.is_empty()
+        || abi.assembly_verbatim
         || abi.assembly_return.is_some()
         || abi.assembly_hardware_entry.is_some()
         || !abi.assembly_register_versions.is_empty()

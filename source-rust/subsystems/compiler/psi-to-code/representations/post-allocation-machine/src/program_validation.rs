@@ -607,6 +607,7 @@ mod tests {
             assembly_return: None,
             assembly_register_versions: std::sync::Arc::from([]),
             assembly_hardware_entry: None,
+            assembly_verbatim: false,
             machine: original.entry,
             call_plan: calling_conventions::evaluate_call_plan(
                 calling_conventions::CallingPolicy::MicrosoftX64,

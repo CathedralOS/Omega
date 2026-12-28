@@ -448,7 +448,7 @@ machine read_non_leaf_operands(
         operation.kind == |blocks|::OP_REGISTER_ACCESS_PLAIN -> {
             let event: |cursor|::ReadU16Result = |cursor|::cursor_u16(bytes, cursor_position);
             operation.constant = event.value as u64;
-            event.ok && |scalar|::cpu_pause(operation)
+            event.ok && (|scalar|::cpu_pause(operation) || |scalar|::cpu_nop(operation))
         },
         // The vacant store transfers the open root to a local of the
         // same storage type. No other local may be introduced mid-loan.

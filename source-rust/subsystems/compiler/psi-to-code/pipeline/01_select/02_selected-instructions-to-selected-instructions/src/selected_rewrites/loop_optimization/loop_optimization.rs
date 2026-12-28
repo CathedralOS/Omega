@@ -128,7 +128,11 @@ fn optimize_loops(
 ) -> usize {
     let is_checked_assembly = contracts
         .and_then(|program| program.function_abi(function.machine))
-        .is_some_and(|abi| abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some());
+        .is_some_and(|abi| {
+            abi.assembly_verbatim
+                || abi.assembly_return.is_some()
+                || abi.assembly_hardware_entry.is_some()
+        });
     if is_checked_assembly {
         return 0;
     }

@@ -36,7 +36,8 @@ pub(in crate::post_alloc_opt) fn shorten_tail_copies(
         let Some(abi) = contracts.function_abi(machine) else {
             continue;
         };
-        if abi.assembly_return.is_some()
+        if abi.assembly_verbatim
+            || abi.assembly_return.is_some()
             || abi.assembly_hardware_entry.is_some()
             || !abi.assembly_register_versions.is_empty()
             || !abi.call_plan.policy.is_aapcs64()

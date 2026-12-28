@@ -259,6 +259,15 @@ impl CandidateFrontier {
             }
             let admission = row.payload().admission();
             for (function_index, function) in plan.functions.iter().enumerate() {
+                if plan
+                    .contracts
+                    .function_abi(function.machine)
+                    .is_some_and(|abi| {
+                        abi.assembly_verbatim || abi.assembly_hardware_entry.is_some()
+                    })
+                {
+                    continue;
+                }
                 for (block_index, block) in function.blocks.iter().enumerate() {
                     for (position, instruction) in block.instructions.iter().enumerate() {
                         let site = CandidateSite {

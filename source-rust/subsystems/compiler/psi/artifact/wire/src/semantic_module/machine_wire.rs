@@ -363,6 +363,7 @@ crate::columns::split_record! {
     {
         id: Id,
         assembly_target_requirement: AssemblyTarget,
+        assembly_verbatim: Flag,
         attachment: OptionalId,
         ranked_scc: RankedScc,
         structural_places: crate::columns::RangeField<Place>,
@@ -474,6 +475,7 @@ pub(crate) fn encode_machine_header(
 ) -> Result<(), CodecError> {
     Id::write(writer, &machine.id)?;
     AssemblyTarget::write(writer, &machine.assembly_target_requirement)?;
+    Flag::write(writer, &machine.assembly_verbatim)?;
     OptionalId::write(writer, &machine.attachment)?;
     super::contract_wire::Contract::write(writer, &machine.contract)
 }

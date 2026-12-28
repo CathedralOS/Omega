@@ -5869,6 +5869,7 @@ machine linear_publish_single_block(
             bound_functions[0u64] = |bound_ir|::BoundFunctionEntry {
                 machine_id: function.machine_id,
                 indirect_result: false,
+                assembly_verbatim: function.assembly_verbatim,
                 entry_block_id: function.entry_block_id,
                 parameter_count: function.parameter_count,
                 parameter_move_mask: 0u64,
@@ -6291,6 +6292,7 @@ machine linear_publish_multiblock(
             bound_functions[0u64] = |bound_ir|::BoundFunctionEntry {
                 machine_id: function.machine_id,
                 indirect_result: false,
+                assembly_verbatim: function.assembly_verbatim,
                 entry_block_id: function.entry_block_id,
                 parameter_count: parameter_count,
                 parameter_move_mask: 0u64,
@@ -10380,6 +10382,7 @@ machine allocate_with_session(
                                                                 bound_functions[function_index] = |bound_ir|::BoundFunctionEntry {
                                                                     machine_id: function.machine_id,
                                                                     indirect_result: function.indirect_result,
+                                                                    assembly_verbatim: function.assembly_verbatim,
                                                                     entry_block_id: function.entry_block_id,
                                                                     parameter_count: function.parameter_count,
                                                                     parameter_move_mask: moves,

@@ -240,26 +240,20 @@ fn the_artifact_retains_the_local_edge_and_its_discharged_precondition() {
     );
 }
 
-#[test]
-fn an_adjacent_edge_emits_no_jump_or_register_setup() {
-    let scratch = stage_source(ANSWER);
-    assert_immediate_return_image(scratch.path(), &["main.omg"], &[42]);
+const NO_INLINING_BUILD: &str = r#"
+use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "assembly_return" };
+    Optimizations::disable(@mutable plan.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
 }
+"#;
 
 #[test]
-fn selecting_call_inlining_preserves_the_checked_assembly_call_and_return() {
-    let build_source = build_manifest::hosted_application_manifest(
-        "assembly_return",
-        "|app|::main",
-        &["linux_x86_64"],
-        &[],
-        &["SelectedAcyclicCallInlining"],
-        &[],
-        "",
-    );
+fn an_adjacent_edge_emits_no_jump_or_register_setup() {
     let scratch = project::stage(
-        "inlined-checked-assembly",
-        &[("build.omg", &build_source), ("main.omg", ANSWER)],
+        "adjacent-edge-no-inline",
+        &[("build.omg", NO_INLINING_BUILD), ("main.omg", ANSWER)],
     );
     assert_immediate_return_image(
         scratch.path(),
@@ -274,7 +268,45 @@ fn selecting_call_inlining_preserves_the_checked_assembly_call_and_return() {
     );
 }
 
-fn assert_immediate_return_image(directory: &Path, inputs: &[&str], expected_immediates: &[u32]) {
+#[test]
+fn selecting_call_inlining_inlines_ordinary_semantic_asm_machine() {
+    let build_source = build_manifest::hosted_application_manifest(
+        "assembly_return",
+        "|app|::main",
+        &["linux_x86_64"],
+        &[],
+        &["SelectedAcyclicCallInlining"],
+        &[],
+        "",
+    );
+    let scratch = project::stage(
+        "inlined-checked-assembly",
+        &[("build.omg", &build_source), ("main.omg", ANSWER)],
+    );
+    let image = build_linux_x86_64_image(
+        scratch.path(),
+        &[
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    assert!(
+        !image_has_direct_call_to_immediate_return(&image, &[42]),
+        "ordinary semantic asm machine should inline under SelectedAcyclicCallInlining instead of emitting an out-of-line call"
+    );
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        project::assert_executable_exit(
+            &scratch.path().join("image").join("assembly_return"),
+            0,
+            "inlined checked assembly executable",
+        );
+    }
+}
+
+fn build_linux_x86_64_image(directory: &Path, inputs: &[&str]) -> Vec<u8> {
     let mut arguments = vec!["build", "--target", "linux_x86_64", "--build-dir", "image"];
     arguments.extend_from_slice(inputs);
     let report = project::assert_omega_succeeds(directory, &arguments);
@@ -282,10 +314,13 @@ fn assert_immediate_return_image(directory: &Path, inputs: &[&str], expected_imm
         .lines()
         .find_map(|line| line.strip_prefix("published native output to "))
         .expect("published native executable");
-    let image_bytes = std::fs::read(directory.join(executable)).unwrap();
-    // Follow a direct CALL in the image. Its destination begins with the
-    // authored immediate write and the very next byte starts RET. A branch or
-    // register copy at `finish` breaks this assertion even if main still exits 0.
+    std::fs::read(directory.join(executable)).unwrap()
+}
+
+fn image_has_direct_call_to_immediate_return(
+    image_bytes: &[u8],
+    expected_immediates: &[u32],
+) -> bool {
     let called_bodies = image_bytes
         .windows(5)
         .enumerate()
@@ -297,15 +332,23 @@ fn assert_immediate_return_image(directory: &Path, inputs: &[&str], expected_imm
             let start = (offset + 5).checked_add_signed(displacement as isize)?;
             image_bytes.get(start..)
         });
+    called_bodies.into_iter().any(|callee| {
+        expected_immediates
+            .iter()
+            .try_fold(callee, |remaining, &value| {
+                after_write_to_eax(remaining, value)
+            })
+            .is_some_and(|tail| tail.first() == Some(&0xc3))
+    })
+}
+
+fn assert_immediate_return_image(directory: &Path, inputs: &[&str], expected_immediates: &[u32]) {
+    let image_bytes = build_linux_x86_64_image(directory, inputs);
+    // Follow a direct CALL in the image. Its destination begins with the
+    // authored immediate write and the very next byte starts RET. A branch or
+    // register copy at `finish` breaks this assertion even if main still exits 0.
     assert!(
-        called_bodies.into_iter().any(|callee| {
-            expected_immediates
-                .iter()
-                .try_fold(callee, |remaining, &value| {
-                    after_write_to_eax(remaining, value)
-                })
-                .is_some_and(|tail| tail.first() == Some(&0xc3))
-        }),
+        image_has_direct_call_to_immediate_return(&image_bytes, expected_immediates),
         "no direct call reaches the required consecutive register writes and RET"
     );
 }
@@ -333,8 +376,21 @@ fn a_register_overwritten_after_a_local_edge_retains_both_versions() {
         "requires eax == 42u32 { ret; }",
         "requires eax == 1u32 { mov eax, 42; ret; }",
     );
-    let scratch = stage_source(&source);
-    assert_immediate_return_image(scratch.path(), &["main.omg"], &[1, 42]);
+    let scratch = project::stage(
+        "overwritten-register-no-inline",
+        &[("build.omg", NO_INLINING_BUILD), ("main.omg", &source)],
+    );
+    assert_immediate_return_image(
+        scratch.path(),
+        &[
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+        &[1, 42],
+    );
     observations::assert_silent_return(|| stage_source(&source), &["main.omg"]);
     assert_x86_check_refused(
         &source.replace("mov eax, 1;", "mov eax, 2;"),
@@ -1183,4 +1239,349 @@ public machine main() reaches none crashes? Trap {
     ] {
         assert_x86_check_refused(rejected_source, &[]);
     }
+}
+
+#[test]
+fn implicit_closing_brace_completes_checked_asm_machines_and_rejects_fallthrough() {
+    let result_register = if cfg!(target_arch = "aarch64") {
+        "w0"
+    } else {
+        "eax"
+    };
+
+    // 1. Straight-line scalar-returning asm machine omitting `ret;`.
+    let straight_line = r#"
+asm machine answer() -> u32 {
+    mov eax, 42;
+}
+
+public machine main() crashes? Trap {
+    match answer() == 42u32 { true -> done(), false -> bad() };
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#
+    .replace("eax", result_register);
+    observations::assert_silent_return(|| stage_source(&straight_line), &["main.omg"]);
+
+    // 2. Straight-line unit-returning asm machine omitting `ret;` (native build + execution).
+    let straight_line_unit = r#"
+asm machine noop_unit() {
+    nop;
+}
+
+public machine main() {
+    noop_unit();
+}
+"#;
+    let _unit_image =
+        build_linux_x86_64_image(stage_source(straight_line_unit).path(), &["main.omg"]);
+
+    // 3. Multi-block asm machine whose terminal leaf block omits `ret;`.
+    let multi_block_leaf = r#"
+asm machine answer() -> u32 {
+    mov eax, 42;
+    transition -> finish;
+
+    asm machine finish requires eax == 42u32 {
+    }
+}
+
+public machine main() crashes? Trap {
+    match answer() == 42u32 { true -> done(), false -> bad() };
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#
+    .replace("eax", result_register);
+    observations::assert_silent_return(|| stage_source(&multi_block_leaf), &["main.omg"]);
+
+    // 4. Negative: a block declaring nested local continuations must NOT fall through implicitly.
+    let missing_transition = r#"
+asm machine bad_fallthrough() -> u32 {
+    mov eax, 42;
+
+    asm machine finish requires eax == 42u32 {
+        ret;
+    }
+}
+
+public machine main() {
+    let _v: u32 = bad_fallthrough();
+}
+"#;
+    assert_x86_check_refused(missing_transition, &[]);
+
+    // 5. Unit-returning `nop;` asm machine also runs identically in Psi and native.
+    observations::assert_silent_return(|| stage_source(straight_line_unit), &["main.omg"]);
+}
+
+#[test]
+fn verbatim_preserves_nop_out_of_line_and_inlined_while_semantic_elides_nop() {
+    let result_register = if cfg!(target_arch = "aarch64") {
+        "w0"
+    } else {
+        "eax"
+    };
+
+    // 1. Ordinary semantic asm machine with `nop; nop; mov eax, 42;` elides the dead `nop;`
+    //    instructions in native code (verified out-of-line with inlining disabled).
+    let semantic_nop_x86 = r#"
+asm machine answer() -> u32 {
+    nop;
+    nop;
+    mov eax, 42;
+}
+
+public machine main() crashes? Trap {
+    match answer() == 42u32 { true -> done(), false -> bad() };
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let semantic_scratch = project::stage(
+        "semantic-nop-no-inline",
+        &[
+            ("build.omg", NO_INLINING_BUILD),
+            ("main.omg", semantic_nop_x86),
+        ],
+    );
+    assert_immediate_return_image(
+        semantic_scratch.path(),
+        &[
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+        &[42],
+    );
+
+    // 2. Verbatim asm machine with `nop; nop; mov eax, 42;` (both omitting `ret;` and with `ret;`)
+    //    emits literal [0x90, 0x90] before `mov eax, 42; ret` when called out-of-line.
+    for trailing_ret in ["", "\n    ret;"] {
+        let verbatim_x86 = format!(
+            r#"
+asm machine answer() -> u32
+    verbatim
+{{
+    nop;
+    nop;
+    mov eax, 42;{trailing_ret}
+}}
+
+public machine main() crashes? Trap {{
+    match answer() == 42u32 {{ true -> done(), false -> bad() }};
+    machine done() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#
+        );
+        let verbatim_scratch = project::stage(
+            "verbatim-nop-no-inline",
+            &[
+                ("build.omg", NO_INLINING_BUILD),
+                ("main.omg", &verbatim_x86),
+            ],
+        );
+        let image = build_linux_x86_64_image(
+            verbatim_scratch.path(),
+            &[
+                "--build-input",
+                "build.omg",
+                "--build-input",
+                "main.omg",
+                "build.omg",
+            ],
+        );
+        let has_verbatim_called_body = image.windows(5).enumerate().any(|(offset, call)| {
+            if call[0] != 0xe8 {
+                return false;
+            }
+            let displacement = i32::from_le_bytes(call[1..].try_into().unwrap());
+            let Some(start) = (offset + 5).checked_add_signed(displacement as isize) else {
+                return false;
+            };
+            let Some(callee) = image.get(start..) else {
+                return false;
+            };
+            callee
+                .strip_prefix(&[0x90, 0x90])
+                .and_then(|rest| after_write_to_eax(rest, 42))
+                .is_some_and(|tail| tail.first() == Some(&0xc3))
+        });
+        assert!(
+            has_verbatim_called_body,
+            "verbatim asm machine must emit literal [0x90, 0x90] before mov eax, 42; ret (trailing_ret={trailing_ret:?})"
+        );
+    }
+
+    // 3. Verbatim is orthogonal to inlining: under SelectedAcyclicCallInlining, a normal-exit
+    //    verbatim asm machine inlines into its caller while preserving literal [0x90, 0x90, 0xf3, 0x90].
+    let verbatim_inlined_source = r#"
+asm machine answer() -> u32
+    verbatim
+{
+    nop;
+    nop;
+    pause;
+    mov eax, 42;
+}
+
+public machine main() crashes? Trap {
+    match answer() == 42u32 { true -> done(), false -> bad() };
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let inlining_build = build_manifest::hosted_application_manifest(
+        "verbatim_inlined",
+        "|app|::main",
+        &["linux_x86_64"],
+        &[],
+        &["SelectedAcyclicCallInlining"],
+        &[],
+        "",
+    );
+    let inlined_scratch = project::stage(
+        "verbatim-inlined",
+        &[
+            ("build.omg", &inlining_build),
+            ("main.omg", verbatim_inlined_source),
+        ],
+    );
+    let inlined_image = build_linux_x86_64_image(
+        inlined_scratch.path(),
+        &[
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    let has_inlined_verbatim_nops = inlined_image
+        .windows(4)
+        .any(|window| window == [0x90, 0x90, 0xf3, 0x90]);
+    assert!(
+        has_inlined_verbatim_nops,
+        "inlined verbatim asm machine must preserve literal [0x90, 0x90, 0xf3, 0x90] in the final executable"
+    );
+    let has_out_of_line_verbatim_call =
+        inlined_image.windows(5).enumerate().any(|(offset, call)| {
+            if call[0] != 0xe8 {
+                return false;
+            }
+            let displacement = i32::from_le_bytes(call[1..].try_into().unwrap());
+            let Some(start) = (offset + 5).checked_add_signed(displacement as isize) else {
+                return false;
+            };
+            let Some(callee) = inlined_image.get(start..) else {
+                return false;
+            };
+            callee
+                .strip_prefix(&[0x90, 0x90, 0xf3, 0x90])
+                .and_then(|rest| after_write_to_eax(rest, 42))
+                .is_some_and(|tail| tail.first() == Some(&0xc3))
+        });
+    assert!(
+        !has_out_of_line_verbatim_call,
+        "normal-exit verbatim asm machine should inline under SelectedAcyclicCallInlining"
+    );
+
+    // 4. Negative: `verbatim` on an ordinary `machine` rejects cleanly.
+    let verbatim_on_ordinary = r#"
+public machine main()
+    verbatim
+{
+}
+"#;
+    assert_x86_check_refused(verbatim_on_ordinary, &["verbatim"]);
+
+    // 5. Negative: exact-control hardware entry rejects `registers` initializers and implicit `}` completion.
+    let hw_with_registers = r#"
+use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/assembly_model.omg;
+
+asm machine bad_syscall_regs(user_rip: u64, user_rflags: u64, user_rsp: u64)
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+requires user_rip <= 140737488355327u64
+requires user_rflags == 514u64
+requires user_rsp <= 140737488355327u64
+requires |assembly_model|::model_specific_written(3221225601u32, 5348058917240832u64)
+requires |assembly_model|::model_specific_written(3221225602u32, 18446603336221196288u64)
+registers eax = 0u32
+{
+    swapgs;
+    swapgs;
+    sysretq user_rip, user_rflags;
+}
+
+public machine main() {}
+"#;
+    assert_x86_check_refused(
+        hw_with_registers,
+        &["exact-control hardware entry cannot synthesize"],
+    );
+
+    let hw_with_implicit_close = r#"
+use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/assembly_model.omg;
+
+asm machine bad_syscall_implicit(user_rip: u64, user_rflags: u64, user_rsp: u64)
+requires user_rip <= 140737488355327u64
+requires user_rflags == 514u64
+requires user_rsp <= 140737488355327u64
+requires |assembly_model|::model_specific_written(3221225601u32, 5348058917240832u64)
+requires |assembly_model|::model_specific_written(3221225602u32, 18446603336221196288u64)
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    swapgs;
+    mov eax, 0;
+    test eax, eax;
+    jz fast_exit;
+    transition -> bad_close;
+
+    asm machine bad_close {
+        swapgs;
+    }
+
+    asm machine fast_exit {
+        swapgs;
+        sysretq user_rip, user_rflags;
+    }
+}
+
+public machine main() {}
+"#;
+    assert_x86_check_refused(
+        hw_with_implicit_close,
+        &["exact-control hardware entry rejects implicit"],
+    );
+
+    // 6. Both semantic and verbatim `nop;` bodies also run identically in Psi and native.
+    observations::assert_silent_return(
+        || stage_source(&semantic_nop_x86.replace("eax", result_register)),
+        &["main.omg"],
+    );
+    let verbatim_psi_source = r#"
+asm machine answer() -> u32
+    verbatim
+{
+    nop;
+    nop;
+    mov eax, 42;
+}
+
+public machine main() crashes? Trap {
+    match answer() == 42u32 { true -> done(), false -> bad() };
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    observations::assert_silent_return(
+        || stage_source(&verbatim_psi_source.replace("eax", result_register)),
+        &["main.omg"],
+    );
 }

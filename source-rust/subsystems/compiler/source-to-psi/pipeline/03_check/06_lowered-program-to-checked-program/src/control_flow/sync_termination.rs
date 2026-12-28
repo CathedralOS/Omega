@@ -1115,6 +1115,7 @@ mod tests {
         let machine = TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: id::<MachineId>(1),
             attachment: None,
             ranked_scc: None,

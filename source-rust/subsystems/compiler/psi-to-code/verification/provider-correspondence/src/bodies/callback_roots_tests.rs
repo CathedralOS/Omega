@@ -73,6 +73,7 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
             ..MachineContract::empty(ContractId::new(identity).unwrap())
         },
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
     }
 }
 

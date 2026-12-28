@@ -54,6 +54,7 @@ pub(crate) fn parse_body<'tokens, 'source>(
     Ok((
         Some(MachineBody {
             assembly_target_requirement: Default::default(),
+            assembly_verbatim: false,
             statements,
             nested_machines,
         }),

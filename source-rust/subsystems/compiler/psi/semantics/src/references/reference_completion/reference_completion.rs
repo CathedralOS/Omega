@@ -211,6 +211,7 @@ fn reference_disposal_checks_both_edges_to_a_sparse_block() {
         attachment: None,
         ranked_scc: None,
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         call_formations: vec![].into(),
         structural_places: vec![].into(),
         block_entry_claims: vec![].into(),

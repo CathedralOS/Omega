@@ -122,7 +122,7 @@ machine check_static_arg_scan(
 machine check_phase1_blocks_and_calls(
     spec: Stage02ResolveSpec
 ) -> bool8 {
-    let first_check_passed: bool8 = |s2_00|::validate_asm_block_adjacent_and_exit(0u32, 0u32, spec.asm_block_exit, true, 1u32, true, true, 1u32, 0u32) == |s2_00|::ASM_CFG_OK;
+    let first_check_passed: bool8 = |s2_00|::validate_asm_block_adjacent_and_exit(0u32, 0u32, spec.asm_block_exit, true, 1u32, true, true, 1u32, 0u32, true) == |s2_00|::ASM_CFG_OK;
     let check_static_argument_scan_result: bool8 = check_static_arg_scan(spec.machine_arg_count);
     let visible_prefix_count_in_block_result: bool8 = |s2_02|::visible_prefix_count_in_block(spec.enclosing_stmt_ordinal, 2u32) == 5u32;
     let second_check_passed: bool8 = |s2_04|::validate_match_arm_pattern_arity(spec.pattern_component_count, 2u32);

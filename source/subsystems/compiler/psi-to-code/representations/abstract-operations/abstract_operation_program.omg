@@ -137,6 +137,8 @@ public const ADMIT_OP_BYTE_SEQUENCE_EQUAL: u8 = 36;
 public const ADMIT_OP_SCALAR_FLOAT: u8 = 37;
 // Ordered, operand-free hint. Has no SSA destination or memory effect.
 public const ADMIT_OP_CPU_PAUSE: u8 = 38;
+// Operand-free architectural no-op (elided in ordinary machines; emitted 1:1 in `verbatim` assembly).
+public const ADMIT_OP_CPU_NOP: u8 = 39;
 
 // Scalar IEEE-754 floating-point sub-opcodes carried in `immediate_magnitude`
 // (Stage 00) and `auxiliary_kind` (Stages 01..04). Even codes 0..26 operate on
@@ -494,6 +496,7 @@ public data AdmittedFunctionInput [copy] {
     parameter_types: |call_defs|::ScalarTypeSpan;
     result_fields: |call_defs|::ScalarTypeSpan;
     assembly_target_req: u8;
+    assembly_verbatim: bool8;
     result_kind: u8;
     result_scalar_type: u8;
 }
@@ -797,6 +800,7 @@ public data AbstractFunctionEntry [copy] {
     row: |control_defs|::AbstractFunctionRow;
     signature: |call_defs|::AbstractCallSignature;
     assembly_target_req: u8;
+    assembly_verbatim: bool8;
 }
 
 public data AbstractBlockEntry [copy] {

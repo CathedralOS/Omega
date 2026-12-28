@@ -44,12 +44,26 @@ pub(crate) fn emit_prefetch(
 pub(crate) fn emit(
     function: usize,
     row: &LegalizedScalarInstruction,
+    preserve_cpu_nop: bool,
     builder: &mut Builder<'_>,
 ) -> Result<bool, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::RegisterAccess { event, .. } = row.kind else {
         return Ok(false);
     };
     let operation = event.operation();
+    if operation == RegisterOperation::CpuNop {
+        if row.result.is_some() {
+            return Err(SelectedInstructionError::custody());
+        }
+        if !preserve_cpu_nop {
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().copied());
+            return Ok(true);
+        }
+    }
     let keys = builder.constraints;
     let matches_carrier = |scalar, bits| {
         matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
@@ -166,6 +180,7 @@ pub(crate) fn emit(
         RegisterOperation::TimeStampCounterRead => keys.time_stamp_counter_read,
         RegisterOperation::PrefetchRead { .. } => unreachable!(),
         RegisterOperation::CpuPause => keys.cpu_pause,
+        RegisterOperation::CpuNop => keys.cpu_nop,
         RegisterOperation::ProcessorHalt => keys.processor_halt,
         RegisterOperation::SwapGsBase => keys.swap_gs_base,
         RegisterOperation::SoftwareInterrupt(_) => keys.software_interrupt,

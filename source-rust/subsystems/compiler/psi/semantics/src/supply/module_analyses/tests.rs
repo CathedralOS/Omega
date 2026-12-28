@@ -46,6 +46,7 @@ pub(crate) fn machine(identity: u64, operations: Vec<Operation>) -> TerminalMach
     block.operations = operations.into();
     TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: id(identity),
         attachment: None,
         ranked_scc: None,

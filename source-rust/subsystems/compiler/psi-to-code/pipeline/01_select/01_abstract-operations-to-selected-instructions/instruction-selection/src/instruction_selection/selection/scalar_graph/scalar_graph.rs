@@ -556,10 +556,10 @@ pub(crate) fn select_function(
             ..structural::Transport::default()
         },
     };
-    let hardware_entry = input
-        .plan()
-        .function_abi(source.machine)
-        .and_then(|abi| abi.assembly_hardware_entry);
+    let function_abi = input.plan().function_abi(source.machine);
+    let hardware_entry = function_abi.and_then(|abi| abi.assembly_hardware_entry);
+    let preserve_cpu_nop = function_abi
+        .is_some_and(|abi| abi.assembly_verbatim || abi.assembly_hardware_entry.is_some());
     structural::indirect_results::entry(source, environment, &mut builder)?;
     builder.scalar_float_plan = if has_any_scalar_float {
         ieee_float_arithmetic::ScalarFloatPlan::analyze(
@@ -1096,7 +1096,12 @@ pub(crate) fn select_function(
                 }
                 LegalizedScalarInstructionKind::RegisterAccess { .. } => {
                     if register_access::emit_prefetch(function, source, operation, &mut builder)?
-                        || register_access::emit(function, operation, &mut builder)?
+                        || register_access::emit(
+                            function,
+                            operation,
+                            preserve_cpu_nop,
+                            &mut builder,
+                        )?
                     {
                         continue;
                     }

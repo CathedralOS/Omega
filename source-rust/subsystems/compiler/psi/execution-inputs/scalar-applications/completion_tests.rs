@@ -280,6 +280,7 @@ fn target_context_binds_artifact_without_selecting_an_entry_body() {
         attachment: None,
         ranked_scc: None,
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         structural_places: Default::default(),
         block_entry_claims: Default::default(),
         loan_completions: Default::default(),
@@ -760,6 +761,7 @@ fn entry_result_conflicting_carriers_are_rejected() {
             ..MachineContract::empty(ContractId::new(1).unwrap())
         },
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         attachment: None,
         ranked_scc: None,
         call_formations: Default::default(),

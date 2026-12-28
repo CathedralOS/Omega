@@ -1471,6 +1471,7 @@ impl<'a> Remapper<'a> {
             } => {
                 let mapped_event = match event {
                     RegisterAccessEvent::CpuPause => RegisterAccessEvent::CpuPause,
+                    RegisterAccessEvent::CpuNop => RegisterAccessEvent::CpuNop,
                     RegisterAccessEvent::PrefetchRead { source, streaming } => {
                         RegisterAccessEvent::PrefetchRead {
                             source: self.map_fresh_place(*source),

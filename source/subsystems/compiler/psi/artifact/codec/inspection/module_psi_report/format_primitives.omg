@@ -716,10 +716,10 @@ machine write_machine_attachment_by_id(
         true -> {
             let b_start: u64 = machines[found].body.start;
             let b_end: u64 = machines[found].body.blocks_end;
-            match b_end <= semantic.length && b_start <= 18446744073709551606u64 && b_start + 9u64 <= b_end {
+            match b_end <= semantic.length && b_start <= 18446744073709551605u64 && b_start + 10u64 <= b_end {
                 false -> write_slice(cursor, output_bytes, "none"),
                 true -> {
-                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: b_start + 9u64 };
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: b_start + 10u64 };
                     let att: |wire|::ReadOptIdResult = |wire|::read_optional_id(@mutable reader, @semantic[0u64..b_end]);
                     match att.status == |codec|::CODEC_OK {
                         true -> write_attachment_identity(cursor, output_bytes, semantic, identities, types_table, att.present, att.value),

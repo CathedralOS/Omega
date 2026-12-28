@@ -15,8 +15,8 @@ use machine_code::{
 };
 use native_pcc_witness::{
     FUNCTION_FLAG_ADJACENT_TAIL_FALLTHROUGH, FUNCTION_FLAG_CHECKED_ASSEMBLY,
-    FUNCTION_FLAG_CONTAINS_CALL, FunctionWitnessDescriptor, HOME_FLAG_BLOCK_PARAM,
-    HOME_FLAG_ENTRY_PARAM, HOME_FLAG_OP_RESULT, HomeEntry, HomeKind,
+    FUNCTION_FLAG_CONTAINS_CALL, FUNCTION_FLAG_VERBATIM_ASSEMBLY, FunctionWitnessDescriptor,
+    HOME_FLAG_BLOCK_PARAM, HOME_FLAG_ENTRY_PARAM, HOME_FLAG_OP_RESULT, HomeEntry, HomeKind,
     OBLIGATION_FLAG_DOMINATING_BRANCH, OBLIGATION_FLAG_INLINED, OP_SPAN_FLAG_BODY_OP,
     OP_SPAN_FLAG_CALL, OP_SPAN_FLAG_CONTROL, OP_SPAN_FLAG_EPILOGUE, OP_SPAN_FLAG_EXTERNAL_FIXUP,
     OP_SPAN_FLAG_PROLOGUE, OP_SPAN_FLAG_RETURN, OP_SPAN_FLAG_SPILL_OR_COPY, OP_SPAN_FLAG_TAIL_CALL,
@@ -192,6 +192,12 @@ pub(crate) fn capture_function_witness(
     let mut function_flags = 0u16;
     if is_checked_assembly {
         function_flags |= FUNCTION_FLAG_CHECKED_ASSEMBLY;
+    }
+    if contracts
+        .function_abi(selected.machine)
+        .is_some_and(|abi| abi.assembly_verbatim)
+    {
+        function_flags |= FUNCTION_FLAG_VERBATIM_ASSEMBLY;
     }
 
     if let Some(layout) = frame_layout {

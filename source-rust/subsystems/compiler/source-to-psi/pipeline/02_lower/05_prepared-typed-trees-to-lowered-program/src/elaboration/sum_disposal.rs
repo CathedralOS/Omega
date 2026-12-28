@@ -547,6 +547,7 @@ mod tests {
         let mut plain_machine = TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: Default::default(),
+            assembly_verbatim: false,
             id: id(1),
             attachment: None,
             ranked_scc: None,
@@ -710,6 +711,7 @@ mod tests {
             let machine = TerminalMachine {
                 call_formations: Default::default(),
                 assembly_target_requirement: Default::default(),
+                assembly_verbatim: false,
                 id: id(1),
                 attachment: None,
                 ranked_scc: None,

@@ -165,6 +165,7 @@ public data LoweredMachine [copy] {
     block_count: u32;
     local_start: u32;
     local_count: u32;
+    assembly_verbatim: bool8;
 }
 
 public data MachineProgress [copy] {

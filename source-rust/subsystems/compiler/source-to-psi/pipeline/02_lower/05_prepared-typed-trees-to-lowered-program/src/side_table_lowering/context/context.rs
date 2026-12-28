@@ -424,12 +424,14 @@ pub(super) fn trait_defaults(
                 suspend_modality: signature.suspend_modality,
                 block_modality: signature.block_modality,
                 admitted_same_stack_bytes: signature.admitted_same_stack_bytes,
+                assembly_verbatim: body.assembly_verbatim,
                 contracts: signature.contracts,
                 nested_machines: body.nested_machines,
                 ..Machine::default()
             },
             state: syntax_trees::item::State {
                 assembly_target_requirement: body.assembly_target_requirement,
+                assembly_verbatim: body.assembly_verbatim,
                 name: signature.name.clone(),
                 parameters: signature.parameters,
                 return_type: signature.return_type,

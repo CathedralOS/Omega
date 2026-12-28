@@ -1386,6 +1386,9 @@ public machine error_message(
                 |assembly|::Issue::DuplicateRegisters -> |source_text|::append_bytes(out, 0, "an asm machine may declare `registers` only once"),
                 |assembly|::Issue::Registers ->
                     |source_text|::append_bytes(out, 0, "assembly `registers` initialization is only permitted on an independently entered `asm machine`"),
+                |assembly|::Issue::DuplicateVerbatim -> |source_text|::append_bytes(out, 0, "an asm machine may declare `verbatim` only once"),
+                |assembly|::Issue::VerbatimOnNestedBlock ->
+                    |source_text|::append_bytes(out, 0, "`verbatim` applies to the whole `asm machine` declaration, not a nested assembly block"),
                 |assembly|::Issue::MachineClause -> expected_token(source, error, out),
                 |assembly|::Issue::Clause -> expected_token(source, error, out)
             }
@@ -1670,6 +1673,8 @@ machine clause_message(
                 0,
                 "`from <Callback>` delegation is allowed only on relaxed `?` clauses of bodyless `boundary machine` or `boundary trait` declarations"
             ),
+        |clauses|::Issue::VerbatimOnOrdinary -> |source_text|::append_bytes(out, 0, "`verbatim` is valid only on an `asm machine` declaration"),
+        |clauses|::Issue::DuplicateVerbatim -> |source_text|::append_bytes(out, 0, "an asm machine may declare `verbatim` only once"),
         |clauses|::Issue::SignatureRank ->
             |source_text|::append_bytes(
                 out,

@@ -38,6 +38,7 @@ fn machine(identity: u64, boundary: BoundaryMachineId) -> TerminalMachine {
     TerminalMachine {
         id: MachineId::new(identity).unwrap(),
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         attachment: None,
         ranked_scc: None,
         structural_places: Default::default(),

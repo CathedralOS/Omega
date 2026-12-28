@@ -28,6 +28,7 @@ public data ClauseKind [copy] {
     case Blocks;
     case Requires;
     case Ensures;
+    case Verbatim;
     case Crashes(cause: u32, modality: u8);
     case CallbackDelegation(axis: u8, mapped: bool8);
 }
@@ -181,6 +182,7 @@ public data Machine [copy] {
     service_reaches: |spans|::PageHandleSpan;
     service_reach_is_installation_bound: bool8;
     invokes: |spans|::PageHandleSpan;
+    assembly_verbatim: bool8;
     span: |spans|::SyntaxSourceSpan;
 }
 

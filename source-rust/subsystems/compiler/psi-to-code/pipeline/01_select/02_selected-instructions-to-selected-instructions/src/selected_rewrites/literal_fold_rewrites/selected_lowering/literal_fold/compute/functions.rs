@@ -23,7 +23,15 @@ pub(crate) fn derive_function_folds(
     for (function_index, source) in source_plan.functions.iter().enumerate() {
         validate_dense_identifiers(function_index, source)?;
 
-        let actions = derive_actions(source, rows);
+        let actions = if source_plan
+            .contracts
+            .function_abi(source.machine)
+            .is_some_and(|abi| abi.assembly_verbatim || abi.assembly_hardware_entry.is_some())
+        {
+            Vec::new()
+        } else {
+            derive_actions(source, rows)
+        };
         if !actions.is_empty() {
             apply_actions(
                 function_index,

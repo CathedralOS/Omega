@@ -60,6 +60,7 @@ pub(in crate::post_alloc_opt) fn return_scratch(
     if let Some(abi) = contracts.and_then(|contracts| contracts.function_abi(fragment.machine))
         && abi.call_plan.policy.is_aapcs64()
         && abi.call_plan.result.is_none()
+        && !abi.assembly_verbatim
         && abi.assembly_return.is_none()
         && abi.assembly_hardware_entry.is_none()
         && abi.assembly_register_versions.is_empty()

@@ -8701,7 +8701,8 @@ machine lower_instance(
                                     block_start: block_start,
                                     block_count: block_count,
                                     local_start: local_start,
-                                    local_count: local_count
+                                    local_count: local_count,
+                                    assembly_verbatim: declaration.assembly_verbatim
                                 }
                             );
                             let first_comparison: u64 = program.comparison_count;
@@ -8871,6 +8872,7 @@ machine lower_instance(
                     |machines|::ClauseKind::Invokes -> {},
                     |machines|::ClauseKind::Suspends -> {},
                     |machines|::ClauseKind::Blocks -> {},
+                    |machines|::ClauseKind::Verbatim -> {},
                     |machines|::ClauseKind::CallbackDelegation { axis, mapped } -> {
                         let valid_axis: bool8 = axis == |machines|::DELEGATED_AXIS_SUSPENDS || axis == |machines|::DELEGATED_AXIS_BLOCKS || axis == |machines|::DELEGATED_AXIS_CRASH_TRAP
                             || axis == |machines|::DELEGATED_AXIS_CRASH_ABORT || axis == |machines|::DELEGATED_AXIS_TERMINATES;

@@ -350,7 +350,7 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
                 &values,
                 &mut machine_scratch,
             )?;
-            if fuse_loops {
+            if fuse_loops && !machine.assembly_verbatim {
                 loop_fusion::fuse_adjacent_counted_loops(&mut function);
             }
             functions.push(function);
@@ -385,6 +385,14 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
         }
         combined
     };
+    let mut verbatim_machines: Vec<semantic_vocabulary::MachineId> = machines
+        .iter()
+        .filter(|machine| machine.assembly_verbatim)
+        .map(|machine| machine.id)
+        .collect();
+    if verbatim_machines.len() > 1 && !verbatim_machines.is_sorted() {
+        verbatim_machines.sort_unstable();
+    }
     if fuse_loops {
         let mut exposed_machines: Vec<semantic_vocabulary::MachineId> = module
             .interfaces
@@ -404,13 +412,19 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
                 .iter()
                 .map(|descriptor| descriptor.machine),
         );
+        exposed_machines.extend_from_slice(&verbatim_machines);
         loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry, &exposed_machines);
     }
     if hoist_loop_lengths {
+        let verbatim_machines = &verbatim_machines;
         let _ = optimization_core::function_ranges::map_chunks_mut::<Workers, _, _>(
             &mut functions,
             |chunk| {
-                chunk.iter_mut().for_each(loop_lengths::hoist);
+                chunk.iter_mut().for_each(|function| {
+                    if verbatim_machines.binary_search(&function.machine).is_err() {
+                        loop_lengths::hoist(function);
+                    }
+                });
             },
         );
     }

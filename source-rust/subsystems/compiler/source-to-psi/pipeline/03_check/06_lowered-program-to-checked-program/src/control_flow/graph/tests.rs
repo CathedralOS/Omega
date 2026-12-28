@@ -22,6 +22,7 @@ fn fixture(count: usize, edges: &[(usize, usize)]) -> (TerminalMachine, MachineT
     let lowered = TerminalMachine {
         call_formations: Default::default(),
         assembly_target_requirement: Default::default(),
+        assembly_verbatim: false,
         id: MachineId::new(1).unwrap(),
         attachment: None,
         ranked_scc: None,

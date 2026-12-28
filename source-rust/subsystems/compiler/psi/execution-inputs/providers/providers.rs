@@ -593,6 +593,7 @@ mod termination_tests {
             blocks: Default::default(),
             contract,
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             attachment: None,
             ranked_scc: None,
             call_formations: Default::default(),

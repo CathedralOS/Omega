@@ -1217,6 +1217,9 @@ pub(super) fn apply_closure(
     let mut changes = {
         let _phase = monitor.phase("apply_passes");
         let optimize = |(machine, tables): (&mut TerminalMachine, &mut MachineTables)| {
+            if machine.assembly_verbatim {
+                return Recheck::None;
+            }
             let before = machine.clone();
             let obligations = tables.obligations.clone();
             for &pass in passes {

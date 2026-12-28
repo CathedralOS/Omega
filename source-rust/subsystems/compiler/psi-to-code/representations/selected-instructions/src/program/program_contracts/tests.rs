@@ -24,6 +24,7 @@ fn abi() -> LegalizedFunctionAbi {
         assembly_return: None,
         assembly_register_versions: std::sync::Arc::from([]),
         assembly_hardware_entry: None,
+        assembly_verbatim: false,
         machine: MachineId::new(1).unwrap(),
         call_plan: call_plan.clone(),
         entry_scalar_codecs: std::sync::Arc::from([Some(0)]),

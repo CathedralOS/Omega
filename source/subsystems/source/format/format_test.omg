@@ -573,3 +573,22 @@ public machine fmt_invoke_unary_minus_and_comma_separated_attributes(
         trailing_expected.length
     ));
 }
+
+public machine fmt_asm_machine_verbatim_and_implicit_normal_completion(
+    buffers: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+{
+    let verbatim_input: @[u8] = "public asm machine padded_increment(value: u32) -> u32 verbatim registers eax = value { nop; add eax, 1; }\n";
+    let verbatim_expected: @[u8] = "public asm machine padded_increment(\n    value: u32\n) -> u32\n    verbatim\n    registers eax = value\n{\n    nop;\n    add eax, 1;\n}\n";
+    require_true(check_format_exact(buffers, verbatim_input, verbatim_expected));
+
+    let registers_first_input: @[u8] = "asm machine trailing_verbatim(value: u32) -> u32 registers eax = value verbatim { add eax, 1; }\n";
+    let registers_first_expected: @[u8] = "asm machine trailing_verbatim(\n    value: u32\n) -> u32\n    registers eax = value\n    verbatim\n{\n    add eax, 1;\n}\n";
+    require_true(check_format_exact(buffers, registers_first_input, registers_first_expected));
+
+    let implicit_return_input: @[u8] = "asm machine inc(value: u32) -> u32 registers eax = value { add eax, 1; }\n";
+    let implicit_return_expected: @[u8] = "asm machine inc(\n    value: u32\n) -> u32\n    registers eax = value\n{\n    add eax, 1;\n}\n";
+    require_true(check_format_exact(buffers, implicit_return_input, implicit_return_expected));
+}

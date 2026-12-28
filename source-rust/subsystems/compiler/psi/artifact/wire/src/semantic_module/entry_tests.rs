@@ -60,6 +60,7 @@ pub(crate) fn unit_machine(machine: MachineId) -> TerminalMachine {
     let block = BlockId::new(1).unwrap();
     TerminalMachine {
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: machine,
         attachment: None,
         ranked_scc: None,
@@ -144,4 +145,31 @@ fn assembly_catalog_target_demand_survives_wire_and_changes_identity() {
         decode_module(&old),
         Err(CodecError::UnsupportedFormatMarker(164))
     ));
+}
+
+#[test]
+fn assembly_verbatim_and_cpu_nop_survive_wire_and_change_identity() {
+    let machine = MachineId::new(1).unwrap();
+    let mut module = TerminalModule::for_entry(machine);
+    module.machines.push(unit_machine(machine));
+    let plain = encode_module(&module).unwrap();
+
+    module.machines[0].assembly_verbatim = true;
+    let verbatim = encode_module(&module).unwrap();
+    assert_ne!(plain, verbatim);
+    assert_eq!(decode_module(&verbatim).unwrap(), module);
+
+    module.machines[0].blocks[0]
+        .operations
+        .push(terminal_psi::Operation::unsuspended(
+            semantic_vocabulary::OperationId::new(1).unwrap(),
+            terminal_psi::OperationResult::Unit,
+            terminal_psi::OperationKind::RegisterAccess {
+                service: None,
+                event: terminal_psi::RegisterAccessEvent::CpuNop,
+            },
+        ));
+    let with_nop = encode_module(&module).unwrap();
+    assert_ne!(verbatim, with_nop);
+    assert_eq!(decode_module(&with_nop).unwrap(), module);
 }

@@ -820,6 +820,7 @@ mod tests {
         });
         let machine = TerminalMachine {
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: id(1),
             attachment: None,
             ranked_scc: None,

@@ -1251,6 +1251,7 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                         sub(value);
                     }
                     RegisterAccessEvent::CpuPause
+                    | RegisterAccessEvent::CpuNop
                     | RegisterAccessEvent::PrefetchRead { .. }
                     | RegisterAccessEvent::ProcessorHalt
                     | RegisterAccessEvent::SwapGsBase

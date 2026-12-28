@@ -505,6 +505,7 @@ pub struct NativeInstructionSourceRows<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectFunction {
     pub location: published_object::ObjectFunctionLocation,
+    pub assembly_verbatim: bool,
     pub attachment: Option<semantic_vocabulary::StructuralTypeId>,
     pub scalar_abi: Option<target_vocabulary::ScalarFunctionAbi>,
     pub mixed_structural_scalar_abi: Option<target_vocabulary::MixedStructuralScalarFunctionAbi>,

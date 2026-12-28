@@ -385,7 +385,7 @@ fn is_header_clause_start(tokens: &CodeTokens<'_>, token_index: usize) -> bool {
     }
     match token.text {
         "requires" | "ensures" | "satisfies" | "same_stack" | "registers" | "clobbers"
-        | "outcomes" | "selectors" | "where" => true,
+        | "verbatim" | "outcomes" | "selectors" | "where" => true,
         "stack" => {
             tokens
                 .get(token_index + 1)
