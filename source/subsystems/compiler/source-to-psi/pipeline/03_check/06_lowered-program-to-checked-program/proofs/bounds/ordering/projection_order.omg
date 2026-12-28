@@ -628,7 +628,13 @@ machine visit(
             let value: Endpoint = values[cursor];
             let matched: bool8 = match {
                 value.value == 0u32 -> same_guard_subject(value.subject, high.subject),
-                high_is_collection -> same_collection_length(program, history, |bounds|::measured_collection(program, value.value), high.value),
+                high_is_collection ->
+                    same_collection_length(
+                        program,
+                        history,
+                        |bounds|::measured_collection(program, |bounds|::unique_immutable_init(program, value.value)),
+                        high.value
+                    ),
                 _ -> same_count(program, history, value.value, high.value)
             };
             match {

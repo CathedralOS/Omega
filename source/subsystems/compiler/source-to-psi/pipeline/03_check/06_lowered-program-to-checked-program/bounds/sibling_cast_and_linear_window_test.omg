@@ -562,6 +562,7 @@ machine saved_window(
     let other: u32 = |lpir|::append_local(program, 4, view, true, false);
     let saved: u32 = |lpir|::append_local(program, 5, count_type, false, false);
     let limit: u32 = |lpir|::append_local(program, 6, count_type, false, false);
+    let saved_length: u32 = |lpir|::append_local(program, 7, count_type, false, false);
     let entry: u32 = |lpir|::append_block(program);
     let reject: u32 = |lpir|::append_block(program);
     let accept: u32 = |lpir|::append_block(program);
@@ -582,7 +583,12 @@ machine saved_window(
     let beyond_limit: u32 = |lpir|::append_inst(program, entry, comparison, flag, checked_count, checked_limit, 0);
     let second_limit: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LOAD_LOCAL, count_type, limit, 0, 0);
     let length: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_COLLECTION_LENGTH, count_type, source, 0, 0);
-    let beyond_source: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_GT, flag, second_limit, length, 0);
+    _ = |lpir|::append_inst(program, entry, |lpir|::OP_STORE_LOCAL, count_type, saved_length, length, 0);
+    let checked_length: u32 = match read_element {
+        true -> |lpir|::append_inst(program, entry, |lpir|::OP_LOAD_LOCAL, count_type, saved_length, 0, 0),
+        false -> length
+    };
+    let beyond_source: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_GT, flag, second_limit, checked_length, 0);
     let invalid: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LOG_OR, flag, beyond_limit, beyond_source, 0);
     |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, invalid, 0, reject, accept);
     |lpir|::begin_block_insts(program, reject);
@@ -606,7 +612,7 @@ machine saved_window(
     let prefix: u32 = |lpir|::append_inst(program, accept, |lpir|::OP_COLLECTION_WINDOW, view, receiver, 0, stop as u64);
     let size: u32 = |lpir|::append_inst(program, accept, |lpir|::OP_COLLECTION_LENGTH, count_type, prefix, 0, 0);
     |lpir|::set_block_terminator(program, accept, |lpir|::TERM_RETURN, size, 0, 0, 0);
-    _ = |lpir|::append_machine(program, |fixture|::row(998, count_type, |fixture|::frame(0, 3, 5), |fixture|::block_range(0, entry, 3)));
+    _ = |lpir|::append_machine(program, |fixture|::row(998, count_type, |fixture|::frame(0, 3, 6), |fixture|::block_range(0, entry, 3)));
 }
 
 public machine saved_window_twins()
