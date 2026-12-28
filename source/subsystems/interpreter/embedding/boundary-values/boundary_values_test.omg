@@ -2074,3 +2074,65 @@ public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardeni
         @one_segment[..]
     ));
 }
+
+public machine test_entry_results_past_inline_custody_hash_limit_twins()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1,100 requested entry results (> 1,024 inline CUSTODY_HASH_LIMIT) with duplicate rejection negative twin.
+    mutable requests: [|rcer|::EntryResultCarrier; 1100];
+    mutable sorted_slots: [|rcer|::EntryResultSlot; 1100];
+    mutable matched_flags: [bool8; 1100];
+    fill_carriers(@mutable requests[..], 0u64);
+    let ok_build: |rcer|::EntryTableBuildResult = |rcer|::build_entry_result_table_single_pass(
+        true,
+        false,
+        1u32,
+        1u32,
+        0u64,
+        @requests[..],
+        1100u64,
+        @requests[0u64..0u64],
+        0u64,
+        @requests[..],
+        1100u64,
+        @mutable sorted_slots[..],
+        @mutable matched_flags[..]
+    );
+    require_true(ok_build.status == |rcer|::ENTRY_RESULT_OK && ok_build.slot_count == 1100u64);
+    // Negative twin: duplicate value_id at the tail fails closed with ENTRY_RESULT_REPEATED_REQUEST.
+    requests[1099u64].value_id = 1u32;
+    let dup_build: |rcer|::EntryTableBuildResult = |rcer|::build_entry_result_table_single_pass(
+        true,
+        false,
+        1u32,
+        1u32,
+        0u64,
+        @requests[..],
+        1100u64,
+        @requests[0u64..0u64],
+        0u64,
+        @requests[..],
+        1100u64,
+        @mutable sorted_slots[..],
+        @mutable matched_flags[..]
+    );
+    require_true(dup_build.status == |rcer|::ENTRY_RESULT_REPEATED_REQUEST);
+
+    machine fill_carriers(
+        rows: @mutable [|rcer|::EntryResultCarrier],
+        index: u64
+    )
+        requires index <= rows.length && rows.length <= 4096u64
+        terminates by rows.length - index
+    {
+        match index < rows.length {
+            false -> {},
+            true -> {
+                rows[index] = |rcer|::EntryResultCarrier { value_id: (index + 1u64) as u32, scalar_carrier_tag: 1u32, .. };
+                fill_carriers(rows, index + 1u64)
+            }
+        };
+    }
+}

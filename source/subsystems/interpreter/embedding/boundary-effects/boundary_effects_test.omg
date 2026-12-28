@@ -2047,8 +2047,11 @@ public machine test_processor_state_environment_cpu_features_msrs_ports_and_defa
     let observed_mask: u64 = avx_bit | avx2_bit;
     let cr4_key: u32 = 4u32;
 
-    mutable state: |processor_state_and_supplies|::ProcessorStateEnvironment = |processor_state_and_supplies|::processor_state_x86_64();
-    let q_unseeded: |processor_state_and_supplies|::CpuFeatureQueryResult = |processor_state_and_supplies|::processor_state_cpu_supports(
+    mutable state: |processor_state_and_supplies|::ProcessorStateHeader = |processor_state_and_supplies|::processor_state_header_x86_64();
+    mutable system_registers: [|processor_state_and_supplies|::SortedRegisterEntry; 24];
+    mutable model_specific_registers: [|processor_state_and_supplies|::SortedRegisterEntry; 24];
+    mutable port_inputs: [|processor_state_and_supplies|::SortedRegisterEntry; 24];
+    let q_unseeded: |processor_state_and_supplies|::CpuFeatureQueryResult = |processor_state_and_supplies|::processor_state_header_cpu_supports(
         @state,
         policy_guaranteed,
         policy_disabled,
@@ -2057,19 +2060,24 @@ public machine test_processor_state_environment_cpu_features_msrs_ports_and_defa
     );
     require_true(!q_unseeded.known);
 
-    require_true(|processor_state_and_supplies|::processor_state_with_cpu_features(@mutable state, |processor_state_and_supplies|::TARGET_X86_64, observed_mask) == |processor_state_and_supplies|::STATE_OK);
-    require_true(|processor_state_and_supplies|::processor_state_with_system_register(
+    require_true(|processor_state_and_supplies|::processor_state_header_with_cpu_features(
         @mutable state,
+        |processor_state_and_supplies|::TARGET_X86_64,
+        observed_mask
+    ) == |processor_state_and_supplies|::STATE_OK);
+    require_true(|processor_state_and_supplies|::processor_state_header_with_system_register_slice(
+        @mutable state,
+        @mutable system_registers[..],
         cr4_key,
         |processor_state_and_supplies|::TARGET_X86_64,
         false,
         0u64
     ) == |processor_state_and_supplies|::STATE_OK);
-    require_true(|processor_state_and_supplies|::processor_state_supports_system_read(@state, cr4_key));
-    require_true(|processor_state_and_supplies|::processor_state_supports_system_write(@state, cr4_key, true));
-    require_true(!|processor_state_and_supplies|::processor_state_supports_system_write(@state, cr4_key, false));
+    require_true(|processor_state_and_supplies|::processor_state_header_supports_system_read_slice(@state, @system_registers[..], cr4_key));
+    require_true(|processor_state_and_supplies|::processor_state_header_supports_system_write_slice(@state, @system_registers[..], cr4_key, true));
+    require_true(!|processor_state_and_supplies|::processor_state_header_supports_system_write_slice(@state, @system_registers[..], cr4_key, false));
 
-    let q_avx: |processor_state_and_supplies|::CpuFeatureQueryResult = |processor_state_and_supplies|::processor_state_cpu_supports(
+    let q_avx: |processor_state_and_supplies|::CpuFeatureQueryResult = |processor_state_and_supplies|::processor_state_header_cpu_supports(
         @state,
         policy_guaranteed,
         policy_disabled,
@@ -2077,7 +2085,7 @@ public machine test_processor_state_environment_cpu_features_msrs_ports_and_defa
         avx_bit
     );
     require_true(q_avx.known && q_avx.supported);
-    let q_bw: |processor_state_and_supplies|::CpuFeatureQueryResult = |processor_state_and_supplies|::processor_state_cpu_supports(
+    let q_bw: |processor_state_and_supplies|::CpuFeatureQueryResult = |processor_state_and_supplies|::processor_state_header_cpu_supports(
         @state,
         policy_guaranteed,
         policy_disabled,
@@ -2085,7 +2093,7 @@ public machine test_processor_state_environment_cpu_features_msrs_ports_and_defa
         avx512bw_bit
     );
     require_true(q_bw.known && !q_bw.supported);
-    let q_dis: |processor_state_and_supplies|::CpuFeatureQueryResult = |processor_state_and_supplies|::processor_state_cpu_supports(
+    let q_dis: |processor_state_and_supplies|::CpuFeatureQueryResult = |processor_state_and_supplies|::processor_state_header_cpu_supports(
         @state,
         policy_guaranteed,
         policy_disabled,
@@ -2093,7 +2101,7 @@ public machine test_processor_state_environment_cpu_features_msrs_ports_and_defa
         avx512f_bit
     );
     require_true(q_dis.known && !q_dis.supported);
-    let q_rt: |processor_state_and_supplies|::CpuFeatureQueryResult = |processor_state_and_supplies|::processor_state_runtime_cpu_supports(
+    let q_rt: |processor_state_and_supplies|::CpuFeatureQueryResult = |processor_state_and_supplies|::processor_state_header_runtime_cpu_supports(
         @state,
         |processor_state_and_supplies|::TARGET_X86_64,
         avx2_bit
@@ -2101,10 +2109,21 @@ public machine test_processor_state_environment_cpu_features_msrs_ports_and_defa
     require_true(q_rt.known && q_rt.supported);
 
     // Writing CR4 updates the register and clears cached runtime CPU features.
-    require_true(|processor_state_and_supplies|::processor_state_write_system_register(@mutable state, cr4_key, true, true, 1u64));
-    let cr4_after: |processor_state_and_supplies|::SortedRegisterLookup = |processor_state_and_supplies|::processor_state_system_register(@state, cr4_key);
+    require_true(|processor_state_and_supplies|::processor_state_header_write_system_register_slice(
+        @mutable state,
+        @mutable system_registers[..],
+        cr4_key,
+        true,
+        true,
+        1u64
+    ));
+    let cr4_after: |processor_state_and_supplies|::SortedRegisterLookup = |processor_state_and_supplies|::processor_state_header_system_register_slice(
+        @state,
+        @system_registers[..],
+        cr4_key
+    );
     require_true(cr4_after.found && cr4_after.register_value == 1u64);
-    require_true(!|processor_state_and_supplies|::processor_state_cpu_supports(
+    require_true(!|processor_state_and_supplies|::processor_state_header_cpu_supports(
         @state,
         policy_guaranteed,
         policy_disabled,
@@ -2112,46 +2131,67 @@ public machine test_processor_state_environment_cpu_features_msrs_ports_and_defa
         avx_bit
     ).known);
     // Unseeded register write fails.
-    require_true(!|processor_state_and_supplies|::processor_state_write_system_register(@mutable state, 99u32, true, false, 7u64));
+    require_true(!|processor_state_and_supplies|::processor_state_header_write_system_register_slice(
+        @mutable state,
+        @mutable system_registers[..],
+        99u32,
+        true,
+        false,
+        7u64
+    ));
 
     // AArch64 rejects x86_64 CPU features and x86-only port inputs.
-    mutable arm_state: |processor_state_and_supplies|::ProcessorStateEnvironment = |processor_state_and_supplies|::processor_state_aarch64();
-    require_true(|processor_state_and_supplies|::processor_state_with_cpu_features(
+    mutable arm_state: |processor_state_and_supplies|::ProcessorStateHeader = |processor_state_and_supplies|::processor_state_header_aarch64();
+    mutable arm_ports: [|processor_state_and_supplies|::SortedRegisterEntry; 4];
+    require_true(|processor_state_and_supplies|::processor_state_header_with_cpu_features(
         @mutable arm_state,
         |processor_state_and_supplies|::TARGET_X86_64,
         observed_mask
     ) == |processor_state_and_supplies|::STATE_ERR_TARGET_MISMATCH);
-    require_true(|processor_state_and_supplies|::processor_state_with_port_input(@mutable arm_state, 1016u16, 0u8) == |processor_state_and_supplies|::STATE_ERR_REQUIRES_X86_64);
-    require_true(|processor_state_and_supplies|::processor_state_with_interrupt_control(@mutable arm_state) == |processor_state_and_supplies|::STATE_ERR_REQUIRES_X86_64);
+    require_true(|processor_state_and_supplies|::processor_state_header_with_port_input_slice(@mutable arm_state, @mutable arm_ports[..], 1016u16, 0u8) == |processor_state_and_supplies|::STATE_ERR_REQUIRES_X86_64);
+    require_true(|processor_state_and_supplies|::processor_state_header_with_interrupt_control(@mutable arm_state) == |processor_state_and_supplies|::STATE_ERR_REQUIRES_X86_64);
 
     // 2. Mirrors `processor_state_maintains_sorted_msrs_and_ports` (`boundary_effects.rs:894`).
     let efer_msr: u32 = 3221225600u32; // 0xC000_0080
     let apic_msr: u32 = 27u32; // 0x1B
     let com1_port: u16 = 1016u16; // 0x3F8
-    require_true(|processor_state_and_supplies|::processor_state_with_model_specific_register(@mutable state, efer_msr, 1u64) == |processor_state_and_supplies|::STATE_OK);
-    require_true(|processor_state_and_supplies|::processor_state_with_model_specific_register(@mutable state, apic_msr, 2u64) == |processor_state_and_supplies|::STATE_OK);
-    require_true(|processor_state_and_supplies|::processor_state_with_port_input(@mutable state, com1_port, 65u8) == |processor_state_and_supplies|::STATE_OK);
-    require_true(|processor_state_and_supplies|::processor_state_with_interrupt_control(@mutable state) == |processor_state_and_supplies|::STATE_OK);
+    require_true(|processor_state_and_supplies|::processor_state_header_with_msr_slice(@mutable state, @mutable model_specific_registers[..], efer_msr, 1u64) == |processor_state_and_supplies|::STATE_OK);
+    require_true(|processor_state_and_supplies|::processor_state_header_with_msr_slice(@mutable state, @mutable model_specific_registers[..], apic_msr, 2u64) == |processor_state_and_supplies|::STATE_OK);
+    require_true(|processor_state_and_supplies|::processor_state_header_with_port_input_slice(@mutable state, @mutable port_inputs[..], com1_port, 65u8) == |processor_state_and_supplies|::STATE_OK);
+    require_true(|processor_state_and_supplies|::processor_state_header_with_interrupt_control(@mutable state) == |processor_state_and_supplies|::STATE_OK);
     let dt: |processor_state_and_supplies|::DescriptorTableState = zero_value::<|processor_state_and_supplies|::DescriptorTableState>();
-    require_true(|processor_state_and_supplies|::processor_state_with_descriptor_tables(@mutable state, dt) == |processor_state_and_supplies|::STATE_OK);
+    require_true(|processor_state_and_supplies|::processor_state_header_with_descriptor_tables(@mutable state, dt) == |processor_state_and_supplies|::STATE_OK);
 
-    require_true(|processor_state_and_supplies|::processor_state_supports_msrs(@state));
-    require_true(|processor_state_and_supplies|::processor_state_supports_port_read(@state));
-    require_true(|processor_state_and_supplies|::processor_state_supports_interrupt_control(@state));
-    require_true(|processor_state_and_supplies|::processor_state_supports_descriptor_tables(@state));
+    require_true(|processor_state_and_supplies|::processor_state_header_supports_msrs(@state));
+    require_true(|processor_state_and_supplies|::processor_state_header_supports_port_read(@state));
+    require_true(|processor_state_and_supplies|::processor_state_header_supports_interrupt_control(@state));
+    require_true(|processor_state_and_supplies|::processor_state_header_supports_descriptor_tables(@state));
 
-    let m_apic: |processor_state_and_supplies|::SortedRegisterLookup = |processor_state_and_supplies|::processor_state_model_specific_register(@state, apic_msr);
-    let m_efer: |processor_state_and_supplies|::SortedRegisterLookup = |processor_state_and_supplies|::processor_state_model_specific_register(@state, efer_msr);
+    let m_apic: |processor_state_and_supplies|::SortedRegisterLookup = |processor_state_and_supplies|::processor_state_header_msr_slice(
+        @state,
+        @model_specific_registers[..],
+        apic_msr
+    );
+    let m_efer: |processor_state_and_supplies|::SortedRegisterLookup = |processor_state_and_supplies|::processor_state_header_msr_slice(
+        @state,
+        @model_specific_registers[..],
+        efer_msr
+    );
     require_true(m_apic.found && m_apic.register_value == 2u64);
     require_true(m_efer.found && m_efer.register_value == 1u64);
-    require_true(|processor_state_and_supplies|::processor_state_write_model_specific_register(@mutable state, apic_msr, 153u64));
-    require_true(!|processor_state_and_supplies|::processor_state_write_model_specific_register(@mutable state, 999u32, 1u64));
-    let m_apic_after: |processor_state_and_supplies|::SortedRegisterLookup = |processor_state_and_supplies|::processor_state_model_specific_register(
+    require_true(|processor_state_and_supplies|::processor_state_header_write_msr_slice(@mutable state, @mutable model_specific_registers[..], apic_msr, 153u64));
+    require_true(!|processor_state_and_supplies|::processor_state_header_write_msr_slice(@mutable state, @mutable model_specific_registers[..], 999u32, 1u64));
+    let m_apic_after: |processor_state_and_supplies|::SortedRegisterLookup = |processor_state_and_supplies|::processor_state_header_msr_slice(
         @state,
+        @model_specific_registers[..],
         apic_msr
     );
     require_true(m_apic_after.found && m_apic_after.register_value == 153u64);
-    let p_com1: |processor_state_and_supplies|::PortInputLookup = |processor_state_and_supplies|::processor_state_read_port_input(@state, com1_port);
+    let p_com1: |processor_state_and_supplies|::PortInputLookup = |processor_state_and_supplies|::processor_state_header_read_port_input_slice(
+        @state,
+        @port_inputs[..],
+        com1_port
+    );
     require_true(p_com1.found && p_com1.value == 65u8);
 
     // 3. `with_processor_state` supply check and default handler abandonment rule.
@@ -2840,13 +2880,13 @@ public machine test_boundary_results_buffers_loans_storage_and_processor_hardeni
     };
     require_true(|processor_state_and_supplies|::read_segment_selector(dt_with_gs, 99u8) == 0u16);
     require_true(|processor_state_and_supplies|::validate_processor_system_register_install(99u8, 99u8, false) == |processor_state_and_supplies|::STATE_ERR_TARGET_MISMATCH);
-    mutable bad_env: |processor_state_and_supplies|::ProcessorStateEnvironment = zero_value::<|processor_state_and_supplies|::ProcessorStateEnvironment>();
+    mutable bad_env: |processor_state_and_supplies|::ProcessorStateHeader = zero_value::<|processor_state_and_supplies|::ProcessorStateHeader>();
     bad_env.target = 99u8;
     bad_env.has_cpu_features = true;
     bad_env.cpu_feature_mask = 1u64;
-    require_true(|processor_state_and_supplies|::processor_state_with_cpu_features(@mutable bad_env, 99u8, 1u64) == |processor_state_and_supplies|::STATE_ERR_TARGET_MISMATCH);
-    require_true(!|processor_state_and_supplies|::processor_state_runtime_cpu_supports(@bad_env, 99u8, 1u64).known);
-    require_true(!|processor_state_and_supplies|::processor_state_cpu_supports(@bad_env, 1u64, 0u64, 99u8, 1u64).known);
+    require_true(|processor_state_and_supplies|::processor_state_header_with_cpu_features(@mutable bad_env, 99u8, 1u64) == |processor_state_and_supplies|::STATE_ERR_TARGET_MISMATCH);
+    require_true(!|processor_state_and_supplies|::processor_state_header_runtime_cpu_supports(@bad_env, 99u8, 1u64).known);
+    require_true(!|processor_state_and_supplies|::processor_state_header_cpu_supports(@bad_env, 1u64, 0u64, 99u8, 1u64).known);
 }
 
 public machine test_predicate_subgraph_float_operands_custody_and_processor_target_hardening()
@@ -3131,21 +3171,23 @@ public machine test_predicate_subgraph_float_operands_custody_and_processor_targ
     ) == |boundary_results|::RESULT_ERR_MALFORMED);
 
     // 4. processor_state_and_supplies: MSR/port read/write enforce x86_64 target even on forged state.
-    mutable forged_arm: |processor_state_and_supplies|::ProcessorStateEnvironment = |processor_state_and_supplies|::processor_state_aarch64();
+    mutable forged_arm: |processor_state_and_supplies|::ProcessorStateHeader = |processor_state_and_supplies|::processor_state_header_aarch64();
+    mutable forged_msrs: [|processor_state_and_supplies|::SortedRegisterEntry; 2];
+    mutable forged_ports: [|processor_state_and_supplies|::SortedRegisterEntry; 2];
     forged_arm.has_msrs = true;
     forged_arm.msr_count = 1u64;
-    forged_arm.model_specific_registers[0u64] = |processor_state_and_supplies|::SortedRegisterEntry { register_key: 16u32, register_value: 42u64 };
+    forged_msrs[0u64] = |processor_state_and_supplies|::SortedRegisterEntry { register_key: 16u32, register_value: 42u64 };
     forged_arm.has_port_inputs = true;
     forged_arm.port_input_count = 1u64;
-    forged_arm.port_inputs[0u64] = |processor_state_and_supplies|::SortedRegisterEntry { register_key: 100u32, register_value: 7u64 };
-    require_true(!|processor_state_and_supplies|::processor_state_model_specific_register(@forged_arm, 16u32).found);
-    require_true(!|processor_state_and_supplies|::processor_state_write_model_specific_register(@mutable forged_arm, 16u32, 99u64));
-    require_true(!|processor_state_and_supplies|::processor_state_read_port_input(@forged_arm, 100u16).found);
+    forged_ports[0u64] = |processor_state_and_supplies|::SortedRegisterEntry { register_key: 100u32, register_value: 7u64 };
+    require_true(!|processor_state_and_supplies|::processor_state_header_msr_slice(@forged_arm, @forged_msrs[..], 16u32).found);
+    require_true(!|processor_state_and_supplies|::processor_state_header_write_msr_slice(@mutable forged_arm, @mutable forged_msrs[..], 16u32, 99u64));
+    require_true(!|processor_state_and_supplies|::processor_state_header_read_port_input_slice(@forged_arm, @forged_ports[..], 100u16).found);
     // Positive twin on x86_64 succeeds.
     forged_arm.target = |processor_state_and_supplies|::TARGET_X86_64;
-    require_true(|processor_state_and_supplies|::processor_state_model_specific_register(@forged_arm, 16u32).found);
-    require_true(|processor_state_and_supplies|::processor_state_write_model_specific_register(@mutable forged_arm, 16u32, 99u64));
-    require_true(|processor_state_and_supplies|::processor_state_read_port_input(@forged_arm, 100u16).found);
+    require_true(|processor_state_and_supplies|::processor_state_header_msr_slice(@forged_arm, @forged_msrs[..], 16u32).found);
+    require_true(|processor_state_and_supplies|::processor_state_header_write_msr_slice(@mutable forged_arm, @mutable forged_msrs[..], 16u32, 99u64));
+    require_true(|processor_state_and_supplies|::processor_state_header_read_port_input_slice(@forged_arm, @forged_ports[..], 100u16).found);
 }
 
 public machine test_mixed_sum_and_inline_atomic_host_custody()
@@ -3323,4 +3365,139 @@ public machine test_mixed_sum_and_inline_atomic_host_custody()
         @mutable visited_types[..],
         16u64
     ) == |boundary_results|::RESULT_ERR_MALFORMED);
+}
+
+public machine test_unbounded_processor_state_and_proposition_dag_growth_twins()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    // 1. Positive/negative twin past legacy 16-entry ProcessorStateEnvironment cap (24 registers/MSRs/ports).
+    mutable header: |processor_state_and_supplies|::ProcessorStateHeader = |processor_state_and_supplies|::processor_state_header_x86_64();
+    mutable system_registers: [|processor_state_and_supplies|::SortedRegisterEntry; 24];
+    mutable model_specific_registers: [|processor_state_and_supplies|::SortedRegisterEntry; 24];
+    mutable port_inputs: [|processor_state_and_supplies|::SortedRegisterEntry; 24];
+    seed_24_registers(@mutable header, @mutable system_registers[..], @mutable model_specific_registers[..], @mutable port_inputs[..], 0u64);
+    require_true(header.system_register_count == 24u64 && header.msr_count == 24u64 && header.port_input_count == 24u64);
+    let last_sys: |processor_state_and_supplies|::SortedRegisterLookup = |processor_state_and_supplies|::processor_state_header_system_register_slice(
+        @header,
+        @system_registers[..],
+        1023u32
+    );
+    let last_msr: |processor_state_and_supplies|::SortedRegisterLookup = |processor_state_and_supplies|::processor_state_header_msr_slice(
+        @header,
+        @model_specific_registers[..],
+        2023u32
+    );
+    let last_port: |processor_state_and_supplies|::PortInputLookup = |processor_state_and_supplies|::processor_state_header_read_port_input_slice(
+        @header,
+        @port_inputs[..],
+        3023u16
+    );
+    require_true(last_sys.found && last_sys.register_value == 230u64);
+    require_true(last_msr.found && last_msr.register_value == 2300u64);
+    require_true(last_port.found && last_port.value == 23u8);
+    // Negative twin: 25th distinct entry past the 24-slot caller slice fails closed with STATE_ERR_TABLE_FULL.
+    require_true(|processor_state_and_supplies|::processor_state_header_with_system_register_slice(
+        @mutable header,
+        @mutable system_registers[..],
+        9999u32,
+        |processor_state_and_supplies|::TARGET_X86_64,
+        false,
+        1u64
+    ) == |processor_state_and_supplies|::STATE_ERR_TABLE_FULL);
+
+    // 2. Positive/negative twin past the 512-node inline stack fast path in boundary_predicates (600 nodes).
+    mutable nodes: [|boundary_predicates|::PropositionNode; 600];
+    fill_prop_chain(@mutable nodes[..], 0u64);
+    mutable truth_scratch: [u8; 600];
+    mutable bound_scratch: [|boundary_predicates|::BoundScalarEntry; 1];
+    let parameter_tags: [u64; 0] = [];
+    let arguments: [|boundary_predicates|::ScalarArgumentSummary; 0] = [];
+    let roots: [u64; 1] = [599u64];
+    require_true(|boundary_predicates|::validate_input_requirements_with_scratch(
+        @roots[..],
+        1u64,
+        true,
+        @parameter_tags[..],
+        0u64,
+        @arguments[..],
+        0u64,
+        @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
+        @nodes[..]
+    ) == |boundary_predicates|::PRED_STATUS_OK);
+    // Negative twin: flipping leaf 0 to PROP_FALSEHOOD fails the 600-node conjunction chain.
+    nodes[0u64].kind = |boundary_predicates|::PROP_FALSEHOOD;
+    require_true(|boundary_predicates|::validate_input_requirements_with_scratch(
+        @roots[..],
+        1u64,
+        true,
+        @parameter_tags[..],
+        0u64,
+        @arguments[..],
+        0u64,
+        @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
+        @nodes[..]
+    ) == |boundary_predicates|::PRED_ERR_INPUT_REQUIREMENT_FALSE);
+
+    machine seed_24_registers(
+        header: @mutable |processor_state_and_supplies|::ProcessorStateHeader,
+        sys_regs: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
+        msrs: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
+        ports: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
+        index: u64
+    )
+        requires index <= 24u64
+        terminates by 24u64 - index
+        crashes? Trap
+    {
+        match index < 24u64 {
+            false -> {},
+            true -> {
+                let key_offset: u32 = index as u32;
+                require_true(|processor_state_and_supplies|::processor_state_header_with_system_register_slice(
+                    header,
+                    sys_regs,
+                    1000u32 + key_offset,
+                    |processor_state_and_supplies|::TARGET_X86_64,
+                    false,
+                    index * 10u64
+                ) == |processor_state_and_supplies|::STATE_OK);
+                require_true(|processor_state_and_supplies|::processor_state_header_with_msr_slice(header, msrs, 2000u32 + key_offset, index * 100u64) == |processor_state_and_supplies|::STATE_OK);
+                require_true(|processor_state_and_supplies|::processor_state_header_with_port_input_slice(header, ports, (3000u64 + index) as u16, index as u8) == |processor_state_and_supplies|::STATE_OK);
+                seed_24_registers(header, sys_regs, msrs, ports, index + 1u64)
+            }
+        };
+    }
+
+    machine fill_prop_chain(
+        nodes: @mutable [|boundary_predicates|::PropositionNode],
+        index: u64
+    )
+        requires index <= nodes.length
+        terminates by nodes.length - index
+    {
+        match index < nodes.length {
+            false -> {},
+            true -> {
+                nodes[index] = match index == 0u64 {
+                    true -> |boundary_predicates|::PropositionNode {
+                            kind: |boundary_predicates|::PROP_TRUTH,
+                            valid_in_context: true,
+                            ..
+                        },
+                    false ->
+                        |boundary_predicates|::PropositionNode {
+                            kind: |boundary_predicates|::PROP_CONJUNCTION,
+                            valid_in_context: true,
+                            first_child: index - 1u64,
+                            second_child: 0u64,
+                            ..
+                        }
+                };
+                fill_prop_chain(nodes, index + 1u64)
+            }
+        };
+    }
 }

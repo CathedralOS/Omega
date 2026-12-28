@@ -69,8 +69,6 @@ public const GRANT_ROOT_SOURCE_INVENTORY: u8 = 0u8;
 public const GRANT_ROOT_STAGED_OUTPUT: u8 = 1u8;
 public const GRANT_ROOT_OTHER: u8 = 2u8;
 
-public const LINE_BUFFER_CAPACITY: u64 = 1024u64;
-
 public data TextSpan [copy] {
     offset: u64;
     length: u64;
@@ -234,73 +232,14 @@ public data RenderDocumentResult [copy] {
     written_bytes: u64;
 }
 
-public data ReviewEmitterSlice [copy] {
-    mode: u8;
-    status: u8;
-    written_bytes: u64;
-    maximum_bytes: u64;
-    line_len: u64;
-}
-
-public machine emitter_slice_emit_byte(
-    emitter: @mutable ReviewEmitterSlice,
-    line_buffer: @mutable [u8],
-    output_buffer: @mutable [u8],
-    byte: u8
-)
-    reaches none
-{
-    match emitter.status != |document|::DOC_OK {
-        true -> {},
-        false -> {
-            match {
-                emitter.mode == EMIT_MODE_BUFFER -> {
-                    let position: u64 = emitter.written_bytes;
-                    match position < emitter.maximum_bytes && position < output_buffer.length {
-                        true -> {
-                            output_buffer[position] = byte;
-                            emitter.written_bytes = position + 1u64;
-                        },
-                        false -> {
-                            emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
-                        }
-                    }
-                },
-                emitter.mode == EMIT_MODE_MEASURE -> {
-                    let cursor_position: u64 = emitter.written_bytes;
-                    match cursor_position < emitter.maximum_bytes && cursor_position < output_buffer.length {
-                        true -> {
-                            emitter.written_bytes = cursor_position + 1u64;
-                        },
-                        false -> {
-                            emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
-                        }
-                    }
-                },
-                _ -> {
-                    let line_position: u64 = emitter.line_len;
-                    match line_position < line_buffer.length {
-                        true -> {
-                            line_buffer[line_position] = byte;
-                            emitter.line_len = line_position + 1u64;
-                        },
-                        false -> {
-                            emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
-                        }
-                    }
-                }
-            }
-        }
-    };
-}
-
 data ReviewEmitter [copy] {
     mode: u8;
     status: u8;
     written_bytes: u64;
     maximum_bytes: u64;
-    line_buf: [u8; 1024];
     line_len: u64;
+    line_mismatch: bool8;
+    line_is_comparison: bool8;
 }
 
 machine new_emitter(
@@ -309,14 +248,14 @@ machine new_emitter(
 ) -> ReviewEmitter
     reaches none
 {
-    mutable line_buf: [u8; 1024];
     ReviewEmitter {
         mode: mode,
         status: |document|::DOC_OK,
         written_bytes: 0u64,
         maximum_bytes: maximum_bytes,
-        line_buf: line_buf,
-        line_len: 0u64
+        line_len: 0u64,
+        line_mismatch: false,
+        line_is_comparison: true
     }
 }
 
@@ -335,6 +274,8 @@ machine hex_nibble(
 machine emit_byte(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     byte: u8
 )
     reaches none
@@ -366,17 +307,38 @@ machine emit_byte(
                         }
                     }
                 },
+                verifier.status != |document|::DOC_OK -> {
+                    emitter.status = verifier.status;
+                },
+                verifier.generated_bytes >= verifier.maximum_bytes || emitter.line_len == 18446744073709551615u64 -> {
+                    verifier.status = |document|::DOC_ERR_BYTE_LIMIT;
+                    emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
+                },
                 _ -> {
                     let line_position: u64 = emitter.line_len;
-                    match line_position < LINE_BUFFER_CAPACITY {
+                    verifier.generated_bytes = verifier.generated_bytes + 1u64;
+                    let comparison_prefix: [u8; 11] = "comparison ";
+                    match line_position < 11u64 && byte != comparison_prefix[line_position] {
                         true -> {
-                            emitter.line_buf[line_position] = byte;
-                            emitter.line_len = line_position + 1u64;
+                            emitter.line_is_comparison = false;
                         },
-                        false -> {
-                            emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
-                        }
-                    }
+                        false -> {}
+                    };
+                    match !emitter.line_mismatch {
+                        true -> {
+                            let cursor: u64 = verifier.actual_cursor;
+                            let byte_matches: bool8 = cursor <= actual_text.length && line_position < actual_text.length - cursor && actual_text[cursor + line_position] != 10u8
+                                && actual_text[cursor + line_position] == byte;
+                            match !byte_matches {
+                                true -> {
+                                    emitter.line_mismatch = true;
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    };
+                    emitter.line_len = line_position + 1u64;
                 }
             }
         }
@@ -386,15 +348,19 @@ machine emit_byte(
 machine emit_bytes(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     bytes: @[u8]
 )
     reaches none
 {
-    step(emitter, output_buffer, bytes, 0u64)
+    step(emitter, output_buffer, verifier, actual_text, bytes, 0u64)
 
     machine step(
         inner_emitter: @mutable ReviewEmitter,
         inner_out: @mutable [u8],
+        inner_verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+        inner_actual: @[u8],
         source: @[u8],
         byte_index: u64
     )
@@ -404,8 +370,8 @@ machine emit_bytes(
     {
         match byte_index < source.length && inner_emitter.status == |document|::DOC_OK {
             true -> {
-                emit_byte(inner_emitter, inner_out, source[byte_index]);
-                step(inner_emitter, inner_out, source, byte_index + 1u64)
+                emit_byte(inner_emitter, inner_out, inner_verifier, inner_actual, source[byte_index]);
+                step(inner_emitter, inner_out, inner_verifier, inner_actual, source, byte_index + 1u64)
             },
             false -> {}
         };
@@ -415,13 +381,15 @@ machine emit_bytes(
 machine emit_span(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     pool: @[u8],
     span: TextSpan
 )
     reaches none
 {
     match span.offset <= pool.length && span.length <= pool.length - span.offset {
-        true -> emit_bytes(emitter, output_buffer, @pool[span.offset..span.offset + span.length]),
+        true -> emit_bytes(emitter, output_buffer, verifier, actual_text, @pool[span.offset..span.offset + span.length]),
         false -> {
             emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
         }
@@ -431,15 +399,19 @@ machine emit_span(
 machine emit_hex_bytes(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     bytes: @[u8]
 )
     reaches none
 {
-    step(emitter, output_buffer, bytes, 0u64)
+    step(emitter, output_buffer, verifier, actual_text, bytes, 0u64)
 
     machine step(
         inner_emitter: @mutable ReviewEmitter,
         inner_out: @mutable [u8],
+        inner_verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+        inner_actual: @[u8],
         source: @[u8],
         byte_index: u64
     )
@@ -450,9 +422,9 @@ machine emit_hex_bytes(
         match byte_index < source.length && inner_emitter.status == |document|::DOC_OK {
             true -> {
                 let value: u8 = source[byte_index];
-                emit_byte(inner_emitter, inner_out, hex_nibble(value >> 4u8));
-                emit_byte(inner_emitter, inner_out, hex_nibble(value & 15u8));
-                step(inner_emitter, inner_out, source, byte_index + 1u64)
+                emit_byte(inner_emitter, inner_out, inner_verifier, inner_actual, hex_nibble(value >> 4u8));
+                emit_byte(inner_emitter, inner_out, inner_verifier, inner_actual, hex_nibble(value & 15u8));
+                step(inner_emitter, inner_out, inner_verifier, inner_actual, source, byte_index + 1u64)
             },
             false -> {}
         };
@@ -462,16 +434,18 @@ machine emit_hex_bytes(
 machine emit_u64(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     value: u64
 )
     reaches none
 {
     match value == 0u64 {
-        true -> emit_byte(emitter, output_buffer, 48u8),
+        true -> emit_byte(emitter, output_buffer, verifier, actual_text, 48u8),
         false -> {
             mutable digits: [u8; 20];
             let count: u64 = fill_digits(value, @mutable digits, 0u64);
-            emit_reversed(emitter, output_buffer, @digits[..], count)
+            emit_reversed(emitter, output_buffer, verifier, actual_text, @digits[..], count)
         }
     };
 
@@ -499,6 +473,8 @@ machine emit_u64(
     machine emit_reversed(
         inner_emitter: @mutable ReviewEmitter,
         inner_out: @mutable [u8],
+        inner_verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+        inner_actual: @[u8],
         digits: @[u8],
         remaining: u64
     )
@@ -509,8 +485,8 @@ machine emit_u64(
         match remaining > 0u64 && inner_emitter.status == |document|::DOC_OK {
             true -> {
                 let next_index: u64 = remaining - 1u64;
-                emit_byte(inner_emitter, inner_out, digits[next_index]);
-                emit_reversed(inner_emitter, inner_out, digits, next_index)
+                emit_byte(inner_emitter, inner_out, inner_verifier, inner_actual, digits[next_index]);
+                emit_reversed(inner_emitter, inner_out, inner_verifier, inner_actual, digits, next_index)
             },
             false -> {}
         };
@@ -520,43 +496,47 @@ machine emit_u64(
 machine emit_bool(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     flag: bool8
 )
     reaches none
 {
     transition flag {
-        true -> emit_bytes(emitter, output_buffer, "true"),
-        false -> emit_bytes(emitter, output_buffer, "false")
+        true -> emit_bytes(emitter, output_buffer, verifier, actual_text, "true"),
+        false -> emit_bytes(emitter, output_buffer, verifier, actual_text, "false")
     }
 }
 
 machine emit_escaped_byte(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     byte: u8,
     escape_single_quote: bool8
 )
     reaches none
 {
     match {
-        byte == 0u8 -> emit_bytes(emitter, output_buffer, "\\0"),
-        byte == 9u8 -> emit_bytes(emitter, output_buffer, "\\t"),
-        byte == 10u8 -> emit_bytes(emitter, output_buffer, "\\n"),
-        byte == 13u8 -> emit_bytes(emitter, output_buffer, "\\r"),
-        byte == 34u8 -> emit_bytes(emitter, output_buffer, "\\\""),
-        byte == 92u8 -> emit_bytes(emitter, output_buffer, "\\\\"),
-        byte == 39u8 && escape_single_quote -> emit_bytes(emitter, output_buffer, "\\'"),
-        byte >= 32u8 && byte <= 126u8 -> emit_byte(emitter, output_buffer, byte),
-        byte >= 128u8 -> emit_byte(emitter, output_buffer, byte),
+        byte == 0u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "\\0"),
+        byte == 9u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "\\t"),
+        byte == 10u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "\\n"),
+        byte == 13u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "\\r"),
+        byte == 34u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "\\\""),
+        byte == 92u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "\\\\"),
+        byte == 39u8 && escape_single_quote -> emit_bytes(emitter, output_buffer, verifier, actual_text, "\\'"),
+        byte >= 32u8 && byte <= 126u8 -> emit_byte(emitter, output_buffer, verifier, actual_text, byte),
+        byte >= 128u8 -> emit_byte(emitter, output_buffer, verifier, actual_text, byte),
         _ -> {
-            emit_bytes(emitter, output_buffer, "\\u{");
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "\\u{");
             let high_nibble: u8 = byte >> 4u8;
             match high_nibble > 0u8 {
-                true -> emit_byte(emitter, output_buffer, hex_nibble(high_nibble)),
+                true -> emit_byte(emitter, output_buffer, verifier, actual_text, hex_nibble(high_nibble)),
                 false -> {}
             };
-            emit_byte(emitter, output_buffer, hex_nibble(byte & 15u8));
-            emit_byte(emitter, output_buffer, 125u8)
+            emit_byte(emitter, output_buffer, verifier, actual_text, hex_nibble(byte & 15u8));
+            emit_byte(emitter, output_buffer, verifier, actual_text, 125u8)
         }
     };
 }
@@ -564,16 +544,20 @@ machine emit_escaped_byte(
 machine emit_escaped_bytes(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     bytes: @[u8],
     escape_single_quote: bool8
 )
     reaches none
 {
-    step(emitter, output_buffer, bytes, 0u64, escape_single_quote)
+    step(emitter, output_buffer, verifier, actual_text, bytes, 0u64, escape_single_quote)
 
     machine step(
         inner_emitter: @mutable ReviewEmitter,
         inner_out: @mutable [u8],
+        inner_verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+        inner_actual: @[u8],
         source: @[u8],
         byte_index: u64,
         esc_sq: bool8
@@ -584,8 +568,8 @@ machine emit_escaped_bytes(
     {
         match byte_index < source.length && inner_emitter.status == |document|::DOC_OK {
             true -> {
-                emit_escaped_byte(inner_emitter, inner_out, source[byte_index], esc_sq);
-                step(inner_emitter, inner_out, source, byte_index + 1u64, esc_sq)
+                emit_escaped_byte(inner_emitter, inner_out, inner_verifier, inner_actual, source[byte_index], esc_sq);
+                step(inner_emitter, inner_out, inner_verifier, inner_actual, source, byte_index + 1u64, esc_sq)
             },
             false -> {}
         };
@@ -595,6 +579,8 @@ machine emit_escaped_bytes(
 machine emit_escaped_span(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     pool: @[u8],
     span: TextSpan,
     escape_single_quote: bool8
@@ -602,7 +588,7 @@ machine emit_escaped_span(
     reaches none
 {
     match span.offset <= pool.length && span.length <= pool.length - span.offset {
-        true -> emit_escaped_bytes(emitter, output_buffer, @pool[span.offset..span.offset + span.length], escape_single_quote),
+        true -> emit_escaped_bytes(emitter, output_buffer, verifier, actual_text, @pool[span.offset..span.offset + span.length], escape_single_quote),
         false -> {
             emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
         }
@@ -612,14 +598,16 @@ machine emit_escaped_span(
 machine emit_quoted_span(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     pool: @[u8],
     span: TextSpan
 )
     reaches none
 {
-    emit_byte(emitter, output_buffer, 34u8);
-    emit_escaped_span(emitter, output_buffer, pool, span, false);
-    emit_byte(emitter, output_buffer, 34u8)
+    emit_byte(emitter, output_buffer, verifier, actual_text, 34u8);
+    emit_escaped_span(emitter, output_buffer, verifier, actual_text, pool, span, false);
+    emit_byte(emitter, output_buffer, verifier, actual_text, 34u8)
 }
 
 machine emit_newline(
@@ -633,27 +621,87 @@ machine emit_newline(
     match emitter.status != |document|::DOC_OK {
         true -> {},
         false -> {
-            match emitter.mode != EMIT_MODE_VERIFY {
-                true -> emit_byte(emitter, output_buffer, 10u8),
-                false -> {
+            match {
+                emitter.mode != EMIT_MODE_VERIFY -> emit_byte(emitter, output_buffer, verifier, actual_text, 10u8),
+                verifier.status != |document|::DOC_OK -> {
+                    emitter.status = verifier.status;
+                },
+                verifier.generated_bytes >= verifier.maximum_bytes -> {
+                    verifier.status = |document|::DOC_ERR_BYTE_LIMIT;
+                    emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
+                },
+                _ -> {
+                    verifier.generated_bytes = verifier.generated_bytes + 1u64;
+                    let cursor: u64 = verifier.actual_cursor;
                     let line_length: u64 = emitter.line_len;
-                    match line_length <= LINE_BUFFER_CAPACITY {
+                    let was_mismatch: bool8 = emitter.line_mismatch;
+                    let is_comparison: bool8 = line_length >= 11u64 && emitter.line_is_comparison;
+                    emitter.line_len = 0u64;
+                    emitter.line_mismatch = false;
+                    emitter.line_is_comparison = true;
+                    match cursor >= actual_text.length {
                         true -> {
-                            |document|::verify_streaming_line_header(verifier, actual_text, @emitter.line_buf[0u64..line_length]);
-                            emitter.line_len = 0u64;
-                            match verifier.status != |document|::DOC_OK {
-                                true -> {
-                                    emitter.status = verifier.status;
-                                },
-                                false -> {}
-                            }
+                            verifier.status = |document|::DOC_ERR_CHANGED_FINDINGS;
+                            emitter.status = |document|::DOC_ERR_CHANGED_FINDINGS;
                         },
-                        false -> {
-                            emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
-                        }
+                        false ->
+                            match !was_mismatch && line_length < actual_text.length - cursor && actual_text[cursor + line_length] == 10u8 {
+                                true -> {
+                                    verifier.actual_cursor = cursor + line_length + 1u64;
+                                },
+                                false -> {
+                                    let newline_position: u64 = find_line_end(actual_text, cursor);
+                                    match newline_position >= actual_text.length {
+                                        true -> {
+                                            verifier.status = |document|::DOC_ERR_CHANGED_FINDINGS;
+                                            emitter.status = |document|::DOC_ERR_CHANGED_FINDINGS;
+                                        },
+                                        false -> {
+                                            verifier.actual_cursor = newline_position + 1u64;
+                                            match is_comparison {
+                                                true -> {
+                                                    verifier.status = |document|::DOC_ERR_DECISION_FAILED;
+                                                    verifier.decision_error = |decision_model|::DECISION_ERR_WRONG_COMPARISON;
+                                                    emitter.status = |document|::DOC_ERR_DECISION_FAILED;
+                                                },
+                                                false -> {
+                                                    verifier.status = |document|::DOC_ERR_CHANGED_FINDINGS;
+                                                    emitter.status = |document|::DOC_ERR_CHANGED_FINDINGS;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                     }
                 }
             }
+        }
+    };
+}
+
+machine emit_choice_prefix(
+    emitter: @mutable ReviewEmitter,
+    output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
+    subject: |decision_model|::PackagePolicyDecisionSubject
+)
+    reaches none
+{
+    match subject.kind {
+        0u8 -> {
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "decision root-role ");
+        },
+        1u8 -> {
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "decision source-replacement ");
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @subject.digest[..]);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
+        },
+        _ -> {
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "decision row ");
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @subject.digest[..]);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
         }
     };
 }
@@ -670,190 +718,182 @@ machine emit_choice(
 {
     match emitter.status != |document|::DOC_OK {
         true -> {},
-        false -> {
-            match subject.kind {
-                0u8 -> {
-                    emit_bytes(emitter, output_buffer, "decision root-role ");
+        false ->
+            match emitter.mode != EMIT_MODE_VERIFY {
+                true -> {
+                    emit_choice_prefix(emitter, output_buffer, verifier, actual_text, subject);
+                    emit_bytes(emitter, output_buffer, verifier, actual_text, "pending");
+                    emit_byte(emitter, output_buffer, verifier, actual_text, 10u8)
                 },
-                1u8 -> {
-                    emit_bytes(emitter, output_buffer, "decision source-replacement ");
-                    emit_hex_bytes(emitter, output_buffer, @subject.digest[..]);
-                    emit_byte(emitter, output_buffer, 32u8);
-                },
-                _ -> {
-                    emit_bytes(emitter, output_buffer, "decision row ");
-                    emit_hex_bytes(emitter, output_buffer, @subject.digest[..]);
-                    emit_byte(emitter, output_buffer, 32u8);
-                }
-            };
-            match emitter.status != |document|::DOC_OK {
-                true -> {},
                 false -> {
-                    match emitter.mode != EMIT_MODE_VERIFY {
+                    mutable prefix_buf: [u8; 96];
+                    mutable prefix_emitter: ReviewEmitter = new_emitter(EMIT_MODE_BUFFER, 96u64);
+                    emit_choice_prefix(@mutable prefix_emitter, @mutable prefix_buf[..], verifier, actual_text, subject);
+                    let prefix_length: u64 = prefix_emitter.written_bytes;
+                    match prefix_emitter.status == |document|::DOC_OK && prefix_length <= prefix_buf.length {
                         true -> {
-                            emit_bytes(emitter, output_buffer, "pending");
-                            emit_byte(emitter, output_buffer, 10u8)
+                            |document|::verify_streaming_choice_into(verifier, scanned_decisions, actual_text, @prefix_buf[0u64..prefix_length], subject);
+                            match verifier.status != |document|::DOC_OK {
+                                true -> {
+                                    emitter.status = verifier.status;
+                                },
+                                false -> {}
+                            }
                         },
                         false -> {
-                            let prefix_length: u64 = emitter.line_len;
-                            match prefix_length <= LINE_BUFFER_CAPACITY {
-                                true -> {
-                                    |document|::verify_streaming_choice_into(
-                                        verifier,
-                                        scanned_decisions,
-                                        actual_text,
-                                        @emitter.line_buf[0u64..prefix_length],
-                                        subject
-                                    );
-                                    emitter.line_len = 0u64;
-                                    match verifier.status != |document|::DOC_OK {
-                                        true -> {
-                                            emitter.status = verifier.status;
-                                        },
-                                        false -> {}
-                                    }
-                                },
-                                false -> {
-                                    emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
-                                }
-                            }
+                            emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
                         }
                     }
                 }
             }
-        }
     };
 }
 
 machine emit_purpose_name(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     purpose: u8
 )
     reaches none
 {
     transition purpose == PURPOSE_PRODUCT {
-        true -> emit_bytes(emitter, output_buffer, "product"),
-        false -> emit_bytes(emitter, output_buffer, "build")
+        true -> emit_bytes(emitter, output_buffer, verifier, actual_text, "product"),
+        false -> emit_bytes(emitter, output_buffer, verifier, actual_text, "build")
     }
 }
 
 machine emit_role_name(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     role: u8
 )
     reaches none
 {
     transition role {
-        0u8 -> emit_bytes(emitter, output_buffer, "package"),
-        1u8 -> emit_bytes(emitter, output_buffer, "application"),
-        2u8 -> emit_bytes(emitter, output_buffer, "shared_library"),
-        _ -> emit_bytes(emitter, output_buffer, "workspace")
+        0u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "package"),
+        1u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "application"),
+        2u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "shared_library"),
+        _ -> emit_bytes(emitter, output_buffer, verifier, actual_text, "workspace")
     }
 }
 
 machine emit_broken_contract_name(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     contract: u8
 )
     reaches none
 {
     transition contract {
-        0u8 -> emit_bytes(emitter, output_buffer, "dependency-compatibility"),
-        1u8 -> emit_bytes(emitter, output_buffer, "application-activation"),
-        _ -> emit_bytes(emitter, output_buffer, "shared-library-exports")
+        0u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "dependency-compatibility"),
+        1u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "application-activation"),
+        _ -> emit_bytes(emitter, output_buffer, verifier, actual_text, "shared-library-exports")
     }
 }
 
 machine emit_change_kind_name(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     change_kind: u8
 )
     reaches none
 {
     transition change_kind {
-        0u8 -> emit_bytes(emitter, output_buffer, "added"),
-        1u8 -> emit_bytes(emitter, output_buffer, "removed"),
-        _ -> emit_bytes(emitter, output_buffer, "changed")
+        0u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "added"),
+        1u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "removed"),
+        _ -> emit_bytes(emitter, output_buffer, verifier, actual_text, "changed")
     }
 }
 
 machine emit_policy_row_kind_name(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     row_kind: u8
 )
     reaches none
 {
     transition row_kind {
-        0u8 -> emit_bytes(emitter, output_buffer, "header"),
-        1u8 -> emit_bytes(emitter, output_buffer, "public_trait"),
-        2u8 -> emit_bytes(emitter, output_buffer, "public_conformance"),
-        3u8 -> emit_bytes(emitter, output_buffer, "public_domain"),
-        4u8 -> emit_bytes(emitter, output_buffer, "public_proposition"),
-        5u8 -> emit_bytes(emitter, output_buffer, "public_const"),
-        6u8 -> emit_bytes(emitter, output_buffer, "public_operator"),
-        7u8 -> emit_bytes(emitter, output_buffer, "public_data"),
-        8u8 -> emit_bytes(emitter, output_buffer, "callable"),
-        9u8 -> emit_bytes(emitter, output_buffer, "selected_provider_association"),
-        10u8 -> emit_bytes(emitter, output_buffer, "terminal_service"),
-        11u8 -> emit_bytes(emitter, output_buffer, "terminal_permission"),
-        12u8 -> emit_bytes(emitter, output_buffer, "representation_target"),
-        13u8 -> emit_bytes(emitter, output_buffer, "representation_declaration"),
-        14u8 -> emit_bytes(emitter, output_buffer, "representation_availability"),
-        15u8 -> emit_bytes(emitter, output_buffer, "representation_selection"),
-        16u8 -> emit_bytes(emitter, output_buffer, "representation_demand"),
-        17u8 -> emit_bytes(emitter, output_buffer, "external_supply"),
-        18u8 -> emit_bytes(emitter, output_buffer, "dangerous_capability"),
-        19u8 -> emit_bytes(emitter, output_buffer, "dangerous_slack"),
-        20u8 -> emit_bytes(emitter, output_buffer, "semantic_dependency"),
-        21u8 -> emit_bytes(emitter, output_buffer, "symbolic_boundary_demand"),
-        22u8 -> emit_bytes(emitter, output_buffer, "restricted_build_request"),
-        23u8 -> emit_bytes(emitter, output_buffer, "service_audit"),
-        24u8 -> emit_bytes(emitter, output_buffer, "native_binding"),
-        25u8 -> emit_bytes(emitter, output_buffer, "component_assumption"),
-        26u8 -> emit_bytes(emitter, output_buffer, "public_type_alias"),
-        27u8 -> emit_bytes(emitter, output_buffer, "domain_issuance"),
-        _ -> emit_bytes(emitter, output_buffer, "public_mathematical_definition")
+        0u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "header"),
+        1u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "public_trait"),
+        2u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "public_conformance"),
+        3u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "public_domain"),
+        4u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "public_proposition"),
+        5u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "public_const"),
+        6u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "public_operator"),
+        7u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "public_data"),
+        8u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "callable"),
+        9u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "selected_provider_association"),
+        10u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "terminal_service"),
+        11u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "terminal_permission"),
+        12u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "representation_target"),
+        13u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "representation_declaration"),
+        14u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "representation_availability"),
+        15u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "representation_selection"),
+        16u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "representation_demand"),
+        17u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "external_supply"),
+        18u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "dangerous_capability"),
+        19u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "dangerous_slack"),
+        20u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "semantic_dependency"),
+        21u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "symbolic_boundary_demand"),
+        22u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "restricted_build_request"),
+        23u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "service_audit"),
+        24u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "native_binding"),
+        25u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "component_assumption"),
+        26u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "public_type_alias"),
+        27u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "domain_issuance"),
+        _ -> emit_bytes(emitter, output_buffer, verifier, actual_text, "public_mathematical_definition")
     }
 }
 
 machine emit_git_transport_name(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     transport: u8
 )
     reaches none
 {
     transition transport {
-        0u8 -> emit_bytes(emitter, output_buffer, "https"),
-        1u8 -> emit_bytes(emitter, output_buffer, "ssh"),
-        _ -> emit_bytes(emitter, output_buffer, "scp")
+        0u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "https"),
+        1u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "ssh"),
+        _ -> emit_bytes(emitter, output_buffer, verifier, actual_text, "scp")
     }
 }
 
 machine emit_build_operation_name(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     operation_kind: u8
 )
     reaches none
 {
     transition operation_kind {
-        0u8 -> emit_bytes(emitter, output_buffer, "program-launch"),
-        1u8 -> emit_bytes(emitter, output_buffer, "send-datagram"),
-        2u8 -> emit_bytes(emitter, output_buffer, "receive-datagram-reply"),
-        3u8 -> emit_bytes(emitter, output_buffer, "scoped-filesystem-execution"),
-        _ -> emit_bytes(emitter, output_buffer, "unscoped-filesystem-execution")
+        0u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "program-launch"),
+        1u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "send-datagram"),
+        2u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "receive-datagram-reply"),
+        3u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "scoped-filesystem-execution"),
+        _ -> emit_bytes(emitter, output_buffer, verifier, actual_text, "unscoped-filesystem-execution")
     }
 }
 
 machine emit_optional_quoted_str(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     pool: @[u8],
     present: bool8,
     span: TextSpan
@@ -862,17 +902,19 @@ machine emit_optional_quoted_str(
 {
     match present {
         true -> {
-            emit_bytes(emitter, output_buffer, "Some(");
-            emit_quoted_span(emitter, output_buffer, pool, span);
-            emit_byte(emitter, output_buffer, 41u8)
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "Some(");
+            emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, span);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 41u8)
         },
-        false -> emit_bytes(emitter, output_buffer, "None")
+        false -> emit_bytes(emitter, output_buffer, verifier, actual_text, "None")
     };
 }
 
 machine emit_optional_u16(
     emitter: @mutable ReviewEmitter,
     output_buffer: @mutable [u8],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
     present: bool8,
     value: u16
 )
@@ -880,11 +922,11 @@ machine emit_optional_u16(
 {
     match present {
         true -> {
-            emit_bytes(emitter, output_buffer, "Some(");
-            emit_u64(emitter, output_buffer, value as u64);
-            emit_byte(emitter, output_buffer, 41u8)
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "Some(");
+            emit_u64(emitter, output_buffer, verifier, actual_text, value as u64);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 41u8)
         },
-        false -> emit_bytes(emitter, output_buffer, "None")
+        false -> emit_bytes(emitter, output_buffer, verifier, actual_text, "None")
     };
 }
 
@@ -901,56 +943,56 @@ machine emit_source_lineage_line(
 {
     match lineage.kind {
         0u8 -> {
-            emit_bytes(emitter, output_buffer, "github ");
-            emit_quoted_span(emitter, output_buffer, pool, lineage.primary);
-            emit_byte(emitter, output_buffer, 32u8);
-            emit_quoted_span(emitter, output_buffer, pool, lineage.secondary);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "github ");
+            emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, lineage.primary);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
+            emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, lineage.secondary);
         },
         1u8 -> {
-            emit_bytes(emitter, output_buffer, "gitlab ");
-            emit_quoted_span(emitter, output_buffer, pool, lineage.primary);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "gitlab ");
+            emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, lineage.primary);
         },
         2u8 -> {
-            emit_bytes(emitter, output_buffer, "git ");
-            emit_git_transport_name(emitter, output_buffer, lineage.git_transport);
-            emit_byte(emitter, output_buffer, 32u8);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "git ");
+            emit_git_transport_name(emitter, output_buffer, verifier, actual_text, lineage.git_transport);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
             match git_fields_mode == GIT_FIELDS_LABELLED {
-                true -> emit_bytes(emitter, output_buffer, "user "),
+                true -> emit_bytes(emitter, output_buffer, verifier, actual_text, "user "),
                 false -> {}
             };
-            emit_optional_quoted_str(emitter, output_buffer, pool, lineage.has_git_user, lineage.git_user);
-            emit_byte(emitter, output_buffer, 32u8);
+            emit_optional_quoted_str(emitter, output_buffer, verifier, actual_text, pool, lineage.has_git_user, lineage.git_user);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
             match git_fields_mode == GIT_FIELDS_LABELLED {
-                true -> emit_bytes(emitter, output_buffer, "host "),
+                true -> emit_bytes(emitter, output_buffer, verifier, actual_text, "host "),
                 false -> {}
             };
-            emit_quoted_span(emitter, output_buffer, pool, lineage.primary);
-            emit_byte(emitter, output_buffer, 32u8);
+            emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, lineage.primary);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
             match git_fields_mode == GIT_FIELDS_LABELLED {
-                true -> emit_bytes(emitter, output_buffer, "port "),
+                true -> emit_bytes(emitter, output_buffer, verifier, actual_text, "port "),
                 false -> {}
             };
-            emit_optional_u16(emitter, output_buffer, lineage.has_git_port, lineage.git_port);
-            emit_byte(emitter, output_buffer, 32u8);
+            emit_optional_u16(emitter, output_buffer, verifier, actual_text, lineage.has_git_port, lineage.git_port);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
             match git_fields_mode == GIT_FIELDS_LABELLED {
-                true -> emit_bytes(emitter, output_buffer, "path "),
+                true -> emit_bytes(emitter, output_buffer, verifier, actual_text, "path "),
                 false -> {}
             };
-            emit_quoted_span(emitter, output_buffer, pool, lineage.secondary);
+            emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, lineage.secondary);
         },
         3u8 -> {
-            emit_bytes(emitter, output_buffer, "bundled ");
-            emit_quoted_span(emitter, output_buffer, pool, lineage.primary);
-            emit_bytes(emitter, output_buffer, " library ");
-            emit_hex_bytes(emitter, output_buffer, @lineage.library_digest[..]);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "bundled ");
+            emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, lineage.primary);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " library ");
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @lineage.library_digest[..]);
         },
         4u8 -> {
-            emit_bytes(emitter, output_buffer, "workspace ");
-            emit_quoted_span(emitter, output_buffer, pool, lineage.primary);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "workspace ");
+            emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, lineage.primary);
         },
         _ -> {
-            emit_bytes(emitter, output_buffer, "local ");
-            emit_quoted_span(emitter, output_buffer, pool, lineage.primary);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "local ");
+            emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, lineage.primary);
         }
     };
     emit_newline(emitter, output_buffer, verifier, actual_text)
@@ -968,12 +1010,12 @@ machine emit_package_key_line(
 )
     reaches none
 {
-    emit_bytes(emitter, output_buffer, prefix);
-    emit_byte(emitter, output_buffer, 32u8);
-    emit_quoted_span(emitter, output_buffer, pool, key.name);
-    emit_byte(emitter, output_buffer, 32u8);
-    emit_hex_bytes(emitter, output_buffer, @key.identity[..]);
-    emit_byte(emitter, output_buffer, 32u8);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, prefix);
+    emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
+    emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, key.name);
+    emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
+    emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @key.identity[..]);
+    emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
     emit_source_lineage_line(emitter, output_buffer, verifier, actual_text, pool, key.lineage, git_fields_mode)
 }
 
@@ -987,28 +1029,28 @@ machine emit_resolution_line(
 )
     reaches none
 {
-    emit_bytes(emitter, output_buffer, prefix);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, prefix);
     match outcome.kind {
-        0u8 -> emit_bytes(emitter, output_buffer, " none"),
+        0u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, " none"),
         1u8 -> {
-            emit_bytes(emitter, output_buffer, " git commit ");
-            emit_hex_bytes(emitter, output_buffer, @outcome.git_commit[..]);
-            emit_bytes(emitter, output_buffer, " tree ");
-            emit_hex_bytes(emitter, output_buffer, @outcome.git_tree[..]);
-            emit_bytes(emitter, output_buffer, " content ");
-            emit_hex_bytes(emitter, output_buffer, @outcome.content[..]);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " git commit ");
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @outcome.git_commit[..]);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " tree ");
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @outcome.git_tree[..]);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " content ");
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @outcome.content[..]);
         },
         2u8 -> {
-            emit_bytes(emitter, output_buffer, " bundled content ");
-            emit_hex_bytes(emitter, output_buffer, @outcome.content[..]);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " bundled content ");
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @outcome.content[..]);
         },
         3u8 -> {
-            emit_bytes(emitter, output_buffer, " workspace content ");
-            emit_hex_bytes(emitter, output_buffer, @outcome.content[..]);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " workspace content ");
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @outcome.content[..]);
         },
         _ -> {
-            emit_bytes(emitter, output_buffer, " local content ");
-            emit_hex_bytes(emitter, output_buffer, @outcome.content[..]);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " local content ");
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @outcome.content[..]);
         }
     };
     emit_newline(emitter, output_buffer, verifier, actual_text)
@@ -1025,15 +1067,15 @@ machine emit_checked_context_line(
 )
     reaches none
 {
-    emit_bytes(emitter, output_buffer, prefix);
-    emit_bytes(emitter, output_buffer, " occurrence ");
-    emit_purpose_name(emitter, output_buffer, context.purpose);
-    emit_bytes(emitter, output_buffer, " target ");
-    emit_span(emitter, output_buffer, pool, context.target_profile);
-    emit_bytes(emitter, output_buffer, " execution ");
+    emit_bytes(emitter, output_buffer, verifier, actual_text, prefix);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, " occurrence ");
+    emit_purpose_name(emitter, output_buffer, verifier, actual_text, context.purpose);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, " target ");
+    emit_span(emitter, output_buffer, verifier, actual_text, pool, context.target_profile);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, " execution ");
     match context.has_execution_profile {
-        true -> emit_span(emitter, output_buffer, pool, context.execution_profile),
-        false -> emit_bytes(emitter, output_buffer, "none")
+        true -> emit_span(emitter, output_buffer, verifier, actual_text, pool, context.execution_profile),
+        false -> emit_bytes(emitter, output_buffer, verifier, actual_text, "none")
     };
     emit_newline(emitter, output_buffer, verifier, actual_text)
 }
@@ -1053,8 +1095,8 @@ machine emit_optional_context_line(
     match present {
         true -> emit_checked_context_line(emitter, output_buffer, verifier, actual_text, pool, prefix, context),
         false -> {
-            emit_bytes(emitter, output_buffer, prefix);
-            emit_bytes(emitter, output_buffer, " occurrence none");
+            emit_bytes(emitter, output_buffer, verifier, actual_text, prefix);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " occurrence none");
             emit_newline(emitter, output_buffer, verifier, actual_text)
         }
     };
@@ -1072,18 +1114,26 @@ machine emit_dependency_path_line(
 )
     reaches none
 {
-    emit_bytes(emitter, output_buffer, prefix);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, prefix);
     match dep_path.present {
         false -> {
-            emit_bytes(emitter, output_buffer, " none");
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " none");
             emit_newline(emitter, output_buffer, verifier, actual_text)
         },
         true -> {
-            emit_byte(emitter, output_buffer, 32u8);
-            emit_hex_bytes(emitter, output_buffer, @dep_path.root_identity[..]);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @dep_path.root_identity[..]);
             match dep_path.step_offset <= steps.length && dep_path.step_count <= steps.length - dep_path.step_offset {
                 true -> {
-                    emit_steps(emitter, output_buffer, pool, @steps[dep_path.step_offset..dep_path.step_offset + dep_path.step_count], 0u64);
+                    emit_steps(
+                        emitter,
+                        output_buffer,
+                        verifier,
+                        actual_text,
+                        pool,
+                        @steps[dep_path.step_offset..dep_path.step_offset + dep_path.step_count],
+                        0u64
+                    );
                     emit_newline(emitter, output_buffer, verifier, actual_text)
                 },
                 false -> {
@@ -1096,6 +1146,8 @@ machine emit_dependency_path_line(
     machine emit_steps(
         inner_emitter: @mutable ReviewEmitter,
         inner_out: @mutable [u8],
+        inner_verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+        inner_actual: @[u8],
         inner_pool: @[u8],
         all_steps: @[ReviewPathStep],
         step_index: u64
@@ -1107,11 +1159,11 @@ machine emit_dependency_path_line(
         match step_index < all_steps.length && inner_emitter.status == |document|::DOC_OK {
             true -> {
                 let step_item: ReviewPathStep = all_steps[step_index];
-                emit_bytes(inner_emitter, inner_out, " -> ");
-                emit_quoted_span(inner_emitter, inner_out, inner_pool, step_item.alias);
-                emit_byte(inner_emitter, inner_out, 32u8);
-                emit_hex_bytes(inner_emitter, inner_out, @step_item.target_identity[..]);
-                emit_steps(inner_emitter, inner_out, inner_pool, all_steps, step_index + 1u64)
+                emit_bytes(inner_emitter, inner_out, inner_verifier, inner_actual, " -> ");
+                emit_quoted_span(inner_emitter, inner_out, inner_verifier, inner_actual, inner_pool, step_item.alias);
+                emit_byte(inner_emitter, inner_out, inner_verifier, inner_actual, 32u8);
+                emit_hex_bytes(inner_emitter, inner_out, inner_verifier, inner_actual, @step_item.target_identity[..]);
+                emit_steps(inner_emitter, inner_out, inner_verifier, inner_actual, inner_pool, all_steps, step_index + 1u64)
             },
             false -> {}
         };
@@ -1130,17 +1182,17 @@ machine emit_purposes_line(
 )
     reaches none
 {
-    emit_bytes(emitter, output_buffer, prefix);
-    emit_bytes(emitter, output_buffer, " purposes");
+    emit_bytes(emitter, output_buffer, verifier, actual_text, prefix);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, " purposes");
     match count == 0u64 {
         true -> {
-            emit_bytes(emitter, output_buffer, " none");
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " none");
             emit_newline(emitter, output_buffer, verifier, actual_text)
         },
         false -> {
             match offset <= contexts.length && count <= contexts.length - offset {
                 true -> {
-                    emit_loop(emitter, output_buffer, @contexts[offset..offset + count], 0u64);
+                    emit_loop(emitter, output_buffer, verifier, actual_text, @contexts[offset..offset + count], 0u64);
                     emit_newline(emitter, output_buffer, verifier, actual_text)
                 },
                 false -> {
@@ -1153,6 +1205,8 @@ machine emit_purposes_line(
     machine emit_loop(
         inner_emitter: @mutable ReviewEmitter,
         inner_out: @mutable [u8],
+        inner_verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+        inner_actual: @[u8],
         all_contexts: @[ReviewCheckedContext],
         context_index: u64
     )
@@ -1162,9 +1216,9 @@ machine emit_purposes_line(
     {
         match context_index < all_contexts.length && inner_emitter.status == |document|::DOC_OK {
             true -> {
-                emit_byte(inner_emitter, inner_out, 32u8);
-                emit_purpose_name(inner_emitter, inner_out, all_contexts[context_index].purpose);
-                emit_loop(inner_emitter, inner_out, all_contexts, context_index + 1u64)
+                emit_byte(inner_emitter, inner_out, inner_verifier, inner_actual, 32u8);
+                emit_purpose_name(inner_emitter, inner_out, inner_verifier, inner_actual, all_contexts[context_index].purpose);
+                emit_loop(inner_emitter, inner_out, inner_verifier, inner_actual, all_contexts, context_index + 1u64)
             },
             false -> {}
         };
@@ -1210,8 +1264,8 @@ machine emit_quoted_span_lines_loop(
 {
     match span_index < spans.length && emitter.status == |document|::DOC_OK {
         true -> {
-            emit_bytes(emitter, output_buffer, prefix);
-            emit_quoted_span(emitter, output_buffer, pool, spans[span_index]);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, prefix);
+            emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, spans[span_index]);
             emit_newline(emitter, output_buffer, verifier, actual_text);
             emit_quoted_span_lines_loop(emitter, output_buffer, verifier, actual_text, pool, spans, prefix, span_index + 1u64)
         },
@@ -1235,8 +1289,8 @@ machine emit_raw_span_lines_loop(
 {
     match span_index < spans.length && emitter.status == |document|::DOC_OK {
         true -> {
-            emit_bytes(emitter, output_buffer, prefix);
-            emit_span(emitter, output_buffer, pool, spans[span_index]);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, prefix);
+            emit_span(emitter, output_buffer, verifier, actual_text, pool, spans[span_index]);
             emit_newline(emitter, output_buffer, verifier, actual_text);
             emit_raw_span_lines_loop(emitter, output_buffer, verifier, actual_text, pool, spans, prefix, span_index + 1u64)
         },
@@ -1254,26 +1308,26 @@ machine emit_build_grant_line(
 )
     reaches none
 {
-    emit_bytes(emitter, output_buffer, access);
-    emit_byte(emitter, output_buffer, 32u8);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, access);
+    emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
     match grant.root_kind {
-        0u8 -> emit_bytes(emitter, output_buffer, "source-inventory"),
-        1u8 -> emit_bytes(emitter, output_buffer, "staged-output"),
+        0u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "source-inventory"),
+        1u8 -> emit_bytes(emitter, output_buffer, verifier, actual_text, "staged-output"),
         _ -> {
-            emit_bytes(emitter, output_buffer, "grant-root-");
-            emit_u64(emitter, output_buffer, grant.other_identity);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "grant-root-");
+            emit_u64(emitter, output_buffer, verifier, actual_text, grant.other_identity);
         }
     };
     match grant.narrowed {
-        true -> emit_bytes(emitter, output_buffer, " narrowed"),
+        true -> emit_bytes(emitter, output_buffer, verifier, actual_text, " narrowed"),
         false -> {}
     };
     match grant.has_captured {
         true -> {
-            emit_bytes(emitter, output_buffer, " captured entries=");
-            emit_u64(emitter, output_buffer, grant.captured_entries);
-            emit_bytes(emitter, output_buffer, " bytes=");
-            emit_u64(emitter, output_buffer, grant.captured_file_bytes);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " captured entries=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, grant.captured_entries);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " bytes=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, grant.captured_file_bytes);
         },
         false -> {}
     };
@@ -1314,14 +1368,14 @@ machine emit_build_request_block(
 )
     reaches none
 {
-    emit_bytes(emitter, output_buffer, "build-request ");
-    emit_build_operation_name(emitter, output_buffer, review_build_request.operation_kind);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "build-request ");
+    emit_build_operation_name(emitter, output_buffer, verifier, actual_text, review_build_request.operation_kind);
     emit_newline(emitter, output_buffer, verifier, actual_text);
 
     match review_build_request.has_call_path {
         true -> {
-            emit_bytes(emitter, output_buffer, "call-path ");
-            emit_escaped_span(emitter, output_buffer, pool, review_build_request.call_path, true);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "call-path ");
+            emit_escaped_span(emitter, output_buffer, verifier, actual_text, pool, review_build_request.call_path, true);
             emit_newline(emitter, output_buffer, verifier, actual_text);
         },
         false -> {}
@@ -1329,9 +1383,9 @@ machine emit_build_request_block(
 
     match review_build_request.operation_kind == BUILD_OP_SEND_DATAGRAM || review_build_request.operation_kind == BUILD_OP_RECEIVE_DATAGRAM_REPLY {
         true -> {
-            emit_bytes(emitter, output_buffer, "physical-authority HostNetworkStack");
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "physical-authority HostNetworkStack");
             emit_newline(emitter, output_buffer, verifier, actual_text);
-            emit_bytes(emitter, output_buffer, "physical-authority OffMachineNetworkTransmit");
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "physical-authority OffMachineNetworkTransmit");
             emit_newline(emitter, output_buffer, verifier, actual_text);
         },
         false -> {}
@@ -1339,12 +1393,12 @@ machine emit_build_request_block(
 
     match review_build_request.operation_kind == BUILD_OP_PROGRAM_LAUNCH {
         true -> {
-            emit_bytes(emitter, output_buffer, "program ");
-            emit_quoted_span(emitter, output_buffer, pool, review_build_request.program_logical_path);
-            emit_bytes(emitter, output_buffer, " sha256 ");
-            emit_hex_bytes(emitter, output_buffer, @review_build_request.program_image_sha256[..]);
-            emit_bytes(emitter, output_buffer, " timeout-ms ");
-            emit_u64(emitter, output_buffer, review_build_request.program_timeout_ms);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "program ");
+            emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, review_build_request.program_logical_path);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " sha256 ");
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @review_build_request.program_image_sha256[..]);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " timeout-ms ");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.program_timeout_ms);
             emit_newline(emitter, output_buffer, verifier, actual_text);
             match review_build_request.program_read_offset <= path_spans.length && review_build_request.program_read_count <= path_spans.length - review_build_request.program_read_offset {
                 true ->
@@ -1415,42 +1469,42 @@ machine emit_build_request_block(
 
     match review_build_request.has_fs_sponsor {
         true -> {
-            emit_bytes(emitter, output_buffer, "bounds filesystem-sponsor entries=");
-            emit_u64(emitter, output_buffer, review_build_request.fs_maximum_entries);
-            emit_bytes(emitter, output_buffer, " logical-bytes=");
-            emit_u64(emitter, output_buffer, review_build_request.fs_maximum_total_logical_bytes);
-            emit_bytes(emitter, output_buffer, " extent=");
-            emit_u64(emitter, output_buffer, review_build_request.fs_maximum_object_extent);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "bounds filesystem-sponsor entries=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.fs_maximum_entries);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " logical-bytes=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.fs_maximum_total_logical_bytes);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " extent=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.fs_maximum_object_extent);
             emit_newline(emitter, output_buffer, verifier, actual_text);
         },
         false -> {
-            emit_bytes(emitter, output_buffer, "bounds filesystem-sponsor none");
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "bounds filesystem-sponsor none");
             emit_newline(emitter, output_buffer, verifier, actual_text);
         }
     };
 
     match review_build_request.has_eval_sponsor {
         true -> {
-            emit_bytes(emitter, output_buffer, "bounds evaluation-sponsor work=");
-            emit_u64(emitter, output_buffer, review_build_request.eval_work_budget);
-            emit_bytes(emitter, output_buffer, " log-bytes=");
-            emit_u64(emitter, output_buffer, review_build_request.eval_maximum_build_log_bytes);
-            emit_bytes(emitter, output_buffer, " filesystem-attempts=");
-            emit_u64(emitter, output_buffer, review_build_request.eval_maximum_fs_attempts);
-            emit_bytes(emitter, output_buffer, " filesystem-handles=");
-            emit_u64(emitter, output_buffer, review_build_request.eval_maximum_live_fs_handles);
-            emit_bytes(emitter, output_buffer, " live-cells=");
-            emit_u64(emitter, output_buffer, review_build_request.eval_maximum_live_cells);
-            emit_bytes(emitter, output_buffer, " live-text-bytes=");
-            emit_u64(emitter, output_buffer, review_build_request.eval_maximum_live_text_bytes);
-            emit_bytes(emitter, output_buffer, " result-cells=");
-            emit_u64(emitter, output_buffer, review_build_request.eval_maximum_result_cells);
-            emit_bytes(emitter, output_buffer, " result-text-bytes=");
-            emit_u64(emitter, output_buffer, review_build_request.eval_maximum_result_text_bytes);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "bounds evaluation-sponsor work=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.eval_work_budget);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " log-bytes=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.eval_maximum_build_log_bytes);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " filesystem-attempts=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.eval_maximum_fs_attempts);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " filesystem-handles=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.eval_maximum_live_fs_handles);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " live-cells=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.eval_maximum_live_cells);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " live-text-bytes=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.eval_maximum_live_text_bytes);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " result-cells=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.eval_maximum_result_cells);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " result-text-bytes=");
+            emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.eval_maximum_result_text_bytes);
             emit_newline(emitter, output_buffer, verifier, actual_text);
         },
         false -> {
-            emit_bytes(emitter, output_buffer, "bounds evaluation-sponsor none");
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "bounds evaluation-sponsor none");
             emit_newline(emitter, output_buffer, verifier, actual_text);
         }
     };
@@ -1472,25 +1526,25 @@ machine emit_build_request_block(
         }
     };
 
-    emit_bytes(emitter, output_buffer, "artifact-only ");
-    emit_bool(emitter, output_buffer, review_build_request.artifact_only);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "artifact-only ");
+    emit_bool(emitter, output_buffer, verifier, actual_text, review_build_request.artifact_only);
     emit_newline(emitter, output_buffer, verifier, actual_text);
 
-    emit_bytes(emitter, output_buffer, "build-profile ");
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "build-profile ");
     match review_build_request.has_build_profile {
-        true -> emit_span(emitter, output_buffer, pool, review_build_request.build_profile),
-        false -> emit_bytes(emitter, output_buffer, "none")
+        true -> emit_span(emitter, output_buffer, verifier, actual_text, pool, review_build_request.build_profile),
+        false -> emit_bytes(emitter, output_buffer, verifier, actual_text, "none")
     };
     emit_newline(emitter, output_buffer, verifier, actual_text);
 
-    emit_bytes(emitter, output_buffer, "target ");
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "target ");
     match review_build_request.has_target_profile {
-        true -> emit_span(emitter, output_buffer, pool, review_build_request.target_profile),
-        false -> emit_bytes(emitter, output_buffer, "none")
+        true -> emit_span(emitter, output_buffer, verifier, actual_text, pool, review_build_request.target_profile),
+        false -> emit_bytes(emitter, output_buffer, verifier, actual_text, "none")
     };
     emit_newline(emitter, output_buffer, verifier, actual_text);
 
-    emit_bytes(emitter, output_buffer, "end-build-request");
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "end-build-request");
     emit_newline(emitter, output_buffer, verifier, actual_text)
 }
 
@@ -1556,9 +1610,9 @@ machine emit_prefixed_policy_lines(
     match position < canonical_text.length && max_lines > 0u64 && emitter.status == |document|::DOC_OK {
         true -> {
             let line_end: u64 = find_line_end(canonical_text, position);
-            emit_bytes(emitter, output_buffer, prefix);
-            emit_byte(emitter, output_buffer, 32u8);
-            emit_bytes(emitter, output_buffer, @canonical_text[position..line_end]);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, prefix);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, @canonical_text[position..line_end]);
             emit_newline(emitter, output_buffer, verifier, actual_text);
             match line_end < canonical_text.length {
                 true -> emit_prefixed_policy_lines(emitter, output_buffer, verifier, actual_text, prefix, canonical_text, line_end + 1u64, max_lines - 1u64),
@@ -1583,8 +1637,8 @@ machine emit_policy_section(
 {
     match present {
         false -> {
-            emit_bytes(emitter, output_buffer, prefix);
-            emit_bytes(emitter, output_buffer, " none");
+            emit_bytes(emitter, output_buffer, verifier, actual_text, prefix);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, " none");
             emit_newline(emitter, output_buffer, verifier, actual_text)
         },
         true -> {
@@ -1625,15 +1679,15 @@ machine emit_policy_rows_loop(
     match row_index < rows.length && emitter.status == |document|::DOC_OK {
         true -> {
             let row: ReviewPolicyRowChange = rows[row_index];
-            emit_bytes(emitter, output_buffer, "change ");
-            emit_policy_row_kind_name(emitter, output_buffer, row.row_kind);
-            emit_byte(emitter, output_buffer, 32u8);
-            emit_change_kind_name(emitter, output_buffer, row.change_kind);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "change ");
+            emit_policy_row_kind_name(emitter, output_buffer, verifier, actual_text, row.row_kind);
+            emit_byte(emitter, output_buffer, verifier, actual_text, 32u8);
+            emit_change_kind_name(emitter, output_buffer, verifier, actual_text, row.change_kind);
             emit_newline(emitter, output_buffer, verifier, actual_text);
             emit_optional_context_line(emitter, output_buffer, verifier, actual_text, pool, "-", row.has_baseline_context, row.baseline_context);
             emit_optional_context_line(emitter, output_buffer, verifier, actual_text, pool, "+", row.has_candidate_context, row.candidate_context);
-            emit_bytes(emitter, output_buffer, "audit-recommended ");
-            emit_bool(emitter, output_buffer, row.audit_recommended);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "audit-recommended ");
+            emit_bool(emitter, output_buffer, verifier, actual_text, row.audit_recommended);
             emit_newline(emitter, output_buffer, verifier, actual_text);
             emit_policy_section(emitter, output_buffer, verifier, actual_text, pool, "-", row.has_baseline_text, row.baseline_text);
             emit_policy_section(emitter, output_buffer, verifier, actual_text, pool, "+", row.has_candidate_text, row.candidate_text);
@@ -1673,20 +1727,20 @@ machine emit_replacements_loop(
         true -> {
             let rep: ReviewSourceReplacement = replacements[replacement_index];
             emit_newline(emitter, output_buffer, verifier, actual_text);
-            emit_bytes(emitter, output_buffer, "source-replacement");
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "source-replacement");
             emit_newline(emitter, output_buffer, verifier, actual_text);
             match rep.site_kind == REPLACEMENT_SITE_ROOT {
                 true -> {
-                    emit_bytes(emitter, output_buffer, "binding root");
+                    emit_bytes(emitter, output_buffer, verifier, actual_text, "binding root");
                     emit_newline(emitter, output_buffer, verifier, actual_text);
                 },
                 false -> {
                     emit_package_key_line(emitter, output_buffer, verifier, actual_text, pool, "requester", rep.requester, GIT_FIELDS_POSITIONAL);
-                    emit_bytes(emitter, output_buffer, "purpose ");
-                    emit_purpose_name(emitter, output_buffer, rep.purpose);
+                    emit_bytes(emitter, output_buffer, verifier, actual_text, "purpose ");
+                    emit_purpose_name(emitter, output_buffer, verifier, actual_text, rep.purpose);
                     emit_newline(emitter, output_buffer, verifier, actual_text);
-                    emit_bytes(emitter, output_buffer, "binding ");
-                    emit_quoted_span(emitter, output_buffer, pool, rep.binding_alias);
+                    emit_bytes(emitter, output_buffer, verifier, actual_text, "binding ");
+                    emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, rep.binding_alias);
                     emit_newline(emitter, output_buffer, verifier, actual_text);
                 }
             };
@@ -1790,17 +1844,17 @@ machine emit_packages_loop(
                     emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
                 }
             };
-            emit_bytes(emitter, output_buffer, "occurrence-contexts-changed ");
-            emit_bool(emitter, output_buffer, review_package_change.occurrence_contexts_changed);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "occurrence-contexts-changed ");
+            emit_bool(emitter, output_buffer, verifier, actual_text, review_package_change.occurrence_contexts_changed);
             emit_newline(emitter, output_buffer, verifier, actual_text);
-            emit_bytes(emitter, output_buffer, "source-changed ");
-            emit_bool(emitter, output_buffer, review_package_change.source_changed);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "source-changed ");
+            emit_bool(emitter, output_buffer, verifier, actual_text, review_package_change.source_changed);
             emit_newline(emitter, output_buffer, verifier, actual_text);
-            emit_bytes(emitter, output_buffer, "source-association-changed ");
-            emit_bool(emitter, output_buffer, review_package_change.source_association_changed);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "source-association-changed ");
+            emit_bool(emitter, output_buffer, verifier, actual_text, review_package_change.source_association_changed);
             emit_newline(emitter, output_buffer, verifier, actual_text);
-            emit_bytes(emitter, output_buffer, "audit-recommended ");
-            emit_bool(emitter, output_buffer, review_package_change.audit_recommended);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "audit-recommended ");
+            emit_bool(emitter, output_buffer, verifier, actual_text, review_package_change.audit_recommended);
             emit_newline(emitter, output_buffer, verifier, actual_text);
             match review_package_change.build_request_offset <= build_requests.length && review_package_change.build_request_count <= build_requests.length - review_package_change.build_request_offset {
                 true ->
@@ -1835,7 +1889,7 @@ machine emit_packages_loop(
                     emitter.status = |document|::DOC_ERR_BYTE_LIMIT;
                 }
             };
-            emit_bytes(emitter, output_buffer, "end-package");
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "end-package");
             emit_newline(emitter, output_buffer, verifier, actual_text);
             emit_packages_loop(
                 emitter,
@@ -1877,40 +1931,40 @@ machine emit_change_set_document(
 )
     reaches none
 {
-    emit_bytes(emitter, output_buffer, "omega-package-review 1");
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "omega-package-review 1");
     emit_newline(emitter, output_buffer, verifier, actual_text);
-    emit_bytes(emitter, output_buffer, "comparison ");
-    emit_hex_bytes(emitter, output_buffer, @header.comparison[..]);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "comparison ");
+    emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @header.comparison[..]);
     emit_newline(emitter, output_buffer, verifier, actual_text);
-    emit_bytes(emitter, output_buffer, "# Edit each pending decision to accept or reject. Findings are generated.");
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "# Edit each pending decision to accept or reject. Findings are generated.");
     emit_newline(emitter, output_buffer, verifier, actual_text);
-    emit_bytes(emitter, output_buffer, "# Decisions record project acceptance, not proof that an audit occurred.");
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "# Decisions record project acceptance, not proof that an audit occurred.");
     emit_newline(emitter, output_buffer, verifier, actual_text);
-    emit_bytes(emitter, output_buffer, "baseline ");
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "baseline ");
     match header.has_baseline_source_subject {
-        true -> emit_hex_bytes(emitter, output_buffer, @header.baseline_source_subject[..]),
-        false -> emit_bytes(emitter, output_buffer, "none")
+        true -> emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @header.baseline_source_subject[..]),
+        false -> emit_bytes(emitter, output_buffer, verifier, actual_text, "none")
     };
     emit_newline(emitter, output_buffer, verifier, actual_text);
-    emit_bytes(emitter, output_buffer, "candidate ");
-    emit_hex_bytes(emitter, output_buffer, @header.candidate_source_subject[..]);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "candidate ");
+    emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @header.candidate_source_subject[..]);
     emit_newline(emitter, output_buffer, verifier, actual_text);
-    emit_bytes(emitter, output_buffer, "audit-recommended ");
-    emit_bool(emitter, output_buffer, header.audit_recommended);
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "audit-recommended ");
+    emit_bool(emitter, output_buffer, verifier, actual_text, header.audit_recommended);
     emit_newline(emitter, output_buffer, verifier, actual_text);
 
     match header.root_role_change.present {
         true -> {
             emit_newline(emitter, output_buffer, verifier, actual_text);
-            emit_bytes(emitter, output_buffer, "root-role-change ");
-            emit_broken_contract_name(emitter, output_buffer, header.root_role_change.broken_contract);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "root-role-change ");
+            emit_broken_contract_name(emitter, output_buffer, verifier, actual_text, header.root_role_change.broken_contract);
             emit_newline(emitter, output_buffer, verifier, actual_text);
             emit_package_key_line(emitter, output_buffer, verifier, actual_text, pool, "root", header.root_role_change.root, GIT_FIELDS_POSITIONAL);
-            emit_bytes(emitter, output_buffer, "- role ");
-            emit_role_name(emitter, output_buffer, header.root_role_change.baseline_role);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "- role ");
+            emit_role_name(emitter, output_buffer, verifier, actual_text, header.root_role_change.baseline_role);
             emit_newline(emitter, output_buffer, verifier, actual_text);
-            emit_bytes(emitter, output_buffer, "+ role ");
-            emit_role_name(emitter, output_buffer, header.root_role_change.candidate_role);
+            emit_bytes(emitter, output_buffer, verifier, actual_text, "+ role ");
+            emit_role_name(emitter, output_buffer, verifier, actual_text, header.root_role_change.candidate_role);
             emit_newline(emitter, output_buffer, verifier, actual_text);
             emit_choice(emitter, output_buffer, verifier, scanned_decisions, actual_text, |decision_model|::zero_subject());
         },
@@ -1934,7 +1988,7 @@ machine emit_change_set_document(
         packages,
         0u64
     );
-    emit_bytes(emitter, output_buffer, "end-review");
+    emit_bytes(emitter, output_buffer, verifier, actual_text, "end-review");
     emit_newline(emitter, output_buffer, verifier, actual_text)
 }
 

@@ -277,3 +277,62 @@ public machine render_source_inspection(
     };
     outcome
 }
+
+// Renders a local-path `PackageSourceInspection` report directly from unbounded
+// `locator` and `content_identity` slices without an intermediate scratch pool.
+public machine render_local_source_inspection_direct(
+    writer: @mutable |rendering|::TextWriter,
+    output_bytes: @mutable [u8],
+    locator: @[u8],
+    content_identity: @[u8],
+    file_count: u64,
+    byte_count: u64
+) -> u8 {
+    let header: [u8; 26] = "package source inspection\n";
+    let kind_line: [u8; 24] = "source kind: local-path\n";
+    let locator_label: [u8; 9] = "locator: ";
+    let identity_label: [u8; 18] = "content identity: ";
+    let files_label: [u8; 7] = "files: ";
+    let bytes_label: [u8; 7] = "bytes: ";
+
+    let base_measure: SourceReportMeasure = SourceReportMeasure { status: SOURCE_REPORT_OK, bytes: 26u64 + 24u64 };
+    let with_locator: SourceReportMeasure = add_source_measure(add_source_measure(add_source_measure(base_measure, 9u64), locator.length), 1u64);
+    let with_identity: SourceReportMeasure = add_source_measure(add_source_measure(add_source_measure(with_locator, 18u64), content_identity.length), 1u64);
+    let with_files: SourceReportMeasure = add_source_measure(with_identity, 7u64 + |rendering|::measure_u64_bytes(file_count) + 1u64);
+    let total: SourceReportMeasure = add_source_measure(with_files, 7u64 + |rendering|::measure_u64_bytes(byte_count) + 1u64);
+    let outcome: u8 = match total.status != SOURCE_REPORT_OK {
+        true -> total.status,
+        false ->
+            match writer.len <= output_bytes.length && total.bytes <= output_bytes.length - writer.len {
+                false -> SOURCE_REPORT_ERR_CAPACITY,
+                true -> {
+                    let body_ok: bool8 = |rendering|::writer_push(writer, output_bytes, @header[..]) == |rendering|::RENDER_OK && |rendering|::writer_push(
+                        writer,
+                        output_bytes,
+                        @kind_line[..]
+                    ) == |rendering|::RENDER_OK && |rendering|::writer_push(writer, output_bytes, @locator_label[..]) == |rendering|::RENDER_OK
+                        && |rendering|::writer_push(writer, output_bytes, locator) == |rendering|::RENDER_OK && |rendering|::writer_push_byte(
+                        writer,
+                        output_bytes,
+                        10u8
+                    ) == |rendering|::RENDER_OK && |rendering|::writer_push(writer, output_bytes, @identity_label[..]) == |rendering|::RENDER_OK
+                        && |rendering|::writer_push(writer, output_bytes, content_identity) == |rendering|::RENDER_OK && |rendering|::writer_push_byte(
+                        writer,
+                        output_bytes,
+                        10u8
+                    ) == |rendering|::RENDER_OK;
+                    match !body_ok {
+                        true -> SOURCE_REPORT_ERR_CAPACITY,
+                        false -> {
+                            let file_count_status: u8 = push_u64_row(writer, output_bytes, @files_label[..], file_count);
+                            match file_count_status != SOURCE_REPORT_OK {
+                                true -> file_count_status,
+                                false -> push_u64_row(writer, output_bytes, @bytes_label[..], byte_count)
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}

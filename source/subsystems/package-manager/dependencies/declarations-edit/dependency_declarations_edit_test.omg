@@ -38,6 +38,7 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
+    ensures cond
 {
     transition cond {
         true -> {},
@@ -191,9 +192,9 @@ public machine test_canonical_statement_and_dependency_import(
         @previous_source[..],
         @imp[..],
         @recv[..],
-        @mutable buffers.base,
-        @mutable buffers.reg,
-        @mutable buffers.dep,
+        @mutable buffers.base[..],
+        @mutable buffers.reg[..],
+        @mutable buffers.dep[..],
         @mutable buffers.stmt[..]
     );
     let exp1: [u8; 126] = "let system_registration_2: DependencyRegistration = Build::dependency(builder, Source::Path { location: \"../vendor/system\" });";
@@ -213,9 +214,9 @@ public machine test_canonical_statement_and_dependency_import(
         @empty[..],
         @imp[..],
         @recv[..],
-        @mutable buffers.base,
-        @mutable buffers.reg,
-        @mutable buffers.dep,
+        @mutable buffers.base[..],
+        @mutable buffers.reg[..],
+        @mutable buffers.dep[..],
         @mutable buffers.stmt[..]
     );
     let exp2: [u8; 272] = "mutable other_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../other\" });\n|dependency|::with_alias(@mutable other_dependency, \"other\");\nlet other_registration: DependencyRegistration = Build::dependency(builder, other_dependency);";
@@ -236,9 +237,9 @@ public machine test_canonical_statement_and_dependency_import(
         @empty[..],
         @imp[..],
         @recv[..],
-        @mutable buffers.base,
-        @mutable buffers.reg,
-        @mutable buffers.dep,
+        @mutable buffers.base[..],
+        @mutable buffers.reg[..],
+        @mutable buffers.dep[..],
         @mutable buffers.stmt[..]
     );
     let exp3: [u8; 202] = "let mon_registration: DependencyRegistration = Build::dependency(builder, Source::Git { repository: \"https://ex.test/mon\", revision: \"abc1234\", selection: PackageSelection::Named { package: \"core\" } });";
@@ -838,9 +839,9 @@ public machine test_rendering_layout_atomicity_and_phase3_error_offsets(
         @previous_source[..],
         @imp[..],
         @recv[..],
-        @mutable buffers.base,
-        @mutable buffers.reg,
-        @mutable buffers.dep,
+        @mutable buffers.base[..],
+        @mutable buffers.reg[..],
+        @mutable buffers.dep[..],
         @mutable buffers.stmt[0u64..300u64]
     );
     require_true(!bad_kind_unaliased.ok && bad_kind_unaliased.len == 0u64 && all_edit_bytes_eq(@buffers.stmt[0u64..300u64], 165u8, 0u64));
@@ -856,9 +857,9 @@ public machine test_rendering_layout_atomicity_and_phase3_error_offsets(
         @previous_source[..],
         @imp[..],
         @recv[..],
-        @mutable buffers.base,
-        @mutable buffers.reg,
-        @mutable buffers.dep,
+        @mutable buffers.base[..],
+        @mutable buffers.reg[..],
+        @mutable buffers.dep[..],
         @mutable buffers.stmt[0u64..125u64]
     );
     require_true(!short_unaliased.ok && short_unaliased.len == 0u64 && all_edit_bytes_eq(@buffers.stmt[0u64..300u64], 165u8, 0u64));
@@ -874,9 +875,9 @@ public machine test_rendering_layout_atomicity_and_phase3_error_offsets(
         @previous_source[..],
         @imp[..],
         @recv[..],
-        @mutable buffers.base,
-        @mutable buffers.reg,
-        @mutable buffers.dep,
+        @mutable buffers.base[..],
+        @mutable buffers.reg[..],
+        @mutable buffers.dep[..],
         @mutable buffers.stmt[0u64..126u64]
     );
     require_true(exact_unaliased.ok && exact_unaliased.len == 126u64 && all_edit_bytes_eq(@buffers.stmt[126u64..300u64], 165u8, 0u64));
@@ -893,9 +894,9 @@ public machine test_rendering_layout_atomicity_and_phase3_error_offsets(
         @empty[..],
         @imp[..],
         @recv[..],
-        @mutable buffers.base,
-        @mutable buffers.reg,
-        @mutable buffers.dep,
+        @mutable buffers.base[..],
+        @mutable buffers.reg[..],
+        @mutable buffers.dep[..],
         @mutable buffers.stmt[0u64..271u64]
     );
     require_true(!short_aliased.ok && short_aliased.len == 0u64 && all_edit_bytes_eq(@buffers.stmt[0u64..300u64], 165u8, 0u64));
@@ -911,9 +912,9 @@ public machine test_rendering_layout_atomicity_and_phase3_error_offsets(
         @empty[..],
         @imp[..],
         @recv[..],
-        @mutable buffers.base,
-        @mutable buffers.reg,
-        @mutable buffers.dep,
+        @mutable buffers.base[..],
+        @mutable buffers.reg[..],
+        @mutable buffers.dep[..],
         @mutable buffers.stmt[0u64..272u64]
     );
     require_true(exact_aliased.ok && exact_aliased.len == 272u64 && all_edit_bytes_eq(@buffers.stmt[272u64..300u64], 165u8, 0u64));
@@ -1040,4 +1041,173 @@ public machine test_rendering_layout_atomicity_and_phase3_error_offsets(
         @mutable keys[..]
     );
     require_true(!result_bad_exec.complete && result_bad_exec.malformed_offset == exec_off && exec_off > 0u64);
+}
+
+machine append_colliding_locals_loop(
+    buffer: @mutable [u8],
+    position: u64,
+    suffix: u32,
+    end_suffix: u32
+) -> u64
+    requires position <= buffer.length && suffix <= end_suffix
+    ensures result <= buffer.length
+    terminates by end_suffix - suffix
+{
+    let outcome: u64 = match suffix >= end_suffix {
+        true -> position,
+        false -> {
+            let with_name: |rendering_and_layout|::WriteResult = |rendering_and_layout|::append_bytes(buffer, position, @"foo_" [..]);
+            match !with_name.ok || with_name.len > buffer.length {
+                true -> position,
+                false -> {
+                    let with_num: |rendering_and_layout|::WriteResult = |rendering_and_layout|::append_u32_decimal(buffer, with_name.len, suffix);
+                    match !with_num.ok || with_num.len > buffer.length {
+                        true -> position,
+                        false -> {
+                            let with_sep: |rendering_and_layout|::WriteResult = |rendering_and_layout|::append_bytes(buffer, with_num.len, @" " [..]);
+                            match !with_sep.ok || with_sep.len > buffer.length {
+                                true -> position,
+                                false -> append_colliding_locals_loop(buffer, with_sep.len, suffix + 1u32, end_suffix)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine append_colliding_import_aliases_loop(
+    pool: @mutable [u8],
+    pool_pos: u64,
+    aliases: @mutable [|rendering_and_layout|::AliasSpan],
+    slot: u64,
+    suffix: u32,
+    end_suffix: u32
+) -> u64
+    requires pool_pos <= pool.length && slot <= aliases.length && suffix <= end_suffix
+    ensures result <= aliases.length
+    terminates by end_suffix - suffix
+{
+    let outcome: u64 = match suffix >= end_suffix || slot >= aliases.length {
+        true -> slot,
+        false -> {
+            let with_prefix: |rendering_and_layout|::WriteResult = |rendering_and_layout|::append_bytes(pool, pool_pos, @"dependency_" [..]);
+            match !with_prefix.ok || with_prefix.len > pool.length {
+                true -> slot,
+                false -> {
+                    let with_num: |rendering_and_layout|::WriteResult = |rendering_and_layout|::append_u32_decimal(pool, with_prefix.len, suffix);
+                    match !with_num.ok || with_num.len > pool.length || with_num.len < pool_pos {
+                        true -> slot,
+                        false -> {
+                            aliases[slot] = |rendering_and_layout|::AliasSpan {
+                                start: pool_pos,
+                                len: with_num.len - pool_pos,
+                                is_dependency_import: false
+                            };
+                            append_colliding_import_aliases_loop(pool, with_num.len, aliases, slot + 1u64, suffix + 1u32, end_suffix)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Test 10: Zero-cap twins proving fresh_local, dependency_import_for_edit, and
+// canonical_dependency_statement grow past the removed 64-suffix and 48/64/80-byte caps.
+public machine test_unbounded_naming_and_long_alias_twins(
+    buffers: @mutable EditTestBufs
+)
+    satisfies DependencyDeclarationsEditTests::run
+    crashes? Trap
+{
+    // 1. fresh_local with `foo` and `foo_2`..`foo_65` all taken picks `foo_66` (past 64-suffix window).
+    mutable colliding_source: [u8; 1024];
+    let after_base: |rendering_and_layout|::WriteResult = |rendering_and_layout|::append_bytes(@mutable colliding_source[..], 0u64, @"foo foo_066 " [..]);
+    require_true(after_base.ok && after_base.len <= colliding_source.length);
+    let source_len: u64 = append_colliding_locals_loop(@mutable colliding_source[..], after_base.len, 2u32, 66u32);
+    require_true(source_len > after_base.len);
+    mutable local_out: [u8; 16];
+    let local_ok: |rendering_and_layout|::WriteResult = |rendering_and_layout|::fresh_local(
+        @colliding_source[0u64..source_len],
+        @"foo" [..],
+        @mutable local_out[..]
+    );
+    require_true(local_ok.ok && local_ok.len == 6u64 && slice_eq(@local_out[0u64..6u64], @"foo_66" [..]));
+    // Negative twin: 1-byte-short output buffer fails closed.
+    let local_short: |rendering_and_layout|::WriteResult = |rendering_and_layout|::fresh_local(
+        @colliding_source[0u64..source_len],
+        @"foo" [..],
+        @mutable local_out[0u64..5u64]
+    );
+    require_true(!local_short.ok && local_short.len == 0u64);
+
+    // 2. dependency_import_for_edit with `dependency` and `dependency_2`..`dependency_65` taken picks `dependency_66`.
+    mutable import_pool: [u8; 1536];
+    mutable import_aliases: [|rendering_and_layout|::AliasSpan; 68];
+    let base_alias_write: |rendering_and_layout|::WriteResult = |rendering_and_layout|::append_bytes(@mutable import_pool[..], 0u64, @"dependency" [..]);
+    require_true(base_alias_write.ok && base_alias_write.len == 10u64);
+    import_aliases[0u64] = |rendering_and_layout|::AliasSpan { start: 0u64, len: 10u64, is_dependency_import: false };
+    let alias_count: u64 = append_colliding_import_aliases_loop(@mutable import_pool[..], 10u64, @mutable import_aliases[..], 1u64, 2u32, 66u32);
+    require_true(alias_count == 65u64);
+    let import_ok: |rendering_and_layout|::DependencyImportChoice = |rendering_and_layout|::dependency_import_for_edit(
+        @import_aliases[0u64..alias_count],
+        @import_pool[..],
+        true,
+        @mutable buffers.alias_out[..]
+    );
+    require_true(import_ok.ok && import_ok.insert && import_ok.alias_len == 13u64 && slice_eq(@buffers.alias_out[0u64..13u64], @"dependency_66" [..]));
+    // Negative twin: 1-byte-short alias output fails closed.
+    let import_short: |rendering_and_layout|::DependencyImportChoice = |rendering_and_layout|::dependency_import_for_edit(
+        @import_aliases[0u64..alias_count],
+        @import_pool[..],
+        true,
+        @mutable buffers.alias_out[0u64..12u64]
+    );
+    require_true(!import_short.ok && import_short.alias_len == 0u64);
+
+    // 3. canonical_dependency_statement with 90-byte alias (> old 48/64/80 caps) succeeds with unbounded scratch slices.
+    let long_alias: [u8; 90] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    mutable wide_base: [u8; 128];
+    mutable wide_reg: [u8; 128];
+    mutable wide_dep: [u8; 128];
+    mutable wide_stmt: [u8; 1024];
+    let long_ok: |rendering_and_layout|::WriteResult = |rendering_and_layout|::canonical_dependency_statement(
+        |rendering_and_layout|::SRC_PATH,
+        true,
+        @long_alias[..],
+        @"../long_pkg" [..],
+        @"" [..],
+        |rendering_and_layout|::SEL_ROOT,
+        @"" [..],
+        @"" [..],
+        @"dependency" [..],
+        @"builder" [..],
+        @mutable wide_base[..],
+        @mutable wide_reg[..],
+        @mutable wide_dep[..],
+        @mutable wide_stmt[..]
+    );
+    require_true(long_ok.ok && long_ok.len > 400u64);
+    // Negative twin: 64-byte scratch_base fails closed cleanly without partial output.
+    let long_small_scratch: |rendering_and_layout|::WriteResult = |rendering_and_layout|::canonical_dependency_statement(
+        |rendering_and_layout|::SRC_PATH,
+        true,
+        @long_alias[..],
+        @"../long_pkg" [..],
+        @"" [..],
+        |rendering_and_layout|::SEL_ROOT,
+        @"" [..],
+        @"" [..],
+        @"dependency" [..],
+        @"builder" [..],
+        @mutable buffers.base[..],
+        @mutable wide_reg[..],
+        @mutable wide_dep[..],
+        @mutable wide_stmt[..]
+    );
+    require_true(!long_small_scratch.ok && long_small_scratch.len == 0u64);
 }

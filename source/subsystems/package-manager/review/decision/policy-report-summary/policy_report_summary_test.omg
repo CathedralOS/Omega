@@ -342,3 +342,37 @@ public machine test_heapsort_256_targets_and_sorted_closure_lookup(
     require_true(target_selection_result_2.status == |policy_report_summary|::TARGET_SEL_DUPLICATE_TARGET);
     require_true(buffers.out_targets.length == 4u64);
 }
+
+machine init_1100_closure_desc_loop(
+    closure: @mutable [u64],
+    index: u64
+)
+    requires closure.length == 1100u64 && index <= 1100u64
+    terminates by 1100u64 - index
+{
+    match index < 1100u64 {
+        false -> {},
+        true -> {
+            closure[index] = (1099u64 - index) * 4u64 + 10u64;
+            init_1100_closure_desc_loop(closure, index + 1u64)
+        }
+    };
+}
+
+// Positive + negative twins proving unsorted closure membership exceeds the
+// <= 4 KiB inline hash fast path (1024 entries) cleanly via the unbounded fallback.
+public machine test_validate_unsafe_edges_past_1024_inline_hash_twins(
+    buffers: @mutable Bufs
+)
+    satisfies PolicyReportSummaryTests::run
+    crashes? Trap
+{
+    mutable closure1100: [u64; 1100];
+    init_1100_closure_desc_loop(@mutable closure1100[..], 0u64);
+    mutable edges: [u64; 4] = [10u64, 2210u64, 4406u64, 14u64];
+    require_true(|policy_report_summary|::validate_unsafe_dependency_edges(@edges[..], @closure1100[..]));
+    // Negative twin: absent target fails closed past the inline hash limit.
+    edges[2u64] = 999999u64;
+    require_true(!|policy_report_summary|::validate_unsafe_dependency_edges(@edges[..], @closure1100[..]));
+    require_true(buffers.out_targets.length == 4u64);
+}

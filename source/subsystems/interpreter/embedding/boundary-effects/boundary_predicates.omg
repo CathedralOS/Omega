@@ -794,7 +794,7 @@ public machine evaluate_closed_proposition_with_scratch(
                 true -> remaining_depth,
                 false -> nodes.length
             };
-            match nodes.length <= PROP_WORKLIST_WIDE && pass_limit >= nodes.length {
+            match nodes.length <= PROP_INLINE_NODES && pass_limit >= nodes.length {
                 true -> eval_dag_postorder(nodes, nodes.length, node_index, truth_table, bound_entries, bound_count, returned_aggregate),
                 false -> converge_loop(nodes, nodes.length, node_index, pass_limit, truth_table, bound_entries, bound_count, returned_aggregate)
             }
@@ -811,51 +811,27 @@ public machine evaluate_closed_proposition_with_scratch(
         entry_count: u64,
         aggregate: ReturnedAggregateObservation
     ) -> u8
-        requires total_nodes <= prop_nodes.length && total_nodes <= truths.length && total_nodes <= PROP_WORKLIST_WIDE
+        requires total_nodes <= prop_nodes.length && total_nodes <= truths.length && total_nodes <= PROP_INLINE_NODES
         requires root_index < total_nodes && entry_count <= entries.length
     {
-        let ok: bool8 = match total_nodes <= PROP_WORKLIST_SMALL {
-            true -> {
-                mutable stack_nodes: [u16; PROP_WORKLIST_SMALL];
-                mutable stack_expanded: [bool8; PROP_WORKLIST_SMALL];
-                mutable state: [u8; PROP_WORKLIST_SMALL];
-                stack_nodes[0u64] = root_index as u16;
-                stack_expanded[0u64] = false;
-                eval_dag_dfs_loop(
-                    prop_nodes,
-                    total_nodes,
-                    truths,
-                    entries,
-                    entry_count,
-                    aggregate,
-                    @mutable stack_nodes[..],
-                    @mutable stack_expanded[..],
-                    @mutable state [..],
-                    1u64,
-                    total_nodes * 4u64
-                )
-            },
-            false -> {
-                mutable stack_nodes: [u16; PROP_WORKLIST_WIDE];
-                mutable stack_expanded: [bool8; PROP_WORKLIST_WIDE];
-                mutable state: [u8; PROP_WORKLIST_WIDE];
-                stack_nodes[0u64] = root_index as u16;
-                stack_expanded[0u64] = false;
-                eval_dag_dfs_loop(
-                    prop_nodes,
-                    total_nodes,
-                    truths,
-                    entries,
-                    entry_count,
-                    aggregate,
-                    @mutable stack_nodes[..],
-                    @mutable stack_expanded[..],
-                    @mutable state [..],
-                    1u64,
-                    total_nodes * 4u64
-                )
-            }
-        };
+        mutable stack_nodes: [u16; PROP_INLINE_NODES];
+        mutable stack_expanded: [bool8; PROP_INLINE_NODES];
+        mutable state: [u8; PROP_INLINE_NODES];
+        stack_nodes[0u64] = root_index as u16;
+        stack_expanded[0u64] = false;
+        let ok: bool8 = eval_dag_dfs_loop(
+            prop_nodes,
+            total_nodes,
+            truths,
+            entries,
+            entry_count,
+            aggregate,
+            @mutable stack_nodes[..],
+            @mutable stack_expanded[..],
+            @mutable state[..],
+            1u64,
+            total_nodes * 4u64
+        );
         let outcome: u8 = match ok {
             true -> truths[root_index],
             false -> {
@@ -889,13 +865,13 @@ public machine evaluate_closed_proposition_with_scratch(
         state: @[u8],
         sp: u64
     ) -> DfsExpandResult
-        requires total_nodes <= PROP_WORKLIST_WIDE && total_nodes <= state.length
+        requires total_nodes <= PROP_INLINE_NODES && total_nodes <= state.length
         requires sp <= stack_nodes.length && sp <= stack_expanded.length
         ensures result.next_sp <= stack_nodes.length && result.next_sp <= stack_expanded.length
     {
         let outcome: DfsExpandResult = match {
             child_index >= total_nodes -> dfs_expand_fail(),
-            state [child_index] == 2u8 -> dfs_expand_ok(sp),
+            state[child_index] == 2u8 -> dfs_expand_ok(sp),
             sp >= stack_nodes.length || sp >= stack_expanded.length -> dfs_expand_fail(),
             _ -> {
                 stack_nodes[sp] = child_index as u16;
@@ -914,7 +890,7 @@ public machine evaluate_closed_proposition_with_scratch(
         state: @[u8],
         sp: u64
     ) -> DfsExpandResult
-        requires total_nodes <= PROP_WORKLIST_WIDE && total_nodes <= state.length
+        requires total_nodes <= PROP_INLINE_NODES && total_nodes <= state.length
         requires sp <= stack_nodes.length && sp <= stack_expanded.length
         ensures result.next_sp <= stack_nodes.length && result.next_sp <= stack_expanded.length
     {
@@ -945,7 +921,7 @@ public machine evaluate_closed_proposition_with_scratch(
         sp: u64,
         fuel: u64
     ) -> bool8
-        requires total_nodes <= prop_nodes.length && total_nodes <= truths.length && total_nodes <= PROP_WORKLIST_WIDE
+        requires total_nodes <= prop_nodes.length && total_nodes <= truths.length && total_nodes <= PROP_INLINE_NODES
         requires entry_count <= entries.length
         requires stack_nodes.length >= total_nodes && stack_expanded.length >= total_nodes && state.length >= total_nodes
         requires sp <= stack_nodes.length && sp <= stack_expanded.length && total_nodes <= state.length
@@ -963,7 +939,7 @@ public machine evaluate_closed_proposition_with_scratch(
                     expanded -> {
                         let value: u8 = evaluate_single_proposition_node(prop_nodes[current], truths, total_nodes, entries, entry_count, aggregate);
                         truths[current] = value;
-                        state [current] = 2u8;
+                        state[current] = 2u8;
                         eval_dag_dfs_loop(
                             prop_nodes,
                             total_nodes,
@@ -978,7 +954,7 @@ public machine evaluate_closed_proposition_with_scratch(
                             fuel - 1u64
                         )
                     },
-                    state [current] == 2u8 ->
+                    state[current] == 2u8 ->
                         eval_dag_dfs_loop(
                             prop_nodes,
                             total_nodes,
@@ -992,11 +968,11 @@ public machine evaluate_closed_proposition_with_scratch(
                             top,
                             fuel - 1u64
                         ),
-                    state [current] == 1u8 -> false,
+                    state[current] == 1u8 -> false,
                     _ -> {
-                        state [current] = 1u8;
+                        state[current] = 1u8;
                         stack_expanded[top] = true;
-                        let step: DfsExpandResult = expand_dfs_node(prop_nodes[current], total_nodes, stack_nodes, stack_expanded, @state [..], sp);
+                        let step: DfsExpandResult = expand_dfs_node(prop_nodes[current], total_nodes, stack_nodes, stack_expanded, @state[..], sp);
                         match step.ok {
                             false -> false,
                             true ->
@@ -1149,8 +1125,9 @@ machine validate_proposition_subgraph_passes(
     outcome
 }
 
-const PROP_WORKLIST_WIDE: u64 = 2048u64;
-const PROP_WORKLIST_SMALL: u64 = 64u64;
+// Single <= 4 KiB inline stack fast path (512 nodes -> 2 KiB DFS scratch / 1 KiB BFS worklist);
+// larger graphs fall back directly to the unbounded slice-backed passes.
+const PROP_INLINE_NODES: u64 = 512u64;
 
 machine prop_worklist_push(
     marks: @mutable [u8],
@@ -1159,7 +1136,7 @@ machine prop_worklist_push(
     child: u64,
     node_count: u64
 ) -> u64
-    requires node_count <= marks.length && node_count <= PROP_WORKLIST_WIDE && tail <= worklist.length
+    requires node_count <= marks.length && node_count <= PROP_INLINE_NODES && tail <= worklist.length
     ensures result >= tail && result <= worklist.length
 {
     let outcome: u64 = match {
@@ -1182,7 +1159,7 @@ machine validate_proposition_subgraph_worklist_loop(
     tail: u64,
     fuel: u64
 ) -> bool8
-    requires node_count <= nodes.length && node_count <= marks.length && node_count <= worklist.length && node_count <= PROP_WORKLIST_WIDE
+    requires node_count <= nodes.length && node_count <= marks.length && node_count <= worklist.length && node_count <= PROP_INLINE_NODES
     requires head <= tail && tail <= worklist.length
     terminates by fuel
 {
@@ -1232,26 +1209,17 @@ machine validate_proposition_subgraph_with_scratch(
         true -> false,
         false -> {
             clear_truth_table_loop(marks, nodes.length, 0u64);
-            match nodes.length <= PROP_WORKLIST_SMALL {
+            match nodes.length <= PROP_INLINE_NODES {
                 true -> {
-                    mutable worklist: [u16; PROP_WORKLIST_SMALL];
+                    mutable worklist: [u16; PROP_INLINE_NODES];
                     marks[root_index] = 2u8;
                     worklist[0u64] = root_index as u16;
                     validate_proposition_subgraph_worklist_loop(nodes, nodes.length, marks, @mutable worklist[..], 0u64, 1u64, nodes.length)
                 },
-                false ->
-                    match nodes.length <= PROP_WORKLIST_WIDE {
-                        true -> {
-                            mutable worklist: [u16; PROP_WORKLIST_WIDE];
-                            marks[root_index] = 2u8;
-                            worklist[0u64] = root_index as u16;
-                            validate_proposition_subgraph_worklist_loop(nodes, nodes.length, marks, @mutable worklist[..], 0u64, 1u64, nodes.length)
-                        },
-                        false -> {
-                            marks[root_index] = 1u8;
-                            validate_proposition_subgraph_passes(nodes, nodes.length, marks, nodes.length)
-                        }
-                    }
+                false -> {
+                    marks[root_index] = 1u8;
+                    validate_proposition_subgraph_passes(nodes, nodes.length, marks, nodes.length)
+                }
             }
         }
     };

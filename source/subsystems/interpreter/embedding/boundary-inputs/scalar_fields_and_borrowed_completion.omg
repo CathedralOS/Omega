@@ -504,9 +504,11 @@ machine verify_result_captures_loop(
     outcome
 }
 
-const CAP_HASH_SLOTS: u64 = 512u64;
-const CAP_HASH_MASK: u64 = 511u64;
-const CAP_HASH_LIMIT: u64 = 256u64;
+// <= 4 KiB inline fast path (128 x CaptureAccessRow + 256 x u16 = 2,560 B <= 4 KiB);
+// larger inputs fall back directly to the unbounded exact scan loop.
+const CAP_HASH_SLOTS: u64 = 256u64;
+const CAP_HASH_MASK: u64 = 255u64;
+const CAP_HASH_LIMIT: u64 = 128u64;
 const CAP_HASH_THRESHOLD: u64 = 12u64;
 
 data CaptureAccessRow [copy] {

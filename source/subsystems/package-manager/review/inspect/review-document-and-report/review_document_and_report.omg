@@ -29,9 +29,6 @@ public const ERR_ACCEPTED_TARGET_MISMATCH: u8 = 10;
 public const ERR_FRESH_AND_UNAVAILABLE: u8 = 11;
 public const ERR_FRESH_CONTEXT_MISMATCH: u8 = 12;
 
-public const MAX_LINES: u64 = 16;
-public const MAX_PACKAGES: u64 = 16;
-
 // =========================================================================
 // 1. Editable review document recovery (`review/decision/document.rs`)
 // =========================================================================

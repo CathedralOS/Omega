@@ -5,7 +5,7 @@ use source_patch_audit.omg;
 
 public data AuditTestBufs {
     enc: |digest_encoder|::DomainDigestEncoder;
-    out: |source_patch_audit|::BoundedOut;
+    out_bytes: [u8; 256];
     lines: [|source_patch_audit|::SourceLineSpan; 16];
     base_snaps: [|source_patch_audit|::SnapshotEntrySummary; 8];
     cand_snaps: [|source_patch_audit|::SnapshotEntrySummary; 8];
@@ -62,12 +62,13 @@ machine eq_out_lit_loop(
     outcome
 }
 
-machine eq_out(
-    output: @|source_patch_audit|::BoundedOut,
+machine eq_out_slice(
+    buffer: @[u8],
+    written_length: u64,
     lit: @[u8]
 ) -> bool8 {
-    transition output.len == lit.length && lit.length <= |source_patch_audit|::MAX_OUT_BUF {
-        true -> eq_out_lit_loop(@output.buf[..], lit, 0u64),
+    transition written_length == lit.length && lit.length <= buffer.length {
+        true -> eq_out_lit_loop(buffer, lit, 0u64),
         false -> false
     }
 }
@@ -79,15 +80,32 @@ public machine test_bounded_output_and_escaping(
     satisfies SourcePatchAuditTests::run
     crashes? Trap
 {
-    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 256u64);
-    require_true(|source_patch_audit|::bounded_out_push(@mutable buffers.out, "count=") == |source_patch_audit|::AUDIT_OK);
-    require_true(|source_patch_audit|::bounded_out_push_u64(@mutable buffers.out, 4096u64) == |source_patch_audit|::AUDIT_OK);
-    require_true(|source_patch_audit|::bounded_out_push(@mutable buffers.out, " zero=") == |source_patch_audit|::AUDIT_OK);
-    require_true(|source_patch_audit|::bounded_out_push_u64(@mutable buffers.out, 0u64) == |source_patch_audit|::AUDIT_OK);
-    require_true(eq_out(@buffers.out, "count=4096 zero=0"));
+    let step_1: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push(@mutable buffers.out_bytes[..], 0u64, 256u64, "count=");
+    require_true(step_1.err == |source_patch_audit|::AUDIT_OK);
+    let step_2: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push_u64(
+        @mutable buffers.out_bytes[..],
+        step_1.len,
+        256u64,
+        4096u64
+    );
+    require_true(step_2.err == |source_patch_audit|::AUDIT_OK);
+    let step_3: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push(
+        @mutable buffers.out_bytes[..],
+        step_2.len,
+        256u64,
+        " zero="
+    );
+    require_true(step_3.err == |source_patch_audit|::AUDIT_OK);
+    let step_4: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push_u64(
+        @mutable buffers.out_bytes[..],
+        step_3.len,
+        256u64,
+        0u64
+    );
+    require_true(step_4.err == |source_patch_audit|::AUDIT_OK);
+    require_true(eq_out_slice(@buffers.out_bytes[..], step_4.len, "count=4096 zero=0"));
 
     // Batched escaping: clean ASCII runs + backslash + NUL/tab control escapes.
-    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 256u64);
     mutable raw: [u8; 9];
     raw[0] = 97u8; // 'a'
     raw[1] = 98u8; // 'b'
@@ -98,25 +116,42 @@ public machine test_bounded_output_and_escaping(
     raw[6] = 100u8; // 'd'
     raw[7] = 101u8; // 'e'
     raw[8] = 127u8; // DEL -> "\\x7f"
-    require_true(|source_patch_audit|::bounded_out_push_escaped(@mutable buffers.out, @raw[..]) == |source_patch_audit|::AUDIT_OK);
-    require_true(eq_out(@buffers.out, "ab\\\\c\\x09\\x00de\\x7f"));
+    let esc_res: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push_escaped(
+        @mutable buffers.out_bytes[..],
+        0u64,
+        256u64,
+        @raw[..]
+    );
+    require_true(esc_res.err == |source_patch_audit|::AUDIT_OK);
+    require_true(eq_out_slice(@buffers.out_bytes[..], esc_res.len, "ab\\\\c\\x09\\x00de\\x7f"));
 
     // Output ceiling triggers ERR_OUTPUT_EXCEEDED without truncating silently or partially mutating out.
-    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 5u64);
-    require_true(|source_patch_audit|::bounded_out_push(@mutable buffers.out, "hello") == |source_patch_audit|::AUDIT_OK);
-    require_true(|source_patch_audit|::bounded_out_push(@mutable buffers.out, "!") == |source_patch_audit|::ERR_OUTPUT_EXCEEDED);
-    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 4u64);
-    require_true(|source_patch_audit|::bounded_out_push(@mutable buffers.out, "x") == |source_patch_audit|::AUDIT_OK);
-    require_true(|source_patch_audit|::bounded_out_push_escaped(@mutable buffers.out, @raw[..]) == |source_patch_audit|::ERR_OUTPUT_EXCEEDED);
-    require_true(eq_out(@buffers.out, "x"));
+    let lim_1: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push(@mutable buffers.out_bytes[..], 0u64, 5u64, "hello");
+    require_true(lim_1.err == |source_patch_audit|::AUDIT_OK && lim_1.len == 5u64);
+    let lim_over: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push(@mutable buffers.out_bytes[..], lim_1.len, 5u64, "!");
+    require_true(lim_over.err == |source_patch_audit|::ERR_OUTPUT_EXCEEDED && lim_over.len == 5u64);
+    let lim_x: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push(@mutable buffers.out_bytes[..], 0u64, 4u64, "x");
+    require_true(lim_x.err == |source_patch_audit|::AUDIT_OK && lim_x.len == 1u64);
+    let lim_esc: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push_escaped(
+        @mutable buffers.out_bytes[..],
+        lim_x.len,
+        4u64,
+        @raw[..]
+    );
+    require_true(lim_esc.err == |source_patch_audit|::ERR_OUTPUT_EXCEEDED && lim_esc.len == 1u64);
+    require_true(eq_out_slice(@buffers.out_bytes[..], lim_esc.len, "x"));
 
     // File content commitment is deterministic and sensitive to content changes.
     let file_content_commitment_result: [u8; 32] = |source_patch_audit|::file_content_commitment(@mutable buffers.enc, "abc");
     let file_content_commitment_result_2: [u8; 32] = |source_patch_audit|::file_content_commitment(@mutable buffers.enc, "abd");
     require_true(file_content_commitment_result[0] != file_content_commitment_result_2[0] || file_content_commitment_result[1] != file_content_commitment_result_2[1]);
-    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 64u64);
-    require_true(|source_patch_audit|::bounded_out_push_hex32(@mutable buffers.out, @file_content_commitment_result) == |source_patch_audit|::AUDIT_OK);
-    require_true(buffers.out.len == 64u64);
+    let hex_res: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push_hex32(
+        @mutable buffers.out_bytes[..],
+        0u64,
+        64u64,
+        @file_content_commitment_result
+    );
+    require_true(hex_res.err == |source_patch_audit|::AUDIT_OK && hex_res.len == 64u64);
 }
 
 // Test 2: Line counting/splitting, model-text classification, sorted snapshot merge, and 3-line hunk coalescing.
@@ -223,12 +258,11 @@ public machine test_lines_snapshot_merge_and_hunks(
 
 // Test 3: SourceAdapter and PackageSourceRequest::parse precedence (`inspect_source/request.rs`).
 public machine test_inspect_source_request_parsing(
-    buffers: @mutable AuditTestBufs
+    _buffers: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
     crashes? Trap
 {
-    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 8u64);
     require_true(|source_patch_audit|::parse_source_adapter("local") == |source_patch_audit|::ADAPTER_LOCAL);
     require_true(|source_patch_audit|::parse_source_adapter("git") == |source_patch_audit|::ADAPTER_GIT);
     require_true(|source_patch_audit|::parse_source_adapter("http") == |source_patch_audit|::ADAPTER_INVALID);

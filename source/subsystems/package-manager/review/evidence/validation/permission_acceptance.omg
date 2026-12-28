@@ -6,8 +6,6 @@ use {wire}/hashes/digest_encoder.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg;
 use encoding/policy/policy_rows.omg;
 
-const MAX_POOL_LEN: u64 = 1048576u64;
-
 // --- Acceptance comparison status codes -------------------------------------
 
 public const ACCEPT_OK: u8 = 0u8;
@@ -50,7 +48,7 @@ machine text_range_valid(
 ) -> bool8
     reaches none
 {
-    range.start <= MAX_POOL_LEN && range.len <= MAX_POOL_LEN && range.start <= pool_length && range.len <= pool_length - range.start
+    range.start <= pool_length && range.len <= pool_length - range.start
 }
 
 machine digest_cmp(
@@ -119,8 +117,7 @@ machine text_cmp(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match left.start <= MAX_POOL_LEN && left.len <= MAX_POOL_LEN && left.start + left.len <= pool_a.length && right.start <= MAX_POOL_LEN
-            && right.len <= MAX_POOL_LEN && right.start + right.len <= pool_b.length {
+    let outcome: u8 = match left.start <= pool_a.length && left.len <= pool_a.length - left.start && right.start <= pool_b.length && right.len <= pool_b.length - right.start {
         true -> {
             let a_end: u64 = left.start + left.len;
             let b_end: u64 = right.start + right.len;
@@ -173,7 +170,7 @@ public machine policy_row_accepted_entry(
     reaches none
 {
     mutable zero_key: [u8; 32];
-    let outcome: AcceptedEntryResult = match row.key_bytes.start <= MAX_POOL_LEN && row.key_bytes.len <= MAX_POOL_LEN && row.key_bytes.start + row.key_bytes.len <= key_pool.length {
+    let outcome: AcceptedEntryResult = match row.key_bytes.start <= key_pool.length && row.key_bytes.len <= key_pool.length - row.key_bytes.start {
         true -> {
             let end: u64 = row.key_bytes.start + row.key_bytes.len;
             AcceptedEntryResult {

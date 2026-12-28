@@ -2688,11 +2688,17 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     require_invalid_root_review("not a review doc\n");
 
     mutable lock_buffer: [u8; 16384];
-    let lock_encoded: |transaction_driver|::LockEncodeOutcome = |transaction_driver|::encode_published_lock_v4(
+    mutable journal_buffer: [u8; 32768];
+    mutable lock_targets_scratch: [|lockfile_wire|::LockTargetWireRecord; 2];
+    mutable lock_occurrences_scratch: [|lockfile_wire|::LockOccurrenceWireRecord; 2];
+    let lock_encoded: |transaction_driver|::LockEncodeOutcome = |transaction_driver|::encode_published_lock_v4_with_scratch(
         @two_targets[..],
         after_build,
         false,
         "",
+        @mutable journal_buffer[..],
+        @mutable lock_targets_scratch[..],
+        @mutable lock_occurrences_scratch[..],
         @mutable lock_buffer[..]
     );
     require_condition(lock_encoded.ok && lock_encoded.written > 0u64);
@@ -2702,34 +2708,18 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     );
     require_condition(|driver|::is_lockfile_valid(lock_summary.status) && lock_summary.target_count == 2u64);
 
-    mutable present_flags: [bool8; 8] = [true, true, false, false, false, false, false, false];
-    mutable document_sizes: [u64; 8] = [
-        length,
-        accepted.edited_bytes,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable review_outcomes: [u64; 8] = [
-        saved.outcome,
-        resumed.outcome,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable journal_buffer: [u8; 32768];
-    let blocked_plan: |transaction_driver|::JournalPrepareOutcome = |transaction_driver|::plan_and_encode_publication_from_outcomes(
+    mutable present_flags: [bool8; 2] = [true, true];
+    mutable document_sizes: [u64; 2] = [length, accepted.edited_bytes];
+    mutable review_outcomes: [u64; 2] = [saved.outcome, resumed.outcome];
+    mutable review_rows_scratch: [|transaction_review_and_state|::TargetReviewRow; 2];
+    mutable matched_keys_scratch: [u64; 2];
+    mutable receipts_scratch: [|command_lifecycle|::CompletionReviewReceipt; 2];
+    let blocked_plan: |transaction_driver|::JournalPrepareOutcome = |transaction_driver|::plan_and_encode_publication_from_outcomes_with_slices(
         |proposal_recovery|::COMMAND_INSTALL,
         @two_targets[..],
-        @present_flags,
-        @document_sizes,
-        @review_outcomes,
+        @present_flags[..],
+        @document_sizes[..],
+        @review_outcomes[..],
         2u64,
         true,
         @proposal_buffer[0u64..built_proposal.written],
@@ -2740,18 +2730,21 @@ public machine test_transaction_driver_end_to_end_and_refusals()
         @lock_buffer[0u64..lock_encoded.written],
         65536u64,
         32768u64,
+        @mutable review_rows_scratch[..],
+        @mutable matched_keys_scratch[..],
+        @mutable receipts_scratch[..],
         @mutable journal_buffer[..]
     );
     require_condition(blocked_plan.plan_status == |transaction_driver|::PLAN_DECISIONS_BLOCKED && blocked_plan.journal_written == 0u64);
 
     document_sizes[0u64] = accepted.edited_bytes;
     review_outcomes[0u64] = accepted.outcome;
-    let ready_plan: |transaction_driver|::JournalPrepareOutcome = |transaction_driver|::plan_and_encode_publication_from_outcomes(
+    let ready_plan: |transaction_driver|::JournalPrepareOutcome = |transaction_driver|::plan_and_encode_publication_from_outcomes_with_slices(
         |proposal_recovery|::COMMAND_INSTALL,
         @two_targets[..],
-        @present_flags,
-        @document_sizes,
-        @review_outcomes,
+        @present_flags[..],
+        @document_sizes[..],
+        @review_outcomes[..],
         2u64,
         true,
         @proposal_buffer[0u64..built_proposal.written],
@@ -2762,6 +2755,9 @@ public machine test_transaction_driver_end_to_end_and_refusals()
         @lock_buffer[0u64..lock_encoded.written],
         65536u64,
         32768u64,
+        @mutable review_rows_scratch[..],
+        @mutable matched_keys_scratch[..],
+        @mutable receipts_scratch[..],
         @mutable journal_buffer[..]
     );
     require_condition(ready_plan.plan_status == |transaction_driver|::PLAN_READY && ready_plan.journal_written > 0u64 && |driver|::is_pending_publication_journal_valid(
@@ -3797,4 +3793,290 @@ public machine test_publish_and_recover_verified_lock_v4()
         @mutable decision_rows_out[..]
     );
     require_condition(!recovered_bad_comparison.ok && recovered_bad_comparison.status == |transaction_driver|::LOCK_VERIFY_ERR_COMPARISON_MISMATCH);
+}
+
+machine fill_repeated_byte_loop(
+    buffer: @mutable [u8],
+    index: u64,
+    end: u64,
+    byte_value: u8
+)
+    requires index <= end && end <= buffer.length
+    terminates by end - index
+{
+    match index < end {
+        false -> {},
+        true -> {
+            buffer[index] = byte_value;
+            fill_repeated_byte_loop(buffer, index + 1u64, end, byte_value)
+        }
+    };
+}
+
+machine append_bang_prefix_inputs_loop(
+    writer: @mutable |rendering|::TextWriter,
+    buffer: @mutable [u8],
+    entry_index: u64,
+    total_entries: u64
+) -> bool8
+    requires entry_index <= total_entries && total_entries <= 200u64
+    terminates by total_entries - entry_index
+{
+    let outcome: bool8 = match entry_index >= total_entries {
+        true -> true,
+        false -> {
+            let path_len: u64 = 1u64 + entry_index;
+            let header_ok: bool8 = |rendering|::writer_push(writer, buffer, "build-input required\nbuild-input-path ") == |rendering|::RENDER_OK
+                && |rendering|::writer_push_u64(writer, buffer, path_len) == |rendering|::RENDER_OK && |rendering|::writer_push_byte(writer, buffer, 10u8) == |rendering|::RENDER_OK
+                && |rendering|::writer_push_byte(writer, buffer, 97u8) == |rendering|::RENDER_OK;
+            let start_len: u64 = writer.len;
+            match !header_ok || start_len > buffer.length || entry_index > buffer.length - start_len {
+                true -> false,
+                false -> {
+                    let end_len: u64 = start_len + entry_index;
+                    fill_repeated_byte_loop(buffer, start_len, end_len, 33u8); // '!' < '/'
+                    writer.len = end_len;
+                    match |rendering|::writer_push_byte(writer, buffer, 10u8) == |rendering|::RENDER_OK {
+                        false -> false,
+                        true -> append_bang_prefix_inputs_loop(writer, buffer, entry_index + 1u64, total_entries)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine build_deep_prefix_proposal(
+    entry_count: u64,
+    append_nested_tail: bool8,
+    output: @mutable [u8]
+) -> u64
+    requires entry_count >= 1u64 && entry_count <= 200u64
+    ensures result <= output.length
+{
+    mutable writer: |rendering|::TextWriter = |rendering|::TextWriter { len: 0u64 };
+    let declared_count: u64 = match append_nested_tail {
+        true -> entry_count + 1u64,
+        false -> entry_count
+    };
+    let head_ok: bool8 = |rendering|::writer_push(
+        @mutable writer,
+        output,
+        "omega-package-proposal 3\nkind install\nbefore-build 1111111111111111111111111111111111111111111111111111111111111111\nbefore-lock absent\noriginal-content 2222222222222222222222222222222222222222222222222222222222222222\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nrefresh all\nbuild-inputs present\nbuild-input-count "
+    ) == |rendering|::RENDER_OK && |rendering|::writer_push_u64(@mutable writer, output, declared_count) == |rendering|::RENDER_OK && |rendering|::writer_push_byte(
+        @mutable writer,
+        output,
+        10u8
+    ) == |rendering|::RENDER_OK;
+    let body_ok: bool8 = head_ok && append_bang_prefix_inputs_loop(@mutable writer, output, 0u64, entry_count);
+    let tail_entry_ok: bool8 = match !body_ok {
+        true -> false,
+        false ->
+            match !append_nested_tail {
+                true -> true,
+                false -> {
+                    // Nested inside the last entry ("a" + "!"*(entry_count - 1) + "/sub").
+                    let bangs: u64 = entry_count - 1u64;
+                    let nested_len: u64 = 1u64 + bangs + 4u64;
+                    let ok_prefix: bool8 = |rendering|::writer_push(@mutable writer, output, "build-input required\nbuild-input-path ") == |rendering|::RENDER_OK
+                        && |rendering|::writer_push_u64(@mutable writer, output, nested_len) == |rendering|::RENDER_OK && |rendering|::writer_push_byte(
+                        @mutable writer,
+                        output,
+                        10u8
+                    ) == |rendering|::RENDER_OK && |rendering|::writer_push_byte(@mutable writer, output, 97u8) == |rendering|::RENDER_OK;
+                    let start_len: u64 = writer.len;
+                    match !ok_prefix || start_len > output.length || bangs > output.length - start_len {
+                        true -> false,
+                        false -> {
+                            let end_len: u64 = start_len + bangs;
+                            fill_repeated_byte_loop(output, start_len, end_len, 33u8);
+                            writer.len = end_len;
+                            |rendering|::writer_push(@mutable writer, output, "/sub\n") == |rendering|::RENDER_OK
+                        }
+                    }
+                }
+            }
+    };
+    let foot_ok: bool8 = tail_entry_ok && |rendering|::writer_push(
+        @mutable writer,
+        output,
+        "proposed-build 0\n\nbuild-requests 1\nbuild-request 3333333333333333333333333333333333333333333333333333333333333333\ndescription 2\nhi\nsource 0\n\nend\n"
+    ) == |rendering|::RENDER_OK;
+    let outcome: u64 = match foot_ok && writer.len <= output.length {
+        true -> writer.len,
+        false -> 0u64
+    };
+    outcome
+}
+
+machine append_closure_packages_loop(
+    writer: @mutable |rendering|::TextWriter,
+    buffer: @mutable [u8],
+    package_index: u64,
+    total_non_root: u64
+) -> bool8
+    requires package_index <= total_non_root && total_non_root <= 600u64
+    terminates by total_non_root - package_index
+{
+    let outcome: bool8 = match package_index >= total_non_root {
+        true -> true,
+        false -> {
+            let entry_ok: bool8 = |rendering|::writer_push(writer, buffer, "package\nsource\nname \"p") == |rendering|::RENDER_OK && |rendering|::writer_push_u64(
+                writer,
+                buffer,
+                package_index
+            ) == |rendering|::RENDER_OK && |rendering|::writer_push(writer, buffer, "\"\nlineage gitlab \"g") == |rendering|::RENDER_OK && |rendering|::writer_push_u64(
+                writer,
+                buffer,
+                package_index
+            ) == |rendering|::RENDER_OK && |rendering|::writer_push(writer, buffer, "\"\nresolution \nnavigation \nauthored 0\nauthored-build 0\n") == |rendering|::RENDER_OK;
+            match entry_ok {
+                false -> false,
+                true -> append_closure_packages_loop(writer, buffer, package_index + 1u64, total_non_root)
+            }
+        }
+    };
+    outcome
+}
+
+// Positive + negative twins proving removed caps across local source audit
+// (> 4,200-byte locator), proposal prefix recovery (> 128 deep prefix stack &
+// 0-scratch fallback), and accepted graph selection / resume refresh (> 512 packages).
+public machine test_zero_cap_audit_proposal_and_accepted_graph_twins()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    // 1. render_local_source_audit_report with 4,500-byte locator (> old 4,200-byte pool cap).
+    mutable long_locator: [u8; 4500];
+    fill_repeated_byte_loop(@mutable long_locator[..], 0u64, 4500u64, 97u8);
+    long_locator[0u64] = 47u8;
+    let digest: [u8; 32] = filled_digest32(0x42u8);
+    mutable audit_report_out: [u8; 4800];
+    let audit_written: u64 = |driver|::render_local_source_audit_report(@long_locator[..], @digest, 7u64, 4500u64, @mutable audit_report_out[..]);
+    require_condition(audit_written > 4600u64 && audit_written <= audit_report_out.length);
+    // Negative twin: output buffer too small for header + 4500-byte locator returns 0.
+    let audit_short: u64 = |driver|::render_local_source_audit_report(@long_locator[..], @digest, 7u64, 4500u64, @mutable audit_report_out[0u64..4500u64]);
+    require_condition(audit_short == 0u64);
+
+    // 2. proposal_recovery::recover past 128-entry inline prefix stack (135 '< /' prefixes).
+    mutable proposal_buf: [u8; 20480];
+    let valid_proposal_len: u64 = build_deep_prefix_proposal(135u64, false, @mutable proposal_buf[..]);
+    require_condition(valid_proposal_len > 0u64);
+    let recovered_deep: |proposal_recovery|::RecoveredProposal = |proposal_recovery|::recover(@proposal_buf[0u64..valid_proposal_len]);
+    require_condition(recovered_deep.ok && recovered_deep.build_input_count == 135u64);
+
+    // Negative twin: 136th entry nested inside entry 135 (past 128-entry stack) fails closed.
+    let nested_proposal_len: u64 = build_deep_prefix_proposal(135u64, true, @mutable proposal_buf[..]);
+    require_condition(nested_proposal_len > 0u64);
+    let recovered_nested: |proposal_recovery|::RecoveredProposal = |proposal_recovery|::recover(@proposal_buf[0u64..nested_proposal_len]);
+    require_condition(!recovered_nested.ok && recovered_nested.error in |proposal_recovery|::ProposalError::NestedBuildInputPath);
+
+    // Also verify 0-length caller scratch slice falls back cleanly on both valid and nested proposals.
+    mutable empty_prefix_scratch: [|proposal_recovery|::TextSpan; 1];
+    let small_valid_len: u64 = build_deep_prefix_proposal(3u64, false, @mutable proposal_buf[..]);
+    let zero_scratch_ok: |proposal_recovery|::RecoveredProposal = |proposal_recovery|::recover_with_prefix_scratch(
+        @proposal_buf[0u64..small_valid_len],
+        @mutable empty_prefix_scratch[0u64..0u64]
+    );
+    require_condition(zero_scratch_ok.ok && zero_scratch_ok.build_input_count == 3u64);
+    let small_nested_len: u64 = build_deep_prefix_proposal(3u64, true, @mutable proposal_buf[..]);
+    let zero_scratch_nested: |proposal_recovery|::RecoveredProposal = |proposal_recovery|::recover_with_prefix_scratch(
+        @proposal_buf[0u64..small_nested_len],
+        @mutable empty_prefix_scratch[0u64..0u64]
+    );
+    require_condition(!zero_scratch_nested.ok && zero_scratch_nested.error in |proposal_recovery|::ProposalError::NestedBuildInputPath);
+
+    // 3. accepted_graph past 512-package inline bitset (515 packages = 1 root + 514 deps).
+    mutable closure_buf: [u8; 56000];
+    mutable closure_writer: |rendering|::TextWriter = |rendering|::TextWriter { len: 0u64 };
+    require_condition(|rendering|::writer_push(
+        @mutable closure_writer,
+        @mutable closure_buf[..],
+        "omega-source-closure 8\ntarget \"linux_x86_64\"\nroot\nrole \"application\"\nrequest external-local \"/app\"\nselected\nsource\nname \"app\"\nlineage external-local \"0000000000000000000000000000000000000000000000000000000000000000\" \"/app\"\nresolution x\npackages 515\npackage\nsource\nname \"app\"\nlineage external-local \"0000000000000000000000000000000000000000000000000000000000000000\" \"/app\"\nresolution x\nnavigation x\nauthored 0\nauthored-build 0\n"
+    ) == |rendering|::RENDER_OK);
+    require_condition(append_closure_packages_loop(@mutable closure_writer, @mutable closure_buf[..], 0u64, 514u64));
+    require_condition(|rendering|::writer_push(
+        @mutable closure_writer,
+        @mutable closure_buf[..],
+        "edges 1\nedge\nrequester\nname \"app\"\nlineage external-local \"0000000000000000000000000000000000000000000000000000000000000000\" \"/app\"\npurpose \"product\"\nordinal 0\nrequest git \"https://gitlab.com/g513\" \"main\"\nselection root\nalias named \"last_dep\"\nresolved-alias \"last_dep\"\nselected\nsource\nname \"p513\"\nlineage gitlab \"g513\"\nresolution \n"
+    ) == |rendering|::RENDER_OK);
+    let closure_len: u64 = closure_writer.len;
+    require_condition(closure_len <= closure_buf.length);
+
+    mutable lock_buf: [u8; 57000];
+    mutable lock_writer: |rendering|::TextWriter = |rendering|::TextWriter { len: 0u64 };
+    require_condition(|rendering|::writer_push(
+        @mutable lock_writer,
+        @mutable lock_buf[..],
+        "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource "
+    ) == |rendering|::RENDER_OK && |rendering|::writer_push_u64(@mutable lock_writer, @mutable lock_buf[..], closure_len) == |rendering|::RENDER_OK
+        && |rendering|::writer_push_byte(@mutable lock_writer, @mutable lock_buf[..], 10u8) == |rendering|::RENDER_OK && |rendering|::writer_push(
+        @mutable lock_writer,
+        @mutable lock_buf[..],
+        @closure_buf[0u64..closure_len]
+    ) == |rendering|::RENDER_OK && |rendering|::writer_push(@mutable lock_writer, @mutable lock_buf[..], "\n") == |rendering|::RENDER_OK);
+    let lock_len: u64 = lock_writer.len;
+    require_condition(lock_len <= lock_buf.length);
+    let lock_slice: @[u8] = @lock_buf[0u64..lock_len];
+
+    // Positive twin: select by name ("p0") and by root alias ("last_dep" -> p513) past 512 packages.
+    let two_positions: [|views|::FieldSpan; 2] = [
+        |views|::FieldSpan { offset: 0u64, length: 2u64 },
+        |views|::FieldSpan { offset: 2u64, length: 8u64 }
+    ];
+    let selected_unbounded: |accepted_graph|::UpdateSelectionOutcome = |accepted_graph|::select_update_packages(
+        lock_slice,
+        @two_positions[..],
+        2u64,
+        "p0last_dep",
+        false
+    );
+    require_condition(selected_unbounded.status in |accepted_graph|::UpdateSelectionStatus::Selected && selected_unbounded.selected_count == 2u64);
+
+    // Negative twin: selecting same package via alias ("last_dep") and name ("p513") rejects duplicate past 512.
+    let dup_positions: [|views|::FieldSpan; 2] = [
+        |views|::FieldSpan { offset: 0u64, length: 8u64 },
+        |views|::FieldSpan { offset: 8u64, length: 4u64 }
+    ];
+    let dup_unbounded: |accepted_graph|::UpdateSelectionOutcome = |accepted_graph|::select_update_packages(
+        lock_slice,
+        @dup_positions[..],
+        2u64,
+        "last_depp513",
+        false
+    );
+    require_condition(dup_unbounded.status in |accepted_graph|::UpdateSelectionStatus::DuplicateDependency);
+
+    // Positive twin: extract_root_git_edges_for_selected_update works past 512 packages.
+    mutable decoded_pool: [u8; 256];
+    mutable git_edges_out: [|accepted_graph|::RootGitEdge; 2];
+    let git_extract: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+        lock_slice,
+        |views|::FieldSpan { offset: 0u64, length: 8u64 },
+        "last_dep",
+        @mutable decoded_pool[..],
+        @mutable git_edges_out[..]
+    );
+    require_condition(git_extract.status in |accepted_graph|::UpdateSelectionStatus::Selected && git_extract.edge_count == 1u64);
+
+    // Positive + negative twins: verify_resume_refresh_keys resolves the 515th package past 512.
+    mutable last_pkg_digest: [u8; 32];
+    require_condition(|accepted_graph|::compute_package_key_identity("name \"p513\"", "lineage gitlab \"g513\"", @mutable last_pkg_digest));
+    mutable refresh_row: [u8; 80];
+    mutable refresh_writer: |rendering|::TextWriter = |rendering|::TextWriter { len: 0u64 };
+    require_condition(|rendering|::writer_push(@mutable refresh_writer, @mutable refresh_row[..], "refresh-key ") == |rendering|::RENDER_OK && |rendering|::writer_push_hex(
+        @mutable refresh_writer,
+        @mutable refresh_row[..],
+        @last_pkg_digest[..]
+    ) == |rendering|::RENDER_OK && |rendering|::writer_push_byte(@mutable refresh_writer, @mutable refresh_row[..], 10u8) == |rendering|::RENDER_OK);
+    let refresh_len: u64 = refresh_writer.len;
+    require_condition(refresh_len <= refresh_row.length);
+    require_condition(|accepted_graph|::verify_resume_refresh_keys(lock_slice, @refresh_row[0u64..refresh_len], 0u64, 1u64));
+    // Negative twin: flip 1 hex digit -> returns false.
+    refresh_row[12u64] = match refresh_row[12u64] == 48u8 {
+        true -> 49u8,
+        false -> 48u8
+    };
+    require_condition(!|accepted_graph|::verify_resume_refresh_keys(lock_slice, @refresh_row[0u64..refresh_len], 0u64, 1u64));
 }

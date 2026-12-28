@@ -799,9 +799,11 @@ machine all_targets_in_closure_loop(
     outcome
 }
 
-const POL_SET_SLOTS: u64 = 4096u64;
-const POL_SET_MASK: u64 = 4095u64;
-const POL_SET_CAP: u64 = 2048u64;
+// <= 4 KiB inline fast path (2048 x u16 = 4,096 B == 4 KiB);
+// larger target sets fall back directly to the unbounded exact scan loop.
+const POL_SET_SLOTS: u64 = 2048u64;
+const POL_SET_MASK: u64 = 2047u64;
+const POL_SET_CAP: u64 = 1024u64;
 
 machine pol_u64_slot_hash(
     value: u64

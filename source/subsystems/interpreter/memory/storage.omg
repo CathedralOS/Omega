@@ -2226,20 +2226,16 @@ public machine find_block_slot(
         true -> {
             let start: u64 = spans[machine_idx].start;
             let count: u64 = spans[machine_idx].count;
-            let limit: u64 = blocks.length;
-            match start <= limit && count <= limit - start {
+            match start <= blocks.length && count <= blocks.length - start {
                 false -> BlockSlotLookup { .. },
                 true -> {
                     let end: u64 = start + count;
                     match block_id > 0u64 && block_id <= count {
                         true -> {
                             let offset: u64 = block_id - 1u64;
-                            match offset <= limit - start && blocks[start + offset].id == block_id {
-                                true -> BlockSlotLookup {
-                                        found: true,
-                                        slot: start + offset,
-                                        offset: blocks[start + offset].offset
-                                    },
+                            let slot: u64 = start +| offset;
+                            match slot < end && slot < blocks.length && blocks[slot].id == block_id {
+                                true -> BlockSlotLookup { found: true, slot: slot, offset: blocks[slot].offset },
                                 false -> find_block_slot_loop(blocks, block_id, start, end)
                             }
                         },

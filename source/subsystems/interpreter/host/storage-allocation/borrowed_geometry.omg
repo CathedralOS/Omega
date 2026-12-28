@@ -63,8 +63,6 @@ machine copy_segments_loop(
     };
 }
 
-public const MAX_REPETITION_DIMS: u64 = 16u64;
-
 data ValidateDimsResult [copy] {
     err: u8;
     has_zero_dim: bool8;
@@ -251,8 +249,8 @@ machine odometer_expand_loop(
     cell_count: u64,
     pool_length: u64
 ) -> ExpandResult
-    requires cell_count <= 1048576u64
-    terminates by 1048576u64 - cell_count
+    requires cell_count <= output_cells.length
+    terminates by output_cells.length - cell_count
 {
     let offset_res: OffsetCalcResult = compute_odometer_offset(base_offset, dims, @indices[..], 0u64, base_offset);
     let outcome: ExpandResult = match offset_res.err != GEOM_OK {
@@ -262,7 +260,7 @@ machine odometer_expand_loop(
                 path_pool_len: pool_length
             },
         false -> {
-            match cell_count < output_cells.length && cell_count < 1048576u64 && path.length <= output_paths.length && pool_length <= output_paths.length - path.length {
+            match cell_count < output_cells.length && path.length <= output_paths.length && pool_length <= output_paths.length - path.length {
                 false -> ExpandResult {
                         err: GEOM_ERR_CAPACITY,
                         cell_count: cell_count,

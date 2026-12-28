@@ -4154,3 +4154,99 @@ public machine test_boundary_inputs_hardening_access_coverage_bounds_and_leaf_pa
         false
     ).status == |structural_contents|::CONTENTS_ERR_PATH_MISMATCH);
 }
+
+public machine test_boundary_inputs_past_inline_hash_limits_twins()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 1. Access-view establishments past PLACE_BUCKET_LIMIT (64) -> 160 distinct views + aliasing negative twin.
+    let segments: [u32; 1] = [0u32];
+    mutable expected_keys: [u64; 160];
+    mutable establishments: [|access_views_and_initialization|::AccessViewEstablishmentRow; 160];
+    mutable handles: [u64; 160];
+    fill_establishments(@mutable expected_keys[..], @mutable establishments[..], 0u64);
+    require_true(|access_views_and_initialization|::validate_access_view_establishments(
+        @segments[..],
+        @expected_keys[..],
+        160u64,
+        @establishments[..],
+        160u64,
+        @mutable handles[..]
+    ) == |access_views_and_initialization|::ACCESS_VIEW_STATUS_OK);
+    // Negative twin: make the 160th establishment exclusively alias the 1st referent.
+    establishments[159u64].referent_place.opaque_identity = 1000u64;
+    establishments[159u64].access = |access_views_and_initialization|::STRUCTURAL_ACCESS_MUTABLE_BORROW;
+    require_true(|access_views_and_initialization|::validate_access_view_establishments(
+        @segments[..],
+        @expected_keys[..],
+        160u64,
+        @establishments[..],
+        160u64,
+        @mutable handles[..]
+    ) == |access_views_and_initialization|::ACCESS_VIEW_STATUS_ALIASING);
+
+    // 2. Reference-result captures past CAP_HASH_LIMIT (128) -> 160 captures/regions + missing-capture negative twin.
+    mutable captures: [|sfbc|::ReferenceCaptureSummary; 160];
+    mutable regions: [|sfbc|::ReferenceResultRegion; 160];
+    fill_captures(@mutable captures[..], @mutable regions[..], 0u64);
+    require_true(|sfbc|::require_reference_result_captures(@regions[..], 160u64, @captures[..], 160u64) == |sfbc|::REF_RESULT_OK);
+    // Negative twin: region 159 references an uncaptured argument index.
+    regions[159u64].origin_argument_index = 9999u64;
+    require_true(|sfbc|::require_reference_result_captures(@regions[..], 160u64, @captures[..], 160u64) == |sfbc|::REF_RESULT_MISSING_ADMITTED_CAPTURE);
+
+    machine fill_establishments(
+        keys: @mutable [u64],
+        rows: @mutable [|access_views_and_initialization|::AccessViewEstablishmentRow],
+        index: u64
+    )
+        requires index <= keys.length && keys.length == rows.length && keys.length <= 1024u64
+        terminates by keys.length - index
+    {
+        match index < keys.length {
+            false -> {},
+            true -> {
+                keys[index] = index + 1u64;
+                rows[index] = |access_views_and_initialization|::AccessViewEstablishmentRow {
+                    input_key: index + 1u64,
+                    access: |access_views_and_initialization|::STRUCTURAL_ACCESS_SHARED_BORROW,
+                    view_place: |access_views_and_initialization|::PathSliceRange {
+                        opaque_identity: 2000u64 + index,
+                        segment_start_index: 0u64,
+                        segment_length: 0u64
+                    },
+                    referent_place: |access_views_and_initialization|::PathSliceRange {
+                        opaque_identity: 1000u64 + index,
+                        segment_start_index: 0u64,
+                        segment_length: 0u64
+                    },
+                    metadata_fingerprint: index + 10u64
+                };
+                fill_establishments(keys, rows, index + 1u64)
+            }
+        };
+    }
+
+    machine fill_captures(
+        captures: @mutable [|sfbc|::ReferenceCaptureSummary],
+        regions: @mutable [|sfbc|::ReferenceResultRegion],
+        index: u64
+    )
+        requires index <= captures.length && captures.length == regions.length
+        terminates by captures.length - index
+    {
+        match index < captures.length {
+            false -> {},
+            true -> {
+                captures[index] = |sfbc|::ReferenceCaptureSummary { argument_index: index, access: |sfbc|::ACCESS_SHARED_BORROW };
+                regions[index] = |sfbc|::ReferenceResultRegion {
+                    origin_is_parameter: true,
+                    origin_argument_index: index,
+                    region_path_is_empty: true,
+                    access: |sfbc|::ACCESS_SHARED_BORROW,
+                    source_prefix_matches: true
+                };
+                fill_captures(captures, regions, index + 1u64)
+            }
+        };
+    }
+}

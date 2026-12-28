@@ -10,8 +10,9 @@ use {pm_dependency_declarations_edit}/identity.omg;
 use {wire}/record_views.omg as views;
 
 const MAXIMUM_CLOSURE_BYTES: u64 = 16777216u64;
-const MAXIMUM_PACKAGES: u64 = 4096u64;
-const MAXIMUM_EDGES: u64 = 16384u64;
+const INLINE_PACKAGE_BITSET_WORDS: u64 = 8u64;
+const INLINE_PACKAGE_BITSET_LIMIT: u64 = 512u64;
+const MAXIMUM_REFRESH_KEY_ROWS: u64 = 1743087u64;
 const REFRESH_KEY_ROW_BYTES: u64 = 77u64;
 const REFRESH_KEY_PREFIX_BYTES: u64 = 12u64;
 const HEX_DIGEST_BYTES: u64 = 64u64;
@@ -145,6 +146,23 @@ data PoolCursor [copy] {
     ok: bool8;
     capacity_exceeded: bool8;
     used: u64;
+}
+
+data UpdateSelectionWithKey [copy] {
+    outcome: UpdateSelectionOutcome;
+    first_selected_key: PackageKeySpan;
+}
+
+data ArgumentMatchOutcome [copy] {
+    valid: bool8;
+    matched: bool8;
+}
+
+data UnboundedAliasedOutcome [copy] {
+    valid: bool8;
+    duplicate: bool8;
+    count: u64;
+    first_key: PackageKeySpan;
 }
 
 machine u64_to_big_endian_bytes(
@@ -976,7 +994,7 @@ machine skip_authored_scope(
     cursor: @mutable LineCursor,
     prefix: @[u8]
 ) -> bool8 {
-    let authored_count: |lock_hex|::CanonicalU64Result = read_prefixed_u64_line(section, cursor, prefix, MAXIMUM_EDGES);
+    let authored_count: |lock_hex|::CanonicalU64Result = read_prefixed_u64_line(section, cursor, prefix, section.length);
     transition authored_count.ok {
         false -> false,
         true -> skip_authored_entries_loop(section, cursor, authored_count.value)
@@ -1071,7 +1089,7 @@ machine parse_closure_header(
                 false -> KeyScanOutcome { .. }
             };
             let package_count: |lock_hex|::CanonicalU64Result = match root_outcome.valid {
-                true -> read_prefixed_u64_line(section, @mutable cursor, "packages ", MAXIMUM_PACKAGES),
+                true -> read_prefixed_u64_line(section, @mutable cursor, "packages ", section.length),
                 false -> |lock_hex|::CanonicalU64Result { ok: false, value: 0u64 }
             };
             let packages_start: u64 = cursor.position;
@@ -1086,7 +1104,7 @@ machine parse_closure_header(
                     },
                 !skip_packages_loop(section, @mutable cursor, package_count.value) -> ClosureHeader { .. },
                 _ -> {
-                    let edge_count: |lock_hex|::CanonicalU64Result = read_prefixed_u64_line(section, @mutable cursor, "edges ", MAXIMUM_EDGES);
+                    let edge_count: |lock_hex|::CanonicalU64Result = read_prefixed_u64_line(section, @mutable cursor, "edges ", section.length);
                     match edge_count.ok {
                         false -> ClosureHeader { .. },
                         true ->
@@ -1236,9 +1254,9 @@ machine find_package_index_loop(
         false -> {
             let package_outcome: KeyScanOutcome = read_package_entry_key(section, cursor);
             match {
-                !package_outcome.valid || current_index >= MAXIMUM_PACKAGES -> PackageIndexOutcome { .. },
+                !package_outcome.valid -> PackageIndexOutcome { .. },
                 package_keys_equal(section, package_outcome.key, target_key) -> PackageIndexOutcome { found: true, index: current_index },
-                _ -> find_package_index_loop(section, cursor, remaining_packages - 1u64, current_index + 1u64, target_key)
+                _ -> find_package_index_loop(section, cursor, remaining_packages - 1u64, current_index +| 1u64, target_key)
             }
         }
     };
@@ -1280,11 +1298,11 @@ machine collect_aliased_root_edges_loop(
     cursor: @mutable LineCursor,
     remaining_edges: u64,
     requested_name: @[u8],
-    aliased_bits: @mutable [u64; 64],
+    aliased_bits: @mutable [u64; INLINE_PACKAGE_BITSET_WORDS],
     aliased_count: u64,
     first_key: PackageKeySpan
 ) -> AliasedScanOutcome
-    requires aliased_count <= MAXIMUM_PACKAGES
+    requires aliased_count <= INLINE_PACKAGE_BITSET_LIMIT
     terminates by remaining_edges
 {
     let outcome: AliasedScanOutcome = match remaining_edges == 0u64 {
@@ -1322,11 +1340,11 @@ machine collect_aliased_root_edges_loop(
                                 0u64,
                                 edge.selected
                             );
-                            match !index_outcome.found || index_outcome.index >= MAXIMUM_PACKAGES {
+                            match !index_outcome.found || index_outcome.index >= INLINE_PACKAGE_BITSET_LIMIT {
                                 true -> AliasedScanOutcome { .. },
                                 false -> {
                                     let newly_added: bool8 = bitset_slice_set(@mutable aliased_bits[..], index_outcome.index);
-                                    let next_count: u64 = match newly_added && aliased_count < MAXIMUM_PACKAGES {
+                                    let next_count: u64 = match newly_added && aliased_count < INLINE_PACKAGE_BITSET_LIMIT {
                                         true -> aliased_count + 1u64,
                                         false -> aliased_count
                                     };
@@ -1377,7 +1395,7 @@ machine find_non_root_packages_by_name_loop(
             },
         false -> {
             let package_outcome: KeyScanOutcome = read_package_entry_key(section, cursor);
-            match !package_outcome.valid || current_index >= MAXIMUM_PACKAGES {
+            match !package_outcome.valid {
                 true -> NameMatchOutcome { .. },
                 false -> {
                     let is_match: bool8 = !package_keys_equal(section, package_outcome.key, root_key) && line_quoted_value_equals(
@@ -1403,7 +1421,7 @@ machine find_non_root_packages_by_name_loop(
                         section,
                         cursor,
                         remaining_packages - 1u64,
-                        current_index + 1u64,
+                        current_index +| 1u64,
                         root_key,
                         requested_name,
                         next_count,
@@ -1483,14 +1501,14 @@ machine select_single_argument_step(
     header: @ClosureHeader,
     argument_span: |views|::FieldSpan,
     requested_name: @[u8],
-    selected_bits: @mutable [u64; 64],
+    selected_bits: @mutable [u64; INLINE_PACKAGE_BITSET_WORDS],
     selected_count: u64,
     first_selected_key: @mutable PackageKeySpan
 ) -> UpdateSelectionOutcome
-    requires selected_count <= MAXIMUM_PACKAGES
-    ensures result.selected_count <= MAXIMUM_PACKAGES
+    requires selected_count <= INLINE_PACKAGE_BITSET_LIMIT
+    ensures result.selected_count <= INLINE_PACKAGE_BITSET_LIMIT
 {
-    mutable aliased_bits: [u64; 64];
+    mutable aliased_bits: [u64; INLINE_PACKAGE_BITSET_WORDS];
     mutable edge_cursor: LineCursor = LineCursor { position: header.edges_start };
     let aliased_outcome: AliasedScanOutcome = collect_aliased_root_edges_loop(
         section,
@@ -1512,7 +1530,7 @@ machine select_single_argument_step(
                         selected_count: selected_count,
                         offending_argument: argument_span
                     },
-                aliased_outcome.count > MAXIMUM_PACKAGES - selected_count -> invalid_update_selection(),
+                aliased_outcome.count > INLINE_PACKAGE_BITSET_LIMIT - selected_count -> invalid_update_selection(),
                 _ -> {
                     record_first_selected_key(selected_count, aliased_outcome.first_key, first_selected_key);
                     bitset_slice_or_into(@mutable selected_bits[..], @aliased_bits[..]);
@@ -1556,7 +1574,7 @@ machine select_single_argument_step(
                         selected_count: selected_count,
                         offending_argument: argument_span
                     },
-                selected_count < MAXIMUM_PACKAGES -> {
+                selected_count < INLINE_PACKAGE_BITSET_LIMIT -> {
                     record_first_selected_key(selected_count, name_outcome.matched_key, first_selected_key);
                     _ = bitset_slice_set(@mutable selected_bits[..], name_outcome.matched_index);
                     UpdateSelectionOutcome {
@@ -1579,12 +1597,12 @@ machine select_arguments_loop(
     argument_count: u64,
     argument_bytes: @[u8],
     argument_index: u64,
-    selected_bits: @mutable [u64; 64],
+    selected_bits: @mutable [u64; INLINE_PACKAGE_BITSET_WORDS],
     selected_count: u64,
     first_selected_key: @mutable PackageKeySpan
 ) -> UpdateSelectionOutcome
     requires argument_count <= positions.length && argument_index <= argument_count
-    requires selected_count <= MAXIMUM_PACKAGES
+    requires selected_count <= INLINE_PACKAGE_BITSET_LIMIT
     terminates by argument_count - argument_index
 {
     let outcome: UpdateSelectionOutcome = match argument_index < argument_count {
@@ -1629,6 +1647,413 @@ machine select_arguments_loop(
         }
     };
     outcome
+}
+
+machine scan_root_alias_match_loop(
+    section: @[u8],
+    root_key: PackageKeySpan,
+    cursor: @mutable LineCursor,
+    remaining_edges: u64,
+    requested_name: @[u8],
+    target_key: PackageKeySpan,
+    saw_any_alias: bool8,
+    matched_target: bool8
+) -> u8
+    terminates by remaining_edges
+{
+    // Returns: 0 = invalid, 1 = no alias edge for requested_name, 2 = alias edges exist but not target_key, 3 = alias edge selects target_key.
+    let outcome: u8 = match remaining_edges == 0u64 {
+        true ->
+            match {
+                matched_target -> 3u8,
+                saw_any_alias -> 2u8,
+                _ -> 1u8
+            },
+        false -> {
+            let edge: EdgeRecord = read_edge_record(section, cursor, false);
+            match !edge.valid {
+                true -> 0u8,
+                false -> {
+                    let is_root_alias_match: bool8 = package_keys_equal(section, edge.requester, root_key) && line_quoted_value_equals(
+                        section,
+                        edge.resolved_alias_line.start,
+                        edge.resolved_alias_line.length,
+                        "resolved-alias ",
+                        requested_name
+                    );
+                    let hits_target: bool8 = is_root_alias_match && package_keys_equal(section, edge.selected, target_key);
+                    scan_root_alias_match_loop(
+                        section,
+                        root_key,
+                        cursor,
+                        remaining_edges - 1u64,
+                        requested_name,
+                        target_key,
+                        saw_any_alias || is_root_alias_match,
+                        matched_target || hits_target
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine argument_selects_package_unbounded(
+    section: @[u8],
+    header: @ClosureHeader,
+    requested_name: @[u8],
+    target_key: PackageKeySpan
+) -> ArgumentMatchOutcome {
+    mutable edge_cursor: LineCursor = LineCursor { position: header.edges_start };
+    let alias_result: u8 = scan_root_alias_match_loop(
+        section,
+        header.root_key,
+        @mutable edge_cursor,
+        header.edge_count,
+        requested_name,
+        target_key,
+        false,
+        false
+    );
+    let outcome: ArgumentMatchOutcome = match {
+        alias_result == 0u8 -> ArgumentMatchOutcome { valid: false, matched: false },
+        alias_result == 3u8 -> ArgumentMatchOutcome { valid: true, matched: true },
+        alias_result == 2u8 -> ArgumentMatchOutcome { valid: true, matched: false },
+        _ -> {
+            let matches_name: bool8 = !package_keys_equal(section, target_key, header.root_key) && line_quoted_value_equals(
+                section,
+                target_key.name_start,
+                target_key.name_length,
+                "name ",
+                requested_name
+            );
+            ArgumentMatchOutcome { valid: true, matched: matches_name }
+        }
+    };
+    outcome
+}
+
+machine package_selected_by_prior_arguments_loop(
+    section: @[u8],
+    header: @ClosureHeader,
+    positions: @[|views|::FieldSpan],
+    prior_count: u64,
+    argument_bytes: @[u8],
+    prior_index: u64,
+    target_key: PackageKeySpan
+) -> ArgumentMatchOutcome
+    requires prior_count <= positions.length && prior_index <= prior_count
+    terminates by prior_count - prior_index
+{
+    let outcome: ArgumentMatchOutcome = match prior_index >= prior_count {
+        true -> ArgumentMatchOutcome { valid: true, matched: false },
+        false -> {
+            let prior_span: |views|::FieldSpan = positions[prior_index];
+            let prior_offset: u64 = prior_span.offset;
+            let prior_length: u64 = prior_span.length;
+            match prior_offset <= argument_bytes.length && prior_length <= argument_bytes.length - prior_offset {
+                false -> ArgumentMatchOutcome { valid: false, matched: false },
+                true -> {
+                    let step: ArgumentMatchOutcome = argument_selects_package_unbounded(
+                        section,
+                        header,
+                        @argument_bytes[prior_offset..prior_offset + prior_length],
+                        target_key
+                    );
+                    match {
+                        !step.valid -> step,
+                        step.matched -> step,
+                        _ -> package_selected_by_prior_arguments_loop(section, header, positions, prior_count, argument_bytes, prior_index + 1u64, target_key)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_aliased_root_edges_unbounded_loop(
+    section: @[u8],
+    header: @ClosureHeader,
+    positions: @[|views|::FieldSpan],
+    prior_argument_count: u64,
+    argument_bytes: @[u8],
+    cursor: @mutable LineCursor,
+    edge_index: u64,
+    requested_name: @[u8],
+    aliased_count: u64,
+    first_key: PackageKeySpan
+) -> UnboundedAliasedOutcome
+    requires prior_argument_count <= positions.length
+    requires edge_index <= header.edge_count
+    terminates by header.edge_count - edge_index
+{
+    let outcome: UnboundedAliasedOutcome = match edge_index >= header.edge_count {
+        true -> UnboundedAliasedOutcome {
+                valid: true,
+                duplicate: false,
+                count: aliased_count,
+                first_key: first_key
+            },
+        false -> {
+            let edge: EdgeRecord = read_edge_record(section, cursor, false);
+            match !edge.valid {
+                true -> UnboundedAliasedOutcome { .. },
+                false -> {
+                    let is_root_alias_match: bool8 = package_keys_equal(section, edge.requester, header.root_key) && line_quoted_value_equals(
+                        section,
+                        edge.resolved_alias_line.start,
+                        edge.resolved_alias_line.length,
+                        "resolved-alias ",
+                        requested_name
+                    );
+                    match !is_root_alias_match {
+                        true ->
+                            collect_aliased_root_edges_unbounded_loop(
+                                section,
+                                header,
+                                positions,
+                                prior_argument_count,
+                                argument_bytes,
+                                cursor,
+                                edge_index + 1u64,
+                                requested_name,
+                                aliased_count,
+                                first_key
+                            ),
+                        false -> {
+                            mutable package_cursor: LineCursor = LineCursor { position: header.packages_start };
+                            let index_outcome: PackageIndexOutcome = find_package_index_loop(
+                                section,
+                                @mutable package_cursor,
+                                header.package_count,
+                                0u64,
+                                edge.selected
+                            );
+                            match !index_outcome.found {
+                                true -> UnboundedAliasedOutcome { .. },
+                                false -> {
+                                    let prior_check: ArgumentMatchOutcome = package_selected_by_prior_arguments_loop(
+                                        section,
+                                        header,
+                                        positions,
+                                        prior_argument_count,
+                                        argument_bytes,
+                                        0u64,
+                                        edge.selected
+                                    );
+                                    match {
+                                        !prior_check.valid -> UnboundedAliasedOutcome { .. },
+                                        prior_check.matched ->
+                                            UnboundedAliasedOutcome {
+                                                valid: true,
+                                                duplicate: true,
+                                                count: aliased_count,
+                                                first_key: first_key
+                                            },
+                                        _ -> {
+                                            mutable earlier_edge_cursor: LineCursor = LineCursor { position: header.edges_start };
+                                            let earlier_same: u8 = scan_root_alias_match_loop(
+                                                section,
+                                                header.root_key,
+                                                @mutable earlier_edge_cursor,
+                                                edge_index,
+                                                requested_name,
+                                                edge.selected,
+                                                false,
+                                                false
+                                            );
+                                            let next_count: u64 = match earlier_same == 3u8 {
+                                                true -> aliased_count,
+                                                false -> aliased_count +| 1u64
+                                            };
+                                            let next_first: PackageKeySpan = match aliased_count == 0u64 {
+                                                true -> edge.selected,
+                                                false -> first_key
+                                            };
+                                            match earlier_same == 0u8 {
+                                                true -> UnboundedAliasedOutcome { .. },
+                                                false ->
+                                                    collect_aliased_root_edges_unbounded_loop(
+                                                        section,
+                                                        header,
+                                                        positions,
+                                                        prior_argument_count,
+                                                        argument_bytes,
+                                                        cursor,
+                                                        edge_index + 1u64,
+                                                        requested_name,
+                                                        next_count,
+                                                        next_first
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine select_arguments_unbounded_loop(
+    section: @[u8],
+    header: @ClosureHeader,
+    positions: @[|views|::FieldSpan],
+    argument_count: u64,
+    argument_bytes: @[u8],
+    argument_index: u64,
+    selected_count: u64,
+    first_selected_key: @mutable PackageKeySpan
+) -> UpdateSelectionOutcome
+    requires argument_count <= positions.length && argument_index <= argument_count
+    terminates by argument_count - argument_index
+{
+    let outcome: UpdateSelectionOutcome = match argument_index < argument_count {
+        false -> UpdateSelectionOutcome {
+                status: UpdateSelectionStatus::Selected,
+                selected_count: selected_count,
+                ..
+            },
+        true -> {
+            let argument_span: |views|::FieldSpan = positions[argument_index];
+            let argument_offset: u64 = argument_span.offset;
+            let argument_length: u64 = argument_span.length;
+            match argument_offset <= argument_bytes.length && argument_length <= argument_bytes.length - argument_offset {
+                false -> invalid_update_selection(),
+                true -> {
+                    let requested_name: @[u8] = @argument_bytes[argument_offset..argument_offset + argument_length];
+                    mutable edge_cursor: LineCursor = LineCursor { position: header.edges_start };
+                    let aliased_outcome: UnboundedAliasedOutcome = collect_aliased_root_edges_unbounded_loop(
+                        section,
+                        header,
+                        positions,
+                        argument_index,
+                        argument_bytes,
+                        @mutable edge_cursor,
+                        0u64,
+                        requested_name,
+                        0u64,
+                        PackageKeySpan { .. }
+                    );
+                    let step: UpdateSelectionOutcome = match {
+                        !aliased_outcome.valid -> invalid_update_selection(),
+                        aliased_outcome.duplicate ->
+                            UpdateSelectionOutcome {
+                                status: UpdateSelectionStatus::DuplicateDependency,
+                                selected_count: selected_count,
+                                offending_argument: argument_span
+                            },
+                        aliased_outcome.count > 0u64 -> {
+                            record_first_selected_key(selected_count, aliased_outcome.first_key, first_selected_key);
+                            UpdateSelectionOutcome {
+                                status: UpdateSelectionStatus::Selected,
+                                selected_count: selected_count +| aliased_outcome.count,
+                                ..
+                            }
+                        },
+                        _ -> {
+                            mutable package_cursor: LineCursor = LineCursor { position: header.packages_start };
+                            let name_outcome: NameMatchOutcome = find_non_root_packages_by_name_loop(
+                                section,
+                                @mutable package_cursor,
+                                header.package_count,
+                                0u64,
+                                header.root_key,
+                                requested_name,
+                                0u64,
+                                0u64,
+                                PackageKeySpan { .. }
+                            );
+                            match {
+                                !name_outcome.valid -> invalid_update_selection(),
+                                name_outcome.match_count == 0u64 ->
+                                    UpdateSelectionOutcome {
+                                        status: UpdateSelectionStatus::UnknownDependency,
+                                        selected_count: selected_count,
+                                        offending_argument: argument_span
+                                    },
+                                name_outcome.match_count > 1u64 ->
+                                    UpdateSelectionOutcome {
+                                        status: UpdateSelectionStatus::AmbiguousPackageName,
+                                        selected_count: selected_count,
+                                        offending_argument: argument_span
+                                    },
+                                _ -> {
+                                    let prior_check: ArgumentMatchOutcome = package_selected_by_prior_arguments_loop(
+                                        section,
+                                        header,
+                                        positions,
+                                        argument_index,
+                                        argument_bytes,
+                                        0u64,
+                                        name_outcome.matched_key
+                                    );
+                                    match {
+                                        !prior_check.valid -> invalid_update_selection(),
+                                        prior_check.matched ->
+                                            UpdateSelectionOutcome {
+                                                status: UpdateSelectionStatus::DuplicateDependency,
+                                                selected_count: selected_count,
+                                                offending_argument: argument_span
+                                            },
+                                        _ -> {
+                                            record_first_selected_key(selected_count, name_outcome.matched_key, first_selected_key);
+                                            UpdateSelectionOutcome {
+                                                status: UpdateSelectionStatus::Selected,
+                                                selected_count: selected_count +| 1u64,
+                                                ..
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match step.status {
+                        UpdateSelectionStatus::Selected ->
+                            select_arguments_unbounded_loop(
+                                section,
+                                header,
+                                positions,
+                                argument_count,
+                                argument_bytes,
+                                argument_index + 1u64,
+                                step.selected_count,
+                                first_selected_key
+                            ),
+                        _ -> step
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine select_arguments_dispatch(
+    section: @[u8],
+    header: @ClosureHeader,
+    positions: @[|views|::FieldSpan],
+    argument_count: u64,
+    argument_bytes: @[u8]
+) -> UpdateSelectionWithKey
+    requires argument_count <= positions.length
+{
+    mutable first_selected_key: PackageKeySpan = PackageKeySpan { .. };
+    let selected: UpdateSelectionOutcome = match header.package_count <= INLINE_PACKAGE_BITSET_LIMIT {
+        true -> {
+            mutable selected_bits: [u64; INLINE_PACKAGE_BITSET_WORDS];
+            select_arguments_loop(section, header, positions, argument_count, argument_bytes, 0u64, @mutable selected_bits, 0u64, @mutable first_selected_key)
+        },
+        false -> select_arguments_unbounded_loop(section, header, positions, argument_count, argument_bytes, 0u64, 0u64, @mutable first_selected_key)
+    };
+    UpdateSelectionWithKey { outcome: selected, first_selected_key: first_selected_key }
 }
 
 machine verify_revision_git_selection(
@@ -1685,26 +2110,14 @@ public machine select_update_packages(
             match !header.valid {
                 true -> invalid_update_selection(),
                 false -> {
-                    mutable selected_bits: [u64; 64];
-                    mutable first_selected_key: PackageKeySpan = PackageKeySpan { .. };
-                    let selected: UpdateSelectionOutcome = select_arguments_loop(
-                        section,
-                        @header,
-                        positions,
-                        argument_count,
-                        argument_bytes,
-                        0u64,
-                        @mutable selected_bits,
-                        0u64,
-                        @mutable first_selected_key
-                    );
-                    match selected.status {
+                    let dispatched: UpdateSelectionWithKey = select_arguments_dispatch(section, @header, positions, argument_count, argument_bytes);
+                    match dispatched.outcome.status {
                         UpdateSelectionStatus::Selected ->
                             match has_revision {
-                                true -> verify_revision_git_selection(section, @header, selected, first_selected_key),
-                                false -> selected
+                                true -> verify_revision_git_selection(section, @header, dispatched.outcome, dispatched.first_selected_key),
+                                false -> dispatched.outcome
                             },
-                        _ -> selected
+                        _ -> dispatched.outcome
                     }
                 }
             }
@@ -1776,7 +2189,7 @@ machine binary_search_refresh_keys_loop(
     high_index: u64,
     target_hex: @[u8; 64]
 ) -> BinarySearchOutcome
-    requires low_index <= high_index && high_index <= MAXIMUM_PACKAGES
+    requires low_index <= high_index && high_index <= MAXIMUM_REFRESH_KEY_ROWS
     terminates by high_index - low_index
 {
     let outcome: BinarySearchOutcome = match low_index < high_index {
@@ -1818,21 +2231,24 @@ machine binary_search_refresh_keys_loop(
     outcome
 }
 
-machine verify_resume_packages_loop(
+machine verify_resume_packages_chunk_loop(
     section: @[u8],
     cursor: @mutable LineCursor,
     remaining_packages: u64,
     proposal_bytes: @[u8],
     refresh_keys_offset: u64,
-    refresh_count: u64,
-    matched_bits: @mutable [u64; 64],
+    chunk_start: u64,
+    chunk_end: u64,
+    matched_bits: @mutable [u64; INLINE_PACKAGE_BITSET_WORDS],
     matched_count: u64
 ) -> bool8
-    requires refresh_count <= MAXIMUM_PACKAGES
+    requires chunk_start <= chunk_end && chunk_end <= MAXIMUM_REFRESH_KEY_ROWS
+    requires chunk_end - chunk_start <= INLINE_PACKAGE_BITSET_LIMIT
     terminates by remaining_packages
 {
+    let chunk_length: u64 = chunk_end - chunk_start;
     let outcome: bool8 = match {
-        matched_count == refresh_count -> true,
+        matched_count == chunk_length -> true,
         remaining_packages == 0u64 -> false,
         _ -> {
             let package_outcome: KeyScanOutcome = read_package_entry_key(section, cursor);
@@ -1857,31 +2273,73 @@ machine verify_resume_packages_loop(
                             let search: BinarySearchOutcome = binary_search_refresh_keys_loop(
                                 proposal_bytes,
                                 refresh_keys_offset,
-                                0u64,
-                                refresh_count,
+                                chunk_start,
+                                chunk_end,
                                 @key_hex
                             );
-                            let newly_matched: bool8 = search.found && search.index < MAXIMUM_PACKAGES && bitset_slice_set(
+                            let newly_matched: bool8 = search.found && search.index >= chunk_start && search.index < chunk_end && bitset_slice_set(
                                 @mutable matched_bits[..],
-                                search.index
+                                search.index - chunk_start
                             );
-                            let next_matched: u64 = match newly_matched && matched_count < MAXIMUM_PACKAGES {
+                            let next_matched: u64 = match newly_matched && matched_count < chunk_length {
                                 true -> matched_count + 1u64,
                                 false -> matched_count
                             };
-                            verify_resume_packages_loop(
+                            verify_resume_packages_chunk_loop(
                                 section,
                                 cursor,
                                 remaining_packages - 1u64,
                                 proposal_bytes,
                                 refresh_keys_offset,
-                                refresh_count,
+                                chunk_start,
+                                chunk_end,
                                 matched_bits,
                                 next_matched
                             )
                         }
                     }
                 }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_resume_refresh_chunks_loop(
+    section: @[u8],
+    header: @ClosureHeader,
+    proposal_bytes: @[u8],
+    refresh_keys_offset: u64,
+    refresh_count: u64,
+    chunk_start: u64
+) -> bool8
+    requires refresh_count <= MAXIMUM_REFRESH_KEY_ROWS && chunk_start <= refresh_count
+    terminates by refresh_count - chunk_start
+{
+    let outcome: bool8 = match chunk_start >= refresh_count {
+        true -> true,
+        false -> {
+            let remaining_keys: u64 = refresh_count - chunk_start;
+            let chunk_size: u64 = match remaining_keys <= INLINE_PACKAGE_BITSET_LIMIT {
+                true -> remaining_keys,
+                false -> INLINE_PACKAGE_BITSET_LIMIT
+            };
+            let chunk_end: u64 = chunk_start + chunk_size;
+            mutable matched_bits: [u64; INLINE_PACKAGE_BITSET_WORDS];
+            mutable package_cursor: LineCursor = LineCursor { position: header.packages_start };
+            match verify_resume_packages_chunk_loop(
+                    section,
+                    @mutable package_cursor,
+                    header.package_count,
+                    proposal_bytes,
+                    refresh_keys_offset,
+                    chunk_start,
+                    chunk_end,
+                    @mutable matched_bits,
+                    0u64
+                ) {
+                false -> false,
+                true -> verify_resume_refresh_chunks_loop(section, header, proposal_bytes, refresh_keys_offset, refresh_count, chunk_end)
             }
         }
     };
@@ -1899,26 +2357,13 @@ public machine verify_resume_refresh_keys(
     let closure_span: TextSpan = extract_first_source_closure(lock_bytes);
     let outcome: bool8 = match {
         refresh_count == 0u64 -> true,
-        refresh_count > MAXIMUM_PACKAGES || !closure_span.valid -> false,
+        refresh_count > MAXIMUM_REFRESH_KEY_ROWS || !closure_span.valid -> false,
         _ -> {
             let section: @[u8] = @lock_bytes[closure_span.start..closure_span.start + closure_span.length];
             let header: ClosureHeader = parse_closure_header(section, false);
             match !header.valid || refresh_count > header.package_count {
                 true -> false,
-                false -> {
-                    mutable matched_bits: [u64; 64];
-                    mutable package_cursor: LineCursor = LineCursor { position: header.packages_start };
-                    verify_resume_packages_loop(
-                        section,
-                        @mutable package_cursor,
-                        header.package_count,
-                        proposal_bytes,
-                        refresh_keys_offset,
-                        refresh_count,
-                        @mutable matched_bits,
-                        0u64
-                    )
-                }
+                false -> verify_resume_refresh_chunks_loop(section, @header, proposal_bytes, refresh_keys_offset, refresh_count, 0u64)
             }
         }
     };
@@ -2193,22 +2638,10 @@ public machine extract_root_git_edges_for_selected_update(
                 true -> RootGitEdgesOutcome { status: UpdateSelectionStatus::InvalidAcceptedGraph, .. },
                 false -> {
                     let single_position: [|views|::FieldSpan; 1] = [selection_span];
-                    mutable selected_bits: [u64; 64];
-                    mutable first_selected_key: PackageKeySpan = PackageKeySpan { .. };
-                    let selected: UpdateSelectionOutcome = select_arguments_loop(
-                        section,
-                        @header,
-                        @single_position[..],
-                        1u64,
-                        argument_bytes,
-                        0u64,
-                        @mutable selected_bits,
-                        0u64,
-                        @mutable first_selected_key
-                    );
-                    match selected.status {
+                    let dispatched: UpdateSelectionWithKey = select_arguments_dispatch(section, @header, @single_position[..], 1u64, argument_bytes);
+                    match dispatched.outcome.status {
                         UpdateSelectionStatus::Selected ->
-                            match selected.selected_count != 1u64 {
+                            match dispatched.outcome.selected_count != 1u64 {
                                 true -> RootGitEdgesOutcome { status: UpdateSelectionStatus::RevisionNeedsOneSelection, .. },
                                 false -> {
                                     mutable edge_cursor: LineCursor = LineCursor { position: header.edges_start };
@@ -2217,8 +2650,8 @@ public machine extract_root_git_edges_for_selected_update(
                                         @mutable edge_cursor,
                                         header.edge_count,
                                         header.root_key,
-                                        first_selected_key.lineage_start,
-                                        first_selected_key.lineage_length,
+                                        dispatched.first_selected_key.lineage_start,
+                                        dispatched.first_selected_key.lineage_length,
                                         decoded_pool,
                                         0u64,
                                         edges_out,
@@ -2226,7 +2659,7 @@ public machine extract_root_git_edges_for_selected_update(
                                     )
                                 }
                             },
-                        _ -> RootGitEdgesOutcome { status: selected.status, .. }
+                        _ -> RootGitEdgesOutcome { status: dispatched.outcome.status, .. }
                     }
                 }
             }
