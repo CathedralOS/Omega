@@ -495,19 +495,23 @@ public machine test_join_rejects_partial_names(
     let missing: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable bufs.arena, @invalid[..]);
     require_true(missing.kind == |identifiers|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
 
-    mutable full: [u8; 1024];
-    full[1023] = 122u8;
-    let suffix: |identifiers|::Identifier = source_member(1022u64, 1024u64);
-    let no_separator_room: [|identifiers|::Identifier; 2] = [source_member(0u64, 1023u64), source_member(1023u64, 1024u64)];
+    mutable full: [u8; |identifiers|::IDENT_TEXT_CAP];
+    let cap: u64 = |identifiers|::IDENT_TEXT_CAP;
+    full[cap - 1u64] = 122u8;
+    let suffix: |identifiers|::Identifier = source_member(cap - 2u64, cap);
+    let no_separator_room: [|identifiers|::Identifier; 2] = [
+        source_member(0u64, cap - 1u64),
+        source_member(cap - 1u64, cap)
+    ];
     let truncated: |identifiers|::Identifier = |identifiers|::ident_from_path(@full[..], @mutable bufs.arena, @no_separator_room[..]);
     require_true(truncated.kind == |identifiers|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
-    let oversized: [|identifiers|::Identifier; 2] = [source_member(0u64, 1021u64), suffix];
+    let oversized: [|identifiers|::Identifier; 2] = [source_member(0u64, cap - 3u64), suffix];
     let rejected: |identifiers|::Identifier = |identifiers|::ident_from_path(@full[..], @mutable bufs.arena, @oversized[..]);
     require_true(rejected.kind == |identifiers|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
-    let exact: [|identifiers|::Identifier; 2] = [source_member(0u64, 1020u64), suffix];
+    let exact: [|identifiers|::Identifier; 2] = [source_member(0u64, cap - 4u64), suffix];
     let accepted: |identifiers|::Identifier = |identifiers|::ident_from_path(@full[..], @mutable bufs.arena, @exact[..]);
-    require_true(accepted.owned_len == 1024u64 && bufs.arena.owned_len == 1024u64);
-    require_true(bufs.arena.owned_bytes[1020] == 58u8 && bufs.arena.owned_bytes[1023] == 122u8);
+    require_true(accepted.owned_len == cap && bufs.arena.owned_len == cap);
+    require_true(bufs.arena.owned_bytes[cap - 4u64] == 58u8 && bufs.arena.owned_bytes[cap - 1u64] == 122u8);
 }
 
 public machine test_expression_page_keeps_last_node_and_span_together(
